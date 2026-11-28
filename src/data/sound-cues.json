@@ -1,15 +1,33 @@
 {
-  "_note": "Which screens play each sound cue. The sound file for each key is in moment-theme.json under sounds. table = the DM's Table display only. tableAndOwn = the Table display, plus the phone of the player it belongs to. own = only the device where the action was tapped.",
+  "_note": "Which screens play each sound cue. The sound file for each key is in moment-theme.json under sounds. table = the DM's Table display only. tableAndOwn = the Table display, plus the phone of the player it belongs to. own = only the device where the action was tapped. lootByRarity maps item rarities to cue keys, and labels holds display text for effects.",
   "cues": {
     "roomOpen": "table",
     "bossReveal": "table",
     "shift": "table",
     "trap": "table",
-    "loot": "tableAndOwn",
+    "lootCommon": "tableAndOwn",
+    "lootUncommon": "tableAndOwn",
+    "lootRare": "tableAndOwn",
+    "lootVeryRare": "tableAndOwn",
+    "lootLegendary": "tableAndOwn",
     "fusionDone": "tableAndOwn",
     "evolutionDone": "tableAndOwn",
     "lore": "tableAndOwn",
+    "vaultOpen": "table",
+    "relicClaimed": "tableAndOwn",
+    "relicWake": "own",
     "spendBasalts": "own",
     "spendDevotions": "own"
+  },
+  "lootByRarity": {
+    "common": "lootCommon",
+    "uncommon": "lootUncommon",
+    "rare": "lootRare",
+    "very-rare": "lootVeryRare",
+    "legendary": "lootLegendary"
+  },
+  "labels": {
+    "vaultOpen": "Thils's Vault opens",
+    "bossSubtitleFallback": "Floor {floor} Guardian"
   }
 }

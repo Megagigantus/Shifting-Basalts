@@ -1,24 +1,69 @@
+import { artUrl } from '../art'
 import soundCuesData from '../data/sound-cues.json'
 import type { RunPlayer, RunState } from '../model/run'
 import type { SlotContent } from '../rules/boons'
-import type { RoomView } from '../rules/rooms'
+import { bossOf } from '../rules/bosses'
+import { relicOf, type LootItem } from '../rules/loot'
+import { conditionOf, type RoomView } from '../rules/rooms'
+import type { FxName, FxRarity } from './fx'
 import type { MomentViewer } from './types'
 
 /** Which screens play a sound cue. */
 export type CueScreens = 'table' | 'tableAndOwn' | 'own'
 
+/** Visual effect parameters attached to a sound cue event. */
+export interface CueFx {
+  name: FxName
+  text?: string
+  subtitle?: string
+  image?: string | null
+  rarity?: FxRarity
+}
+
 /** A sound cue triggered by a run state change (`characterId: null` means shared). */
 export interface CueEvent {
   key: string
   characterId: string | null
+  fx?: CueFx
 }
 
 /** Map of sound cue key to its target screens, loaded from data config. */
 export const SOUND_CUES: Record<string, CueScreens> = soundCuesData.cues as Record<string, CueScreens>
 
 const ALLOWED_SCREENS = new Set<string>(['table', 'tableAndOwn', 'own'])
+const RARITY_ORDER: FxRarity[] = ['common', 'uncommon', 'rare', 'very-rare', 'legendary']
+const LOOT_BY_RARITY = soundCuesData.lootByRarity as Record<FxRarity, string>
+const LABELS = soundCuesData.labels
 
-type EmitCue = (key: string, characterId: string | null) => void
+type EmitCue = (key: string, characterId: string | null, fx?: CueFx) => void
+
+function itemRarity(item: Pick<LootItem, 'rarity'> | undefined): FxRarity {
+  const rarity = item?.rarity
+  return rarity && RARITY_ORDER.includes(rarity) ? rarity : 'common'
+}
+
+function bestRarity(items: LootItem[]): FxRarity {
+  let best: FxRarity = 'common'
+  let bestRank = 0
+  for (const item of items) {
+    const rarity = itemRarity(item)
+    const rank = RARITY_ORDER.indexOf(rarity)
+    if (rank > bestRank) {
+      best = rarity
+      bestRank = rank
+    }
+  }
+  return best
+}
+
+function safeRelicName(id: string): string | null {
+  try {
+    const relic: ReturnType<typeof relicOf> | undefined = relicOf(id)
+    return relic?.name ?? null
+  } catch {
+    return null
+  }
+}
 
 function roomCues(
   prevRoom: RoomView | null | undefined,
@@ -28,35 +73,61 @@ function roomCues(
   if (!nextRoom) return
 
   if (!prevRoom || prevRoom.floor !== nextRoom.floor || prevRoom.room !== nextRoom.room) {
-    emit(nextRoom.kind === 'boss' ? 'bossReveal' : 'roomOpen', null)
+    if (nextRoom.kind === 'boss') {
+      const bossId = nextRoom.bossId
+      const boss: ReturnType<typeof bossOf> | undefined = bossId ? bossOf(bossId) : undefined
+      const fx: CueFx =
+        boss && bossId
+          ? {
+              name: 'bossReveal',
+              text: boss.name,
+              subtitle:
+                typeof boss.subtitle === 'string' && boss.subtitle.length > 0
+                  ? boss.subtitle
+                  : LABELS.bossSubtitleFallback.replace('{floor}', String(nextRoom.floor)),
+              image: artUrl('bosses', bossId),
+            }
+          : { name: 'bossReveal' }
+      emit('bossReveal', null, fx)
+    } else {
+      emit('roomOpen', null, { name: 'roomOpen' })
+    }
     return
   }
 
   if ((nextRoom.shifts ?? []).length > (prevRoom.shifts ?? []).length) {
-    emit('shift', null)
+    emit('shift', null, { name: 'shift' })
   }
 
   const prevTricks = new Set(prevRoom.tricks ?? [])
   const newTrick = (nextRoom.tricks ?? []).some((id) => !prevTricks.has(id))
-  const conditionRevealed = prevRoom.condition == null && typeof nextRoom.condition === 'number'
-  if (newTrick || conditionRevealed) {
-    emit('trap', null)
+  const nextCondition = nextRoom.condition
+  if (prevRoom.condition == null && typeof nextCondition === 'number') {
+    const cond: ReturnType<typeof conditionOf> | undefined = conditionOf(nextCondition)
+    emit('trap', null, cond ? { name: 'condition', text: cond.condition } : { name: 'condition' })
+  } else if (newTrick) {
+    emit('trap', null, { name: 'trap' })
   }
 }
 
 function lootCues(prevRun: RunState['run'], nextRun: RunState['run'], emit: EmitCue): void {
-  const prevCount = prevRun.loot?.items?.length ?? 0
-  const nextCount = nextRun.loot?.items?.length ?? 0
-  if (nextCount > prevCount) {
-    emit('loot', null)
+  const prevItems = prevRun.loot?.items ?? []
+  const nextItems = nextRun.loot?.items ?? []
+  if (nextItems.length > prevItems.length) {
+    const prevUids = new Set(prevItems.map((i) => i.uid))
+    const added = nextItems.filter((i) => !prevUids.has(i.uid))
+    const rarity = bestRarity(added)
+    emit(LOOT_BY_RARITY[rarity], null, { name: 'loot', rarity })
   }
 
+  const nextByUid = new Map(nextItems.map((i) => [i.uid, i]))
   const prevPickKeys = new Set(
     (prevRun.lootShare?.picks ?? []).map((p) => JSON.stringify([p.uid, p.characterId])),
   )
   for (const pick of nextRun.lootShare?.picks ?? []) {
     if (!prevPickKeys.has(JSON.stringify([pick.uid, pick.characterId]))) {
-      emit('loot', pick.characterId)
+      const rarity = itemRarity(nextByUid.get(pick.uid))
+      emit(LOOT_BY_RARITY[rarity], pick.characterId, { name: 'loot', rarity })
     }
   }
 }
@@ -90,6 +161,30 @@ function slotCues(prevPlayers: RunPlayer[], nextPlayers: RunPlayer[], emit: Emit
   }
 }
 
+function vaultCues(
+  prevRun: RunState['run'],
+  nextRun: RunState['run'],
+  prevPlayers: RunPlayer[],
+  nextPlayers: RunPlayer[],
+  emit: EmitCue,
+): void {
+  if (nextRun.vaultOpen === true && prevRun.vaultOpen !== true) {
+    emit('vaultOpen', null, { name: 'vaultOpen', text: LABELS.vaultOpen })
+  }
+
+  const prevById = new Map(prevPlayers.map((p) => [p.characterId, p]))
+  for (const player of nextPlayers) {
+    const prevPlayer = prevById.get(player.characterId)
+    if (!prevPlayer) continue
+    if (!prevPlayer.vaultRelic && typeof player.vaultRelic === 'string') {
+      const name = safeRelicName(player.vaultRelic)
+      if (name) {
+        emit('relicClaimed', player.characterId, { name: 'relicClaimed', text: name })
+      }
+    }
+  }
+}
+
 /**
  * Compare two player-safe run snapshots and return deduplicated sound cue events.
  * Never reads `state.dm` or mutates its inputs.
@@ -99,16 +194,17 @@ export function cuesFromChange(prev: RunState | null, next: RunState): CueEvent[
 
   const events: CueEvent[] = []
   const seen = new Set<string>()
-  const emit: EmitCue = (key, characterId) => {
+  const emit: EmitCue = (key, characterId, fx) => {
     const dedupKey = JSON.stringify([key, characterId])
     if (seen.has(dedupKey)) return
     seen.add(dedupKey)
-    events.push({ key, characterId })
+    events.push(fx ? { key, characterId, fx } : { key, characterId })
   }
 
   roomCues(prev.run.roomView, next.run.roomView, emit)
   lootCues(prev.run, next.run, emit)
   slotCues(prev.players, next.players, emit)
+  vaultCues(prev.run, next.run, prev.players, next.players, emit)
 
   return events
 }
