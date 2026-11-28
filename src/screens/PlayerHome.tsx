@@ -14,6 +14,7 @@ import { Roster } from './Roster'
 import { RunHistory } from './RunHistory'
 import { RunEntryVideo } from './RunEntryVideo'
 import { PressureWishes } from './PressureWishes'
+import { FxLayer } from '../moments/FxLayer'
 import { MomentLayer } from '../moments/MomentLayer'
 import { SoundPrompt } from '../moments/SoundControls'
 import { useSoundCues } from '../moments/useSoundCues'
@@ -51,6 +52,7 @@ export function PlayerHome({ email, readOnly = false }: Props) {
       {/* The tunnel video plays for players only, never in the DM's preview. */}
       {myRun && !readOnly && <RunEntryVideo runId={myRun.run.id} />}
       {myRun && !readOnly && <MomentLayer runId={myRun.run.id} viewer={{ kind: 'player', characterIds: myIds }} />}
+      {!readOnly && <FxLayer quality="lite" />}
       {myRun && !readOnly && (
         <LoreRevealLayer
           runId={myRun.run.id}

@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react'
 import type { RunState } from '../model/run'
 import { playSound, preloadSounds } from './audio'
-import { SOUND_CUES, cuePlaysOn, cuesFromChange } from './soundCues'
+import { playFx } from './fx'
+import { SOUND_CUES, cuePlaysOn, cuesFromChange, type CueEvent } from './soundCues'
 import type { MomentViewer } from './types'
 
-/** Play sound cues on the Table display or a player's phone when the shared run changes. */
+/** Play sound cues and their visual effects on the Table display or a player's phone when the shared run changes. */
 export function useSoundCues(state: RunState | null, viewer: MomentViewer): void {
   const prevStateRef = useRef<RunState | null>(null)
   const viewerRef = useRef(viewer)
@@ -30,14 +31,26 @@ export function useSoundCues(state: RunState | null, viewer: MomentViewer): void
     prevStateRef.current = current
     if (!current) return
 
-    const keysToPlay = new Set<string>()
+    const eventsToPlay = new Map<string, CueEvent>()
     for (const event of cuesFromChange(prev, current)) {
-      if (cuePlaysOn(event, viewerRef.current)) {
-        keysToPlay.add(event.key)
+      if (cuePlaysOn(event, viewerRef.current) && !eventsToPlay.has(event.key)) {
+        eventsToPlay.set(event.key, event)
       }
     }
-    for (const key of keysToPlay) {
-      playSound(key)
+    for (const event of eventsToPlay.values()) {
+      playSound(event.key)
+      if (event.fx) {
+        try {
+          playFx(event.fx.name, {
+            text: event.fx.text,
+            subtitle: event.fx.subtitle,
+            image: event.fx.image,
+            rarity: event.fx.rarity,
+          })
+        } catch {
+          // An effect error must never stop subsequent sound cues.
+        }
+      }
     }
   }, [run, players])
 }
