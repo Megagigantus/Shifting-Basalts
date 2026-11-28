@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { Character } from '../model/character'
 import { changeUpgrade } from '../characterStore'
 import { playSound } from '../moments/audio'
+import { playFx } from '../moments/fx'
 import { nextRankCost, ownedRankCost, upgradesFor, type UpgradeScope } from '../rules/upgrades'
 import { ConfirmButton } from '../ui/ConfirmButton'
 import { Pill } from '../ui/Pill'
@@ -28,12 +29,14 @@ export function UpgradeShop({ character, canCorrect = true, canSpend = true }: P
   const banked = character.bankedQuantumBasalts
 
   async function change(upgradeId: string, mode: 'buy' | 'refund') {
+    const at = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null
     setError(null)
     setBusy(true)
     try {
       await changeUpgrade(character.id, upgradeId, mode)
       if (mode === 'buy') {
         playSound('spendBasalts')
+        playFx('spendBasalts', { at })
       }
     } catch (err) {
       setError((err as Error).message || 'Could not save. Please try again.')

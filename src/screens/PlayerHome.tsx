@@ -17,6 +17,7 @@ import { PressureWishes } from './PressureWishes'
 import { FxLayer } from '../moments/FxLayer'
 import { MomentLayer } from '../moments/MomentLayer'
 import { SoundPrompt } from '../moments/SoundControls'
+import { useRelicWakeCue } from '../moments/useRelicWakeCue'
 import { useSoundCues } from '../moments/useSoundCues'
 import { LoreRevealLayer } from './LoreRevealOverlay'
 import { Panel } from '../ui/Panel'
@@ -40,6 +41,7 @@ export function PlayerHome({ email, readOnly = false }: Props) {
   const current = mine.find((c) => c.id === selected) ?? mine[0] ?? null
 
   useSoundCues(myRun && !readOnly ? myRun : null, { kind: 'player', characterIds: myIds })
+  useRelicWakeCue(readOnly || !characters ? null : mine)
 
   async function handleCreate(profile: CharacterProfile) {
     const newId = await createCharacter(profile)

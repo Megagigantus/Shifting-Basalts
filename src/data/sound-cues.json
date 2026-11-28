@@ -28,6 +28,7 @@
   },
   "labels": {
     "vaultOpen": "Thils's Vault opens",
-    "bossSubtitleFallback": "Floor {floor} Guardian"
+    "bossSubtitleFallback": "Floor {floor} Guardian",
+    "relicWake": "Awoken"
   }
 }
