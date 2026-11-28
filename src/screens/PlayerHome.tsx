@@ -14,8 +14,10 @@ import { Roster } from './Roster'
 import { RunHistory } from './RunHistory'
 import { RunEntryVideo } from './RunEntryVideo'
 import { PressureWishes } from './PressureWishes'
+import { FxLayer } from '../moments/FxLayer'
 import { MomentLayer } from '../moments/MomentLayer'
 import { SoundPrompt } from '../moments/SoundControls'
+import { useRelicWakeCue } from '../moments/useRelicWakeCue'
 import { useSoundCues } from '../moments/useSoundCues'
 import { LoreRevealLayer } from './LoreRevealOverlay'
 import { Panel } from '../ui/Panel'
@@ -39,6 +41,7 @@ export function PlayerHome({ email, readOnly = false }: Props) {
   const current = mine.find((c) => c.id === selected) ?? mine[0] ?? null
 
   useSoundCues(myRun && !readOnly ? myRun : null, { kind: 'player', characterIds: myIds })
+  useRelicWakeCue(readOnly || !characters ? null : mine)
 
   async function handleCreate(profile: CharacterProfile) {
     const newId = await createCharacter(profile)
@@ -51,6 +54,7 @@ export function PlayerHome({ email, readOnly = false }: Props) {
       {/* The tunnel video plays for players only, never in the DM's preview. */}
       {myRun && !readOnly && <RunEntryVideo runId={myRun.run.id} />}
       {myRun && !readOnly && <MomentLayer runId={myRun.run.id} viewer={{ kind: 'player', characterIds: myIds }} />}
+      {!readOnly && <FxLayer quality="lite" />}
       {myRun && !readOnly && (
         <LoreRevealLayer
           runId={myRun.run.id}

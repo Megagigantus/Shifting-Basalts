@@ -17,6 +17,7 @@ import {
 import { ringOf } from '../rules/closingRing'
 import { ClosingRingNote } from './ClosingRing'
 import { bossOf } from '../rules/bosses'
+import { EMBEDDED_LORE_DECK } from '../lore/deck'
 import { DmFight } from './DmFight'
 import { ForgeOptions } from './ForgePanel'
 import { PostBossScene, ReprieveScene } from './Scene'
@@ -106,6 +107,12 @@ export function DmRoom({ state, busy, act }: Props) {
     ...room.tricks.filter((t) => !t.revealed).map((t) => t.id),
   ])
   const where = `Floor ${room.floor}${room.kind !== 'boss' ? ` · Room ${room.room}` : ''} · ${KIND_LABELS[room.kind]}`
+  const bossId = room.boss?.id
+  const bossOpeningScene = bossId
+    ? EMBEDDED_LORE_DECK.cards.find(
+        (card) => card.trigger.key === `boss_defeated:${bossId}` && card.openingScene,
+      )?.openingScene
+    : undefined
 
   // Map first (what the table plays on), then the room in full, then the fight.
   return (
@@ -192,6 +199,13 @@ export function DmRoom({ state, busy, act }: Props) {
             >
               Reroll boss
             </ConfirmButton>
+          </div>
+        )}
+
+        {bossOpeningScene && (
+          <div className="flex flex-col gap-1 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-stone-200">
+            <SectionLabel className="text-rose-200">Opening scene (DM only)</SectionLabel>
+            <p className="m-0 italic text-stone-200">{bossOpeningScene}</p>
           </div>
         )}
 

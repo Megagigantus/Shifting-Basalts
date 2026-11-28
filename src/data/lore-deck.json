@@ -751,13 +751,14 @@
       "group": "bosses",
       "title": "The Tessellated Warden",
       "trigger": {
-        "key": "boss_first_meet:tessellated-warden",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:tessellated-warden",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "deep",
       "source": "loremaster",
-      "readAloud": "A hive of hexagonal columns heaves itself upright, grinding, settling into something with shoulders and arms. Gold-veined runes crawl across it, pulsing slowly, like breathing. In its chest, behind a cracked lens, there's a still image: a sunlit golden meadow, perfectly calm, the grass caught mid-ripple in a wind that will never finish blowing.",
+      "readAloud": "The last column settles, and the Warden comes apart the way it came together: hexagon by hexagon, each one sliding back into the floor with a sigh of grit. The gold runes slow, flicker and go dark one at a time. Only the cracked lens is left, lying face-up in the rubble. In the meadow behind the glass, the grass is still caught mid-ripple, still waiting for the wind.",
+      "openingScene": "A hive of hexagonal columns heaves itself upright, grinding, settling into something with shoulders and arms. Gold-veined runes crawl across it, pulsing slowly, like breathing. In its chest, behind a cracked lens, there's a still image: a sunlit golden meadow, perfectly calm, the grass caught mid-ripple in a wind that will never finish blowing.",
       "push": "The runes are Archive transit script, the same lettering painted around every stride gate frame in the Archive, but written backward, as if meant to be read from the other side. They spell one instruction, repeated: hold the frame, hold the frame, hold the frame. The meadow in the lens isn't a painting. Stare long enough and a single blade of grass moves.",
       "dmTruth": "Built from the original stride gate's outer frame. The meadow is the universe on the far side of the gate, frozen at the moment it broke.",
       "check": {
@@ -775,13 +776,14 @@
       "group": "bosses",
       "title": "Choir of the Hollow Column",
       "trigger": {
-        "key": "boss_first_meet:choir-hollow-column",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:choir-hollow-column",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "open",
       "source": "loremaster",
-      "readAloud": "The room is a forest of fluted basalt pipes, some taller than a house, some no thicker than a wrist, and all of them are humming. As you step in, the hum gathers into a chord, and the chord into words, sung by a hundred voices that aren't there: the pilgrims' hymn from the stair, every verse at once. The pipes turn toward you like heads in a choir loft. The last note swells until your ribs ache.",
+      "readAloud": "The last pipe cracks, and the chord comes apart into single voices, each one finishing its own verse at its own pace. A child gets the words wrong one more time. An old man holds his flat note to the very end. Then the room is quiet, and in the quiet you can hear, very faintly, the hymn still going on somewhere further down.",
+      "openingScene": "The room is a forest of fluted basalt pipes, some taller than a house, some no thicker than a wrist, and all of them are humming. As you step in, the hum gathers into a chord, and the chord into words, sung by a hundred voices that aren't there: the pilgrims' hymn from the stair, every verse at once. The pipes turn toward you like heads in a choir loft. The last note swells until your ribs ache.",
       "push": "Every pilgrim who ever sang on the stair is in here somewhere. The basalt keeps sound the way other stone keeps heat, and for generations the locals have sung their god's hymns down into the dark. The pipes grew around the echoes. Listen past the chord and single voices come through: a child getting the words wrong, an old man singing flat and not caring, a woman who stops mid-verse to laugh. The Choir isn't angry. It's performing, and it has never had an audience that sang back.",
       "dmTruth": "The locals' devotion given a body. (proposed) If the party sings the pilgrims' hymn back, the Choir falters, and the fight could end in harmony instead.",
       "check": {
@@ -799,13 +801,14 @@
       "group": "bosses",
       "title": "Gilded Excavation Herd",
       "trigger": {
-        "key": "boss_first_meet:gilded-excavation-herd",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:gilded-excavation-herd",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "guarded",
       "source": "loremaster",
-      "readAloud": "Something enormous and patient plods into the room: an Archive survey golem, the old boxy kind, so overgrown with golden crystal it glitters like a reliquary. Two basalt hounds trot at its heels on tethers of light, sniffing the floor, then lifting their heads toward you in perfect unison. A stenciled work order is still legible on its chest plate: EXCAVATE TO FOUNDATION. It lowers its digging arm and starts toward you, as if you're standing on the foundation.",
+      "readAloud": "The golem's digging arm swings once more, slower, and stops with its blade an inch from the floor. The hounds lie down at its feet, their tethers of light dimming to threads. Under the dust on its chest plate the work order still reads EXCAVATE TO FOUNDATION. Where it fell, the gold crystal is already creeping over it, warm, smelling faintly of honey.",
+      "openingScene": "Something enormous and patient plods into the room: an Archive survey golem, the old boxy kind, so overgrown with golden crystal it glitters like a reliquary. Two basalt hounds trot at its heels on tethers of light, sniffing the floor, then lifting their heads toward you in perfect unison. A stenciled work order is still legible on its chest plate: EXCAVATE TO FOUNDATION. It lowers its digging arm and starts toward you, as if you're standing on the foundation.",
       "push": "The golem's serial number belongs to the same early expedition as the beacon on floor 2. It was sent down to dig, it never received an order to stop, and so it never has. The golden crystal choking its joints is warm and smells faintly of honey, and it grows thickest on the side of the golem that faces down. Whatever it was digging toward, it got close enough for something to grow on it.",
       "dmTruth": "An excavation golem from the gate's original construction, still digging toward the core. The gold crystal is the meadow's light, set hard. The hounds are Wardstones Thils gave it for company.",
       "check": {
@@ -823,13 +826,14 @@
       "group": "bosses",
       "title": "Kaelen and Vyr",
       "trigger": {
-        "key": "boss_first_meet:kaelen-and-vyr",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:kaelen-and-vyr",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "guarded",
       "source": "loremaster",
-      "readAloud": "Two voices, one flickering silhouette, talking over each other in the clipped rhythm of a log being read into a recorder. \"Log entry four-one-one, gate stable, crossing at...\" \"...crossing at dawn, gate stable, log entry four-one-one, Kaelen speaking...\" \"...Vyr speaking...\" The silhouette splits into a heavy vanguard and a sniper sharing one shadow. They both look at you. \"Are you the relief team?\"",
+      "readAloud": "The silhouette staggers, and for a moment the two halves pull apart: a heavy vanguard and a slight marksman, standing back to back the way they must have stood a hundred times. \"Log entry four-one-one,\" one says, quieter now. \"Crossing delayed,\" the other finishes. Then they fold back into one shadow, and the shadow folds into the floor.",
+      "openingScene": "Two voices, one flickering silhouette, talking over each other in the clipped rhythm of a log being read into a recorder. \"Log entry four-one-one, gate stable, crossing at...\" \"...crossing at dawn, gate stable, log entry four-one-one, Kaelen speaking...\" \"...Vyr speaking...\" The silhouette splits into a heavy vanguard and a sniper sharing one shadow. They both look at you. \"Are you the relief team?\"",
       "push": "The log numbers match the beacon on floor 2: these are the two names on its crossing manifest. Kaelen was the expedition's vanguard and Vyr its marksman, and by every Archive record they were inseparable, partners for twenty-two strides. They were the first through the gate on the morning it failed. Whatever pulled them in took them together and never bothered to separate them.",
       "dmTruth": "Absorbed by Thils. Their final log was recorded before the gate broke, and they don't know it broke. If the party tells them, the fight could change.",
       "check": {
@@ -847,13 +851,14 @@
       "group": "bosses",
       "title": "Halvard Quill",
       "trigger": {
-        "key": "boss_first_meet:halvard-quill",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:halvard-quill",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "guarded",
       "source": "loremaster",
-      "readAloud": "A tall figure in a long pale coat flickers into place like a bad projection, a contract slip in one hand and a pen in the other. He reads the slip, then looks up and runs his eyes slowly over each of you, the way a buyer looks over cattle. He stops at your weakest member, smiles, and ticks something off. \"There you are,\" he says.",
+      "readAloud": "Halvard Quill flickers, steadies, and looks down at the contract slip as if he's only now noticed the ink has run. He reads it once more, frowns, and tucks the pen behind his ear. \"Paperwork,\" he mutters, to no one in particular. Then the projection thins to the pale outline of a coat and is gone, and the slip drifts down to the stone.",
+      "openingScene": "A tall figure in a long pale coat flickers into place like a bad projection, a contract slip in one hand and a pen in the other. He reads the slip, then looks up and runs his eyes slowly over each of you, the way a buyer looks over cattle. He stops at your weakest member, smiles, and ticks something off. \"There you are,\" he says.",
       "push": "Lodge records list Senior Tracker Halvard Quill as dead on a contract inside the Basalts, rated high enough that only Seniors and above could take it. His colleagues remember a trapper who never fought fair and never apologized for it. The slip he's holding has a name on it. Anyone close enough to read it sees the name of whoever in the party is most hurt right now.",
       "dmTruth": "An absorbed echo, still working his last contract on whoever fits it. (proposed) Bringing his Lodge tags back could earn a commendation.",
       "check": {
@@ -871,13 +876,14 @@
       "group": "bosses",
       "title": "The Lattice Spinner",
       "trigger": {
-        "key": "boss_first_meet:lattice-spinner",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:lattice-spinner",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "guarded",
       "source": "loremaster",
-      "readAloud": "Cables crisscross the room from column to column, thick as your arm and humming with blue-white current, strung so densely the air looks woven. In the middle of the web, something unfolds: a great many-limbed spider built from cable and cracked crystal lenses, each lens a different eye, each eye fixed on a different one of you. It plucks a single cable. The note travels the whole web and lands in your teeth.",
+      "readAloud": "The last cable parts with a note like a snapped harp string, and the Spinner tries to tie it even as it falls. Its limbs fold in around the frayed ends. One by one its lenses dim, each eye going dark on a different one of you. The web sags, but it doesn't fall. Every line it restrung is still holding.",
+      "openingScene": "Cables crisscross the room from column to column, thick as your arm and humming with blue-white current, strung so densely the air looks woven. In the middle of the web, something unfolds: a great many-limbed spider built from cable and cracked crystal lenses, each lens a different eye, each eye fixed on a different one of you. It plucks a single cable. The note travels the whole web and lands in your teeth.",
       "push": "The cables are transit lines, the kind the Archive strings between anchor points to hold a stride gate open while it's in use, and they're still carrying load. The Spinner isn't spinning a web. It's maintaining tension, restringing every line that snaps, tying the room together the way these lines once held something far bigger together. When a cable breaks, it doesn't flee or strike. It repairs first. It was built to hold, and no one has told it to let go.",
       "dmTruth": "Built from the gate's tension cables and shattered transit lenses. Like the Blind Architect it keeps things in place, but the Spinner is only following its last instruction.",
       "check": {
@@ -895,13 +901,14 @@
       "group": "bosses",
       "title": "The Stride Core",
       "trigger": {
-        "key": "boss_first_meet:stride-core",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:stride-core",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "deep",
       "source": "loremaster",
-      "readAloud": "A sphere of light hangs over a grated floor, the size of a house and far too bright to look at straight on. It breathes. Every few seconds it surges, a pulse of pressure that squeezes the air from your lungs, and then it settles. When it settles, crystals form on its shell: black, glittering, every color folded up inside. Quantum Basalts, growing like frost and falling through the grate like hail.",
+      "readAloud": "The sphere gutters like a candle in a draft. One last surge squeezes the air from the room, then the light pulls inward, smaller and smaller, until it's no bigger than a heartbeat. Then it goes out. In the dark, black crystals keep falling through the grate for a long time, ticking against the stone below like the end of a storm.",
+      "openingScene": "A sphere of light hangs over a grated floor, the size of a house and far too bright to look at straight on. It breathes. Every few seconds it surges, a pulse of pressure that squeezes the air from your lungs, and then it settles. When it settles, crystals form on its shell: black, glittering, every color folded up inside. Quantum Basalts, growing like frost and falling through the grate like hail.",
       "push": "This is where Quantum Basalts come from: raw stride energy, the force that carries a strider between universes, leaking out of something and cooling into stone. But stride energy doesn't pool. It flows from a gate to its destination and is gone. For this much to collect, something would have to be open and going nowhere, a door held ajar for a very long time, pushing and pulling at once, with nowhere to send what passes through.",
       "dmTruth": "A fragment of the gate's core, still trying to finish a crossing that broke mid-transit. Every Quantum Basalt the party has spent is a crystallized piece of a journey that never arrived.",
       "check": {
@@ -919,13 +926,14 @@
       "group": "bosses",
       "title": "General Vane of the Tenth Stride",
       "trigger": {
-        "key": "boss_first_meet:general-vane",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:general-vane",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "guarded",
       "source": "loremaster",
-      "readAloud": "A suit of basalt armor stands at the end of the hall, three times the height of a person, and as you enter it turns its helm toward you with a sound like a landslide. From inside comes not one voice but hundreds, perfectly in step, a whole platoon calling cadence: \"TENTH STRIDE. HOLD THE LINE. TENTH STRIDE. HOLD THE LINE.\" The General raises a stone sword, and a hundred voices raise it with him.",
+      "readAloud": "The great armor drops to one knee with a sound like a landslide, and the cadence falters. Hundreds of voices fall out of step: some still calling, some stopping, a few, far inside the armor, only breathing. \"Tenth Stride,\" one voice says, alone. No one answers. The stone sword stays raised a moment longer, then lowers itself to the floor.",
+      "openingScene": "A suit of basalt armor stands at the end of the hall, three times the height of a person, and as you enter it turns its helm toward you with a sound like a landslide. From inside comes not one voice but hundreds, perfectly in step, a whole platoon calling cadence: \"TENTH STRIDE. HOLD THE LINE. TENTH STRIDE. HOLD THE LINE.\" The General raises a stone sword, and a hundred voices raise it with him.",
       "push": "Vane was a multiplanar conqueror whose armies marched between universes by force. He heard a rumor, old even then, of a door somewhere that led to a world with no winter, no hunger and no war, and he brought the Tenth Stride, his finest platoon, to take it. They found the Basalts instead. On the third floor, the dungeon folded the whole platoon into one suit of armor to save space. They've held the line ever since, against an enemy that never comes, guarding a door they never found.",
       "dmTruth": "Vane came after the gate broke, chasing rumors of the meadow. He's an absorbed echo of an entire army; the cadence is every soldier at once. (proposed) A soldier's name called out by the party might break step.",
       "check": {
@@ -943,13 +951,14 @@
       "group": "bosses",
       "title": "The Glass Hydra",
       "trigger": {
-        "key": "boss_first_meet:glass-hydra",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:glass-hydra",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "deep",
       "source": "loremaster",
-      "readAloud": "The floor here is fused glass, swirled and bubbled like the inside of a furnace, and from a crater at its center something rises on many necks. Crystal heads, each a different color: one smoking red, one crackling white, one frosted blue. Light passes through the creature and comes out bent, so its shadow falls in several directions at once. When it opens its mouths, the sound is glass under strain.",
+      "readAloud": "One by one the crystal heads craze over with fine white cracks and go still: red, then white, then blue. The light passing through the Hydra stops bending and runs straight again. Its body sinks back into the crater it rose from, glass settling into glass, and for a moment the whole floor glows like a coal before it cools.",
+      "openingScene": "The floor here is fused glass, swirled and bubbled like the inside of a furnace, and from a crater at its center something rises on many necks. Crystal heads, each a different color: one smoking red, one crackling white, one frosted blue. Light passes through the creature and comes out bent, so its shadow falls in several directions at once. When it opens its mouths, the sound is glass under strain.",
       "push": "Gate-glass forms in only one place: where stride energy hits a surface at the wrong angle and fuses it on the spot. Archive engineers find a few beads of it after a bad crossing. This crater is gate-glass all the way down. Something here broke in a single enormous flash, and the shockwave froze into a beast. Count the heads and count the colors. They match the light that spills from the gate schematic on floor 3 when you hold a lantern to it.",
       "dmTruth": "Grown from gate-glass where the core first ruptured. The crater is ground zero of the explosion.",
       "check": {
@@ -967,13 +976,14 @@
       "group": "bosses",
       "title": "The Blind Architect",
       "trigger": {
-        "key": "boss_first_meet:blind-architect",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:blind-architect",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "deep",
       "source": "loremaster",
-      "readAloud": "A shape made of nothing stands at the far wall. Not darkness. Nothing: a hole in the room, edged by shards of basalt that turn slowly around it like moths. It kneels at a seam in the wall where gold light is leaking through and, with great care, smooths it closed, the way someone mends a tear in a favorite coat. It has no face. It turns toward you anyway.",
+      "readAloud": "The shape made of nothing folds in on itself, and the orbiting shards drop to the floor like hail. Behind where it knelt, the seam it was mending splits open a finger's width, and gold light spills across the stone, warm as late afternoon. It holds for a breath. Then it fades, and the seam is only a crack in the wall again.",
+      "openingScene": "A shape made of nothing stands at the far wall. Not darkness. Nothing: a hole in the room, edged by shards of basalt that turn slowly around it like moths. It kneels at a seam in the wall where gold light is leaking through and, with great care, smooths it closed, the way someone mends a tear in a favorite coat. It has no face. It turns toward you anyway.",
       "push": "The shards orbiting it are the same basalt as the walls, but cut precisely along the lines of the gate schematic from floor 3. It isn't attacking the dungeon. It's maintaining it. Every seam it closes is a place where the far side was leaking in. Whatever it is, it's working very hard to keep this place broken in exactly the way it's broken now.",
       "dmTruth": "The dungeon's closest brush with the campaign's big bad. Who it works for stays unsaid.",
       "check": {
@@ -991,13 +1001,14 @@
       "group": "bosses",
       "title": "The Chorus of Unseen Angles",
       "trigger": {
-        "key": "boss_first_meet:chorus-unseen-angles",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:chorus-unseen-angles",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "deep",
       "source": "loremaster",
-      "readAloud": "At first the room looks empty. Then you catch it at the corner of your eye: a shape like a cut gem made of nothing at all, hanging in the air. Turn to look and it's gone, and now there are two more, at the edges of your sight, always just where you aren't looking. The hymns that hum through the rest of the Basalts are missing here. Not quiet. Missing, like a word you know you know.",
+      "readAloud": "One of the shapes goes out, then another, and the last hangs at the edge of your sight a moment longer than the rest before it's gone too. The room is empty again, and still missing something. You can feel the outline of it, like a word you were about to say. When you try to remember exactly what you just fought, it's already harder than it should be.",
+      "openingScene": "At first the room looks empty. Then you catch it at the corner of your eye: a shape like a cut gem made of nothing at all, hanging in the air. Turn to look and it's gone, and now there are two more, at the edges of your sight, always just where you aren't looking. The hymns that hum through the rest of the Basalts are missing here. Not quiet. Missing, like a word you know you know.",
       "push": "The locals' hymns name every room of the dungeon, every floor, every boss. Every room but this one. Ask a local and they'll start to answer, stop, frown and change the subject. The silence isn't avoidance. Something here was removed, a piece of the dungeon or of the god who keeps it, cut out so cleanly that even Thils doesn't seem to know it's gone. The shapes aren't creatures. They're the outline of the hole.",
       "dmTruth": "Where the campaign's big bad ate away part of Thils's memory. Never explain it; this is as close as the deck gets.",
       "check": {
@@ -1015,13 +1026,14 @@
       "group": "bosses",
       "title": "The Inverted Reliquary",
       "trigger": {
-        "key": "boss_first_meet:inverted-reliquary",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:inverted-reliquary",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "deep",
       "source": "loremaster",
-      "readAloud": "The vault doors stand open, but they open inward, onto the room you're standing in, as if you're already inside the vault and the treasure is out there somewhere. Shelves line the walls, crowded with reliquaries, every one of them empty and scrubbed clean. Warding runes run across every surface, glowing a soft temple gold. As you step forward, they turn toward you all at once, the way a lock turns toward a key.",
+      "readAloud": "The warding runes turn away from you all at once, the way a lock gives up on a key. Their gold fades to a dull glow, then to nothing. The scrubbed reliquaries sit on their shelves exactly as they were, and the vault doors still open the wrong way. Beyond them, at the threshold, the locals' offerings wait for a vault that will never take them in.",
+      "openingScene": "The vault doors stand open, but they open inward, onto the room you're standing in, as if you're already inside the vault and the treasure is out there somewhere. Shelves line the walls, crowded with reliquaries, every one of them empty and scrubbed clean. Warding runes run across every surface, glowing a soft temple gold. As you step forward, they turn toward you all at once, the way a lock turns toward a key.",
       "push": "This was the heart of the locals' temple, the vault where they kept Thils's holiest lost things until their owners came for them. Its wards were written to protect what was inside. Then, on some Shift long ago, the vault came back facing the wrong way, and the wards never noticed. They still guard the vault against what's inside it, and now everything is inside it. They've erased every relic it held, one by one, and now they're turning their attention to you. The locals still bring offerings to its door.",
       "dmTruth": "The temple vault, landed inside out on a Shift too near the core; its wards now erase whatever they hold. (proposed) The erased relics weren't destroyed. They're the lost things Thils can no longer remember, which ties the Reliquary to the Chorus.",
       "check": {
@@ -1039,13 +1051,14 @@
       "group": "bosses",
       "title": "Ophaniel of the Inverted Bloom",
       "trigger": {
-        "key": "boss_first_meet:ophaniel",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:ophaniel",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "deep",
       "source": "loremaster",
-      "readAloud": "It fills the arena: a being of wings and rings and golden glass, half a vast and beautiful beast, half a living cathedral, its ribs arched like a nave and its eyes set in wheels that turn and turn. It should be the most beautiful thing you have ever seen, and it almost is. But every part of it faces the wrong way: petals folded inward, light pouring into it instead of out, wings spread to shelter something behind it that isn't there. When it speaks, its voice is a choir singing welcome, backward.",
+      "readAloud": "The wheels slow. The eyes in them close one by one, and the great wings, still spread to shelter someone who isn't there, sink until their tips touch the floor. The backward choir hushes mid-welcome. For a moment the light stops pouring into it and spills out instead, gold and soft across the arena, and the whole living cathedral looks exactly as beautiful as it was meant to.",
+      "openingScene": "It fills the arena: a being of wings and rings and golden glass, half a vast and beautiful beast, half a living cathedral, its ribs arched like a nave and its eyes set in wheels that turn and turn. It should be the most beautiful thing you have ever seen, and it almost is. But every part of it faces the wrong way: petals folded inward, light pouring into it instead of out, wings spread to shelter something behind it that isn't there. When it speaks, its voice is a choir singing welcome, backward.",
       "push": "There's a shape to its welcome, if you listen long enough: the cadence of a greeting rehearsed for one very special day. It isn't guarding the gate. It was sent to the far end of the crossing to meet the first travelers from this side, to fold its wings around them and bring them in out of the light. It was halfway through that embrace when the world turned inside out, and it's still holding the shape of it. Its arms are still waiting for someone to fill them.",
       "dmTruth": "The Long Meadow's herald, sent to greet the first crossers and caught in the gate the instant it broke. The someone it was meant to embrace was Kaelen and Vyr.",
       "check": {
@@ -1063,13 +1076,14 @@
       "group": "bosses",
       "title": "The Sun-Eater's Husk",
       "trigger": {
-        "key": "boss_first_meet:sun-eaters-husk",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:sun-eaters-husk",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "deep",
       "source": "loremaster",
-      "readAloud": "The arena is half skeleton, half mountain. A colossal leviathan lies fused into the bedrock, its golden antlers branching across the ceiling like the roots of an upside-down tree, its hide cracked open in places over a light so bright it burns. It's only half here. Its back half disappears into the stone, and through the stone you can feel it breathing on the other side. It lifts its great head and looks at you with the slow curiosity of something that has never once been afraid.",
+      "readAloud": "The great head lowers to the stone, and the cracks in its hide dim from white to ember to a deep, tired gold. The antlers across the ceiling creak and settle. Through the bedrock you can still feel it breathing on the other side, slower now, and warm, as if half of it has finally found somewhere to lie in the sun.",
+      "openingScene": "The arena is half skeleton, half mountain. A colossal leviathan lies fused into the bedrock, its golden antlers branching across the ceiling like the roots of an upside-down tree, its hide cracked open in places over a light so bright it burns. It's only half here. Its back half disappears into the stone, and through the stone you can feel it breathing on the other side. It lifts its great head and looks at you with the slow curiosity of something that has never once been afraid.",
       "push": "In the Long Meadow, the Sun-Eaters grazed on light the way cattle graze on grass, drifting across the sky in herds and leaving gentle dusk behind them. This one wandered too near the crossing on the morning the gate broke and was dragged halfway through. It has been starving ever since: half its body lies in a world full of sunlight it can't reach, and the other half is buried in the dark, eating every light that comes near. It isn't cruel. It's hungry, and you brought lanterns.",
       "dmTruth": "Dragged halfway through the gate as it broke and fused into the bedrock. Its back half is still in the Long Meadow, which is the breathing heard on floor 4.",
       "check": {
@@ -1087,13 +1101,14 @@
       "group": "bosses",
       "title": "The Gatewright",
       "trigger": {
-        "key": "boss_first_meet:gatewright",
-        "label": "Boss room opens, first time"
+        "key": "boss_defeated:gatewright",
+        "label": "Boss defeated, first time"
       },
       "repeat": "once_campaign",
       "tier": "deep",
       "source": "loremaster",
-      "readAloud": "It turns, and its face is a thousand faces, each blinking at a different time, mouths moving out of step. Its hands are an engineer's tools, welded in place and still turning, still adjusting. Behind it the arena keeps rebuilding itself into rooms you've already fought through. \"It was meant to go both ways,\" it says, in all their voices at once. \"It was meant to go both ways. We were almost there.\"",
+      "readAloud": "The thousand faces stop blinking out of step and, for one moment, blink together. The tools in its hands slow and stop turning. The arena stops rebuilding itself and simply stands, a room again. Only the face at the center still moves, lips working through the numbers, until it reaches the end of the calculation and looks almost relieved. \"Almost there,\" it says, alone this time.",
+      "openingScene": "It turns, and its face is a thousand faces, each blinking at a different time, mouths moving out of step. Its hands are an engineer's tools, welded in place and still turning, still adjusting. Behind it the arena keeps rebuilding itself into rooms you've already fought through. \"It was meant to go both ways,\" it says, in all their voices at once. \"It was meant to go both ways. We were almost there.\"",
       "push": "Among the faces, a handful wear Archive survey gear older than anything issued today. Most wear clothing no strider recognizes, cut for a warmer sun. These are the first minds the gate took, swallowed whole before Thils learned to keep only what was useful. At the center sits one face that never blinks, an engineer still checking measurements, still certain the gate can be finished if the numbers are run one more time.",
       "dmTruth": "Aurelin Vey, the engineer who designed the gate, fused with its core and the thousand minds it swallowed before Thils ever found it (see The whole story). \"Almost there\" means the gate was seconds from opening both ways when it failed.",
       "check": {

@@ -1,8 +1,9 @@
 // Player-safe shared screen for a second monitor or TV: shows only the
 // current room, party status, and table moments, never DM-only state.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Maximize2, Minimize2 } from 'lucide-react'
 import type { RunState } from '../model/run'
+import { FxLayer } from '../moments/FxLayer'
 import { MomentLayer } from '../moments/MomentLayer'
 import { SoundPrompt, SoundSettingsButton } from '../moments/SoundControls'
 import { useSoundCues } from '../moments/useSoundCues'
@@ -26,6 +27,7 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
   const safe: RunState | null = state ? { run: state.run, players: state.players } : null
   const isActive = safe !== null && safe.run.status === 'active'
   const canFullscreen = supportsFullscreen()
+  const rootRef = useRef<HTMLDivElement>(null)
 
   useSoundCues(isActive ? safe : null, { kind: 'table' })
 
@@ -54,10 +56,14 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
     : 'Table display'
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-7xl flex-col gap-6 px-4 py-4 text-stone-100 sm:px-8 sm:py-6">
+    <>
+      {/* Full-screen overlays sit outside the shaking element: a transform on an
+          ancestor would pin their fixed positioning to it while it shakes. */}
       {isActive && <MomentLayer runId={safe.run.id} viewer={{ kind: 'table' }} />}
+      {isActive && <FxLayer quality="full" shakeTargetRef={rootRef} />}
       {isActive && <LoreRevealLayer runId={safe.run.id} characterIds={['_table']} />}
       {isActive && <SoundPrompt />}
+    <div ref={rootRef} className="mx-auto flex min-h-screen max-w-7xl flex-col gap-6 px-4 py-4 text-stone-100 sm:px-8 sm:py-6">
 
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-800/90 bg-stone-900/85 px-4 py-2.5 backdrop-blur">
         <div className="text-sm font-semibold tracking-wide text-stone-200">{locationLabel}</div>
@@ -115,5 +121,6 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
         )}
       </main>
     </div>
+    </>
   )
 }

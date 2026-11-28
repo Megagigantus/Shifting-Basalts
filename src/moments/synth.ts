@@ -1,0 +1,818 @@
+// Synthesized sounds for every moment and dungeon cue, built live with the Web
+// Audio API on Howler's own audio context, so the device volume, mute and the
+// "Tap to enable sound" unlock all apply. audio.ts plays an MP3 when one exists
+// and falls back to these recipes otherwise.
+//
+// Sound world: everything plays in one dark stone hall (shared reverb). Glass
+// bells mean boons, coins and gold mean loot, a warm choir means Thils, and a
+// low hum means Quantum Basalts and runes. Higher tiers get longer tails, more
+// layers and a wider stereo spread. Music is in D (D major for triumph, D minor
+// for dread), so cues that overlap never clash.
+import { Howler } from 'howler'
+
+/** Every sound key with a synthesized recipe. */
+export const SYNTH_KEYS = [
+  'deal', 'dim', 'flipNew', 'flipDeepened', 'flipHidden', 'flipFused', 'flipEvolved',
+  'accentThils', 'claimed', 'conditionMet',
+  'roomOpen', 'bossReveal', 'shift', 'trap', 'loot',
+  'lootCommon', 'lootUncommon', 'lootRare', 'lootVeryRare', 'lootLegendary',
+  'fusionDone', 'evolutionDone', 'lore', 'spendBasalts', 'spendDevotions',
+  'vaultOpen', 'relicClaimed', 'relicWake',
+] as const
+
+export type SynthKey = (typeof SYNTH_KEYS)[number]
+
+export interface SynthOptions {
+  /** 0..1 for this play (default 1). */
+  volume?: number
+  /** Seconds from now. */
+  delay?: number
+  /** False turns off the small random pitch variation. */
+  vary?: boolean
+}
+
+interface Bus {
+  sfx: GainNode
+  rev: GainNode
+  noise: AudioBuffer
+  sat: Float32Array<ArrayBuffer>
+}
+
+/** One play: its own dry and reverb gains, so per-play volume works. */
+interface Voice {
+  sfx: GainNode
+  rev: GainNode
+}
+
+type Recipe = (v: Voice, t: number, k: number) => void
+
+const buses = new WeakMap<BaseAudioContext, Bus>()
+const broken = new Set<string>()
+let ac: BaseAudioContext
+
+const mtof = (n: number) => 440 * Math.pow(2, (n - 69) / 12)
+const rand = (a: number, b: number) => a + Math.random() * (b - a)
+
+/* ------------------------------------------------------------------ */
+/* Public API                                                          */
+/* ------------------------------------------------------------------ */
+
+/** True when `key` has a synthesized recipe. */
+export function hasSynth(key: string): boolean {
+  return Object.hasOwn(RECIPES, key)
+}
+
+/** Play a synthesized sound through Howler's audio context. Returns true if something was scheduled. */
+export function playSynth(key: string, opts: SynthOptions = {}): boolean {
+  let ctx: AudioContext | null = null
+  let dest: AudioNode | null = null
+  try {
+    ctx = Howler.ctx ?? null
+    dest = Howler.masterGain ?? ctx?.destination ?? null
+  } catch {
+    return false
+  }
+  if (!ctx || !dest) return false
+  if (ctx.state === 'suspended') void ctx.resume().catch(() => {})
+  return scheduleSynth(ctx, dest, key, opts)
+}
+
+/**
+ * Schedule a recipe on any audio context (Howler's live one, or an
+ * OfflineAudioContext for measuring loudness). Never throws.
+ */
+export function scheduleSynth(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  key: string,
+  opts: SynthOptions = {},
+): boolean {
+  if (!hasSynth(key) || broken.has(key)) return false
+  const recipe = RECIPES[key as SynthKey]
+  try {
+    ac = ctx
+    const bus = busFor(ctx, dest)
+    const delay = Math.max(0, opts.delay ?? 0)
+    const t = ctx.currentTime + 0.01 + delay
+    const vol = Math.max(0, Math.min(1, opts.volume ?? 1)) * (TRIM[key as SynthKey] ?? 1)
+    const live = !(typeof OfflineAudioContext === 'function' && ctx instanceof OfflineAudioContext)
+    const v = makeVoice(bus, vol, live ? delay + (LENGTH[key as SynthKey] ?? 4) + 3 : 0)
+    recipe(v, t, opts.vary === false ? 1 : rand(0.985, 1.015))
+    return true
+  } catch (err) {
+    broken.add(key)
+    console.warn(`[synth] "${key}" failed and is now off`, err)
+    return false
+  }
+}
+
+/** Seconds each recipe rings for (used to size offline renders and clean up nodes). */
+export function synthLength(key: string): number {
+  return LENGTH[key as SynthKey] ?? 4
+}
+
+/* ------------------------------------------------------------------ */
+/* Engine                                                              */
+/* ------------------------------------------------------------------ */
+
+function busFor(ctx: BaseAudioContext, dest: AudioNode): Bus {
+  const known = buses.get(ctx)
+  if (known) return known
+  // Everything -> compressor -> Howler's master gain, plus one shared stone hall.
+  const comp = ctx.createDynamicsCompressor()
+  comp.threshold.value = -16; comp.knee.value = 8; comp.ratio.value = 4
+  comp.attack.value = 0.004; comp.release.value = 0.25
+  const out = ctx.createGain(); out.gain.value = 0.85
+  comp.connect(out); out.connect(dest)
+  const sfx = ctx.createGain()
+  sfx.connect(comp)
+  const rev = ctx.createGain()
+  const conv = ctx.createConvolver()
+  conv.buffer = hallIR(ctx, 2.8)
+  const revOut = ctx.createGain(); revOut.gain.value = 0.42
+  rev.connect(conv); conv.connect(revOut); revOut.connect(comp)
+
+  const len = Math.floor(ctx.sampleRate * 2)
+  const noise = ctx.createBuffer(1, len, ctx.sampleRate)
+  const d = noise.getChannelData(0)
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1
+  const sat = new Float32Array(1024)
+  for (let i = 0; i < 1024; i++) sat[i] = Math.tanh((i / 511.5 - 1) * 2.2) / Math.tanh(2.2)
+
+  const bus: Bus = { sfx, rev, noise, sat }
+  buses.set(ctx, bus)
+  return bus
+}
+
+function hallIR(ctx: BaseAudioContext, seconds: number): AudioBuffer {
+  // Decaying noise that darkens as it fades: a cheap stone hall, slightly
+  // different per side so wide sounds stay wide.
+  const sr = ctx.sampleRate, len = Math.floor(sr * seconds)
+  const b = ctx.createBuffer(2, len, sr)
+  for (let ch = 0; ch < 2; ch++) {
+    const d = b.getChannelData(ch)
+    let smooth = 0
+    for (let i = 0; i < len; i++) {
+      const x = i / len
+      smooth += (0.5 - 0.44 * x) * ((Math.random() * 2 - 1) - smooth)
+      d[i] = smooth * Math.pow(1 - x, 2.4) * Math.min(1, i / (sr * 0.012))
+    }
+  }
+  return b
+}
+
+/** `life` > 0 disconnects the voice after that many seconds (live playback only). */
+function makeVoice(bus: Bus, vol: number, life: number): Voice {
+  const sfx = ac.createGain(); sfx.gain.value = vol; sfx.connect(bus.sfx)
+  const rev = ac.createGain(); rev.gain.value = vol; rev.connect(bus.rev)
+  if (life > 0) {
+    setTimeout(() => {
+      try { sfx.disconnect(); rev.disconnect() } catch { /* already gone */ }
+    }, life * 1000)
+  }
+  return { sfx, rev }
+}
+
+/* ------------------------------------------------------------------ */
+/* Building blocks                                                     */
+/* ------------------------------------------------------------------ */
+
+function G(v: number): GainNode { const g = ac.createGain(); g.gain.value = v; return g }
+
+function O(type: OscillatorType, f: number, t0: number, t1: number): OscillatorNode {
+  const o = ac.createOscillator()
+  o.type = type; o.frequency.value = f
+  o.start(t0); o.stop(t1)
+  return o
+}
+
+function N(t0: number, t1: number): AudioBufferSourceNode {
+  const s = ac.createBufferSource()
+  s.buffer = buses.get(ac)!.noise; s.loop = true
+  s.start(t0, Math.random() * 1.5); s.stop(t1)
+  return s
+}
+
+function F(type: BiquadFilterType, f: number, q = 0.7): BiquadFilterNode {
+  const b = ac.createBiquadFilter()
+  b.type = type; b.frequency.value = f; b.Q.value = q
+  return b
+}
+
+/** Fast attack, exponential decay. */
+function perc(p: AudioParam, t: number, peak: number, decay: number, attack = 0.004): void {
+  p.setValueAtTime(0.0001, t)
+  p.linearRampToValueAtTime(Math.max(0.0002, peak), t + attack)
+  p.exponentialRampToValueAtTime(0.0001, t + Math.max(attack + 0.01, decay))
+}
+
+/** Attack, hold, release. */
+function swell(p: AudioParam, t: number, att: number, peak: number, hold: number, rel: number): void {
+  p.setValueAtTime(0, t)
+  p.linearRampToValueAtTime(peak, t + att)
+  p.setValueAtTime(peak, t + att + hold)
+  p.linearRampToValueAtTime(0, t + att + hold + rel)
+}
+
+/** Send a node to the voice: `dry` straight, `wet` into the hall, `pan` -1..1. */
+function out(node: AudioNode, v: Voice, dry: number, wet: number, pan = 0): void {
+  let src: AudioNode = node
+  if (pan) {
+    const p = ac.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan))
+    node.connect(p); src = p
+  }
+  if (dry > 0) { const g = G(dry); src.connect(g); g.connect(v.sfx) }
+  if (wet > 0) { const g = G(wet); src.connect(g); g.connect(v.rev) }
+}
+
+/** FM bell: a second sine bends the first one's pitch, and the bending fades. */
+function bell(v: Voice, t: number, note: number, vol: number, dur: number, wet: number, k = 1, pan = 0, dry = 0.6, ratio?: number): void {
+  const f = mtof(note) * k, r = ratio ?? (f > 1800 ? 1.4 : 3.01), end = t + dur + 0.1
+  const car = O('sine', f, t, end), mod = O('sine', f * r, t, end)
+  const depth = G(0)
+  depth.gain.setValueAtTime(f * 2, t)
+  depth.gain.exponentialRampToValueAtTime(f * 0.05 + 0.01, t + dur * 0.5)
+  mod.connect(depth); depth.connect(car.frequency)
+  const g = G(0); perc(g.gain, t, vol, dur); car.connect(g)
+  out(g, v, dry, wet, pan)
+}
+
+/** A glass tick or a coin: a few inharmonic partials, very short. */
+function ping(v: Voice, t: number, f: number, vol: number, pan = 0, wet = 0.25): void {
+  const mix = G(1)
+  for (const [r, a, d] of [[1, 1, 0.18], [1.53, 0.5, 0.12], [2.41, 0.3, 0.08]]) {
+    const o = O('sine', f * r, t, t + d + 0.05), g = G(0)
+    perc(g.gain, t, vol * a, d); o.connect(g); g.connect(mix)
+  }
+  out(mix, v, 0.8, wet, pan)
+  noiseBurst(v, t, 'highpass', 6000, 0.7, vol * 0.4, 0.015, wet * 0.2, pan)
+}
+
+function noiseBurst(v: Voice, t: number, type: BiquadFilterType, f: number, q: number, vol: number, dur: number, wet: number, pan = 0): void {
+  const n = N(t, t + dur + 0.05), fl = F(type, f, q), g = G(0)
+  perc(g.gain, t, vol, dur)
+  n.connect(fl); fl.connect(g)
+  out(g, v, 0.8, wet, pan)
+}
+
+/** A filtered breath of air that swells and fades; `from` -> `to` sweeps its colour. */
+function breath(v: Voice, t: number, dur: number, vol: number, from: number, to: number, wet: number, q = 1.2, pan = 0): void {
+  const end = t + dur + 0.05
+  const n = N(t, end), bp = F('bandpass', from, q)
+  bp.frequency.setValueAtTime(from, t)
+  bp.frequency.exponentialRampToValueAtTime(to, t + dur)
+  const g = G(0); swell(g.gain, t, dur * 0.55, vol, 0, dur * 0.45)
+  n.connect(bp); bp.connect(g)
+  out(g, v, 0.7, wet, pan)
+}
+
+function thud(v: Voice, t: number, f0: number, f1: number, vol: number, dur: number): void {
+  const o = O('sine', f0, t, t + dur + 0.05)
+  o.frequency.setValueAtTime(f0, t)
+  o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.4)
+  const g = G(0); perc(g.gain, t, vol, dur); o.connect(g)
+  out(g, v, 0.9, 0.25)
+  noiseBurst(v, t, 'lowpass', 900, 0.7, vol * 0.35, 0.06, 0.15)
+}
+
+/** Stone on stone: a sweeping band of noise, chopped by a fast sawtooth for grit. */
+function grind(v: Voice, t: number, dur: number, vol: number, f0: number, f1: number, pan = 0): void {
+  const end = t + dur + 0.1
+  const n = N(t, end), bp = F('bandpass', f0, 1.6)
+  bp.frequency.setValueAtTime(f0, t)
+  bp.frequency.exponentialRampToValueAtTime(f1, t + dur)
+  const chatter = G(0.55), lfo = O('sawtooth', rand(16, 24), t, end), lg = G(0.45)
+  lfo.connect(lg); lg.connect(chatter.gain)
+  const g = G(0); swell(g.gain, t, 0.12, vol, Math.max(0, dur - 0.4), 0.28)
+  n.connect(bp); bp.connect(chatter); chatter.connect(g)
+  out(g, v, 0.85, 0.3, pan)
+  const n2 = N(t, end), lp = F('lowpass', 160, 0.8), g2 = G(0)
+  swell(g2.gain, t, 0.15, vol * 0.8, Math.max(0, dur - 0.4), 0.25)
+  n2.connect(lp); lp.connect(g2)
+  out(g2, v, 0.9, 0.2, pan)
+}
+
+/** Sparse grains of falling grit after stone moves. */
+function dust(v: Voice, t: number, dur: number, vol: number): void {
+  for (let i = 0; i < 9; i++) {
+    const tt = t + Math.random() * dur
+    noiseBurst(v, tt, 'bandpass', rand(1500, 4000), 3, vol * rand(0.4, 1), rand(0.01, 0.03), 0.4, rand(-0.6, 0.6))
+  }
+}
+
+/** Deep cinematic boom: a falling sine and a closing noise wash, saturated together. */
+function boom(v: Voice, t: number, vol: number, dur: number, k: number, f0 = 72): void {
+  const end = t + dur + 0.1
+  const o = O('sine', f0 * k, t, end)
+  o.frequency.setValueAtTime(f0 * k, t)
+  o.frequency.exponentialRampToValueAtTime(22, t + 1.6)
+  const g = G(0); perc(g.gain, t, vol, dur); o.connect(g)
+  const n = N(t, end), lp = F('lowpass', 1800, 0.8)
+  lp.frequency.setValueAtTime(1800, t)
+  lp.frequency.exponentialRampToValueAtTime(80, t + 1.8)
+  const g2 = G(0); perc(g2.gain, t, vol * 0.8, dur * 0.8); n.connect(lp); lp.connect(g2)
+  const sh = ac.createWaveShaper(); sh.curve = buses.get(ac)!.sat
+  const m = G(1); g.connect(m); g2.connect(m); m.connect(sh)
+  out(sh, v, 0.9, 0.6)
+}
+
+/** A rising saw and noise sweep that builds tension into an impact. */
+function riser(v: Voice, t: number, dur: number, vol: number, f0: number, f1: number): void {
+  const end = t + dur + 0.1
+  const o = O('sawtooth', f0, t, end)
+  o.frequency.setValueAtTime(f0, t)
+  o.frequency.exponentialRampToValueAtTime(f1, t + dur)
+  const lp = F('lowpass', 400, 1)
+  lp.frequency.setValueAtTime(400, t)
+  lp.frequency.exponentialRampToValueAtTime(6000, t + dur)
+  const n = N(t, end), bp = F('bandpass', 800, 0.9)
+  bp.frequency.setValueAtTime(800, t)
+  bp.frequency.exponentialRampToValueAtTime(9000, t + dur)
+  const g = G(0)
+  g.gain.setValueAtTime(0.0001, t)
+  g.gain.exponentialRampToValueAtTime(vol, t + dur)
+  g.gain.linearRampToValueAtTime(0, t + dur + 0.08)
+  const og = G(0.5)
+  o.connect(lp); lp.connect(og); og.connect(g)
+  n.connect(bp); bp.connect(g)
+  out(g, v, 0.7, 0.5)
+}
+
+/** Electric crackle: a cluster of tiny bright snaps spread across the stereo field. */
+function crackle(v: Voice, t: number, dur: number, vol: number, count = 14): void {
+  for (let i = 0; i < count; i++) {
+    const tt = t + Math.pow(Math.random(), 1.6) * dur
+    noiseBurst(v, tt, 'highpass', rand(3500, 8000), 0.8, vol * rand(0.4, 1), rand(0.004, 0.018), 0.2, rand(-0.8, 0.8))
+  }
+}
+
+/** A cloud of high glints in the hall: the tail of anything magical. */
+function shimmer(v: Voice, t: number, dur: number, vol: number, k = 1, count = 18): void {
+  const scale = [86, 88, 90, 93, 95, 98, 100, 102]
+  for (let i = 0; i < count; i++) {
+    const tt = t + Math.random() * dur
+    const n = scale[Math.floor(Math.random() * scale.length)]
+    const o = O('sine', mtof(n) * k, tt, tt + 0.5), g = G(0)
+    perc(g.gain, tt, vol * rand(0.4, 1) * (1 - (tt - t) / (dur * 1.3)), rand(0.2, 0.45))
+    o.connect(g)
+    out(g, v, 0.25, 0.9, rand(-0.9, 0.9))
+  }
+}
+
+/** Low basalt hum: a buzzing saw pair under a lowpass that trembles. */
+function hum(v: Voice, t: number, dur: number, f: number, vol: number, open = 220, trem = 9): void {
+  const end = t + dur + 0.1
+  const sum = G(0.5), env = G(0)
+  swell(env.gain, t, Math.min(0.15, dur * 0.2), vol, dur * 0.35, dur * 0.45)
+  for (const m of [1, 1.006, 2]) O('sawtooth', f * m, t, end).connect(sum)
+  const lp = F('lowpass', open, 1.5)
+  const lfo = O('sine', trem, t, end), lg = G(open * 0.5)
+  lfo.connect(lg); lg.connect(lp.frequency)
+  sum.connect(lp); lp.connect(env)
+  out(env, v, 0.8, 0.3)
+}
+
+/**
+ * Choir pad: detuned saws per note, shaped by two vowel formants ("ah") with
+ * a slow vibrato. This is the voice of Thils.
+ */
+function choir(v: Voice, t: number, notes: number[], att: number, hold: number, rel: number, vol: number, k = 1, wet = 0.9): void {
+  const end = t + att + hold + rel + 0.1
+  const src = G(1)
+  const vib = O('sine', 5.1, t, end), vg = G(5)
+  vib.connect(vg)
+  notes.forEach((n, i) => {
+    for (const det of [-7, 0, 7]) {
+      const o = O('sawtooth', mtof(n) * k, t, end)
+      o.detune.value = det + (i % 2 ? 3 : -3)
+      vg.connect(o.detune)
+      const g = G(0.18 / notes.length); o.connect(g); g.connect(src)
+    }
+  })
+  const env = G(0); swell(env.gain, t, att, vol, hold, rel)
+  const f1 = F('bandpass', 750, 4), f2 = F('bandpass', 1150, 5), f3 = F('lowpass', 2600, 0.7)
+  const fg1 = G(1), fg2 = G(0.7)
+  src.connect(f1); f1.connect(fg1); fg1.connect(env)
+  src.connect(f2); f2.connect(fg2); fg2.connect(env)
+  src.connect(f3); f3.connect(G(0.15)).connect(env)
+  out(env, v, 0.45, wet, -0.25)
+  out(env, v, 0.45, wet * 0.5, 0.25)
+}
+
+/** Brass-like chord: saw stacks whose lowpass opens on the attack, like a swell of horns. */
+function brass(v: Voice, t: number, notes: number[], dur: number, vol: number, k = 1, att = 0.08): void {
+  const end = t + dur + 0.1
+  const sum = G(1)
+  for (const n of notes) {
+    for (const det of [-5, 5]) {
+      const o = O('sawtooth', mtof(n) * k, t, end); o.detune.value = det
+      const g = G(0.22 / notes.length); o.connect(g); g.connect(sum)
+    }
+  }
+  const lp = F('lowpass', 300, 2)
+  lp.frequency.setValueAtTime(300, t)
+  lp.frequency.exponentialRampToValueAtTime(2800, t + att + 0.08)
+  lp.frequency.exponentialRampToValueAtTime(1100, t + dur)
+  const env = G(0); swell(env.gain, t, att, vol, Math.max(0, dur - att - 0.3), 0.3)
+  sum.connect(lp); lp.connect(env)
+  out(env, v, 0.7, 0.55, -0.15)
+  out(env, v, 0.3, 0.2, 0.2)
+}
+
+/** One timpani hit: pitch-dropping sine body plus a soft mallet thump. */
+function timpani(v: Voice, t: number, note: number, vol: number, k = 1): void {
+  const f = mtof(note) * k
+  const o = O('sine', f * 1.5, t, t + 1.3)
+  o.frequency.setValueAtTime(f * 1.5, t)
+  o.frequency.exponentialRampToValueAtTime(f, t + 0.06)
+  const g = G(0); perc(g.gain, t, vol, 1.2); o.connect(g)
+  const o2 = O('sine', f * 1.51, t, t + 0.6), g2 = G(0); perc(g2.gain, t, vol * 0.3, 0.5); o2.connect(g2)
+  out(g, v, 0.85, 0.4); out(g2, v, 0.6, 0.3)
+  noiseBurst(v, t, 'lowpass', 600, 0.8, vol * 0.5, 0.07, 0.2)
+}
+
+/** Warm low prayer bell: a stack of partials that ring long. */
+function prayerBell(v: Voice, t: number, note: number, vol: number, k = 1, wet = 0.6): void {
+  const f = mtof(note) * k, mix = G(1)
+  for (const [r, a, d] of [[1, 1, 2.4], [2.0, 0.5, 1.7], [2.76, 0.35, 1.3], [5.4, 0.12, 0.6], [0.5, 0.4, 2.2]]) {
+    const o = O('sine', f * r, t, t + d + 0.1), g = G(0)
+    perc(g.gain, t, vol * a, d); o.connect(g); g.connect(mix)
+  }
+  noiseBurst(v, t, 'lowpass', 900, 0.7, vol * 0.35, 0.05, 0.2)
+  out(mix, v, 0.6, wet)
+}
+
+/** Two tones sliding together into one: the sound of fusing. */
+function converge(v: Voice, t: number, note: number, glide: number, dur: number, vol: number, k = 1): void {
+  const f = mtof(note) * k, end = t + dur + 0.1
+  const env = G(0); swell(env.gain, t, 0.05, vol, dur * 0.45, dur * 0.5)
+  for (const [start, pan] of [[0.89, -0.6], [1.12, 0.6]]) {
+    const o = O('triangle', f * start, t, end)
+    o.frequency.setValueAtTime(f * start, t)
+    o.frequency.exponentialRampToValueAtTime(f, t + glide)
+    const p = ac.createStereoPanner()
+    p.pan.setValueAtTime(pan, t); p.pan.linearRampToValueAtTime(0, t + glide)
+    o.connect(p); p.connect(env)
+  }
+  out(env, v, 0.7, 0.6)
+}
+
+/** Coins spilling: quick clinks with slightly accelerating gaps. */
+function coins(v: Voice, t: number, count: number, vol: number, k = 1, spread = 0.5): number {
+  let tt = t
+  for (let i = 0; i < count; i++) {
+    ping(v, tt, rand(2600, 4800) * k, vol * rand(0.6, 1), rand(-spread, spread))
+    tt += rand(0.035, 0.075)
+  }
+  return tt
+}
+
+/** Thunder: a crack, then a long low roll. */
+function thunder(v: Voice, t: number, vol: number): void {
+  crackle(v, t, 0.08, vol * 0.8, 8)
+  const n = N(t, t + 2.4), lp = F('lowpass', 1400, 0.6)
+  lp.frequency.setValueAtTime(1400, t)
+  lp.frequency.exponentialRampToValueAtTime(120, t + 1.6)
+  const g = G(0)
+  g.gain.setValueAtTime(0.0001, t)
+  g.gain.linearRampToValueAtTime(vol, t + 0.03)
+  g.gain.exponentialRampToValueAtTime(vol * 0.35, t + 0.5)
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 2.3)
+  n.connect(lp); lp.connect(g)
+  out(g, v, 0.8, 0.7)
+}
+
+/* ------------------------------------------------------------------ */
+/* Recipes (v = voice, t = start time, k = small random pitch factor) */
+/* ------------------------------------------------------------------ */
+
+const D_MAJ = [62, 66, 69, 74]
+
+const RECIPES: Record<SynthKey, Recipe> = {
+  // ---- Boon reveal ----
+
+  // Cards sliding out across stone, one after another
+  deal(v, t, k) {
+    for (let i = 0; i < 3; i++) {
+      const tt = t + i * 0.12, pan = (i - 1) * 0.5
+      breath(v, tt, 0.16, 0.16, 1100 * k, 2600 * k, 0.15, 1.4, pan)
+      ping(v, tt + 0.13, 1900 * k, 0.025, pan, 0.1)
+    }
+  },
+
+  // The room holding its breath as the screen dims
+  dim(v, t, k) {
+    breath(v, t, 0.8, 0.12, 900 * k, 260 * k, 0.5, 0.9)
+    const o = O('sine', 55 * k, t, t + 1), g = G(0)
+    swell(g.gain, t, 0.3, 0.12, 0.2, 0.45); o.connect(g)
+    out(g, v, 0.9, 0.3)
+  },
+
+  // New: a glass tick and one small bell
+  flipNew(v, t, k) {
+    ping(v, t, 2400 * k, 0.05, 0, 0.15)
+    bell(v, t + 0.01, 86, 0.09, 0.7, 0.3, k)
+  },
+
+  // Deepened (teal): two bells rising a fifth, a hint of shimmer
+  flipDeepened(v, t, k) {
+    ping(v, t, 2400 * k, 0.05, 0, 0.15)
+    bell(v, t + 0.01, 81, 0.09, 0.8, 0.4, k, -0.2)
+    bell(v, t + 0.09, 88, 0.08, 1.0, 0.45, k, 0.2)
+    shimmer(v, t + 0.1, 0.4, 0.02, k, 5)
+  },
+
+  // Hidden (indigo): a veil drawn back, two low minor bells far away
+  flipHidden(v, t, k) {
+    breath(v, t, 0.7, 0.14, 2400 * k, 500 * k, 0.8, 1.6)
+    bell(v, t, 74, 0.11, 1.8, 1.0, k, -0.25, 0.35)
+    bell(v, t + 0.11, 77, 0.09, 2.0, 1.0, k, 0.25, 0.35)
+    const o = O('sine', 73.4 * k, t, t + 1.4), g = G(0)
+    swell(g.gain, t, 0.2, 0.12, 0.3, 0.8); o.connect(g)
+    out(g, v, 0.8, 0.5)
+  },
+
+  // Fusion (blue): two tones slide into one, a hum, then a bell chord
+  flipFused(v, t, k) {
+    converge(v, t, 74, 0.28, 1.2, 0.11, k)
+    ;[74, 78, 81].forEach((n, i) => bell(v, t + 0.28 + i * 0.03, n + 12, 0.07, 1.4, 0.6, k, (i - 1) * 0.4))
+    const o = O('sine', mtof(50) * k, t + 0.26, t + 1.5), g = G(0)
+    swell(g.gain, t + 0.26, 0.05, 0.14, 0.3, 0.8); o.connect(g)
+    out(g, v, 0.9, 0.3)
+    shimmer(v, t + 0.3, 0.6, 0.025, k, 7)
+  },
+
+  // Evolution (purple): impact, crackle, a bell cascade climbing, a long shimmer
+  flipEvolved(v, t, k) {
+    thud(v, t, 120 * k, 40 * k, 0.5, 0.6)
+    crackle(v, t, 0.35, 0.18, 16)
+    ;[74, 78, 81, 86].forEach((n, i) => bell(v, t, n, 0.05, 1.6, 0.6, k, (i - 1.5) * 0.3))
+    ;[81, 83, 86, 88, 90, 93].forEach((n, i) => bell(v, t + 0.08 + i * 0.05, n, 0.05, 1.2, 0.7, k, (i / 5 - 0.5) * 1.4))
+    shimmer(v, t + 0.3, 1.1, 0.03, k, 14)
+  },
+
+  // Thils's touch, layered on any tier: a golden choir and a deep prayer bell
+  accentThils(v, t, k) {
+    choir(v, t, D_MAJ, 0.25, 0.55, 1.4, 0.32, k)
+    prayerBell(v, t + 0.02, 50, 0.16, k, 0.8)
+    bell(v, t + 0.3, 93, 0.035, 1.4, 1.0, k, 0.4, 0.2)
+  },
+
+  // Boon claimed: a short bright confirmation
+  claimed(v, t, k) {
+    bell(v, t, 86, 0.08, 0.5, 0.3, k, -0.15)
+    bell(v, t + 0.07, 93, 0.07, 0.7, 0.35, k, 0.15)
+  },
+
+  // A hidden offer's condition met: rune hum and a chime
+  conditionMet(v, t, k) {
+    hum(v, t, 0.9, 73.4 * k, 0.16, 260, 7)
+    bell(v, t + 0.05, 81, 0.08, 1.2, 0.6, k, -0.2)
+    bell(v, t + 0.14, 86, 0.07, 1.3, 0.6, k, 0.2)
+  },
+
+  // ---- Dungeon ----
+
+  // Stone columns grinding apart, a doorway opening, grit falling
+  roomOpen(v, t, k) {
+    grind(v, t, 1.3, 0.5, 260 * k, 420 * k, -0.2)
+    grind(v, t + 0.05, 1.25, 0.25, 300 * k, 470 * k, 0.3)
+    const o = O('sine', 48 * k, t, t + 1.7), g = G(0)
+    swell(g.gain, t, 0.2, 0.35, 0.8, 0.5); o.connect(g)
+    out(g, v, 0.9, 0.2)
+    thud(v, t + 1.2, 110 * k, 45 * k, 0.5, 0.5)
+    dust(v, t + 1.25, 0.7, 0.07)
+  },
+
+  // Boom, a thunder crack with the lightning, rising dread and a dark horn stab
+  bossReveal(v, t, k) {
+    boom(v, t, 1.0, 2.6, k)
+    thunder(v, t + 0.45, 0.4)
+    const end = t + 3.4, sum = G(0.3)
+    for (const f of [36.7, 37.0, 55]) O('sawtooth', f * k, t, end).connect(sum)
+    const lp = F('lowpass', 90, 1.2)
+    lp.frequency.setValueAtTime(90, t)
+    lp.frequency.exponentialRampToValueAtTime(900, t + 2.6)
+    const g = G(0); swell(g.gain, t + 0.2, 2.3, 0.45, 0.1, 0.6)
+    sum.connect(lp); lp.connect(g)
+    out(g, v, 0.8, 0.4)
+    // The name lands: a D minor horn stab with a tritone edge
+    brass(v, t + 0.75, [38, 50, 53, 56], 1.6, 0.3, k, 0.05)
+    timpani(v, t + 0.75, 38, 0.5, k)
+  },
+
+  // The floor lurching, columns sliding and locking
+  shift(v, t, k) {
+    thud(v, t, 95 * k, 38 * k, 0.6, 0.6)
+    grind(v, t + 0.12, 0.95, 0.45, 520 * k, 240 * k, -0.3)
+    grind(v, t + 0.18, 0.9, 0.22, 560 * k, 260 * k, 0.35)
+    thud(v, t + 1.12, 140 * k, 55 * k, 0.55, 0.35)
+    noiseBurst(v, t + 1.12, 'highpass', 2800, 0.7, 0.25, 0.04, 0.1)
+    dust(v, t + 1.15, 0.6, 0.06)
+  },
+
+  // Sharp click and snap, a mechanism releasing
+  trap(v, t, k) {
+    noiseBurst(v, t, 'highpass', 3000 * k, 0.7, 0.35, 0.025, 0.05)
+    const o = O('square', 1900 * k, t, t + 0.05), lp = F('lowpass', 3500), g = G(0)
+    perc(g.gain, t, 0.08, 0.03); o.connect(lp); lp.connect(g)
+    out(g, v, 0.9, 0.1)
+    noiseBurst(v, t + 0.09, 'bandpass', 1500 * k, 2, 0.5, 0.12, 0.15)
+    thud(v, t + 0.09, 190 * k, 60 * k, 0.45, 0.18)
+    // A low dissonant ring hangs in the air after the snap
+    bell(v, t + 0.1, 61, 0.05, 1.0, 0.7, k, 0, 0.3, 2.37)
+  },
+
+  // ---- Loot, by the best item in the drop ----
+
+  // Generic loot (no rarity known)
+  loot(v, t, k) { RECIPES.lootUncommon(v, t, k) },
+
+  // Common or trinket: a couple of coins
+  lootCommon(v, t, k) {
+    coins(v, t, 3, 0.08, k, 0.3)
+  },
+
+  // Uncommon: coins clatter and one chime
+  lootUncommon(v, t, k) {
+    const end = coins(v, t, 6, 0.09, k, 0.5)
+    bell(v, end + 0.02, 86, 0.1, 1.0, 0.4, k)
+  },
+
+  // Rare: clatter, a rising two-bell arpeggio, sparkle
+  lootRare(v, t, k) {
+    const end = coins(v, t, 7, 0.1, k, 0.6)
+    bell(v, end, 81, 0.11, 1.1, 0.45, k, -0.2)
+    bell(v, end + 0.09, 88, 0.1, 1.3, 0.5, k, 0.2)
+    shimmer(v, end + 0.1, 0.7, 0.03, k, 9)
+  },
+
+  // Very rare: horns swell under an octave bell run, a shimmering tail
+  lootVeryRare(v, t, k) {
+    const end = coins(v, t, 8, 0.1, k, 0.7)
+    brass(v, end - 0.1, [50, 57, 62, 66], 1.4, 0.22, k, 0.25)
+    ;[81, 86, 90, 93].forEach((n, i) => bell(v, end + i * 0.07, n, 0.09, 1.3, 0.55, k, (i / 3 - 0.5) * 1.2))
+    shimmer(v, end + 0.2, 1.1, 0.035, k, 14)
+  },
+
+  // Legendary: a timpani roll into a resolving horn fanfare, choir and gold everywhere
+  lootLegendary(v, t, k) {
+    for (let i = 0; i < 9; i++) timpani(v, t + i * 0.07, 38, 0.12 + i * 0.04, k)
+    const hit = t + 0.66
+    timpani(v, hit, 38, 0.7, k)
+    brass(v, hit, [45, 57, 61, 64, 69], 0.42, 0.32, k, 0.04)
+    brass(v, hit + 0.42, [38, 50, 62, 66, 69, 74], 1.7, 0.36, k, 0.05)
+    timpani(v, hit + 0.42, 38, 0.6, k)
+    choir(v, hit + 0.42, [62, 66, 69, 74, 78], 0.3, 0.9, 1.4, 0.26, k)
+    coins(v, hit + 0.42, 14, 0.09, k, 0.9)
+    ;[74, 78, 81, 86, 90, 93, 98].forEach((n, i) => bell(v, hit + 0.5 + i * 0.06, n, 0.07, 1.6, 0.6, k, (i / 6 - 0.5) * 1.6))
+    shimmer(v, hit + 0.6, 1.8, 0.04, k, 24)
+  },
+
+  // ---- Boons confirmed ----
+
+  // Fusion finisher: two tones merge, beat against each other, then resolve to a chord
+  fusionDone(v, t, k) {
+    converge(v, t, 64, 0.7, 2.0, 0.2, k)
+    const f = mtof(64) * k
+    const beat = O('sine', f * 1.004, t + 0.6, t + 2.2), bg = G(0)
+    swell(bg.gain, t + 0.6, 0.15, 0.1, 0.6, 0.8); beat.connect(bg)
+    out(bg, v, 0.7, 0.6)
+    const sub = O('sine', f / 2, t + 0.55, t + 2.2), sg = G(0)
+    swell(sg.gain, t + 0.55, 0.2, 0.18, 0.6, 0.8); sub.connect(sg)
+    out(sg, v, 0.9, 0.3)
+    ;[76, 80, 83, 88].forEach((n, i) => bell(v, t + 0.7 + i * 0.04, n, 0.06, 1.6, 0.7, k, (i / 3 - 0.5) * 1.2))
+    shimmer(v, t + 0.75, 0.9, 0.025, k, 10)
+  },
+
+  // Evolution finisher: power gathers, then blooms into a crystalline chord
+  evolutionDone(v, t, k) {
+    riser(v, t, 0.7, 0.18, 220 * k, 1760 * k)
+    const hit = t + 0.68
+    thud(v, hit, 110 * k, 38 * k, 0.55, 0.7)
+    crackle(v, hit, 0.4, 0.2, 18)
+    ;[79, 83, 86, 91, 95, 98].forEach((n, i) => bell(v, hit + i * 0.055, n, 0.07, 1.3, 0.65, k, (i / 5 - 0.5) * 1.6))
+    const env = G(0)
+    swell(env.gain, hit, 0.04, 0.05, 0.5, 1.0)
+    for (const n of [67, 74, 79, 86]) {
+      for (const d of [0, 5]) {
+        const o = O('sine', mtof(n) * k, hit, hit + 1.7)
+        o.detune.value = d; o.connect(env)
+      }
+    }
+    out(env, v, 0.4, 0.9)
+    shimmer(v, hit + 0.2, 1.2, 0.03, k, 14)
+  },
+
+  // Soft whisper, a turning page, a distant bell
+  lore(v, t, k) {
+    const n = N(t, t + 0.9), bp = F('bandpass', 2600 * k, 2.5)
+    const lfo = O('sine', rand(3, 5), t, t + 0.9), lg = G(700)
+    lfo.connect(lg); lg.connect(bp.frequency)
+    const g = G(0); swell(g.gain, t, 0.25, 0.12, 0.2, 0.4)
+    n.connect(bp); bp.connect(g)
+    out(g, v, 0.6, 0.6)
+    const p = N(t + 0.45, t + 0.85), hp = F('highpass', 1400)
+    const flutter = G(0.5), fl = O('square', 28, t + 0.45, t + 0.85), flg = G(0.5)
+    fl.connect(flg); flg.connect(flutter.gain)
+    const pg = G(0); swell(pg.gain, t + 0.45, 0.08, 0.22, 0.05, 0.18)
+    p.connect(hp); hp.connect(flutter); flutter.connect(pg)
+    out(pg, v, 0.8, 0.3)
+    bell(v, t + 0.85, 74, 0.08, 2.2, 1.0, k, 0, 0.25)
+  },
+
+  // ---- Spending ----
+
+  // Quantum Basalts: a crystal chime over stone humming with charge
+  spendBasalts(v, t, k) {
+    bell(v, t, 93, 0.12, 1.0, 0.5, k)
+    bell(v, t + 0.04, 100, 0.05, 0.7, 0.5, k)
+    noiseBurst(v, t, 'highpass', 7000, 0.7, 0.12, 0.2, 0.3)
+    hum(v, t, 1.1, 55 * k, 0.25)
+  },
+
+  // Devotions: a warm low bell, a quiet prayerful tone
+  spendDevotions(v, t, k) {
+    prayerBell(v, t, 55, 0.22, k)
+    choir(v, t + 0.05, [55, 62], 0.3, 0.2, 0.9, 0.09, k, 0.8)
+  },
+
+  // ---- Thils's Vault and relics ----
+
+  // The Vault opens: huge doors grind apart, light floods in, the choir rises
+  vaultOpen(v, t, k) {
+    grind(v, t, 2.1, 0.45, 160 * k, 300 * k, -0.55)
+    grind(v, t + 0.04, 2.05, 0.45, 170 * k, 320 * k, 0.55)
+    const o = O('sine', 41 * k, t, t + 2.4), g = G(0)
+    swell(g.gain, t, 1.2, 0.4, 0.7, 0.4); o.connect(g)
+    out(g, v, 0.9, 0.2)
+    breath(v, t + 0.6, 1.5, 0.18, 400 * k, 5000 * k, 0.8, 0.8)
+    const hit = t + 2.0
+    boom(v, hit, 0.85, 2.4, k, 60)
+    dust(v, hit + 0.05, 1.0, 0.08)
+    choir(v, t + 1.1, [50, 62, 66, 69, 74, 76], 1.0, 1.6, 1.8, 0.34, k)
+    brass(v, hit, [38, 50, 57, 62, 66, 69], 2.0, 0.32, k, 0.06)
+    timpani(v, hit, 38, 0.6, k)
+    ;[74, 78, 81, 86, 90, 93, 98, 102].forEach((n, i) => bell(v, hit + 0.15 + i * 0.08, n, 0.06, 1.8, 0.8, k, (i / 7 - 0.5) * 1.8))
+    shimmer(v, hit + 0.2, 2.4, 0.045, k, 34)
+  },
+
+  // A relic claimed: Thils's choir, a dark-gold bell, a resonant hum and a prismatic climb
+  relicClaimed(v, t, k) {
+    choir(v, t, [50, 57, 62, 66, 69], 0.2, 0.8, 1.5, 0.28, k)
+    bell(v, t, 62, 0.16, 2.4, 0.7, k, 0, 0.6, 2.0)
+    hum(v, t, 1.8, 73.4 * k, 0.12, 300, 5)
+    ;[74, 76, 78, 81, 83, 86, 88, 90].forEach((n, i) => bell(v, t + 0.25 + i * 0.07, n + 12, 0.04, 1.2, 0.8, k, Math.sin(i * 1.3) * 0.8))
+    shimmer(v, t + 0.6, 1.5, 0.035, k, 18)
+  },
+
+  // A Dormant relic woken at the Shrine: a sleeping hum stirs and blooms into a chord
+  relicWake(v, t, k) {
+    const end = t + 1.4
+    const sum = G(0.5)
+    for (const m of [1, 1.007]) {
+      const o = O('sawtooth', 55 * m * k, t, end)
+      o.frequency.setValueAtTime(55 * m * k, t)
+      o.frequency.exponentialRampToValueAtTime(73.4 * m * k, t + 1.2)
+      o.connect(sum)
+    }
+    const lp = F('lowpass', 120, 3)
+    lp.frequency.setValueAtTime(120, t)
+    lp.frequency.exponentialRampToValueAtTime(2400, t + 1.2)
+    const env = G(0)
+    env.gain.setValueAtTime(0.0001, t)
+    env.gain.exponentialRampToValueAtTime(0.3, t + 1.15)
+    env.gain.linearRampToValueAtTime(0, t + 1.3)
+    sum.connect(lp); lp.connect(env)
+    out(env, v, 0.8, 0.4)
+    crackle(v, t + 0.4, 0.8, 0.08, 10)
+    const hit = t + 1.2
+    thud(v, hit, 90 * k, 40 * k, 0.45, 0.6)
+    choir(v, hit, D_MAJ, 0.08, 0.7, 1.4, 0.3, k)
+    ;[74, 81, 86, 90].forEach((n, i) => bell(v, hit + i * 0.05, n, 0.08, 1.6, 0.7, k, (i / 3 - 0.5) * 1.2))
+    shimmer(v, hit + 0.15, 1.3, 0.04, k, 18)
+  },
+}
+
+/** How long each recipe rings, in seconds. */
+const LENGTH: Partial<Record<SynthKey, number>> = {
+  deal: 0.8, dim: 1.2, flipNew: 1, flipDeepened: 1.3, flipHidden: 2.4, flipFused: 2, flipEvolved: 2.2,
+  accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, shift: 2, trap: 1.3,
+  lootCommon: 0.6, lootUncommon: 1.6, lootRare: 2, lootVeryRare: 2.6, lootLegendary: 4.6,
+  fusionDone: 2.4, evolutionDone: 2.8, lore: 3.2, spendBasalts: 1.4, spendDevotions: 2.6,
+  vaultOpen: 6, relicClaimed: 3, relicWake: 3.4,
+}
+
+/**
+ * Per-recipe level trims, measured by rendering each recipe offline. They set a
+ * loudness ladder (loudest 300 ms): small UI ticks about -28 dB, boon flips
+ * rising -26 (New) to -18 (Evolution), loot -28 (common) to -14 (legendary),
+ * dungeon cues -18 to -12, and the Vault opening loudest at -11.
+ */
+const TRIM: Partial<Record<SynthKey, number>> = {
+  deal: 1.74, dim: 0.36, flipNew: 2.88, flipDeepened: 2.72, flipHidden: 0.67, flipFused: 0.63, flipEvolved: 1.8,
+  accentThils: 1.33, claimed: 2.75, conditionMet: 0.87, roomOpen: 0.45, bossReveal: 0.7, shift: 1.64, trap: 2.6,
+  loot: 1.88, lootCommon: 3.09, lootUncommon: 1.88, lootRare: 2.37, lootVeryRare: 2.88, lootLegendary: 0.87,
+  fusionDone: 0.75, evolutionDone: 1.23, lore: 1.11, spendBasalts: 0.56, spendDevotions: 0.94,
+  vaultOpen: 0.84, relicClaimed: 1.86, relicWake: 1.36,
+}

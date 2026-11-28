@@ -167,7 +167,7 @@ describe('cardsToQueue', () => {
       order: 30,
       repeat: 'once_campaign',
       tier: 'guarded',
-      trigger: { key: 'boss_first_meet:gatewright', label: 'Gatewright' },
+      trigger: { key: 'boss_defeated:gatewright', label: 'Gatewright' },
     }),
     makeCard({
       id: 'deep-b',
@@ -216,7 +216,7 @@ describe('cardsToQueue', () => {
         { type: 'first_entry' },
         { type: 'shrine_first' },
         { type: 'loot_reveal', values: { floor: 2 } },
-        { type: 'boss_first_meet', arg: 'gatewright', immediate: true },
+        { type: 'boss_defeated', arg: 'gatewright', immediate: true },
         { type: 'dispatch' },
       ],
       cards,
@@ -234,7 +234,7 @@ describe('cardsToQueue', () => {
 
     // Immediate flag propagates from matching boss event when not already queued.
     const bossOnly = cardsToQueue({
-      events: [{ type: 'boss_first_meet', arg: 'gatewright', immediate: true }],
+      events: [{ type: 'boss_defeated', arg: 'gatewright', immediate: true }],
       cards,
       state: makeState(),
       queue: [],

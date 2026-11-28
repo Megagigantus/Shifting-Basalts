@@ -255,7 +255,7 @@ describe('deriveLoreEvents', () => {
     ])
   })
 
-  it('emits immediate boss_first_meet on boss room open and does not repeat in the same room', () => {
+  it('emits no boss lore event on boss room open', () => {
     const prev = makeRunState({
       run: { floor: 1, room: 4, roomView: makeRoomView({ floor: 1, room: 4 }) },
       dm: { floorPlan: ['combat', 'combat', 'combat', 'combat'], room: makeRoom({ floor: 1, room: 4 }) },
@@ -269,21 +269,64 @@ describe('deriveLoreEvents', () => {
     })
 
     expect(deriveLoreEvents(prev, opened)).toEqual({
-      events: [{ type: 'boss_first_meet', arg: 'gatewright', immediate: true }],
+      events: [],
       pauseRoomKey: null,
     })
+  })
 
-    const nextSaveInSameRoom = makeRunState({
-      ...opened,
-      run: { ...opened.run, roomView: makeRoomView({ floor: 1, room: 5, kind: 'boss', bossId: 'gatewright', bossBloodied: true }) },
+  it('emits immediate boss_defeated once when dm.bossesBeaten gains a boss, and does not repeat', () => {
+    const prev = makeRunState({
+      run: { floor: 2, room: 5, roomView: makeRoomView({ floor: 2, room: 5, kind: 'boss', bossId: 'glass-hydra' }) },
       dm: {
-        ...opened.dm!,
-        room: makeRoom({ floor: 1, room: 5, kind: 'boss', boss: { id: 'gatewright', partySize: 2 }, cycle: 1 }),
+        floorPlan: ['combat', 'combat', 'combat', 'combat'],
+        room: makeRoom({ floor: 2, room: 5, kind: 'boss', boss: { id: 'glass-hydra', partySize: 2 } }),
+      },
+    })
+    const defeated = makeRunState({
+      run: { floor: 2, room: 5, awaitingChoice: true, lastBossFloor: 2, roomView: null },
+      dm: {
+        floorPlan: ['combat', 'combat', 'combat', 'combat'],
+        room: null,
+        bossesBeaten: { '2': 'glass-hydra' },
       },
     })
 
-    expect(deriveLoreEvents(opened, nextSaveInSameRoom)).toEqual({
+    expect(deriveLoreEvents(prev, defeated)).toEqual({
+      events: [{ type: 'boss_defeated', arg: 'glass-hydra', immediate: true }],
+      pauseRoomKey: null,
+    })
+
+    const sameBeaten = makeRunState({
+      ...defeated,
+      run: { ...defeated.run, forgeUsesLeft: 1 },
+      dm: {
+        ...defeated.dm!,
+        bossesBeaten: { '2': 'glass-hydra' },
+      },
+    })
+
+    expect(deriveLoreEvents(defeated, sameBeaten)).toEqual({
       events: [],
+      pauseRoomKey: null,
+    })
+  })
+
+  it('emits nothing for bosses already beaten when previous is null', () => {
+    const loaded = makeRunState({
+      run: { floor: 2, room: 5, awaitingChoice: true, lastBossFloor: 2, roomView: null },
+      dm: {
+        floorPlan: ['combat', 'combat', 'combat', 'combat'],
+        room: null,
+        bossesBeaten: { '1': 'gatewright', '2': 'glass-hydra' },
+      },
+    })
+
+    expect(deriveLoreEvents(null, loaded)).toEqual({
+      events: [
+        { type: 'first_entry' },
+        { type: 'pressures_chosen', values: { count: 0 } },
+        { type: 'floor_first_arrival', arg: '2' },
+      ],
       pauseRoomKey: null,
     })
   })
@@ -399,9 +442,7 @@ describe('deriveLoreEvents', () => {
       },
     })
 
-    expect(deriveLoreEvents(prev, bossRoom).events).toEqual([
-      { type: 'boss_first_meet', arg: 'gatewright', immediate: true },
-    ])
+    expect(deriveLoreEvents(prev, bossRoom).events).toEqual([])
   })
 
   it('emits loot_reveal with current floor when loot items grow', () => {

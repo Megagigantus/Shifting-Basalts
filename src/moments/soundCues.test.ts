@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { artUrl } from '../art'
+import soundCuesData from '../data/sound-cues.json'
 import { emptyDungeonLayer, emptyProfile, type Character } from '../model/character'
 import type { RunState } from '../model/run'
 import type { Slot } from '../rules/boons'
-import type { LootItem, LootPick } from '../rules/loot'
-import type { RoomView } from '../rules/rooms'
+import { bossOf } from '../rules/bosses'
+import { relicOf, type LootItem, type LootPick } from '../rules/loot'
+import { conditionOf, type RoomView } from '../rules/rooms'
 import { newRunState } from '../rules/runFlow'
 import {
   checkSoundCues,
@@ -53,12 +56,12 @@ function makeRoomView(overrides: Partial<RoomView> = {}): RoomView {
   }
 }
 
-function makeItem(uid: string): LootItem {
+function makeItem(uid: string, rarity: LootItem['rarity'] = null): LootItem {
   return {
     uid,
     kind: 'trinket',
     ref: '0',
-    rarity: null,
+    rarity,
     floor: 1,
     room: 1,
     source: 'room',
@@ -101,7 +104,11 @@ function deepFreeze<T>(value: T): T {
 describe('SOUND_CUES', () => {
   it('loads the cues map from sound-cues.json without _note', () => {
     expect(SOUND_CUES.roomOpen).toBe('table')
-    expect(SOUND_CUES.loot).toBe('tableAndOwn')
+    expect(SOUND_CUES.lootCommon).toBe('tableAndOwn')
+    expect(SOUND_CUES.lootLegendary).toBe('tableAndOwn')
+    expect(SOUND_CUES.vaultOpen).toBe('table')
+    expect(SOUND_CUES.relicClaimed).toBe('tableAndOwn')
+    expect(SOUND_CUES.relicWake).toBe('own')
     expect(SOUND_CUES.spendBasalts).toBe('own')
     expect('_note' in SOUND_CUES).toBe(false)
   })
@@ -137,7 +144,7 @@ describe('cuesFromChange', () => {
       },
     }
     expect(cuesFromChange(base, openedFromNull)).toEqual([
-      { key: 'roomOpen', characterId: null },
+      { key: 'roomOpen', characterId: null, fx: { name: 'roomOpen' } },
     ])
 
     const openedRoom2: RunState = {
@@ -155,7 +162,7 @@ describe('cuesFromChange', () => {
       },
     }
     expect(cuesFromChange(openedFromNull, openedRoom2)).toEqual([
-      { key: 'roomOpen', characterId: null },
+      { key: 'roomOpen', characterId: null, fx: { name: 'roomOpen' } },
     ])
 
     const openedBossFloor2: RunState = {
@@ -171,7 +178,7 @@ describe('cuesFromChange', () => {
       },
     }
     expect(cuesFromChange(openedRoom2, openedBossFloor2)).toEqual([
-      { key: 'bossReveal', characterId: null },
+      { key: 'bossReveal', characterId: null, fx: { name: 'bossReveal' } },
     ])
 
     const clearedRoomView: RunState = {
@@ -191,7 +198,7 @@ describe('cuesFromChange', () => {
       run: { ...prev.run, roomView: makeRoomView({ shifts: ['boss-1'] }) },
     }
     expect(cuesFromChange(prev, afterFirstShift)).toEqual([
-      { key: 'shift', characterId: null },
+      { key: 'shift', characterId: null, fx: { name: 'shift' } },
     ])
 
     const unchanged: RunState = {
@@ -205,7 +212,7 @@ describe('cuesFromChange', () => {
       run: { ...afterFirstShift.run, roomView: makeRoomView({ shifts: ['boss-1', 'boss-2'] }) },
     }
     expect(cuesFromChange(afterFirstShift, afterSecondShift)).toEqual([
-      { key: 'shift', characterId: null },
+      { key: 'shift', characterId: null, fx: { name: 'shift' } },
     ])
   })
 
@@ -220,7 +227,9 @@ describe('cuesFromChange', () => {
       ...prev,
       run: { ...prev.run, roomView: makeRoomView({ tricks: ['pit', 'darts'], condition: null }) },
     }
-    expect(cuesFromChange(prev, withNewTrick)).toEqual([{ key: 'trap', characterId: null }])
+    expect(cuesFromChange(prev, withNewTrick)).toEqual([
+      { key: 'trap', characterId: null, fx: { name: 'trap' } },
+    ])
 
     const withConditionFromUndefined: RunState = {
       ...prev,
@@ -231,7 +240,7 @@ describe('cuesFromChange', () => {
       run: { ...prev.run, roomView: makeRoomView({ tricks: ['pit'], condition: 0 }) },
     }
     expect(cuesFromChange(withConditionFromUndefined, revealedZero)).toEqual([
-      { key: 'trap', characterId: null },
+      { key: 'trap', characterId: null, fx: { name: 'condition' } },
     ])
 
     const stillNumber: RunState = {
@@ -248,7 +257,7 @@ describe('cuesFromChange', () => {
       },
     }
     expect(cuesFromChange(prev, multipleTrapsAtOnce)).toEqual([
-      { key: 'trap', characterId: null },
+      { key: 'trap', characterId: null, fx: { name: 'condition', text: conditionOf(15).condition } },
     ])
   })
 
@@ -261,7 +270,9 @@ describe('cuesFromChange', () => {
         loot: { items: [makeItem('L1')], credits: 0, nextUid: 2, log: [], searched: [] },
       },
     }
-    expect(cuesFromChange(prev, nextOne)).toEqual([{ key: 'loot', characterId: null }])
+    expect(cuesFromChange(prev, nextOne)).toEqual([
+      { key: 'lootCommon', characterId: null, fx: { name: 'loot', rarity: 'common' } },
+    ])
 
     const nextSame: RunState = {
       ...nextOne,
@@ -283,7 +294,9 @@ describe('cuesFromChange', () => {
         },
       },
     }
-    expect(cuesFromChange(nextOne, nextMore)).toEqual([{ key: 'loot', characterId: null }])
+    expect(cuesFromChange(nextOne, nextMore)).toEqual([
+      { key: 'lootCommon', characterId: null, fx: { name: 'loot', rarity: 'common' } },
+    ])
   })
 
   it('emits loot per character for new lootShare picks, once per character (3f)', () => {
@@ -294,8 +307,8 @@ describe('cuesFromChange', () => {
       { uid: 'L3', characterId: 'b' },
     ])
     expect(cuesFromChange(prev, next)).toEqual([
-      { key: 'loot', characterId: 'a' },
-      { key: 'loot', characterId: 'b' },
+      { key: 'lootCommon', characterId: 'a', fx: { name: 'loot', rarity: 'common' } },
+      { key: 'lootCommon', characterId: 'b', fx: { name: 'loot', rarity: 'common' } },
     ])
 
     const reassigned = withLootShare(next, [
@@ -304,7 +317,7 @@ describe('cuesFromChange', () => {
       { uid: 'L3', characterId: 'b' },
     ])
     expect(cuesFromChange(next, reassigned)).toEqual([
-      { key: 'loot', characterId: 'b' },
+      { key: 'lootCommon', characterId: 'b', fx: { name: 'loot', rarity: 'common' } },
     ])
   })
 
@@ -369,8 +382,8 @@ describe('cuesFromChange', () => {
     }
 
     expect(cuesFromChange(prev, withLootAndSlots)).toEqual([
-      { key: 'loot', characterId: null },
-      { key: 'loot', characterId: 'a' },
+      { key: 'lootCommon', characterId: null, fx: { name: 'loot', rarity: 'common' } },
+      { key: 'lootCommon', characterId: 'a', fx: { name: 'loot', rarity: 'common' } },
       { key: 'evolutionDone', characterId: 'a' },
       { key: 'fusionDone', characterId: 'a' },
     ])
@@ -392,9 +405,9 @@ describe('cuesFromChange', () => {
 
     const cues = cuesFromChange(prev, next)
     expect(cues).toEqual([
-      { key: 'shift', characterId: null },
-      { key: 'trap', characterId: null },
-      { key: 'loot', characterId: null },
+      { key: 'shift', characterId: null, fx: { name: 'shift' } },
+      { key: 'trap', characterId: null, fx: { name: 'trap' } },
+      { key: 'lootCommon', characterId: null, fx: { name: 'loot', rarity: 'common' } },
       { key: 'evolutionDone', characterId: 'a' },
     ])
   })
@@ -423,9 +436,178 @@ describe('cuesFromChange', () => {
     })
 
     expect(cuesFromChange(prev, next)).toEqual([
-      { key: 'roomOpen', characterId: null },
-      { key: 'loot', characterId: null },
+      { key: 'roomOpen', characterId: null, fx: { name: 'roomOpen' } },
+      { key: 'lootCommon', characterId: null, fx: { name: 'loot', rarity: 'common' } },
       { key: 'fusionDone', characterId: 'a' },
+    ])
+  })
+
+  it('emits the best rarity among newly added items and treats rarity null as common', () => {
+    const base = makeState()
+    const prev: RunState = {
+      ...base,
+      run: {
+        ...base.run,
+        loot: { items: [makeItem('L0', 'legendary')], credits: 0, nextUid: 2, log: [], searched: [] },
+      },
+    }
+    const nextMixed: RunState = {
+      ...prev,
+      run: {
+        ...prev.run,
+        loot: {
+          items: [makeItem('L0', 'legendary'), makeItem('L1', 'common'), makeItem('L2', 'rare')],
+          credits: 0,
+          nextUid: 4,
+          log: [],
+          searched: [],
+        },
+      },
+    }
+    expect(cuesFromChange(prev, nextMixed)).toEqual([
+      { key: 'lootRare', characterId: null, fx: { name: 'loot', rarity: 'rare' } },
+    ])
+
+    const nextNullRarity: RunState = {
+      ...base,
+      run: {
+        ...base.run,
+        loot: { items: [makeItem('L3', null)], credits: 0, nextUid: 2, log: [], searched: [] },
+      },
+    }
+    expect(cuesFromChange(base, nextNullRarity)).toEqual([
+      { key: 'lootCommon', characterId: null, fx: { name: 'loot', rarity: 'common' } },
+    ])
+  })
+
+  it('emits each lootShare pick using the picked item rarity and characterId', () => {
+    const base = makeState()
+    const prev: RunState = {
+      ...base,
+      run: {
+        ...base.run,
+        loot: {
+          items: [
+            makeItem('L1', 'rare'),
+            makeItem('L2', 'very-rare'),
+            makeItem('L3', null),
+          ],
+          credits: 0,
+          nextUid: 4,
+          log: [],
+          searched: [],
+        },
+      },
+    }
+    const next = withLootShare(prev, [
+      { uid: 'L1', characterId: 'a' },
+      { uid: 'L2', characterId: 'b' },
+      { uid: 'L3', characterId: 'b' },
+    ])
+    expect(cuesFromChange(prev, next)).toEqual([
+      { key: 'lootRare', characterId: 'a', fx: { name: 'loot', rarity: 'rare' } },
+      { key: 'lootVeryRare', characterId: 'b', fx: { name: 'loot', rarity: 'very-rare' } },
+      { key: 'lootCommon', characterId: 'b', fx: { name: 'loot', rarity: 'common' } },
+    ])
+  })
+
+  it('emits vaultOpen once when vaultOpen becomes true, and nothing while staying true', () => {
+    const prev: RunState = {
+      ...makeState(),
+      run: { ...makeState().run, vaultOpen: false },
+    }
+    const opened: RunState = {
+      ...prev,
+      run: { ...prev.run, vaultOpen: true },
+    }
+    expect(cuesFromChange(prev, opened)).toEqual([
+      { key: 'vaultOpen', characterId: null, fx: { name: 'vaultOpen', text: soundCuesData.labels.vaultOpen } },
+    ])
+
+    const stayedOpen: RunState = {
+      ...opened,
+      run: { ...opened.run, vaultOpen: true },
+    }
+    expect(cuesFromChange(opened, stayedOpen)).toEqual([])
+  })
+
+  it('emits relicClaimed with the relic name when a player vaultRelic becomes set, and skips unknown relics', () => {
+    const base = makeState()
+    const prev: RunState = {
+      ...base,
+      players: base.players.map((p) => ({ ...p, vaultRelic: null })),
+    }
+    const relicId = 'travert-tuning-gauntlet'
+    const claimed: RunState = {
+      ...prev,
+      players: prev.players.map((p) => (p.characterId === 'a' ? { ...p, vaultRelic: relicId } : p)),
+    }
+    expect(cuesFromChange(prev, claimed)).toEqual([
+      {
+        key: 'relicClaimed',
+        characterId: 'a',
+        fx: { name: 'relicClaimed', text: relicOf(relicId).name },
+      },
+    ])
+
+    expect(cuesFromChange(claimed, claimed)).toEqual([])
+
+    const unknownRelic: RunState = {
+      ...prev,
+      players: prev.players.map((p) => (p.characterId === 'b' ? { ...p, vaultRelic: 'no-such-relic' } : p)),
+    }
+    expect(cuesFromChange(prev, unknownRelic)).toEqual([])
+  })
+
+  it('populates bossReveal fx with boss name, Floor N Guardian fallback subtitle, and boss art', () => {
+    const prev = makeState()
+    const bossId = 'tessellated-warden'
+    const boss = bossOf(bossId)
+    const next: RunState = {
+      ...prev,
+      run: {
+        ...prev.run,
+        roomView: makeRoomView({ floor: 1, room: 5, kind: 'boss', bossId }),
+      },
+    }
+    expect(cuesFromChange(prev, next)).toEqual([
+      {
+        key: 'bossReveal',
+        characterId: null,
+        fx: {
+          name: 'bossReveal',
+          text: boss.name,
+          subtitle: 'Floor 1 Guardian',
+          image: artUrl('bosses', bossId),
+        },
+      },
+    ])
+  })
+
+  it('emits trap key with fx name condition and text on condition reveal, and fx name trap on new trick', () => {
+    const base = makeState()
+    const prev: RunState = {
+      ...base,
+      run: { ...base.run, roomView: makeRoomView({ tricks: ['pit'], condition: null }) },
+    }
+    const conditionRevealed: RunState = {
+      ...prev,
+      run: { ...prev.run, roomView: makeRoomView({ tricks: ['pit'], condition: 7 }) },
+    }
+    expect(cuesFromChange(prev, conditionRevealed)).toEqual([
+      {
+        key: 'trap',
+        characterId: null,
+        fx: { name: 'condition', text: conditionOf(7).condition },
+      },
+    ])
+
+    const trickAdded: RunState = {
+      ...prev,
+      run: { ...prev.run, roomView: makeRoomView({ tricks: ['pit', 'darts'], condition: null }) },
+    }
+    expect(cuesFromChange(prev, trickAdded)).toEqual([
+      { key: 'trap', characterId: null, fx: { name: 'trap' } },
     ])
   })
 })
@@ -438,14 +620,16 @@ describe('cuePlaysOn', () => {
 
   it('always returns false for the dm viewer', () => {
     expect(cuePlaysOn({ key: 'roomOpen', characterId: null }, { kind: 'dm' })).toBe(false)
-    expect(cuePlaysOn({ key: 'loot', characterId: 'a' }, { kind: 'dm' })).toBe(false)
+    expect(cuePlaysOn({ key: 'lootCommon', characterId: 'a' }, { kind: 'dm' })).toBe(false)
     expect(cuePlaysOn({ key: 'spendBasalts', characterId: 'a' }, { kind: 'dm' })).toBe(false)
   })
 
   it('plays table and tableAndOwn cues on the table viewer, and skips own cues', () => {
     expect(cuePlaysOn({ key: 'roomOpen', characterId: null }, { kind: 'table' })).toBe(true)
-    expect(cuePlaysOn({ key: 'loot', characterId: null }, { kind: 'table' })).toBe(true)
-    expect(cuePlaysOn({ key: 'loot', characterId: 'a' }, { kind: 'table' })).toBe(true)
+    expect(cuePlaysOn({ key: 'lootCommon', characterId: null }, { kind: 'table' })).toBe(true)
+    expect(cuePlaysOn({ key: 'lootCommon', characterId: 'a' }, { kind: 'table' })).toBe(true)
+    expect(cuePlaysOn({ key: 'vaultOpen', characterId: null }, { kind: 'table' })).toBe(true)
+    expect(cuePlaysOn({ key: 'relicClaimed', characterId: 'a' }, { kind: 'table' })).toBe(true)
     expect(cuePlaysOn({ key: 'spendBasalts', characterId: 'a' }, { kind: 'table' })).toBe(false)
   })
 
@@ -457,7 +641,13 @@ describe('cuePlaysOn', () => {
       cuePlaysOn({ key: 'fusionDone', characterId: 'c' }, { kind: 'player', characterIds: ['a', 'b'] }),
     ).toBe(false)
     expect(
-      cuePlaysOn({ key: 'loot', characterId: null }, { kind: 'player', characterIds: ['a'] }),
+      cuePlaysOn({ key: 'lootCommon', characterId: null }, { kind: 'player', characterIds: ['a'] }),
+    ).toBe(false)
+    expect(
+      cuePlaysOn({ key: 'relicClaimed', characterId: 'a' }, { kind: 'player', characterIds: ['a'] }),
+    ).toBe(true)
+    expect(
+      cuePlaysOn({ key: 'vaultOpen', characterId: null }, { kind: 'player', characterIds: ['a'] }),
     ).toBe(false)
     expect(
       cuePlaysOn({ key: 'roomOpen', characterId: null }, { kind: 'player', characterIds: ['a'] }),
@@ -483,6 +673,7 @@ describe('cuePlaysOn', () => {
 describe('checkSoundCues', () => {
   it('returns [] for the bundled SOUND_CUES and THEME.sounds', () => {
     expect(checkSoundCues(SOUND_CUES, THEME.sounds)).toEqual([])
+    expect(checkSoundCues(soundCuesData.cues, THEME.sounds)).toEqual([])
   })
 
   it('reports missing sound keys and invalid screens values', () => {

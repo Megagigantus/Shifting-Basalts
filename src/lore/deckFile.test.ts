@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import rawDeck from '../data/lore-deck.json'
+import { LORE_BANNED_TERMS } from './deck.ts'
 import { buildDeckExport, buildSummary, validateDeckFile } from './deckFile.ts'
 import type { LoreCard, LoreDeckFile, LoreGroup, LoreSettings } from './types.ts'
 
@@ -336,6 +338,41 @@ describe('validateDeckFile', () => {
     ).toBe(true)
     expect(result.errors.join('\n')).not.toContain('Relics tied')
   })
+
+  it('keeps a string openingScene when present on a card', () => {
+    const raw = makeRawDeck()
+    const cardsWithScene = raw.cards.map((c, i) =>
+      i === 0 ? { ...c, openingScene: 'A towering basalt figure blocks the threshold.' } : c,
+    )
+    const result = validateDeckFile({ ...raw, cards: cardsWithScene }, [])
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.deck.cards[0].openingScene).toBe('A towering basalt figure blocks the threshold.')
+    expect('openingScene' in result.deck.cards[1]).toBe(false)
+  })
+
+  it('rejects a non-string openingScene on a card', () => {
+    const raw = makeRawDeck()
+    const badCards = raw.cards.map((c, i) =>
+      i === 0 ? { ...c, openingScene: 42 } : c,
+    )
+    const result = validateDeckFile({ ...raw, cards: badCards }, [])
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.errors).toContain('card arr-welcome: openingScene must be a string')
+  })
+
+  it('parses the embedded deck with no errors and every boss_defeated card has a non-empty openingScene', () => {
+    const result = validateDeckFile(rawDeck, LORE_BANNED_TERMS)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const bossCards = result.deck.cards.filter((c) => c.trigger.key.startsWith('boss_defeated:'))
+    expect(bossCards.length).toBeGreaterThan(0)
+    for (const card of bossCards) {
+      expect(typeof card.openingScene).toBe('string')
+      expect(card.openingScene?.trim().length).toBeGreaterThan(0)
+    }
+  })
 })
 
 describe('buildDeckExport', () => {
@@ -362,6 +399,20 @@ describe('buildDeckExport', () => {
 
     const revalidated = validateDeckFile(exported, [])
     expect(revalidated.ok).toBe(true)
+  })
+
+  it('includes openingScene in export only when present', () => {
+    const source = makeCards()
+    const sceneId = source[0].id
+    const cards = source.map((c) =>
+      c.id === sceneId ? { ...c, openingScene: 'Stone shifts as the warden rises.' } : c,
+    )
+    // The export sorts cards, so look them up by id.
+    const exported = buildDeckExport(makeSettings(), makeGroups(), cards)
+    const withScene = exported.cards.find((c) => c.id === sceneId)!
+    const without = exported.cards.find((c) => c.id !== sceneId)!
+    expect(withScene.openingScene).toBe('Stone shifts as the warden rises.')
+    expect('openingScene' in without).toBe(false)
   })
 
   it('sorts cards by order with unordered cards last sorted by id', () => {

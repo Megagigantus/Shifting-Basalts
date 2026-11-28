@@ -103,11 +103,13 @@ function addRoomEvents(
     prevRoom.floor === nextRoom.floor &&
     prevRoom.room === nextRoom.room
 
-  const bossId = nextRoom?.boss?.id
-  if (bossId) {
-    const sameBossRoom = sameDmRoom && prevRoom?.boss?.id === bossId
-    if (!sameBossRoom) {
-      emit({ type: 'boss_first_meet', arg: bossId, immediate: true })
+  if (previous) {
+    const prevBeaten = previous.dm?.bossesBeaten
+    for (const [floor, bossId] of Object.entries(next.dm?.bossesBeaten ?? {})) {
+      const prevBossId = prevBeaten && Object.hasOwn(prevBeaten, floor) ? prevBeaten[floor] : undefined
+      if (typeof bossId === 'string' && bossId.length > 0 && bossId !== prevBossId) {
+        emit({ type: 'boss_defeated', arg: bossId, immediate: true })
+      }
     }
   }
 

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { Character } from '../model/character'
 import { investDevotions } from '../characterStore'
 import { playSound } from '../moments/audio'
+import { playFx } from '../moments/fx'
 import {
   devotionsForRank,
   effectAtRank,
@@ -33,12 +34,14 @@ export function StatTracks({ character, canCorrect = true, canSpend = true }: Pr
   const banked = character.bankedDevotions
 
   async function invest(trackId: string, amount: number) {
+    const at = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null
     setError(null)
     setBusy(true)
     try {
       await investDevotions(character.id, trackId, amount)
       if (amount > 0) {
         playSound('spendDevotions')
+        playFx('spendDevotions', { at })
       }
     } catch (err) {
       setError((err as Error).message || 'Could not save. Please try again.')

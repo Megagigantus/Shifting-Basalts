@@ -5,6 +5,7 @@ import { Panel } from '../ui/Panel'
 import { QUIET_BUTTON, SMALL_BUTTON, WELL } from '../ui/styles'
 import { cx } from '../ui/tone'
 import { preloadSounds, stopAllSounds, unlockAudio } from './audio'
+import { CueTestPanel } from './CueTestPanel'
 import { usePrefersReducedMotion } from './device'
 import { createMoment } from './momentStore'
 import { momentModules, type MomentModule, type MomentSample, type SampleContext } from './registry'
@@ -57,6 +58,7 @@ export function TestMomentsPanel() {
   const reducedMotion = reducedMotionOverride ?? deviceReducedMotion
 
   const [showAs, setShowAs] = useState<ShowAs>('player')
+  const [expanded, setExpanded] = useState(false)
   const [preview, setPreview] = useState<LocalPreview | null>(null)
   const [skipped, setSkipped] = useState(false)
   const [sendingKey, setSendingKey] = useState<string | null>(null)
@@ -199,7 +201,10 @@ export function TestMomentsPanel() {
 
   return (
     <>
-      <details className="mt-2 border-t border-stone-800/80 pt-3">
+      <details
+        className="mt-2 border-t border-stone-800/80 pt-3"
+        onToggle={(e) => setExpanded(e.currentTarget.open)}
+      >
         <summary className="cursor-pointer select-none text-xs font-semibold text-stone-400 hover:text-stone-200">
           Test moments (developer)
         </summary>
@@ -314,6 +319,7 @@ export function TestMomentsPanel() {
               }),
             )}
           </div>
+          {expanded && <CueTestPanel />}
         </Panel>
       </details>
 

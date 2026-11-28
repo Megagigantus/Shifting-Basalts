@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { Howl, Howler } from 'howler'
 import { getDeviceSettings, subscribeDeviceSettings } from './device'
 import { THEME, type MomentTheme } from './theme'
+import { playSynth, type SynthOptions } from './synth'
 
 interface HowlEntry {
   howl: Howl
@@ -129,20 +130,31 @@ export function preloadSounds(
   })
 }
 
-/** Play a sound by theme key when sound is enabled and unlocked; silent on errors. */
-export function playSound(key: string): void {
+/**
+ * Play a sound by theme key when sound is enabled and unlocked. Plays the MP3
+ * when it has loaded; otherwise (no file, failed to load, or still loading)
+ * plays the synthesized version from synth.ts. Silent on errors.
+ */
+export function playSound(key: string, opts: SynthOptions = {}): void {
   const settings = getDeviceSettings()
   if (!settings.soundOn || !isAudioUnlocked()) return
 
   const entry = getOrCreateHowl(key)
-  if (!entry) return
-
   try {
     Howler.volume(settings.volume)
-    entry.howl.play()
+    if (entry && entry.howl.state() === 'loaded') {
+      const play = () => {
+        const id = entry.howl.play()
+        if (opts.volume != null) entry.howl.volume(opts.volume, id)
+      }
+      if (opts.delay) setTimeout(play, opts.delay * 1000)
+      else play()
+      return
+    }
   } catch {
-    // Missing or broken audio must fail silently.
+    // Fall through to the synth.
   }
+  playSynth(key, opts)
 }
 
 /** Unlock browser audio from a user gesture and notify subscribers. */
@@ -184,4 +196,18 @@ export function stopAllSounds(): void {
   } catch {
     // Ignore environments without audio support.
   }
+}
+
+/** Whether a sound key currently resolves to a loaded audio file, a loading file, or the synth fallback. */
+export function soundSource(key: string): 'file' | 'synth' | 'loading' {
+  const entry = howlCache.get(key)
+  if (!entry) return 'synth'
+  try {
+    const state = entry.howl.state()
+    if (state === 'loaded') return 'file'
+    if (state === 'loading') return 'loading'
+  } catch {
+    // Ignore environments without audio support.
+  }
+  return 'synth'
 }

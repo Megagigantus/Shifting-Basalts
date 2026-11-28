@@ -4,9 +4,9 @@ import { EMBEDDED_LORE_DECK } from './deck'
 import { loreImageUrl, loreImageUrlForCard } from './loreArt'
 
 describe('loreImageUrl', () => {
-  it('uses boss art for the boss_first_meet:glass-hydra deck card', () => {
+  it('uses boss art for the boss_defeated:glass-hydra deck card', () => {
     const card = EMBEDDED_LORE_DECK.cards.find(
-      (entry) => entry.trigger.key === 'boss_first_meet:glass-hydra',
+      (entry) => entry.trigger.key === 'boss_defeated:glass-hydra',
     )
     expect(card).toBeDefined()
     const expected = artUrl('bosses', 'glass-hydra')
@@ -36,20 +36,20 @@ describe('loreImageUrl', () => {
     expect(loreImageUrlForCard('arr-welcome', null)).toBe(expected)
   })
 
-  it('resolves every boss_first_meet and family_first_meet deck card to non-null boss/family art', () => {
+  it('resolves every boss_defeated and family_first_meet deck card to non-null boss/family art', () => {
     const triggerCards = EMBEDDED_LORE_DECK.cards.filter(
       (card) =>
-        card.trigger.key.startsWith('boss_first_meet:') ||
+        card.trigger.key.startsWith('boss_defeated:') ||
         card.trigger.key.startsWith('family_first_meet:'),
     )
     expect(triggerCards.length).toBeGreaterThan(0)
 
     for (const card of triggerCards) {
       const group = EMBEDDED_LORE_DECK.groups.find((entry) => entry.id === card.group)
-      const isBoss = card.trigger.key.startsWith('boss_first_meet:')
+      const isBoss = card.trigger.key.startsWith('boss_defeated:')
       const kind = isBoss ? 'bosses' : 'families'
       const id = card.trigger.key.slice(
-        isBoss ? 'boss_first_meet:'.length : 'family_first_meet:'.length,
+        isBoss ? 'boss_defeated:'.length : 'family_first_meet:'.length,
       )
       const expected = artUrl(kind, id)
       expect(expected, `${card.id} (${card.trigger.key})`).not.toBeNull()
@@ -63,7 +63,7 @@ describe('loreImageUrl', () => {
         {
           id: 'no-such-lore-art',
           group: 'no-such-group',
-          trigger: { key: 'boss_first_meet:no-such-boss' },
+          trigger: { key: 'boss_defeated:no-such-boss' },
           imageUrl: 'https://example.com/card.png',
         },
         { defaultImageUrl: 'https://example.com/group.png' },
