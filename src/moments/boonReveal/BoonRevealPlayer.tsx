@@ -472,6 +472,12 @@ function PhoneBoonReveal({
           })
         }
 
+        // Lead-in sound timed to the build-up above, landing on the flip.
+        const leadKey = tier.leadSoundKey
+        if (leadKey && hesSec > 0.25) {
+          tl.call(() => playSound(leadKey, { span: hesSec }), undefined, cursor)
+        }
+
         // Trigger sounds, aria reveal state, and particles at the flip moment.
         tl.call(
           () => {
