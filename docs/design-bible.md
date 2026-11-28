@@ -1552,7 +1552,7 @@ Lore reaches the table as short cards the app surfaces at set moments, so the DM
 | First arrival on floors 2 to 5 | What changes as the party goes deeper | Once per floor |
 | A named boon drafted for the first time | The strider whose echo it is | Once per boon |
 | Thils's Favor, a hidden gift or a shrine, first time | Thils himself | Once each |
-| A boss room opens for the first time | Who or what the boss was | Once per boss, before initiative |
+| A boss is defeated for the first time | Who or what the boss was | Once per boss, after the fight |
 | Post-boss room | Caretaker-9 dispatches (below) | Every post-boss room |
 | Loot reveals, oddities, the first Quantum Basalt | Lost things and who lost them | Once per card |
 | First character death | Expulsion and lockout | Once per campaign |
@@ -1562,7 +1562,7 @@ Lore reaches the table as short cards the app surfaces at set moments, so the DM
 | Every card in the deck seen | The whole story (below) | Once per campaign |
 
 - **One card per room at most:** the app holds any others for the next pause.
-- **Never mid-combat:** cards wait for the room clear, the draft or the post-boss room. Boss and enemy-family cards are the exception and fire as the room opens.
+- **Never mid-combat:** cards wait for the room clear, the draft or the post-boss room. Enemy-family cards are the exception and fire as the room opens. Boss cards fire after the fight; as the boss room opens, the DM alone sees the boss's opening scene (a first-sight description) to set the scene.
 - **Skip freely:** a skipped card stays unseen and comes back the next time its trigger fires.
 - **Already covered:** relic lore, room flavor and oddity text already ship as written and don't need cards. A card only adds to them.
 
@@ -1692,17 +1692,17 @@ A card holds everything the DM needs at that moment, and players only ever recei
 
 | Card | When | Read aloud | If they push | DM truth | Tier | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| The Tessellated Warden | Boss room opens, first time | A hive of hexagonal columns heaves upright, bound in gold-veined runes. In its chest, a cracked lens holds a still image of a sunlit golden meadow, perfectly calm. | The runes match Archive transit script. | Built from the original stride gate's outer frame. The meadow is the paradise universe. | Deep | Loremaster |
-| Kaelen and Vyr | Boss room opens, first time | Two voices, one flickering silhouette, talking over each other: "Log entry four-one-one, gate stable, crossing at..." "...crossing at dawn, gate stable, log entry four-one-one..." | Caretaker-9 can match the log format to the lost early expedition from floor 2. | Absorbed by Thils. Their final log predates the inversion. | Guarded | Loremaster |
-| Halvard Quill | Boss room opens, first time | A tall figure in a Pale Lodge tracker's coat flickers into place and ticks something off a contract slip. He looks at your weakest member and smiles like he's found his mark. | Lodge records list Senior Tracker Halvard Quill as dead on a high-lethality contract here. | An absorbed echo. (proposed) Bringing his tags back to the Lodge could earn a commendation. | Guarded | Loremaster |
-| The Blind Architect | Boss room opens, first time | A shape made of nothing, edged in floating shards of basalt, kneels at a seam in the wall and smooths it closed, like someone mending a tear. | Caretaker-9 has no record of it. None at all. | The dungeon's closest brush with the campaign's big bad. | Deep | Loremaster |
-| The Gatewright | Boss room opens, first time | It turns, and its face is a thousand faces, with an engineer's tools welded to its hands. "It was meant to go both ways," it says, in all their voices. "It was meant to go both ways." | None. The Archive goes quiet. | The engineer who built the gate, fused with its core and the first thousand minds Thils absorbed. | Deep | Loremaster |
+| The Tessellated Warden | Boss defeated, first time | A hive of hexagonal columns heaves upright, bound in gold-veined runes. In its chest, a cracked lens holds a still image of a sunlit golden meadow, perfectly calm. | The runes match Archive transit script. | Built from the original stride gate's outer frame. The meadow is the paradise universe. | Deep | Loremaster |
+| Kaelen and Vyr | Boss defeated, first time | Two voices, one flickering silhouette, talking over each other: "Log entry four-one-one, gate stable, crossing at..." "...crossing at dawn, gate stable, log entry four-one-one..." | Caretaker-9 can match the log format to the lost early expedition from floor 2. | Absorbed by Thils. Their final log predates the inversion. | Guarded | Loremaster |
+| Halvard Quill | Boss defeated, first time | A tall figure in a Pale Lodge tracker's coat flickers into place and ticks something off a contract slip. He looks at your weakest member and smiles like he's found his mark. | Lodge records list Senior Tracker Halvard Quill as dead on a high-lethality contract here. | An absorbed echo. (proposed) Bringing his tags back to the Lodge could earn a commendation. | Guarded | Loremaster |
+| The Blind Architect | Boss defeated, first time | A shape made of nothing, edged in floating shards of basalt, kneels at a seam in the wall and smooths it closed, like someone mending a tear. | Caretaker-9 has no record of it. None at all. | The dungeon's closest brush with the campaign's big bad. | Deep | Loremaster |
+| The Gatewright | Boss defeated, first time | It turns, and its face is a thousand faces, with an engineer's tools welded to its hands. "It was meant to go both ways," it says, in all their voices. "It was meant to go both ways." | None. The Archive goes quiet. | The engineer who built the gate, fused with its core and the first thousand minds Thils absorbed. | Deep | Loremaster |
 
-Every boss has a card, in floor order: the five above plus Choir of the Hollow Column, Gilded Excavation Herd, The Lattice Spinner, The Stride Core, General Vane of the Tenth Stride, The Glass Hydra, The Chorus of Unseen Angles, The Inverted Reliquary, Ophaniel of the Inverted Bloom and The Sun-Eater's Husk.
+Every boss has a card, in floor order: the five above plus Choir of the Hollow Column, Gilded Excavation Herd, The Lattice Spinner, The Stride Core, General Vane of the Tenth Stride, The Glass Hydra, The Chorus of Unseen Angles, The Inverted Reliquary, Ophaniel of the Inverted Bloom and The Sun-Eater's Husk. Each boss card holds two texts: its opening scene (the first-sight description, shown to the DM alone as the boss room opens) and its read-aloud, spoken after the fight. The read-alouds in this table are the opening scenes.
 
 **Boon milestones.** Fire the first time anyone in the campaign levels, combines or evolves a boon: A boon deepens, Two echoes meet and A technique finished. All Open.
 
-**Enemy families.** Fire the first time the party meets a creature from each family, and fire as the room opens, like boss cards: Wardstones and Mazework (Open), The Lost and Absorbed Echoes (Guarded), Gate-Born and Inverted Paradise (Deep).
+**Enemy families.** Fire the first time the party meets a creature from each family, and fire as the room opens: Wardstones and Mazework (Open), The Lost and Absorbed Echoes (Guarded), Gate-Born and Inverted Paradise (Deep).
 
 ### The whole story
 
