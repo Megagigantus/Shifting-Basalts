@@ -24,6 +24,8 @@ export interface LoreCard {
   tier: LoreTier
   source: LoreSource
   readAloud: string
+  /** Boss cards: a first-sight description shown to the DM alone as the boss room opens. */
+  openingScene?: string
   push: string
   dmTruth: string
   /** The roll at the table that earns the push. Shown to the DM only; left off ad hoc answers. */

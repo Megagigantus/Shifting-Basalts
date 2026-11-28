@@ -279,6 +279,10 @@ function validateCard(
     errors.push(`${label}: readAloud must be a string`)
     valid = false
   }
+  if (raw.openingScene !== undefined && typeof raw.openingScene !== 'string') {
+    errors.push(`${label}: openingScene must be a string`)
+    valid = false
+  }
   if (typeof raw.push !== 'string') {
     errors.push(`${label}: push must be a string`)
     valid = false
@@ -365,6 +369,9 @@ function validateCard(
     order: index,
   }
 
+  if (typeof raw.openingScene === 'string') {
+    card.openingScene = raw.openingScene
+  }
   if (isPlainObject(raw.check)) {
     card.check = { skills: [...(raw.check.skills as string[])], dc: raw.check.dc as number }
   }
@@ -484,6 +491,9 @@ export function buildDeckExport(
       dmTruth: card.dmTruth,
       placeholders: [...card.placeholders],
       imageUrl: card.imageUrl,
+    }
+    if (typeof card.openingScene === 'string') {
+      clean.openingScene = card.openingScene
     }
     if (card.adHoc === true) {
       clean.adHoc = true
