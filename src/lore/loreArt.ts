@@ -1,12 +1,12 @@
 // Picture for a lore card: boss or enemy-family card art when triggered by
-// boss_first_meet / family_first_meet, then its own lore art (src/art/lore/<card id>),
+// boss_defeated / family_first_meet, then its own lore art (src/art/lore/<card id>),
 // card.imageUrl, its group's art (src/art/lore-groups/<group id>), or group.defaultImageUrl.
 import { artUrl, type ArtKind } from '../art'
 import { EMBEDDED_LORE_DECK } from './deck'
 import type { LoreCard, LoreGroup } from './types'
 
 const TRIGGER_ART_PREFIXES: readonly { prefix: string; kind: ArtKind }[] = [
-  { prefix: 'boss_first_meet:', kind: 'bosses' },
+  { prefix: 'boss_defeated:', kind: 'bosses' },
   { prefix: 'family_first_meet:', kind: 'families' },
 ]
 
