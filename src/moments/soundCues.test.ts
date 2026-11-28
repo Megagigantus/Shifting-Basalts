@@ -4,7 +4,7 @@ import soundCuesData from '../data/sound-cues.json'
 import { emptyDungeonLayer, emptyProfile, type Character } from '../model/character'
 import type { RunState } from '../model/run'
 import type { Slot } from '../rules/boons'
-import { bossOf } from '../rules/bosses'
+import { BOSSES, bossOf } from '../rules/bosses'
 import { relicOf, type LootItem, type LootPick } from '../rules/loot'
 import { conditionOf, type RoomView } from '../rules/rooms'
 import { newRunState } from '../rules/runFlow'
@@ -559,7 +559,7 @@ describe('cuesFromChange', () => {
     expect(cuesFromChange(prev, unknownRelic)).toEqual([])
   })
 
-  it('populates bossReveal fx with boss name, Floor N Guardian fallback subtitle, and boss art', () => {
+  it('populates bossReveal fx with boss name, its data subtitle, and boss art', () => {
     const prev = makeState()
     const bossId = 'tessellated-warden'
     const boss = bossOf(bossId)
@@ -570,6 +570,7 @@ describe('cuesFromChange', () => {
         roomView: makeRoomView({ floor: 1, room: 5, kind: 'boss', bossId }),
       },
     }
+    expect(boss.subtitle).toBeTruthy()
     expect(cuesFromChange(prev, next)).toEqual([
       {
         key: 'bossReveal',
@@ -577,11 +578,33 @@ describe('cuesFromChange', () => {
         fx: {
           name: 'bossReveal',
           text: boss.name,
-          subtitle: 'Floor 1 Guardian',
+          subtitle: boss.subtitle,
           image: artUrl('bosses', bossId),
         },
       },
     ])
+  })
+
+  it('falls back to a Floor N Guardian subtitle when a boss has none', () => {
+    const prev = makeState()
+    const bossId = 'tessellated-warden'
+    const boss = bossOf(bossId) as { subtitle?: string }
+    const saved = boss.subtitle
+    // Every boss has a subtitle in the data now, so remove one for this test.
+    delete boss.subtitle
+    try {
+      const next: RunState = {
+        ...prev,
+        run: { ...prev.run, roomView: makeRoomView({ floor: 1, room: 5, kind: 'boss', bossId }) },
+      }
+      expect(cuesFromChange(prev, next)[0].fx?.subtitle).toBe('Floor 1 Guardian')
+    } finally {
+      boss.subtitle = saved
+    }
+  })
+
+  it('gives every boss in the data a non-empty subtitle', () => {
+    for (const boss of BOSSES) expect(boss.subtitle, boss.id).toBeTruthy()
   })
 
   it('emits trap key with fx name condition and text on condition reveal, and fx name trap on new trick', () => {

@@ -35,6 +35,7 @@
     {
       "id": "tessellated-warden",
       "name": "The Tessellated Warden",
+      "subtitle": "Keeper of the Golden Lens",
       "floor": 1,
       "role": "Heavy tank and zone controller.",
       "acAdjust": 2,
@@ -59,6 +60,7 @@
     {
       "id": "choir-hollow-column",
       "name": "Choir of the Hollow Column",
+      "subtitle": "A Hundred Voices, None Present",
       "floor": 1,
       "role": "Stationary artillery with 4 destructible pipe clusters.",
       "acAdjust": 0,
@@ -82,6 +84,7 @@
     {
       "id": "gilded-excavation-herd",
       "name": "Gilded Excavation Herd",
+      "subtitle": "Excavate to Foundation",
       "floor": 1,
       "role": "Summoner and pack controller: a golem and two hounds.",
       "acAdjust": 0,
@@ -112,6 +115,7 @@
     {
       "id": "kaelen-and-vyr",
       "name": "Kaelen and Vyr, the Fractured Striders",
+      "subtitle": "Log Entry Four-One-One",
       "floor": 2,
       "role": "Dual-form skirmisher that swaps forms each round or after heavy damage.",
       "acAdjust": 0,
@@ -145,6 +149,7 @@
     {
       "id": "halvard-quill",
       "name": "Senior Tracker Halvard Quill",
+      "subtitle": "Every Contract Comes Due",
       "floor": 2,
       "role": "Trap-setter and single-target executioner.",
       "acAdjust": 1,
@@ -170,6 +175,7 @@
     {
       "id": "lattice-spinner",
       "name": "The Lattice Spinner",
+      "subtitle": "Holder of the Humming Web",
       "floor": 2,
       "role": "High-mobility controller.",
       "acAdjust": 1,
@@ -194,6 +200,7 @@
     {
       "id": "stride-core",
       "name": "The Stride Core",
+      "subtitle": "The Breathing Light",
       "floor": 3,
       "role": "Artillery and hazard generator.",
       "acAdjust": -1,
@@ -217,6 +224,7 @@
     {
       "id": "general-vane",
       "name": "General Vane of the Tenth Stride",
+      "subtitle": "Hold the Line",
       "floor": 3,
       "role": "Stance-switching juggernaut.",
       "acAdjust": 2,
@@ -241,6 +249,7 @@
     {
       "id": "glass-hydra",
       "name": "The Glass Hydra",
+      "subtitle": "Many Heads, Many Shadows",
       "floor": 3,
       "role": "Multi-headed brawler.",
       "acAdjust": 0,
@@ -263,6 +272,7 @@
     {
       "id": "blind-architect",
       "name": "The Blind Architect",
+      "subtitle": "Mender of Seams",
       "floor": 4,
       "role": "Control and sight manipulation.",
       "acAdjust": 1,
@@ -286,6 +296,7 @@
     {
       "id": "chorus-unseen-angles",
       "name": "The Chorus of Unseen Angles",
+      "subtitle": "Glimpsed, Never Seen",
       "floor": 4,
       "role": "Shared-HP trio in different corners.",
       "acAdjust": 1,
@@ -309,6 +320,7 @@
     {
       "id": "inverted-reliquary",
       "name": "The Inverted Reliquary",
+      "subtitle": "Every Shelf Scrubbed Clean",
       "floor": 4,
       "role": "Mimics the party's builds.",
       "acAdjust": 2,
@@ -332,6 +344,7 @@
     {
       "id": "ophaniel",
       "name": "Ophaniel of the Inverted Bloom",
+      "subtitle": "The Welcome, Sung Backward",
       "floor": 5,
       "role": "The Wounded Idol, then The Gate Opens at Bloodied.",
       "acAdjust": 1,
@@ -357,6 +370,7 @@
     {
       "id": "sun-eaters-husk",
       "name": "The Sun-Eater's Husk",
+      "subtitle": "The Leviathan in the Stone",
       "floor": 5,
       "role": "Starving Gold, then Supernova Core at Bloodied.",
       "acAdjust": 2,
@@ -382,6 +396,7 @@
     {
       "id": "gatewright",
       "name": "The Gatewright",
+      "subtitle": "It Was Meant to Go Both Ways",
       "floor": 5,
       "role": "The Master Builder, then The Fractured Horizon at Bloodied.",
       "acAdjust": 1,
