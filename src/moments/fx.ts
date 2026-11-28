@@ -152,7 +152,7 @@ let cv: Canvas | null = null
 let ctx: C2D | null = null
 let W = 1, H = 1, DPR = 1
 let reduced = false, lite = false, density = 1, pixBudget = 2.6e6
-let shakeEl: HTMLElement | null = null, shaking = false
+let shakeEl: HTMLElement | null = null, shaking = false, savedOverflow = ''
 let running = false, rafId = 0, lastNow = 0, slow = 0
 let active: FxEvent[] = []
 let shakes: { t0: number; amp: number; decay: number }[] = []
@@ -203,10 +203,16 @@ export function destroyFx(): void {
   if (rafId) cancelAnimationFrame(rafId)
   running = false
   removeEventListener('resize', resize)
-  if (shakeEl) shakeEl.style.transform = ''
+  stopShake()
   if (cv?.parentNode) cv.parentNode.removeChild(cv)
   cv = null; ctx = null
-  active = []; shakes = []; shaking = false
+  active = []; shakes = []
+}
+
+function stopShake(): void {
+  if (shaking) document.documentElement.style.overflowX = savedOverflow
+  if (shakeEl) shakeEl.style.transform = ''
+  shaking = false
 }
 
 /** Play an effect. Returns false when the canvas is not mounted or the effect is off. */
@@ -422,12 +428,13 @@ function frame(now: number): void {
   })
   if (shakeEl) {
     if (amp > 0.2) {
+      // Clip the page while shaking so the offset never flashes a scrollbar.
+      if (!shaking) { savedOverflow = document.documentElement.style.overflowX; document.documentElement.style.overflowX = 'clip' }
       shakeEl.style.transform =
         `translate3d(${(noise1(t * 24, 1) * amp).toFixed(2)}px, ${(noise1(t * 26, 2) * amp).toFixed(2)}px, 0)`
       shaking = true
     } else if (shaking) {
-      shakeEl.style.transform = ''
-      shaking = false
+      stopShake()
     }
   }
 
