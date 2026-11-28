@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { emptySlots, takeBoon } from '../rules/boons'
 import { accentFor, cardFromHidden, cardFromOffer, revealOrder, tierFor, type RevealCard } from './revealTier'
+import { hasSynth } from './synth'
 import { checkTheme, THEME, type MomentTheme } from './theme'
 
 function cloneTheme(): MomentTheme {
@@ -10,6 +11,14 @@ function cloneTheme(): MomentTheme {
 describe('moment theme', () => {
   it('passes checkTheme on the shipped config', () => {
     expect(checkTheme(THEME)).toEqual([])
+  })
+
+  it('gives Fusion and Evolution a lead-in sound that has a synth recipe', () => {
+    for (const id of ['fused', 'evolved']) {
+      const lead = THEME.tiers.find((t) => t.id === id)?.leadSoundKey
+      expect(lead, id).toBeTruthy()
+      expect(hasSynth(lead!), id).toBe(true)
+    }
   })
 
   it('catches unknown tiers, missing presets, missing sounds and bad colors', () => {
@@ -24,6 +33,10 @@ describe('moment theme', () => {
     const missingSound = cloneTheme()
     missingSound.accents[0].soundKey = 'missingSound'
     expect(checkTheme(missingSound).some((p) => p.includes('missingSound'))).toBe(true)
+
+    const missingLead = cloneTheme()
+    missingLead.tiers[0].leadSoundKey = 'missingLead'
+    expect(checkTheme(missingLead).some((p) => p.includes('missingLead'))).toBe(true)
 
     const badColor = cloneTheme()
     badColor.tiers[0].color = 'purple'

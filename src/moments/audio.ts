@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { Howl, Howler } from 'howler'
 import { getDeviceSettings, subscribeDeviceSettings } from './device'
 import { THEME, type MomentTheme } from './theme'
-import { playSynth, type SynthOptions } from './synth'
+import { playSynth, stopSynth, type SynthOptions } from './synth'
 
 interface HowlEntry {
   howl: Howl
@@ -196,6 +196,7 @@ export function stopAllSounds(): void {
   } catch {
     // Ignore environments without audio support.
   }
+  stopSynth()
 }
 
 /** Whether a sound key currently resolves to a loaded audio file, a loading file, or the synth fallback. */

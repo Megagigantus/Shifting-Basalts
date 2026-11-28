@@ -441,6 +441,19 @@ export function TableSpotlight({
           })
         }
 
+        // Lead-in sound timed to the build-up above (the spotlight starts its
+        // tremble and merge a beat after the pause begins), landing on the flip.
+        const leadKey = tier.leadSoundKey
+        const leadStart =
+          card.tier === 'evolved'
+            ? cursor + Math.min(0.12, hesSec * 0.15)
+            : card.cardKind === 'combination'
+              ? cursor + Math.min(0.25, hesSec * 0.2)
+              : cursor
+        if (leadKey && flipStart - leadStart > 0.25) {
+          tl.call(() => playSound(leadKey, { span: flipStart - leadStart }), undefined, leadStart)
+        }
+
         // Trigger sounds, accessible announcement, and particles at the flip moment.
         tl.call(
           () => {

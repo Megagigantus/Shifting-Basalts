@@ -8,6 +8,8 @@ export interface RevealTier {
   glowIntensity: number
   particlePreset: string
   soundKey: string
+  /** Optional sound started when the pause before the flip begins, timed to build into the flip (the synth gets the pause length). */
+  leadSoundKey?: string
   hesitationMs: number
   shake: boolean
   spotlight: boolean
@@ -187,6 +189,9 @@ export function checkTheme(theme: MomentTheme): string[] {
     }
     if (!Object.hasOwn(theme.sounds, tier.soundKey)) {
       problems.push(`Tier "${tier.id}" references unknown soundKey "${tier.soundKey}"`)
+    }
+    if (tier.leadSoundKey !== undefined && !Object.hasOwn(theme.sounds, tier.leadSoundKey)) {
+      problems.push(`Tier "${tier.id}" references unknown leadSoundKey "${tier.leadSoundKey}"`)
     }
   }
 

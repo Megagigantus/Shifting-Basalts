@@ -12,7 +12,7 @@ import { Howler } from 'howler'
 
 /** Every sound key with a synthesized recipe. */
 export const SYNTH_KEYS = [
-  'deal', 'dim', 'flipNew', 'flipDeepened', 'flipHidden', 'flipFused', 'flipEvolved',
+  'deal', 'dim', 'flipNew', 'flipDeepened', 'flipHidden', 'fuseLead', 'flipFused', 'evolveLead', 'flipEvolved',
   'accentThils', 'claimed', 'conditionMet',
   'roomOpen', 'bossReveal', 'shift', 'trap', 'loot',
   'lootCommon', 'lootUncommon', 'lootRare', 'lootVeryRare', 'lootLegendary',
@@ -29,6 +29,8 @@ export interface SynthOptions {
   delay?: number
   /** False turns off the small random pitch variation. */
   vary?: boolean
+  /** Lead-in sounds: seconds from start until the impact they build to (the card flip). */
+  span?: number
 }
 
 interface Bus {
@@ -44,10 +46,11 @@ interface Voice {
   rev: GainNode
 }
 
-type Recipe = (v: Voice, t: number, k: number) => void
+type Recipe = (v: Voice, t: number, k: number, span: number) => void
 
 const buses = new WeakMap<BaseAudioContext, Bus>()
 const broken = new Set<string>()
+const liveVoices = new Set<Voice>()
 let ac: BaseAudioContext
 
 const mtof = (n: number) => 440 * Math.pow(2, (n - 69) / 12)
@@ -96,8 +99,11 @@ export function scheduleSynth(
     const t = ctx.currentTime + 0.01 + delay
     const vol = Math.max(0, Math.min(1, opts.volume ?? 1)) * (TRIM[key as SynthKey] ?? 1)
     const live = !(typeof OfflineAudioContext === 'function' && ctx instanceof OfflineAudioContext)
-    const v = makeVoice(bus, vol, live ? delay + (LENGTH[key as SynthKey] ?? 4) + 3 : 0)
-    recipe(v, t, opts.vary === false ? 1 : rand(0.985, 1.015))
+    const span = Math.max(0.3, opts.span ?? 1.2)
+    const isLead = key === 'fuseLead' || key === 'evolveLead'
+    const life = delay + (LENGTH[key as SynthKey] ?? 4) + (isLead ? span : 0) + 3
+    const v = makeVoice(bus, vol, live ? life : 0)
+    recipe(v, t, opts.vary === false ? 1 : rand(0.985, 1.015), span)
     return true
   } catch (err) {
     broken.add(key)
@@ -165,12 +171,33 @@ function hallIR(ctx: BaseAudioContext, seconds: number): AudioBuffer {
 function makeVoice(bus: Bus, vol: number, life: number): Voice {
   const sfx = ac.createGain(); sfx.gain.value = vol; sfx.connect(bus.sfx)
   const rev = ac.createGain(); rev.gain.value = vol; rev.connect(bus.rev)
+  const v = { sfx, rev }
   if (life > 0) {
+    liveVoices.add(v)
     setTimeout(() => {
+      liveVoices.delete(v)
       try { sfx.disconnect(); rev.disconnect() } catch { /* already gone */ }
     }, life * 1000)
   }
-  return { sfx, rev }
+  return v
+}
+
+/** Fade out and cut every synthesized sound still ringing (e.g. when a reveal is skipped). */
+export function stopSynth(): void {
+  for (const v of liveVoices) {
+    try {
+      const now = v.sfx.context.currentTime
+      for (const g of [v.sfx.gain, v.rev.gain]) {
+        g.cancelScheduledValues(now)
+        g.setValueAtTime(g.value, now)
+        g.linearRampToValueAtTime(0, now + 0.06)
+      }
+      setTimeout(() => {
+        try { v.sfx.disconnect(); v.rev.disconnect() } catch { /* already gone */ }
+      }, 100)
+    } catch { /* context gone */ }
+  }
+  liveVoices.clear()
 }
 
 /* ------------------------------------------------------------------ */
@@ -532,23 +559,135 @@ const RECIPES: Record<SynthKey, Recipe> = {
     out(g, v, 0.8, 0.5)
   },
 
-  // Fusion (blue): two tones slide into one, a hum, then a bell chord
-  flipFused(v, t, k) {
-    converge(v, t, 74, 0.28, 1.2, 0.11, k)
-    ;[74, 78, 81].forEach((n, i) => bell(v, t + 0.28 + i * 0.03, n + 12, 0.07, 1.4, 0.6, k, (i - 1) * 0.4))
-    const o = O('sine', mtof(50) * k, t + 0.26, t + 1.5), g = G(0)
-    swell(g.gain, t + 0.26, 0.05, 0.14, 0.3, 0.8); o.connect(g)
-    out(g, v, 0.9, 0.3)
-    shimmer(v, t + 0.3, 0.6, 0.025, k, 7)
+  // Fusion lead-in, timed to the two mini source cards (fuseTimeline.addFuseMerge):
+  // each boon arrives with its own tone, left and right, they hover apart while
+  // the cards drift, then both slide into one pitch as the cards rush together.
+  fuseLead(v, t, k, span) {
+    const S = span
+    const compressed = S < 0.65
+    const enter = compressed ? S * 0.3 / 0.65 : 0.3
+    const rush = compressed ? S * 0.35 / 0.65 : 0.35
+    const rushStart = t + S - rush, end = t + S
+    const target = mtof(74) * k // the tone they become: D5
+    const voices: [number, number, number][] = [[71, -0.7, 0], [78, 0.7, 0.05]] // B4 left, F#5 right
+    for (const [note, pan, lag] of voices) {
+      const t0 = t + Math.min(lag, enter * 0.5)
+      const f = mtof(note) * k
+      const p = ac.createStereoPanner()
+      p.pan.setValueAtTime(pan, t0)
+      p.pan.setValueAtTime(pan, rushStart)
+      p.pan.linearRampToValueAtTime(0, end)
+      const env = G(0)
+      env.gain.setValueAtTime(0, t0)
+      env.gain.linearRampToValueAtTime(0.5, t0 + enter)
+      env.gain.setValueAtTime(0.5, rushStart)
+      env.gain.exponentialRampToValueAtTime(1, end)
+      env.gain.linearRampToValueAtTime(0, end + 0.07)
+      const vib = O('sine', 5.2 + lag * 8, t0, end + 0.1), vg = G(f * 0.004)
+      vib.connect(vg)
+      for (const [type, mult, amp] of [['sine', 1, 0.07], ['triangle', 2, 0.025]] as const) {
+        const o = O(type, f * mult, t0, end + 0.1)
+        o.frequency.setValueAtTime(f * mult, rushStart)
+        o.frequency.exponentialRampToValueAtTime(target * mult, end)
+        vg.connect(o.frequency)
+        const g = G(amp); o.connect(g); g.connect(env)
+      }
+      env.connect(p)
+      out(p, v, 0.75, 0.45)
+      // A small chime as each card appears
+      bell(v, t0, note + 12, 0.035, 0.6, 0.5, k, pan, 0.5)
+    }
+    // Air rushing in as the cards collide
+    breath(v, rushStart, rush, 0.1, 500 * k, 3200 * k, 0.4, 1)
   },
 
-  // Evolution (purple): impact, crackle, a bell cascade climbing, a long shimmer
+  // Fusion impact (blue), at the merge flash: the two tones are now one,
+  // blooming into a full chord with a beating "atom" hum underneath
+  flipFused(v, t, k) {
+    const f = mtof(74) * k
+    const env = G(0)
+    env.gain.setValueAtTime(0.0001, t)
+    env.gain.linearRampToValueAtTime(0.14, t + 0.02)
+    env.gain.setValueAtTime(0.14, t + 0.5)
+    env.gain.exponentialRampToValueAtTime(0.0001, t + 2.0)
+    // The fused tone plus the chord it opens into (root below, fifth and octave above)
+    for (const [mult, amp, delay] of [[1, 1, 0], [1.003, 0.6, 0], [0.5, 0.5, 0.05], [1.5, 0.35, 0.09], [2, 0.25, 0.13]]) {
+      const o = O(mult === 1.5 ? 'triangle' : 'sine', f * mult, t + delay, t + 2.1), g = G(0)
+      g.gain.setValueAtTime(0, t + delay)
+      g.gain.linearRampToValueAtTime(amp, t + delay + 0.08)
+      o.connect(g); g.connect(env)
+    }
+    out(env, v, 0.7, 0.7)
+    thud(v, t, 150 * k, 45 * k, 0.35, 0.5)
+    breath(v, t, 0.6, 0.12, 4200 * k, 500 * k, 0.6, 0.9) // the shockwave ring
+    ;[86, 90, 93].forEach((n, i) => bell(v, t + 0.02 + i * 0.03, n, 0.05, 1.5, 0.7, k, (i - 1) * 0.5))
+    shimmer(v, t + 0.15, 0.8, 0.025, k, 9)
+  },
+
+  // Evolution lead-in, timed to the charge-up (BoonRevealPlayer tremble,
+  // evolveTimeline.addEvolveCharge cracks, the lightning bolt): a hum rises and
+  // rattles faster as the card trembles, crackles spread with the cracks, and a
+  // zap tears down the screen in the last 0.12 s as the bolt draws.
+  evolveLead(v, t, k, span) {
+    const S = span, end = t + S, strike = end - Math.min(0.12, S * 0.2)
+    // Rising, rattling hum
+    const sum = G(0.5)
+    for (const m of [1, 1.008, 2]) {
+      const o = O('sawtooth', 55 * m * k, t, end + 0.05)
+      o.frequency.setValueAtTime(55 * m * k, t)
+      o.frequency.exponentialRampToValueAtTime(116 * m * k, end)
+      o.connect(sum)
+    }
+    const lp = F('lowpass', 140, 2.5)
+    lp.frequency.setValueAtTime(140, t)
+    lp.frequency.exponentialRampToValueAtTime(2200, end)
+    const trem = G(1)
+    const rattle = O('square', 20, t, end + 0.05), depth = G(0)
+    depth.gain.setValueAtTime(0, t)
+    depth.gain.linearRampToValueAtTime(0.55, end)
+    rattle.frequency.setValueAtTime(9, t)
+    rattle.frequency.linearRampToValueAtTime(20, end)
+    rattle.connect(depth); depth.connect(trem.gain)
+    const env = G(0)
+    env.gain.setValueAtTime(0.0001, t)
+    env.gain.exponentialRampToValueAtTime(0.3, strike)
+    env.gain.linearRampToValueAtTime(0, end + 0.03)
+    sum.connect(lp); lp.connect(trem); trem.connect(env)
+    out(env, v, 0.8, 0.3)
+    // Cracks: crackle that starts a quarter in and thickens toward the strike
+    const crackStart = t + S * 0.25, crackSpan = strike - crackStart
+    for (let i = 0; i < 26; i++) {
+      const tt = crackStart + Math.sqrt(Math.random()) * crackSpan
+      const grow = (tt - crackStart) / Math.max(0.01, crackSpan)
+      noiseBurst(v, tt, 'highpass', rand(3000, 7000), 0.8, 0.05 + 0.12 * grow, rand(0.004, 0.015), 0.15, rand(-0.7, 0.7))
+    }
+    // The bolt: a tearing zap falling in pitch, with three snaps, landing on the flip
+    const zap = N(strike, end + 0.04), bp = F('bandpass', 9000, 1.4)
+    bp.frequency.setValueAtTime(9000, strike)
+    bp.frequency.exponentialRampToValueAtTime(1400, end)
+    const zg = G(0)
+    zg.gain.setValueAtTime(0.0001, strike)
+    zg.gain.exponentialRampToValueAtTime(0.45, end)
+    zg.gain.linearRampToValueAtTime(0, end + 0.03)
+    zap.connect(bp); bp.connect(zg)
+    out(zg, v, 0.85, 0.3)
+    const buzz = O('sawtooth', 140 * k, strike, end), bz = G(0)
+    perc(bz.gain, strike, 0.06, end - strike)
+    buzz.connect(bz); out(bz, v, 0.7, 0.2)
+    for (const d of [0, 0.45, 0.8]) noiseBurst(v, strike + (end - strike) * d, 'highpass', 2500, 0.7, 0.3, 0.012, 0.1)
+  },
+
+  // Evolution impact (purple), when the bolt lands: a thunderclap, then a bell
+  // cascade climbing out of it, with the card's electricity still fizzing
   flipEvolved(v, t, k) {
-    thud(v, t, 120 * k, 40 * k, 0.5, 0.6)
-    crackle(v, t, 0.35, 0.18, 16)
-    ;[74, 78, 81, 86].forEach((n, i) => bell(v, t, n, 0.05, 1.6, 0.6, k, (i - 1.5) * 0.3))
-    ;[81, 83, 86, 88, 90, 93].forEach((n, i) => bell(v, t + 0.08 + i * 0.05, n, 0.05, 1.2, 0.7, k, (i / 5 - 0.5) * 1.4))
-    shimmer(v, t + 0.3, 1.1, 0.03, k, 14)
+    noiseBurst(v, t, 'highpass', 1200, 0.6, 0.6, 0.07, 0.3)
+    crackle(v, t, 0.1, 0.35, 18)
+    boom(v, t, 0.55, 1.6, k, 64)
+    thunder(v, t + 0.06, 0.32)
+    ;[74, 78, 81, 86].forEach((n, i) => bell(v, t + 0.05, n, 0.05, 1.6, 0.6, k, (i - 1.5) * 0.3))
+    ;[81, 83, 86, 88, 90, 93].forEach((n, i) => bell(v, t + 0.12 + i * 0.05, n, 0.05, 1.2, 0.7, k, (i / 5 - 0.5) * 1.4))
+    crackle(v, t + 0.3, 0.9, 0.06, 10) // electric linger
+    shimmer(v, t + 0.35, 1.1, 0.03, k, 14)
   },
 
   // Thils's touch, layered on any tier: a golden choir and a deep prayer bell
@@ -626,7 +765,7 @@ const RECIPES: Record<SynthKey, Recipe> = {
   // ---- Loot, by the best item in the drop ----
 
   // Generic loot (no rarity known)
-  loot(v, t, k) { RECIPES.lootUncommon(v, t, k) },
+  loot(v, t, k, span) { RECIPES.lootUncommon(v, t, k, span) },
 
   // Common or trinket: a couple of coins
   lootCommon(v, t, k) {
@@ -796,7 +935,7 @@ const RECIPES: Record<SynthKey, Recipe> = {
 
 /** How long each recipe rings, in seconds. */
 const LENGTH: Partial<Record<SynthKey, number>> = {
-  deal: 0.8, dim: 1.2, flipNew: 1, flipDeepened: 1.3, flipHidden: 2.4, flipFused: 2, flipEvolved: 2.2,
+  deal: 0.8, dim: 1.2, flipNew: 1, flipDeepened: 1.3, flipHidden: 2.4, fuseLead: 0.4, flipFused: 2.3, evolveLead: 0.4, flipEvolved: 2.6,
   accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, shift: 2, trap: 1.3,
   lootCommon: 0.6, lootUncommon: 1.6, lootRare: 2, lootVeryRare: 2.6, lootLegendary: 4.6,
   fusionDone: 2.4, evolutionDone: 2.8, lore: 3.2, spendBasalts: 1.4, spendDevotions: 2.6,
@@ -810,7 +949,7 @@ const LENGTH: Partial<Record<SynthKey, number>> = {
  * dungeon cues -18 to -12, and the Vault opening loudest at -11.
  */
 const TRIM: Partial<Record<SynthKey, number>> = {
-  deal: 1.74, dim: 0.36, flipNew: 2.88, flipDeepened: 2.72, flipHidden: 0.67, flipFused: 0.63, flipEvolved: 1.8,
+  deal: 1.74, dim: 0.36, flipNew: 2.88, flipDeepened: 2.72, flipHidden: 0.67, fuseLead: 1, flipFused: 0.85, evolveLead: 0.85, flipEvolved: 0.5,
   accentThils: 1.33, claimed: 2.75, conditionMet: 0.87, roomOpen: 0.45, bossReveal: 0.7, shift: 1.64, trap: 2.6,
   loot: 1.88, lootCommon: 3.09, lootUncommon: 1.88, lootRare: 2.37, lootVeryRare: 2.88, lootLegendary: 0.87,
   fusionDone: 0.75, evolutionDone: 1.23, lore: 1.11, spendBasalts: 0.56, spendDevotions: 0.94,
