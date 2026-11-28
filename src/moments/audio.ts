@@ -197,3 +197,17 @@ export function stopAllSounds(): void {
     // Ignore environments without audio support.
   }
 }
+
+/** Whether a sound key currently resolves to a loaded audio file, a loading file, or the synth fallback. */
+export function soundSource(key: string): 'file' | 'synth' | 'loading' {
+  const entry = howlCache.get(key)
+  if (!entry) return 'synth'
+  try {
+    const state = entry.howl.state()
+    if (state === 'loaded') return 'file'
+    if (state === 'loading') return 'loading'
+  } catch {
+    // Ignore environments without audio support.
+  }
+  return 'synth'
+}
