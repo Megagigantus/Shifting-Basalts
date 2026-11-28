@@ -21,6 +21,8 @@ type BossTemplate = Omit<(typeof bossData.bosses)[number], 'abilityRanks' | 'pro
   legendaryOptions?: { name: string; text: string }[]
   phase2ExtraLegendaryActions?: number
   shiftAction: { name: string; text: string; cycleFloors?: number[] }
+  /** Optional line under the boss's name on the Table title card (DM-written flavor, no mechanics). */
+  subtitle?: string
 }
 
 export const BOSSES = bossData.bosses as unknown as BossTemplate[]
