@@ -14,7 +14,8 @@ import { Howler } from 'howler'
 export const SYNTH_KEYS = [
   'deal', 'dim', 'flipNew', 'flipDeepened', 'flipHidden', 'fuseLead', 'flipFused', 'evolveLead', 'flipEvolved',
   'accentThils', 'claimed', 'conditionMet',
-  'roomOpen', 'bossReveal', 'bossPhase2', 'shift', 'trap', 'loot',
+  'roomOpen', 'bossReveal', 'bossPhase2', 'bossDefeated', 'shift', 'trap',
+  'playerDown', 'playerVanished', 'partyWipe', 'loot',
   'lootCommon', 'lootUncommon', 'lootRare', 'lootVeryRare', 'lootLegendary',
   'fusionDone', 'evolutionDone', 'lore', 'spendBasalts', 'spendDevotions',
   'vaultOpen', 'relicClaimed', 'relicWake',
@@ -789,6 +790,16 @@ const RECIPES: Record<SynthKey, Recipe> = {
     timpani(v, t + 0.5, 38, 0.55, k)
   },
 
+  // Resonant D major triumph chord with a timpani hit, then an echoing stone settle
+  bossDefeated(v, t, k) {
+    timpani(v, t, 38, 0.6, k)
+    brass(v, t, [38, 50, 57, 62, 66, 69], 2.0, 0.32, k, 0.05)
+    choir(v, t + 0.08, D_MAJ, 0.25, 0.9, 1.5, 0.26, k)
+    thud(v, t + 1.35, 95 * k, 36 * k, 0.45, 0.55)
+    grind(v, t + 1.45, 1.1, 0.22, 240 * k, 140 * k, -0.25)
+    dust(v, t + 1.85, 0.9, 0.05)
+  },
+
   // The floor lurching, columns sliding and locking
   shift(v, t, k) {
     thud(v, t, 95 * k, 38 * k, 0.6, 0.6)
@@ -809,6 +820,67 @@ const RECIPES: Record<SynthKey, Recipe> = {
     thud(v, t + 0.09, 190 * k, 60 * k, 0.45, 0.18)
     // A low dissonant ring hangs in the air after the snap
     bell(v, t + 0.1, 61, 0.05, 1.0, 0.7, k, 0, 0.3, 2.37)
+  },
+
+  // Low, hollow bell toll with a soft dark hum underneath
+  playerDown(v, t, k) {
+    prayerBell(v, t, 50, 0.15, k, 0.85)
+    hum(v, t + 0.05, 2.4, 73.4 * k, 0.09, 150, 3.5)
+  },
+
+  // Eerie winding-maze shimmer: rising-then-falling detuned swirl and breathy noise fading away
+  playerVanished(v, t, k) {
+    breath(v, t, 1.3, 0.11, 550 * k, 2200 * k, 0.85, 1.5, -0.25)
+    breath(v, t + 0.7, 1.6, 0.08, 2000 * k, 340 * k, 0.9, 1.4, 0.25)
+    converge(v, t + 0.05, 62, 0.85, 1.7, 0.09, k)
+    for (const [note, peakMult, endMult, pan0, pan1] of [[74, 1.12, 0.84, -0.65, 0.55], [77, 1.09, 0.79, 0.65, -0.55]] as const) {
+      const f = mtof(note) * k
+      const o = O('sine', f, t, t + 2.2)
+      o.frequency.setValueAtTime(f, t)
+      o.frequency.exponentialRampToValueAtTime(f * peakMult, t + 0.75)
+      o.frequency.exponentialRampToValueAtTime(f * endMult, t + 2.15)
+      const p = ac.createStereoPanner()
+      p.pan.setValueAtTime(pan0, t)
+      p.pan.linearRampToValueAtTime(pan1, t + 2.15)
+      const g = G(0); swell(g.gain, t, 0.35, 0.045, 0.4, 1.4)
+      o.connect(p); p.connect(g)
+      out(g, v, 0.35, 0.95)
+    }
+    shimmer(v, t + 0.25, 1.6, 0.022, k, 12)
+  },
+
+  // Heavy descending basalt rumble fading to silence, ending on a quiet low D minor drone
+  partyWipe(v, t, k) {
+    boom(v, t, 0.75, 2.4, k, 68)
+    const sub = O('sine', 62 * k, t, t + 3.2)
+    sub.frequency.setValueAtTime(62 * k, t)
+    sub.frequency.exponentialRampToValueAtTime(24 * k, t + 2.8)
+    const subG = G(0); swell(subG.gain, t, 0.08, 0.5, 0.7, 2.3)
+    sub.connect(subG)
+    out(subG, v, 0.9, 0.3)
+    grind(v, t + 0.08, 2.8, 0.38, 360 * k, 110 * k, -0.3)
+    grind(v, t + 0.16, 2.7, 0.25, 390 * k, 120 * k, 0.3)
+    thud(v, t + 0.25, 115 * k, 38 * k, 0.48, 0.5)
+    thud(v, t + 0.95, 95 * k, 34 * k, 0.38, 0.5)
+    thud(v, t + 1.85, 82 * k, 30 * k, 0.28, 0.45)
+    dust(v, t + 1.1, 1.5, 0.05)
+
+    const droneStart = t + 1.4, droneEnd = t + 4.35, sum = G(1)
+    const notes = [38, 45, 50, 53]
+    for (const n of notes) {
+      for (const det of [-5, 5]) {
+        const o = O('sawtooth', mtof(n) * k, droneStart, droneEnd)
+        o.detune.value = det
+        const g = G(0.2 / notes.length); o.connect(g); g.connect(sum)
+      }
+    }
+    const lp = F('lowpass', 420, 1.0)
+    lp.frequency.setValueAtTime(420, droneStart)
+    lp.frequency.exponentialRampToValueAtTime(110, droneEnd - 0.05)
+    const dg = G(0); swell(dg.gain, droneStart, 0.7, 0.12, 0.5, 1.7)
+    sum.connect(lp); lp.connect(dg)
+    out(dg, v, 0.5, 0.75, -0.15)
+    out(dg, v, 0.3, 0.55, 0.15)
   },
 
   // ---- Loot, by the best item in the drop ----
@@ -985,7 +1057,8 @@ const RECIPES: Record<SynthKey, Recipe> = {
 /** How long each recipe rings, in seconds. */
 const LENGTH: Partial<Record<SynthKey, number>> = {
   deal: 0.8, dim: 1.2, flipNew: 1, flipDeepened: 1.3, flipHidden: 2.4, fuseLead: 0.4, flipFused: 2.3, evolveLead: 0.4, flipEvolved: 2.6,
-  accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, bossPhase2: 3.2, shift: 2, trap: 1.3,
+  accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, bossPhase2: 3.2, bossDefeated: 3.5, shift: 2, trap: 1.3,
+  playerDown: 3, playerVanished: 2.5, partyWipe: 4.5,
   lootCommon: 0.6, lootUncommon: 1.6, lootRare: 2, lootVeryRare: 2.6, lootLegendary: 4.6,
   fusionDone: 2.4, evolutionDone: 2.8, lore: 3.2, spendBasalts: 1.4, spendDevotions: 2.6,
   vaultOpen: 6, relicClaimed: 3, relicWake: 3.4,
@@ -1001,7 +1074,11 @@ const TRIM: Partial<Record<SynthKey, number>> = {
   deal: 1.74, dim: 0.36, flipNew: 2.88, flipDeepened: 2.72, flipHidden: 0.67, fuseLead: 1, flipFused: 0.85, evolveLead: 0.85, flipEvolved: 0.5,
   accentThils: 1.33, claimed: 2.75, conditionMet: 0.87, roomOpen: 0.45, bossReveal: 0.7,
   bossPhase2: 0.7, // estimate (not measured; matched to bossReveal)
+  bossDefeated: 0.7, // estimate (not measured; near bossReveal)
   shift: 1.64, trap: 2.6,
+  playerDown: 0.65, // estimate (not measured; below dungeon cues, quieter than trap)
+  playerVanished: 0.75, // estimate (not measured; light and mysterious)
+  partyWipe: 0.55, // estimate (not measured; heavy rumble near roomOpen/bossReveal)
   loot: 1.88, lootCommon: 3.09, lootUncommon: 1.88, lootRare: 2.37, lootVeryRare: 2.88, lootLegendary: 0.87,
   fusionDone: 0.75, evolutionDone: 1.23, lore: 1.11, spendBasalts: 0.56, spendDevotions: 0.94,
   vaultOpen: 0.84, relicClaimed: 1.86, relicWake: 1.36,
