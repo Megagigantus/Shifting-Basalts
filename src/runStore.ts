@@ -413,8 +413,42 @@ export async function cancelRun(state: RunState): Promise<void> {
     batch.update(doc(db, 'characters', player.characterId), { activeRunId: null, updatedAt: serverTimestamp() })
   }
   batch.delete(doc(db, 'runs', state.run.id, 'dmOnly', 'room'))
+  batch.delete(doc(db, 'runs', state.run.id, 'dmOnly', 'notes'))
   batch.delete(doc(db, 'runs', state.run.id))
   await batch.commit()
+}
+
+// ---------------------------------------------------------------------------
+// DM notes: runs/{runId}/dmOnly/notes holds the DM's private scratchpad for
+// a run. Players can never read dmOnly documents.
+
+/** Live DM scratchpad text for a run ('' if none yet, null while loading). */
+export function useDmNotes(runId: string | null): { text: string | null; error: string | null } {
+  const [loaded, setLoaded] = useState<{ runId: string; text: string | null; error: string | null } | null>(null)
+  useEffect(() => {
+    if (!db || !runId) return
+    return onSnapshot(
+      doc(db, 'runs', runId, 'dmOnly', 'notes'),
+      (snap) => {
+        const raw = snap.exists() ? snap.data().text : ''
+        setLoaded({ runId, text: typeof raw === 'string' ? raw : '', error: null })
+      },
+      () =>
+        setLoaded((prev) => ({
+          runId,
+          text: prev && prev.runId === runId ? prev.text : null,
+          error: 'Could not load DM notes.',
+        })),
+    )
+  }, [runId])
+  if (!runId || !loaded || loaded.runId !== runId) return { text: null, error: null }
+  return { text: loaded.text, error: loaded.error }
+}
+
+/** Save the DM's private scratchpad text for a run. */
+export async function saveDmNotes(runId: string, text: string): Promise<void> {
+  if (!db) throw new Error('Firebase is not set up.')
+  await setDoc(doc(db, 'runs', runId, 'dmOnly', 'notes'), { text, updatedAt: serverTimestamp() })
 }
 
 // ---------------------------------------------------------------------------
