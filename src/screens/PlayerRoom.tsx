@@ -171,7 +171,7 @@ export function PlayerRoom({ state, me, readOnly = false, myCharacterIds, tableV
         )}
 
         <ClosingRingNote ring={view.ring ?? null} pressures={run.pressures} floor={view.floor} partyLevel={run.partyLevel} room={view} />
-        <PuddleBar puddles={view.puddles ?? {}} />
+        <PuddleBar puddles={Object.fromEntries((view.puddles ?? []).map((p) => [p.id, p.count]))} />
 
         {view.shifts?.map((id) => {
           const action = bossOf(id).shiftAction

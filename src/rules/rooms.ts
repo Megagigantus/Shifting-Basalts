@@ -273,8 +273,8 @@ export interface RoomView {
   ring?: RingState | null
   /** Fight rooms: the current round; null in other rooms. Never hidden. */
   round?: number | null
-  /** Elemental Residue puddles in this room, by puddle id (counts above 0 only). */
-  puddles?: Record<string, number>
+  /** Elemental Residue puddles in this room (counts above 0). A list, not a map: the run document is saved with merge, which would keep removed map keys. */
+  puddles?: { id: string; count: number }[]
 }
 
 export function playerView(room: Room): RoomView {
@@ -302,6 +302,8 @@ export function playerView(room: Room): RoomView {
     shifts: (room.shifts ?? []).filter((s) => s.revealed).map((s) => s.bossId),
     ring: room.ring ?? null,
     round: isFight ? (room.ring?.round ?? room.round ?? 1) : null,
-    puddles: { ...(room.puddles ?? {}) },
+    puddles: Object.entries(room.puddles ?? {})
+      .filter(([, count]) => count > 0)
+      .map(([id, count]) => ({ id, count })),
   }
 }

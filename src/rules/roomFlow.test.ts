@@ -703,13 +703,13 @@ describe('Elemental Residue puddles', () => {
   it('drops puddles publicly into dm.room and run.roomView', () => {
     let state = start()
     expect('puddles' in state.dm!.room!).toBe(false)
-    expect(state.run.roomView?.puddles).toEqual({})
+    expect(state.run.roomView?.puddles).toEqual([])
 
     state = changePuddles(state, 'fire', 1)
     state = changePuddles(state, 'fire', 1)
     state = changePuddles(state, 'cold', 1)
     expect(state.dm?.room?.puddles).toEqual({ fire: 2, cold: 1 })
-    expect(state.run.roomView?.puddles).toEqual({ fire: 2, cold: 1 })
+    expect(state.run.roomView?.puddles).toEqual([{ id: 'fire', count: 2 }, { id: 'cold', count: 1 }])
   })
 
   it('removing to 0 deletes the key and never goes below 0', () => {
@@ -721,14 +721,14 @@ describe('Elemental Residue puddles', () => {
     state = changePuddles(state, 'fire', -1)
     expect(state.dm?.room?.puddles).toEqual({ cold: 1 })
     expect('fire' in state.dm!.room!.puddles!).toBe(false)
-    expect(state.run.roomView?.puddles).toEqual({ cold: 1 })
+    expect(state.run.roomView?.puddles).toEqual([{ id: 'cold', count: 1 }])
   })
 
   it('clearPuddles empties puddles, and throws on unknown id, Reprieve, or no room', () => {
     let state = changePuddles(changePuddles(start(), 'fire', 1), 'cold', 1)
     state = clearPuddles(state)
     expect(state.dm?.room?.puddles).toEqual({})
-    expect(state.run.roomView?.puddles).toEqual({})
+    expect(state.run.roomView?.puddles).toEqual([])
 
     expect(() => changePuddles(state, 'steam', 1)).toThrow('Unknown puddle type.')
 
@@ -752,11 +752,11 @@ describe('Elemental Residue puddles', () => {
     const withPuddles = changePuddles(start(), 'fire', 1)
     const nextRoom = enterRoom(clearRoom(withPuddles, 'combat'), seeded(2))
     expect('puddles' in nextRoom.dm!.room!).toBe(false)
-    expect(nextRoom.run.roomView?.puddles).toEqual({})
+    expect(nextRoom.run.roomView?.puddles).toEqual([])
 
     const rerolled = rerollRoom(withPuddles, seeded(3))
     expect('puddles' in rerolled.dm!.room!).toBe(false)
-    expect(rerolled.run.roomView?.puddles).toEqual({})
+    expect(rerolled.run.roomView?.puddles).toEqual([])
   })
 
   it('puddlesInPlay tracks living holders of puddle sources and existing puddles', () => {

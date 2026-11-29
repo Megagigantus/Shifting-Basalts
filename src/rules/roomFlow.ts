@@ -420,8 +420,8 @@ export function clearPuddles(state: RunState): RunState {
 
 /** True when any living player holds a puddle-making source, or the current room already has puddles. */
 export function puddlesInPlay(state: RunState): boolean {
-  const puddles = state.dm?.room?.puddles ?? state.run.roomView?.puddles
-  if (puddles && Object.values(puddles).some((n) => n > 0)) return true
+  const puddles = state.dm?.room?.puddles ?? {}
+  if (Object.values(puddles).some((n) => n > 0)) return true
   const { boons, evolutions, combinations } = markersData.puddleSources
   return state.players.some(
     (p) =>
