@@ -1,11 +1,11 @@
 // The battle map board shared by the DM and player screens: map art, a 5 ft
 // grid, the entrance, painted areas (outlined) and pieces. Movable pieces can
-// be dragged (or selected and moved with the arrow keys); they snap to the
-// grid and `onMove` saves them. Removable pieces (objects, for the DM) show a
-// small remove button when selected. Callers decide what's on the board and
-// what each viewer may move.
-import { useRef, useState, type CSSProperties } from 'react'
-import { areaArtOf, dims, doorSquares, type MapArea, type Side } from '../rules/battleMap'
+// be dragged, tapped to select and moved by tapping a square, or selected and
+// moved with the arrow keys; they snap to the grid and `onMove` saves them.
+// Removable pieces (objects, for the DM) show a small remove button when
+// selected. Callers decide what's on the board and what each viewer may move.
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { areaArtOf, dims, doorSquares, moveDistanceFeet, type MapArea, type Side } from '../rules/battleMap'
 import { artUrl, type ArtKind } from '../art'
 import { cx } from '../ui/tone'
 import { LIGHT_TINT, lightFlickerClass } from './RoomCard'
@@ -67,6 +67,8 @@ interface Drag {
   dy: number
   x: number
   y: number
+  wasSelected: boolean
+  movedSquare: boolean
 }
 
 const LABEL_SHADOW: CSSProperties = {
@@ -112,43 +114,98 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
   const ring = Math.min(ringWidth, Math.floor(n / 2))
   const lightingTint = lighting ? LIGHT_TINT[lighting] : undefined
   const boardRef = useRef<HTMLDivElement>(null)
+  const downOnPieceRef = useRef(false)
+  const deselectedKeyRef = useRef<string | null>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
   /** A dropped position, shown until the piece's saved position changes. */
   const [dropped, setDropped] = useState<{ key: string; x: number; y: number; fromX: number; fromY: number } | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const pct = (v: number) => `${(v / n) * 100}%`
 
+  useEffect(() => {
+    if (!selected) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelected(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selected])
+
   function toSquares(e: { clientX: number; clientY: number }) {
     const rect = boardRef.current!.getBoundingClientRect()
     return { x: ((e.clientX - rect.left) / rect.width) * n, y: ((e.clientY - rect.top) / rect.height) * n }
   }
 
-  function drop(p: BoardPiece, x: number, y: number) {
+  function snapSpot(p: BoardPiece, x: number, y: number) {
     const { w, h } = dims(p)
-    const cx = Math.min(n - w, Math.max(0, Math.round(x)))
-    const cy = Math.min(n - h, Math.max(0, Math.round(y)))
+    return {
+      x: Math.min(n - w, Math.max(0, Math.round(x))),
+      y: Math.min(n - h, Math.max(0, Math.round(y))),
+    }
+  }
+
+  function drop(p: BoardPiece, x: number, y: number) {
+    const { x: cx, y: cy } = snapSpot(p, x, y)
     if (cx === p.x && cy === p.y) return
     setDropped({ key: p.key, x: cx, y: cy, fromX: p.x, fromY: p.y })
     onMove(p.key, cx, cy)
   }
+
+  const dragPiece = drag ? pieces.find((q) => q.key === drag.key) : undefined
+  const dragTarget = drag && dragPiece ? snapSpot(dragPiece, drag.x, drag.y) : null
+  const dragDims = dragPiece ? dims(dragPiece) : null
+  const showRuler = Boolean(dragPiece && dragTarget && (dragTarget.x !== dragPiece.x || dragTarget.y !== dragPiece.y))
 
   return (
     <div
       ref={boardRef}
       className="battle-map"
       style={style}
+      onPointerDown={(e) => {
+        downOnPieceRef.current = e.target instanceof Element && Boolean(e.target.closest('.map-piece'))
+      }}
       onPointerMove={(e) => {
         if (!drag) return
         const at = toSquares(e)
-        setDrag({ ...drag, x: at.x - drag.dx, y: at.y - drag.dy })
+        const nextX = at.x - drag.dx
+        const nextY = at.y - drag.dy
+        const p = pieces.find((q) => q.key === drag.key)
+        const nextTarget = p ? snapSpot(p, nextX, nextY) : null
+        const movedSquare = drag.movedSquare || Boolean(p && nextTarget && (nextTarget.x !== p.x || nextTarget.y !== p.y))
+        setDrag({ ...drag, x: nextX, y: nextY, movedSquare })
       }}
       onPointerUp={() => {
         if (!drag) return
         const p = pieces.find((q) => q.key === drag.key)
-        if (p) drop(p, drag.x, drag.y)
+        if (p) {
+          const target = snapSpot(p, drag.x, drag.y)
+          if (target.x !== p.x || target.y !== p.y) {
+            drop(p, drag.x, drag.y)
+          } else if (drag.wasSelected && !drag.movedSquare) {
+            deselectedKeyRef.current = p.key
+            setTimeout(() => {
+              if (deselectedKeyRef.current === p.key) deselectedKeyRef.current = null
+            }, 0)
+            setSelected(null)
+          }
+        }
         setDrag(null)
       }}
-      onPointerCancel={() => setDrag(null)}
+      onPointerCancel={() => {
+        downOnPieceRef.current = false
+        setDrag(null)
+      }}
+      onClick={(e) => {
+        const startedOnPiece = downOnPieceRef.current
+        downOnPieceRef.current = false
+        if (startedOnPiece) return
+        if (e.target instanceof Element && e.target.closest('.map-piece')) return
+        if (busy || !selected) return
+        const p = pieces.find((q) => q.key === selected)
+        if (!p || !p.movable) return
+        const at = toSquares(e)
+        drop(p, Math.floor(at.x), Math.floor(at.y))
+      }}
     >
       {mapArt && <img className={flipArt ? 'battle-map-art is-flipped' : 'battle-map-art'} src={mapArt} alt="" draggable={false} />}
       {lighting && lightingTint && (
@@ -242,14 +299,18 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
             title={`${p.label}${tag}`}
             aria-label={`${p.label}${tag}${p.hidden ? ' (hidden from players)' : ''}, square ${p.x + 1}, ${p.y + 1}`}
             aria-disabled={!p.movable || busy}
-            onFocus={() => setSelected(p.key)}
+            onFocus={() => {
+              if (deselectedKeyRef.current === p.key) return
+              setSelected(p.key)
+            }}
             onPointerDown={(e) => {
               if (busy || !p.movable) return
               e.preventDefault()
               ;(e.currentTarget.parentElement as HTMLElement).setPointerCapture?.(e.pointerId)
               const at = toSquares(e)
+              const wasSelected = selected === p.key
               setSelected(p.key)
-              setDrag({ key: p.key, dx: at.x - p.x, dy: at.y - p.y, x: p.x, y: p.y })
+              setDrag({ key: p.key, dx: at.x - p.x, dy: at.y - p.y, x: p.x, y: p.y, wasSelected, movedSquare: false })
             }}
             onKeyDown={(e) => {
               if ((e.key === 'Delete' || e.key === 'Backspace') && p.removable && onRemove && !busy) {
@@ -306,6 +367,7 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
                   e.preventDefault()
                   if (!busy) onRemove(p.key)
                 }}
+                onClick={(e) => e.stopPropagation()}
               >
                 ×
               </span>
@@ -313,6 +375,61 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
           </button>
         )
       })}
+      {showRuler && dragPiece && dragTarget && dragDims && (
+        <>
+          <svg
+            className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+            viewBox={`0 0 ${n} ${n}`}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <rect
+              x={dragTarget.x}
+              y={dragTarget.y}
+              width={dragDims.w}
+              height={dragDims.h}
+              fill="rgb(251 191 36 / 0.1)"
+              stroke="rgb(251 191 36 / 0.5)"
+              strokeWidth={1.5}
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={dragPiece.x + dragDims.w / 2}
+              y1={dragPiece.y + dragDims.h / 2}
+              x2={dragTarget.x + dragDims.w / 2}
+              y2={dragTarget.y + dragDims.h / 2}
+              stroke="#fbbf24"
+              strokeWidth={2}
+              strokeDasharray="6 4"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+          <span
+            aria-hidden="true"
+            style={{
+              top: dragTarget.y > 0 ? pct(dragTarget.y) : pct(dragTarget.y + dragDims.h),
+              left:
+                dragTarget.x === 0
+                  ? pct(0)
+                  : dragTarget.x + dragDims.w >= n
+                    ? pct(dragTarget.x + dragDims.w)
+                    : pct(dragTarget.x + dragDims.w / 2),
+            }}
+            className={cx(
+              'pointer-events-none absolute z-10 whitespace-nowrap rounded-full border border-amber-400/50 bg-stone-950/90 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300 shadow',
+              dragTarget.y > 0 ? '-translate-y-full -mt-1' : 'mt-1',
+              dragTarget.x === 0
+                ? 'ml-1'
+                : dragTarget.x + dragDims.w >= n
+                  ? '-translate-x-full -ml-1'
+                  : '-translate-x-1/2',
+            )}
+          >
+            {moveDistanceFeet(dragPiece, dragTarget)} ft
+          </span>
+        </>
+      )}
       {/* Area names (DM map only; players get them blank) sit above the pieces so art never hides them. */}
       {areas
         .filter((a) => a.name)
