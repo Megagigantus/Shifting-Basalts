@@ -1,5 +1,5 @@
 {
-  "_note": "Which screens play each sound cue. The sound file for each key is in moment-theme.json under sounds: null plays the built-in synth sound, and a path such as /sounds/cues/trap.mp3 (file in public/sounds/cues) plays that MP3 instead. table = the DM's Table display only. tableAndOwn = the Table display, plus the phone of the player it belongs to. own = only the device where the action was tapped. lootByRarity maps item rarities to cue keys, and labels holds display text for effects.",
+  "_note": "Which screens play each sound cue. The sound file for each key is in moment-theme.json under sounds: null plays the built-in synth sound, and a path such as /sounds/cues/trap.mp3 (file in public/sounds/cues) plays that MP3 instead. table = the DM's Table display only. tableAndOwn = the Table display, plus the phone of the player it belongs to. own = only the device where the action was tapped. lootByRarity maps item rarities to cue keys, and labels holds display text for effects. groups assigns keys to cinematic, ui, or dungeon (default) mixer groups so one group can be stopped without cutting the others, and duck lists keys that lower the other groups by db decibels while they play.",
   "cues": {
     "roomOpen": "table",
     "bossReveal": "table",
@@ -28,6 +28,14 @@
     "reprieve": "table",
     "ringAdvance": "table",
     "fortuneDie": "tableAndOwn"
+  },
+  "groups": {
+    "cinematic": ["deal", "dim", "flipNew", "flipDeepened", "flipHidden", "fuseLead", "flipFused", "evolveLead", "flipEvolved", "accentThils", "conditionMet", "bossReveal", "bossPhase2", "vaultOpen"],
+    "ui": ["claimed", "spendBasalts", "spendDevotions"]
+  },
+  "duck": {
+    "keys": ["bossReveal", "bossPhase2", "vaultOpen", "flipEvolved"],
+    "db": -6
   },
   "lootByRarity": {
     "common": "lootCommon",

@@ -24,6 +24,12 @@ export const SYNTH_KEYS = [
 
 export type SynthKey = (typeof SYNTH_KEYS)[number]
 
+export type SoundGroup = 'cinematic' | 'dungeon' | 'ui'
+
+const GROUPS: readonly SoundGroup[] = ['cinematic', 'dungeon', 'ui']
+const DUCK_ATTACK = 0.15
+const DUCK_RELEASE = 0.6
+
 export interface SynthOptions {
   /** 0..1 for this play (default 1). */
   volume?: number
@@ -33,11 +39,21 @@ export interface SynthOptions {
   vary?: boolean
   /** Lead-in sounds: seconds from start until the impact they build to (the card flip). */
   span?: number
+  /** Mixer group for independent stopping and ducking (default 'dungeon'). */
+  group?: SoundGroup
+  /** Duck the other mixer groups while this sound rings (live contexts only). */
+  duck?: boolean
+  /** Duck attenuation in dB (default -6). */
+  duckDb?: number
 }
 
 interface Bus {
   sfx: GainNode
   rev: GainNode
+  groupSfx: Record<SoundGroup, GainNode>
+  groupRev: Record<SoundGroup, GainNode>
+  duckUntil: Record<SoundGroup, number>
+  duckLevel: Record<SoundGroup, number>
   noise: AudioBuffer
   sat: Float32Array<ArrayBuffer>
 }
@@ -46,6 +62,9 @@ interface Bus {
 interface Voice {
   sfx: GainNode
   rev: GainNode
+  group: SoundGroup
+  ctx: BaseAudioContext
+  duckUntil?: number
 }
 
 type Recipe = (v: Voice, t: number, k: number, span: number) => void
@@ -97,15 +116,20 @@ export function scheduleSynth(
   try {
     ac = ctx
     const bus = busFor(ctx, dest)
+    const group: SoundGroup = opts.group ?? 'dungeon'
     const delay = Math.max(0, opts.delay ?? 0)
     const t = ctx.currentTime + 0.01 + delay
     const vol = Math.max(0, Math.min(1, opts.volume ?? 1)) * (TRIM[key as SynthKey] ?? 1)
     const live = !(typeof OfflineAudioContext === 'function' && ctx instanceof OfflineAudioContext)
     const span = Math.max(0.3, opts.span ?? 1.2)
     const isLead = key === 'fuseLead' || key === 'evolveLead'
-    const life = delay + (LENGTH[key as SynthKey] ?? 4) + (isLead ? span : 0) + 3
-    const v = makeVoice(bus, vol, live ? life : 0)
+    const recipeLen = LENGTH[key as SynthKey] ?? 4
+    const life = delay + recipeLen + (isLead ? span : 0) + 3
+    const v = makeVoice(bus, group, vol, live ? life : 0)
     recipe(v, t, opts.vary === false ? 1 : rand(0.985, 1.015), span)
+    if (live && opts.duck) {
+      v.duckUntil = duckOthers(ctx, bus, group, delay + recipeLen, opts.duckDb ?? -6)
+    }
     return true
   } catch (err) {
     broken.add(key)
@@ -140,6 +164,19 @@ function busFor(ctx: BaseAudioContext, dest: AudioNode): Bus {
   const revOut = ctx.createGain(); revOut.gain.value = 0.42
   rev.connect(conv); conv.connect(revOut); revOut.connect(comp)
 
+  const groupSfx = {} as Record<SoundGroup, GainNode>
+  const groupRev = {} as Record<SoundGroup, GainNode>
+  for (const g of GROUPS) {
+    const gs = ctx.createGain()
+    gs.connect(sfx)
+    groupSfx[g] = gs
+    const gr = ctx.createGain()
+    gr.connect(rev)
+    groupRev[g] = gr
+  }
+  const duckUntil: Record<SoundGroup, number> = { cinematic: 0, dungeon: 0, ui: 0 }
+  const duckLevel: Record<SoundGroup, number> = { cinematic: 1, dungeon: 1, ui: 1 }
+
   const len = Math.floor(ctx.sampleRate * 2)
   const noise = ctx.createBuffer(1, len, ctx.sampleRate)
   const d = noise.getChannelData(0)
@@ -147,7 +184,7 @@ function busFor(ctx: BaseAudioContext, dest: AudioNode): Bus {
   const sat = new Float32Array(1024)
   for (let i = 0; i < 1024; i++) sat[i] = Math.tanh((i / 511.5 - 1) * 2.2) / Math.tanh(2.2)
 
-  const bus: Bus = { sfx, rev, noise, sat }
+  const bus: Bus = { sfx, rev, groupSfx, groupRev, duckUntil, duckLevel, noise, sat }
   buses.set(ctx, bus)
   return bus
 }
@@ -170,10 +207,10 @@ function hallIR(ctx: BaseAudioContext, seconds: number): AudioBuffer {
 }
 
 /** `life` > 0 disconnects the voice after that many seconds (live playback only). */
-function makeVoice(bus: Bus, vol: number, life: number): Voice {
-  const sfx = ac.createGain(); sfx.gain.value = vol; sfx.connect(bus.sfx)
-  const rev = ac.createGain(); rev.gain.value = vol; rev.connect(bus.rev)
-  const v = { sfx, rev }
+function makeVoice(bus: Bus, group: SoundGroup, vol: number, life: number): Voice {
+  const sfx = ac.createGain(); sfx.gain.value = vol; sfx.connect(bus.groupSfx[group])
+  const rev = ac.createGain(); rev.gain.value = vol; rev.connect(bus.groupRev[group])
+  const v: Voice = { sfx, rev, group, ctx: ac }
   if (life > 0) {
     liveVoices.add(v)
     setTimeout(() => {
@@ -184,9 +221,100 @@ function makeVoice(bus: Bus, vol: number, life: number): Voice {
   return v
 }
 
-/** Fade out and cut every synthesized sound still ringing (e.g. when a reveal is skipped). */
-export function stopSynth(): void {
+function duckOthers(
+  ctx: BaseAudioContext,
+  bus: Bus,
+  sourceGroup: SoundGroup,
+  holdFor: number,
+  db: number,
+): number {
+  const now = ctx.currentTime
+  const level = Math.pow(10, db / 20)
+  const holdEnd = now + DUCK_ATTACK + holdFor
+
+  for (const g of GROUPS) {
+    if (g === sourceGroup) continue
+    const oldUntil = bus.duckUntil[g]
+    const oldLevel = bus.duckLevel[g]
+    const params = [bus.groupSfx[g].gain, bus.groupRev[g].gain]
+
+    if (now >= oldUntil) {
+      bus.duckUntil[g] = holdEnd
+      bus.duckLevel[g] = level
+      for (const p of params) {
+        p.cancelScheduledValues(now)
+        p.setValueAtTime(p.value, now)
+        p.linearRampToValueAtTime(level, now + DUCK_ATTACK)
+        p.setValueAtTime(level, holdEnd)
+        p.linearRampToValueAtTime(1, holdEnd + DUCK_RELEASE)
+      }
+    } else if (level < oldLevel) {
+      const nextUntil = Math.max(oldUntil, holdEnd)
+      bus.duckUntil[g] = nextUntil
+      bus.duckLevel[g] = level
+      for (const p of params) {
+        p.cancelScheduledValues(now)
+        p.setValueAtTime(p.value, now)
+        p.linearRampToValueAtTime(level, now + DUCK_ATTACK)
+        p.setValueAtTime(level, nextUntil)
+        p.linearRampToValueAtTime(1, nextUntil + DUCK_RELEASE)
+      }
+    } else if (holdEnd > oldUntil) {
+      bus.duckUntil[g] = holdEnd
+      for (const p of params) {
+        p.cancelScheduledValues(oldUntil)
+        p.setValueAtTime(oldLevel, holdEnd)
+        p.linearRampToValueAtTime(1, holdEnd + DUCK_RELEASE)
+      }
+    }
+  }
+  return holdEnd
+}
+
+function syncDuckAfterStop(ctx: BaseAudioContext): void {
+  const bus = buses.get(ctx)
+  if (!bus) return
+  try {
+    const now = ctx.currentTime
+    for (const tg of GROUPS) {
+      const oldUntil = bus.duckUntil[tg]
+      if (oldUntil <= now) continue
+      let nextUntil = 0
+      for (const v of liveVoices) {
+        if (v.ctx === ctx && v.group !== tg && v.duckUntil !== undefined && v.duckUntil > nextUntil) {
+          nextUntil = v.duckUntil
+        }
+      }
+      const params = [bus.groupSfx[tg].gain, bus.groupRev[tg].gain]
+      if (nextUntil <= now) {
+        bus.duckUntil[tg] = 0
+        bus.duckLevel[tg] = 1
+        for (const p of params) {
+          p.cancelScheduledValues(now)
+          p.setValueAtTime(p.value, now)
+          p.linearRampToValueAtTime(1, now + DUCK_RELEASE)
+        }
+      } else if (nextUntil < oldUntil) {
+        bus.duckUntil[tg] = nextUntil
+        for (const p of params) {
+          p.cancelScheduledValues(oldUntil)
+          p.setValueAtTime(bus.duckLevel[tg], nextUntil)
+          p.linearRampToValueAtTime(1, nextUntil + DUCK_RELEASE)
+        }
+      }
+    }
+  } catch { /* context gone */ }
+}
+
+/** Fade out and cut ringing synthesized sounds (all, or only one mixer group). */
+export function stopSynth(group?: SoundGroup): void {
+  const affectedContexts = new Set<BaseAudioContext>()
   for (const v of liveVoices) {
+    if (group !== undefined && v.group !== group) continue
+    liveVoices.delete(v)
+    if (v.duckUntil !== undefined) {
+      affectedContexts.add(v.ctx)
+    }
     try {
       const now = v.sfx.context.currentTime
       for (const g of [v.sfx.gain, v.rev.gain]) {
@@ -199,7 +327,9 @@ export function stopSynth(): void {
       }, 100)
     } catch { /* context gone */ }
   }
-  liveVoices.clear()
+  for (const ctx of affectedContexts) {
+    syncDuckAfterStop(ctx)
+  }
 }
 
 /* ------------------------------------------------------------------ */
