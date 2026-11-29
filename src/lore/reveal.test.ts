@@ -6,6 +6,7 @@ import {
   missingFills,
   nextQueueItem,
   orderToMakeNext,
+  readableText,
   waitingCount,
   waitingItems,
   type LoreQueueItem,
@@ -69,6 +70,22 @@ describe('fillPlaceholders', () => {
     const text = 'Found {item} beside {place} and {other}.'
     expect(fillPlaceholders(text, { item: '', place: '   ' })).toBe(
       'Found {item} beside {place} and {other}.',
+    )
+  })
+})
+
+describe('readableText', () => {
+  it('replaces filled placeholders and strips braces from unfilled or blank ones', () => {
+    const text = '  Found {item} beside {place} and {other}.  '
+    expect(readableText(text, { item: '  a brass key ', place: '   ', other: '' })).toBe(
+      'Found a brass key beside place and other.',
+    )
+  })
+
+  it('turns unfilled placeholders into plain words and trims text without placeholders', () => {
+    expect(readableText('{item}', {})).toBe('item')
+    expect(readableText('  Plain lore text without fills.  ', {})).toBe(
+      'Plain lore text without fills.',
     )
   })
 })
@@ -204,43 +221,56 @@ describe('buildNote', () => {
   const fills = { item: 'an obsidian token', place: 'the eastern pier' }
   const card = makeCard()
 
-  it('includes cardId and group, respects shown flags, omits empty push, and excludes dmTruth and readAloud', () => {
+  it('includes filled readAloud and push regardless of shown.more, and omits empty readAloud or push', () => {
+    const expectedReadAloud =
+      'Beside the cracked basin rests an obsidian token, still pointing toward the eastern pier. Even an obsidian token hums in the dark.'
+
     const withoutMore = buildNote(card, 'rev-1', card.imageUrl, fills, { more: false })
     expect(withoutMore).toEqual({
       cardId: card.id,
       group: card.group,
       title: card.title,
       imageUrl: card.imageUrl,
-      revealId: 'rev-1',
-      counted: true,
-    })
-    expect('readAloud' in withoutMore).toBe(false)
-    expect('push' in withoutMore).toBe(false)
-
-    const withMore = buildNote(card, 'rev-1', card.imageUrl, fills, { more: true })
-    expect(withMore).toEqual({
-      cardId: card.id,
-      group: card.group,
-      title: card.title,
-      imageUrl: card.imageUrl,
+      readAloud: expectedReadAloud,
       push: card.push,
       revealId: 'rev-1',
       counted: true,
     })
-    expect('readAloud' in withMore).toBe(false)
-    expect(withMore.push).toBe(card.push)
+    expect(withoutMore.readAloud).toContain('an obsidian token')
+    expect(withoutMore.push).toBe(card.push)
+
+    const withMore = buildNote(card, 'rev-1', card.imageUrl, fills, { more: true })
+    expect(withMore).toEqual(withoutMore)
 
     const noPushNote = buildNote(makeCard({ push: '' }), 'rev-1', null, fills, {
       more: true,
     })
-    expect('readAloud' in noPushNote).toBe(false)
     expect('push' in noPushNote).toBe(false)
+    expect(noPushNote.readAloud).toBe(expectedReadAloud)
 
-    for (const key of ['dmTruth', 'readAloud', 'id', 'trigger', 'tier', 'source']) {
-      expect(key in withMore).toBe(false)
+    const blankPushNote = buildNote(makeCard({ push: '   ' }), 'rev-1', null, fills, {
+      more: false,
+    })
+    expect('push' in blankPushNote).toBe(false)
+
+    const noReadAloudNote = buildNote(makeCard({ readAloud: '' }), 'rev-1', null, fills, {
+      more: false,
+    })
+    expect('readAloud' in noReadAloudNote).toBe(false)
+    expect(noReadAloudNote.push).toBe(card.push)
+
+    const blankReadAloudNote = buildNote(makeCard({ readAloud: '   ' }), 'rev-1', null, fills, {
+      more: false,
+    })
+    expect('readAloud' in blankReadAloudNote).toBe(false)
+  })
+
+  it('never includes DM-only or card-identity fields or dmTruth text', () => {
+    const note = buildNote(card, 'rev-1', card.imageUrl, fills, { more: true })
+    for (const key of ['dmTruth', 'id', 'trigger', 'tier', 'source']) {
+      expect(key in note).toBe(false)
     }
-    expect(JSON.stringify(withMore)).not.toContain(card.dmTruth)
-    expect(JSON.stringify(withMore)).not.toContain('an obsidian token')
+    expect(JSON.stringify(note)).not.toContain(card.dmTruth)
   })
 
   it('sets counted to false on notes built from adHoc cards', () => {
@@ -248,7 +278,6 @@ describe('buildNote', () => {
       more: false,
     })
     expect(adHocNote.counted).toBe(false)
-    expect('readAloud' in adHocNote).toBe(false)
   })
 })
 

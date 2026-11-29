@@ -39,6 +39,8 @@ export interface LoreNote {
   group: string
   title: string
   imageUrl: string | null
+  /** Full read-aloud text with fill-ins applied, for the player's Library only (never on live reveals). */
+  readAloud?: string
   push?: string
   revealId: string
   counted: boolean
@@ -58,6 +60,13 @@ export function fillPlaceholders(text: string, fills: Record<string, string>): s
     const trimmed = typeof raw === 'string' ? raw.trim() : ''
     return trimmed.length > 0 ? trimmed : match
   })
+}
+
+/** Replace filled placeholders via `fillPlaceholders`, strip braces from remaining `{name}` placeholders, and trim. */
+export function readableText(text: string, fills: Record<string, string>): string {
+  return fillPlaceholders(text, fills)
+    .replace(PLACEHOLDER_PATTERN, (_match, name: string) => name)
+    .trim()
 }
 
 /** Return unique placeholder names from `card.placeholders` without a non-blank fill value. */
@@ -100,15 +109,15 @@ export function buildRevealDoc(
 }
 
 /**
- * Build a player's archive note for a finished reveal.
- * Never includes `dmTruth` or other DM-only card fields; omits unshown or empty `push`.
+ * Build a player's Library note for a finished reveal.
+ * Carries the full player lore (`readAloud` with fill-ins applied and `push`), never `dmTruth` or other DM-only card fields.
  */
 export function buildNote(
   card: LoreCard,
   revealId: string,
   imageUrl: string | null,
-  _fills: Record<string, string>,
-  shown: ShownFlags,
+  fills: Record<string, string>,
+  _shown: ShownFlags,
 ): LoreNote {
   const note: LoreNote = {
     cardId: card.id,
@@ -118,7 +127,11 @@ export function buildNote(
     revealId,
     counted: card.adHoc !== true,
   }
-  if (shown.more && card.push.trim().length > 0) {
+  const readAloud = readableText(card.readAloud, fills)
+  if (readAloud.length > 0) {
+    note.readAloud = readAloud
+  }
+  if (card.push.trim().length > 0) {
     note.push = card.push
   }
   return note
