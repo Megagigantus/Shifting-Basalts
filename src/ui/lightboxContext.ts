@@ -1,6 +1,6 @@
 // The shared art viewer's hook. The viewer itself is LightboxProvider in
 // Lightbox.tsx, mounted once in main.tsx.
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 
 export interface LightboxArt {
   src: string
@@ -13,9 +13,22 @@ export interface LightboxArt {
   primaryLabel?: string
 }
 
+export type ShowOnTable = (art: { src: string; title: string; subtitle?: string | null }) => Promise<void> | void
+
 export const LightboxContext = createContext<(art: LightboxArt) => void>(() => {})
+
+export const LightboxTableContext = createContext<(handler: ShowOnTable | null) => void>(() => {})
 
 /** Open a picture in the shared viewer: `const showArt = useLightbox(); showArt({ src, title })`. */
 export function useLightbox() {
   return useContext(LightboxContext)
+}
+
+/** Register a DM handler that pushes the viewed picture to the Table display. */
+export function useShowOnTableHandler(handler: ShowOnTable | null) {
+  const register = useContext(LightboxTableContext)
+  useEffect(() => {
+    register(handler)
+    return () => register(null)
+  }, [register, handler])
 }

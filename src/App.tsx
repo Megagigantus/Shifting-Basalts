@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { signOut } from 'firebase/auth'
 import { auth, firebaseConfigured, usingEmulators } from './firebase'
 import { useAccess } from './useAccess'
-import { useActiveRun } from './runStore'
+import { saveRunState, useActiveRun } from './runStore'
+import { showOnTable } from './rules/tableStage'
+import { useShowOnTableHandler, type ShowOnTable } from './ui/lightboxContext'
 import { SignIn } from './screens/SignIn'
 import { VerifyEmail } from './screens/VerifyEmail'
 import { NotInvited } from './screens/NotInvited'
@@ -112,6 +114,15 @@ function SignedIn({ email, role }: { email: string; role: 'dm' | 'player' }) {
     root.classList.toggle('player-ui', !isDm)
     return () => root.classList.remove('player-ui')
   }, [isDm])
+
+  const showArtOnTable = useMemo<ShowOnTable | null>(() => {
+    if (!isDm || playerView || tableView || !state || state.run.status !== 'active') return null
+    return async (art) => {
+      await saveRunState(showOnTable(state, art), state, [])
+    }
+  }, [isDm, playerView, tableView, state])
+
+  useShowOnTableHandler(showArtOnTable)
 
   if (isDm && tableView) {
     return (
