@@ -3,6 +3,8 @@ import { emptyDungeonLayer, emptyProfile, type Character } from '../model/charac
 import type { RunState } from '../model/run'
 import {
   changeHp,
+  changePuddles,
+  clearPuddles,
   cycleShift,
   declineReprieve,
   enterRoom,
@@ -10,9 +12,13 @@ import {
   legendaryLimits,
   nextRoomRound,
   previousRoomRound,
+  PUDDLES,
+  PUDDLE_SUMMARY,
+  puddlesInPlay,
   refreshLegendaryActions,
   rerollBoss,
   rerollEncounter,
+  rerollRoom,
   restoreHp,
   reveal,
   ringReset,
@@ -687,5 +693,113 @@ describe('legendary actions and resistances', () => {
     expect(() => legendaryLimits(noRoom)).toThrow("There's no boss in this room.")
     expect(() => spendLegendary(noRoom, 'resistance', 1)).toThrow("There's no boss in this room.")
     expect(() => refreshLegendaryActions(noRoom)).toThrow("There's no boss in this room.")
+  })
+})
+
+describe('Elemental Residue puddles', () => {
+  it('drops puddles publicly into dm.room and run.roomView', () => {
+    let state = start()
+    expect('puddles' in state.dm!.room!).toBe(false)
+    expect(state.run.roomView?.puddles).toEqual({})
+
+    state = changePuddles(state, 'fire', 1)
+    state = changePuddles(state, 'fire', 1)
+    state = changePuddles(state, 'cold', 1)
+    expect(state.dm?.room?.puddles).toEqual({ fire: 2, cold: 1 })
+    expect(state.run.roomView?.puddles).toEqual({ fire: 2, cold: 1 })
+  })
+
+  it('removing to 0 deletes the key and never goes below 0', () => {
+    let state = changePuddles(changePuddles(start(), 'fire', 1), 'cold', 1)
+    state = changePuddles(state, 'fire', -1)
+    expect(state.dm?.room?.puddles).toEqual({ cold: 1 })
+    expect('fire' in state.dm!.room!.puddles!).toBe(false)
+
+    state = changePuddles(state, 'fire', -1)
+    expect(state.dm?.room?.puddles).toEqual({ cold: 1 })
+    expect('fire' in state.dm!.room!.puddles!).toBe(false)
+    expect(state.run.roomView?.puddles).toEqual({ cold: 1 })
+  })
+
+  it('clearPuddles empties puddles, and throws on unknown id, Reprieve, or no room', () => {
+    let state = changePuddles(changePuddles(start(), 'fire', 1), 'cold', 1)
+    state = clearPuddles(state)
+    expect(state.dm?.room?.puddles).toEqual({})
+    expect(state.run.roomView?.puddles).toEqual({})
+
+    expect(() => changePuddles(state, 'steam', 1)).toThrow('Unknown puddle type.')
+
+    let reprieve = start()
+    reprieve = {
+      ...reprieve,
+      dm: { ...reprieve.dm!, floorPlan: ['combat', 'reprieve', 'combat', 'combat'] },
+      run: { ...reprieve.run, room: 2 },
+    }
+    reprieve = enterRoom(reprieve, seeded(6))
+    expect(reprieve.dm?.room?.kind).toBe('reprieve')
+    expect(() => changePuddles(reprieve, 'fire', 1)).toThrow("There's no fight to drop puddles in.")
+    expect(() => clearPuddles(reprieve)).toThrow("There's no fight to drop puddles in.")
+
+    const noRoom = enterRoom(defeatBoss(bossRoom()), seeded(99))
+    expect(() => changePuddles(noRoom, 'fire', 1)).toThrow("There's no fight to drop puddles in.")
+    expect(() => clearPuddles(noRoom)).toThrow("There's no fight to drop puddles in.")
+  })
+
+  it('entering the next room or rerolling the room starts with no puddles', () => {
+    const withPuddles = changePuddles(start(), 'fire', 1)
+    const nextRoom = enterRoom(clearRoom(withPuddles, 'combat'), seeded(2))
+    expect('puddles' in nextRoom.dm!.room!).toBe(false)
+    expect(nextRoom.run.roomView?.puddles).toEqual({})
+
+    const rerolled = rerollRoom(withPuddles, seeded(3))
+    expect('puddles' in rerolled.dm!.room!).toBe(false)
+    expect(rerolled.run.roomView?.puddles).toEqual({})
+  })
+
+  it('puddlesInPlay tracks living holders of puddle sources and existing puddles', () => {
+    const base = start([char('a'), char('b')])
+    expect(puddlesInPlay(base)).toBe(false)
+
+    const withBoon: RunState = {
+      ...base,
+      players: base.players.map((p, i) =>
+        i === 0 ? { ...p, slots: [{ kind: 'boon', boonId: 'elemental-residue', level: 1 }] } : p,
+      ),
+    }
+    expect(puddlesInPlay(withBoon)).toBe(true)
+
+    const deadHolder = markDead(withBoon, 'a', () => 1)
+    expect(puddlesInPlay(deadHolder)).toBe(false)
+
+    const withEvolution: RunState = {
+      ...base,
+      players: base.players.map((p, i) =>
+        i === 1 ? { ...p, slots: [{ kind: 'evolution', evolutionId: 'battlefield-artist' }] } : p,
+      ),
+    }
+    expect(puddlesInPlay(withEvolution)).toBe(true)
+
+    const withCombination: RunState = {
+      ...base,
+      players: base.players.map((p, i) =>
+        i === 1 ? { ...p, slots: [{ kind: 'combination', combinationId: 'dragnet' }] } : p,
+      ),
+    }
+    expect(puddlesInPlay(withCombination)).toBe(true)
+
+    const withPuddleOnFloor = changePuddles(base, 'fire', 1)
+    expect(puddlesInPlay(withPuddleOnFloor)).toBe(true)
+  })
+
+  it('room-markers JSON has unique puddle ids and riders on the six bible elements', () => {
+    expect(PUDDLE_SUMMARY.length).toBeGreaterThan(0)
+    const ids = PUDDLES.map((p) => p.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const id of ['fire', 'cold', 'lightning', 'necrotic', 'poison', 'radiant']) {
+      const entry = PUDDLES.find((p) => p.id === id)
+      expect(entry).toBeDefined()
+      expect(entry?.rider).not.toBeNull()
+      expect(entry?.rider?.length).toBeGreaterThan(0)
+    }
   })
 })

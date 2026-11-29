@@ -1,0 +1,18 @@
+{
+  "_note": "Room markers. puddles: Elemental Residue puddle types the DM can drop in a room (shown to players and the Table); rider applies from boon Level 2. puddleSources: boons, evolutions and combinations that make puddles, so the puddle bar shows when someone holds one. enemyConditions: DM-only reminder tags for enemies.",
+  "puddleSummary": "Elemental Residue puddles: 5 ft, PB damage of their type to creatures entering or starting their turn there (2 × PB and their rider from Level 2).",
+  "puddles": [
+    { "id": "fire", "label": "Fire", "rider": "Deals its damage again to creatures that end their turn in it." },
+    { "id": "cold", "label": "Cold", "rider": "Difficult terrain." },
+    { "id": "lightning", "label": "Lightning", "rider": "Stops reactions." },
+    { "id": "necrotic", "label": "Necrotic", "rider": "Stops healing." },
+    { "id": "poison", "label": "Poison", "rider": "Leaves creatures Poisoned." },
+    { "id": "radiant", "label": "Radiant", "rider": "Reveals Invisible creatures." },
+    { "id": "acid", "label": "Acid", "rider": null },
+    { "id": "thunder", "label": "Thunder", "rider": null },
+    { "id": "force", "label": "Force", "rider": null },
+    { "id": "psychic", "label": "Psychic", "rider": null }
+  ],
+  "puddleSources": { "boons": ["elemental-residue"], "evolutions": ["battlefield-artist"], "combinations": ["dragnet"] },
+  "enemyConditions": []
+}

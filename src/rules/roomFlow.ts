@@ -3,6 +3,7 @@
 // new state or throws. The DM-only part lives in state.dm; the player view is
 // state.run.roomView.
 import type { RunState } from '../model/run'
+import markersData from '../data/room-markers.json'
 import type { Random } from './draft'
 import { conditionOf, generateRoom, planFloor, playerView, type Room } from './rooms'
 import { floorInfo } from './run'
@@ -353,6 +354,46 @@ export function rerollEncounter(state: RunState, random: Random): RunState {
   const room = state.dm?.room
   if (!room || (room.kind !== 'combat' && room.kind !== 'elite')) throw new Error('This room has no encounter to reroll.')
   return withRoom(state, populate(state, room, random))
+}
+
+export const PUDDLES: { id: string; label: string; rider: string | null }[] = markersData.puddles
+export const PUDDLE_SUMMARY: string = markersData.puddleSummary
+
+/** Add or remove one Elemental Residue puddle of a given type in the current fight room. */
+export function changePuddles(state: RunState, puddleId: string, delta: 1 | -1): RunState {
+  const room = state.dm?.room
+  if (!room || !hasRing(room)) throw new Error("There's no fight to drop puddles in.")
+  if (!PUDDLES.some((p) => p.id === puddleId)) throw new Error('Unknown puddle type.')
+  const next = { ...(room.puddles ?? {}) }
+  const count = Math.max(0, (next[puddleId] ?? 0) + delta)
+  if (count === 0) delete next[puddleId]
+  else next[puddleId] = count
+  return withRoom(state, { ...room, puddles: next })
+}
+
+/** Clear all Elemental Residue puddles in the current fight room. */
+export function clearPuddles(state: RunState): RunState {
+  const room = state.dm?.room
+  if (!room || !hasRing(room)) throw new Error("There's no fight to drop puddles in.")
+  return withRoom(state, { ...room, puddles: {} })
+}
+
+/** True when any living player holds a puddle-making source, or the current room already has puddles. */
+export function puddlesInPlay(state: RunState): boolean {
+  const puddles = state.dm?.room?.puddles ?? state.run.roomView?.puddles
+  if (puddles && Object.values(puddles).some((n) => n > 0)) return true
+  const { boons, evolutions, combinations } = markersData.puddleSources
+  return state.players.some(
+    (p) =>
+      p.alive &&
+      (p.slots ?? []).some(
+        (s) =>
+          s !== null &&
+          ((s.kind === 'boon' && boons.includes(s.boonId)) ||
+            (s.kind === 'evolution' && evolutions.includes(s.evolutionId)) ||
+            (s.kind === 'combination' && combinations.includes(s.combinationId))),
+      ),
+  )
 }
 
 /**

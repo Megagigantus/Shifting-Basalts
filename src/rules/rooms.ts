@@ -71,6 +71,8 @@ export interface Room {
   cycle?: number
   /** Boss rooms: Legendary Actions and Resistances spent (DM only; missing = none). */
   legendary?: { actionsUsed: number; resistancesUsed: number }
+  /** Elemental Residue puddles in this room, by puddle id (counts above 0 only). Public. */
+  puddles?: Record<string, number>
 }
 
 const roll =(sides: number, random: Random) => 1 + Math.floor(random() * sides)
@@ -269,6 +271,8 @@ export interface RoomView {
   ring?: RingState | null
   /** Fight rooms: the current round; null in other rooms. Never hidden. */
   round?: number | null
+  /** Elemental Residue puddles in this room, by puddle id (counts above 0 only). */
+  puddles?: Record<string, number>
 }
 
 export function playerView(room: Room): RoomView {
@@ -296,5 +300,6 @@ export function playerView(room: Room): RoomView {
     shifts: (room.shifts ?? []).filter((s) => s.revealed).map((s) => s.bossId),
     ring: room.ring ?? null,
     round: isFight ? (room.ring?.round ?? room.round ?? 1) : null,
+    puddles: { ...(room.puddles ?? {}) },
   }
 }
