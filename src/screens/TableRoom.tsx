@@ -14,6 +14,7 @@ import { cx, initials } from '../ui/tone'
 import { ClosingRingNote } from './ClosingRing'
 import { PlayerBattleMap } from './PlayerBattleMap'
 import { stageOf } from '../rules/tableStage'
+import { PhaseReveal } from './PhaseReveal'
 import { PlayerRoom } from './PlayerRoom'
 import { PuddleBar } from './PuddleBar'
 
@@ -37,13 +38,20 @@ export function TableRoom({ state, layout = 'balanced' }: Props) {
     return <PlayerRoom state={state} me={null} readOnly myCharacterIds={[]} tableView />
   }
 
+  const phaseReveal = view.bossId ? (
+    <PhaseReveal runId={run.id} bossId={view.bossId} bloodied={Boolean(view.bossBloodied)} />
+  ) : null
+
   if (layout === 'map') {
     return (
-      <div className="flex flex-1 min-h-0 items-center justify-center">
-        <div className="w-full">
-          <PlayerBattleMap state={state} myIds={[]} readOnly showNote={false} labels={stageOf(state.run).labels} boardMaxWidth="min(calc(100vh - 7rem), 100%)" />
+      <>
+        {phaseReveal}
+        <div className="flex flex-1 min-h-0 items-center justify-center">
+          <div className="w-full">
+            <PlayerBattleMap state={state} myIds={[]} readOnly showNote={false} labels={stageOf(state.run).labels} boardMaxWidth="min(calc(100vh - 7rem), 100%)" />
+          </div>
         </div>
-      </div>
+      </>
     )
   }
 
@@ -54,7 +62,9 @@ export function TableRoom({ state, layout = 'balanced' }: Props) {
   const roomTone = view.kind === 'boss' ? 'rose' : view.kind === 'elite' ? 'amber' : view.kind === 'reprieve' ? 'emerald' : 'stone'
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:h-full lg:min-h-0 lg:grid-cols-12">
+    <>
+      {phaseReveal}
+      <div className="grid grid-cols-1 gap-4 lg:h-full lg:min-h-0 lg:grid-cols-12">
       <div className="flex items-center justify-center lg:col-span-8 lg:min-h-0">
         <div className="w-full">
           <PlayerBattleMap state={state} myIds={[]} readOnly showNote={false} labels={stageOf(state.run).labels} boardMaxWidth="min(calc(100vh - 11rem), 100%)" />
@@ -178,6 +188,7 @@ export function TableRoom({ state, layout = 'balanced' }: Props) {
           </p>
         )}
       </aside>
-    </div>
+      </div>
+    </>
   )
 }
