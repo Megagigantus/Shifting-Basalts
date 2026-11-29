@@ -65,6 +65,8 @@ export interface Room {
   map?: BattleMap | null
   /** Closing Ring: the fight's round and the hazardous ring's depth (fight rooms only). */
   ring?: RingState | null
+  /** Fight rooms: the current combat round (missing = 1). Kept equal to ring.round when the Closing Ring is active. */
+  round?: number
   /** Index into the boss's cycleFloors (DM only; missing = 0). */
   cycle?: number
 }
@@ -263,10 +265,13 @@ export interface RoomView {
   shifts?: string[]
   /** Closing Ring: the round and the ring's depth. Never hidden. */
   ring?: RingState | null
+  /** Fight rooms: the current round; null in other rooms. Never hidden. */
+  round?: number | null
 }
 
 export function playerView(room: Room): RoomView {
   const hiddenTerrain = new Set(TERRAIN.filter((t) => t.hidden).map((t) => t.id))
+  const isFight = room.kind === 'combat' || room.kind === 'elite' || room.kind === 'boss'
   return {
     floor: room.floor,
     room: room.room,
@@ -288,5 +293,6 @@ export function playerView(room: Room): RoomView {
     map: playerMap(room),
     shifts: (room.shifts ?? []).filter((s) => s.revealed).map((s) => s.bossId),
     ring: room.ring ?? null,
+    round: isFight ? (room.ring?.round ?? room.round ?? 1) : null,
   }
 }

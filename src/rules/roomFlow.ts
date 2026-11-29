@@ -12,7 +12,7 @@ import { bossOf, pickBoss, restlessShiftActions } from './bosses'
 import { applyHp, bossBloodied, emptyHp, hpShown, hpTrackers } from './hp'
 import { addObject, mapPhase, movePiece, placeArena, placeMap, removeObject, shiftEffectOf, swapForm, type BattleMap } from './battleMap'
 import { planShift } from './shiftEffects'
-import { advanceRing, nextRound, pullBackRing, ringOf, ringSettings, squaresAcross, startRing, type RingState } from './closingRing'
+import { advanceRing, hasRing, nextRound, pullBackRing, ringOf, ringSettings, squaresAcross, startRing, type RingState } from './closingRing'
 
 function withRoom(state: RunState, room: Room | null, floorPlan = state.dm?.floorPlan ?? []): RunState {
   // Refresh the Bloodied facts players may see before building their view.
@@ -48,7 +48,7 @@ function populate(state: RunState, room: Room, random: Random): Room {
       shifts: [{ bossId: id, revealed: false }],
     }
     const map = placeArena(bossRoom)
-    return { ...bossRoom, map, ring: startRing({ ...bossRoom, map }, run.pressures) }
+    return { ...bossRoom, map, ring: startRing({ ...bossRoom, map }, run.pressures), round: 1 }
   }
   const levels = living.map((p) => p.level ?? run.partyLevel)
   const encounter = generateEncounter(run.floor, room.kind === 'elite', levels, run.partyLevel, random)
@@ -57,7 +57,7 @@ function populate(state: RunState, room: Room, random: Random): Room {
   // Rerolling only the encounter keeps the layout and re-places the enemies.
   const map = placeMap(next, random, room.map ?? null)
   // A new fight starts the Closing Ring over at round 1.
-  return { ...next, map, ring: startRing({ ...next, map }, run.pressures) }
+  return { ...next, map, ring: startRing({ ...next, map }, run.pressures), round: 1 }
 }
 
 function rollRoom(state: RunState, kind: Room['kind'], random: Random): Room {
@@ -243,13 +243,40 @@ export function cycleShift(state: RunState, delta: 1 | -1): RunState {
   return withRoom(state, { ...room, cycle: next })
 }
 
+/** Current combat round for a fight room (synced with Closing Ring when active). */
+export function roomRound(room: Room, pressures: string[]): number {
+  return ringOf(room, pressures)?.round ?? room.round ?? 1
+}
+
+/** Move the current fight room to its next round, advancing and growing the Closing Ring when active. */
+export function nextRoomRound(state: RunState): RunState {
+  const room = state.dm?.room
+  if (!room || !hasRing(room)) throw new Error("There's no fight to count rounds in.")
+  const ring = ringOf(room, state.run.pressures)
+  if (ring) {
+    const next = nextRound(ring, ringSettings(state.run.pressures)!, squaresAcross(room))
+    return withRoom(state, { ...room, ring: next, round: next.round })
+  }
+  return withRoom(state, { ...room, round: roomRound(room, state.run.pressures) + 1 })
+}
+
+/** Step the current fight room's round back by 1 (minimum 1), keeping Closing Ring width unchanged. */
+export function previousRoomRound(state: RunState): RunState {
+  const room = state.dm?.room
+  if (!room || !hasRing(room)) throw new Error("There's no fight to count rounds in.")
+  const round = Math.max(1, roomRound(room, state.run.pressures) - 1)
+  const ring = ringOf(room, state.run.pressures)
+  return withRoom(state, ring ? { ...room, round, ring: { ...ring, round } } : { ...room, round })
+}
+
 /** Change the current room's Closing Ring with a closingRing helper. */
 function withRing(state: RunState, change: (ring: RingState, squares: number) => RingState): RunState {
   const room = state.dm?.room
   if (!room) throw new Error('There\'s no room for the ring to close in.')
   const current = ringOf(room, state.run.pressures)
   if (!current) throw new Error('Closing Ring isn\'t in play in this room.')
-  return withRoom(state, { ...room, ring: change(current, squaresAcross(room)) })
+  const ring = change(current, squaresAcross(room))
+  return withRoom(state, { ...room, ring, round: ring.round })
 }
 
 /** Closing Ring: the fight moves to its next round, and the ring grows when that round is on its schedule. */

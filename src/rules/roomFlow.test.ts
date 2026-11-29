@@ -7,10 +7,14 @@ import {
   declineReprieve,
   enterRoom,
   hide,
+  nextRoomRound,
+  previousRoomRound,
   rerollBoss,
   rerollEncounter,
   restoreHp,
   reveal,
+  ringReset,
+  roomRound,
   setBossBloodied,
   spendHiddenSight,
   startFloor,
@@ -19,6 +23,7 @@ import { conditionOf } from './rooms'
 import { clearRoom, defeatBoss, descend, markDead, newRunState } from './runFlow'
 import { bossesOnFloor, signatureHazards } from './bosses'
 import { hpTrackers } from './hp'
+import { nextRound, ringSettings, squaresAcross } from './closingRing'
 
 function seeded(seed: number) {
   let s = seed
@@ -443,5 +448,120 @@ describe('Grand Reconstruction', () => {
     expect(unrecorded?.hazards.map((h) => h.bossId)).toEqual(bossesOnFloor(1).map((b) => b.id))
 
     expect(signatureHazards('ophaniel', 0, beaten)).toBeNull()
+  })
+})
+
+describe('room rounds', () => {
+  it('without Closing Ring, combat rooms start at 1, advance, step back, and never drop below 1', () => {
+    let state = start()
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(1)
+    expect(state.run.roomView?.round).toBe(1)
+
+    state = nextRoomRound(nextRoomRound(state))
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(3)
+    expect(state.dm?.room?.round).toBe(3)
+    expect(state.run.roomView?.round).toBe(3)
+
+    state = previousRoomRound(state)
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(2)
+    expect(state.run.roomView?.round).toBe(2)
+
+    state = previousRoomRound(previousRoomRound(previousRoomRound(state)))
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(1)
+    expect(state.run.roomView?.round).toBe(1)
+  })
+
+  it('with Closing Ring, nextRoomRound and previousRoomRound stay synced with the ring', () => {
+    let state = startFloor(newRunState('r', 'X', [char('a'), char('b')], ['closing-ring']), seeded(1))
+    const settings = ringSettings(state.run.pressures)!
+    const squares = squaresAcross(state.dm!.room!)
+    let expected = state.dm!.room!.ring!
+
+    for (let i = 0; i < 6; i++) {
+      state = nextRoomRound(state)
+      expected = nextRound(expected, settings, squares)
+      expect(state.dm?.room?.ring).toEqual(expected)
+      expect(state.dm?.room?.round).toBe(expected.round)
+      expect(state.run.roomView?.round).toBe(expected.round)
+      expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(expected.round)
+    }
+
+    const widthBefore = state.dm!.room!.ring!.width
+    state = previousRoomRound(state)
+    expect(state.dm?.room?.round).toBe(6)
+    expect(state.dm?.room?.ring).toEqual({ round: 6, width: widthBefore })
+    expect(state.run.roomView?.round).toBe(6)
+
+    for (let i = 0; i < 8; i++) state = previousRoomRound(state)
+    expect(state.dm?.room?.round).toBe(1)
+    expect(state.dm?.room?.ring).toEqual({ round: 1, width: widthBefore })
+  })
+
+  it('ringReset sets both the ring and room round back to 1', () => {
+    let state = startFloor(newRunState('r', 'X', [char('a'), char('b')], ['closing-ring']), seeded(1))
+    state = nextRoomRound(nextRoomRound(state))
+    expect(state.dm?.room?.ring).toEqual({ round: 3, width: 2 })
+    expect(state.dm?.room?.round).toBe(3)
+
+    state = ringReset(state)
+    expect(state.dm?.room?.ring).toEqual({ round: 1, width: 1 })
+    expect(state.dm?.room?.round).toBe(1)
+    expect(state.run.roomView?.round).toBe(1)
+  })
+
+  it('entering a new room starts back at round 1', () => {
+    let state = nextRoomRound(nextRoomRound(start()))
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(3)
+    state = enterRoom(clearRoom(state, 'combat'), seeded(2))
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(1)
+    expect(state.run.roomView?.round).toBe(1)
+
+    let ringed = nextRoomRound(nextRoomRound(startFloor(newRunState('r', 'X', [char('a'), char('b')], ['closing-ring']), seeded(1))))
+    ringed = enterRoom(clearRoom(ringed, 'combat'), seeded(2))
+    expect(ringed.dm?.room?.ring?.round).toBe(1)
+    expect(ringed.dm?.room?.round).toBe(1)
+    expect(ringed.run.roomView?.round).toBe(1)
+  })
+
+  it('Reprieve has null roomView.round and throws on round changes, as does no room', () => {
+    let state = start()
+    state = {
+      ...state,
+      dm: { ...state.dm!, floorPlan: ['combat', 'reprieve', 'combat', 'combat'] },
+      run: { ...state.run, room: 2 },
+    }
+    state = enterRoom(state, seeded(6))
+    expect(state.dm?.room?.kind).toBe('reprieve')
+    expect(state.run.roomView?.round).toBeNull()
+    expect(() => nextRoomRound(state)).toThrow("There's no fight to count rounds in.")
+    expect(() => previousRoomRound(state)).toThrow("There's no fight to count rounds in.")
+
+    let boss = start()
+    for (let i = 0; i < 4; i++) boss = enterRoom(clearRoom(boss, 'combat'), seeded(70 + i))
+    const noRoom = enterRoom(defeatBoss(boss), seeded(20))
+    expect(noRoom.dm?.room).toBeNull()
+    expect(() => nextRoomRound(noRoom)).toThrow("There's no fight to count rounds in.")
+  })
+})
+
+describe('saved rooms', () => {
+  // Firestore rejects undefined field values, so rooms must never contain them.
+  const undefinedPaths = (value: unknown, path = ''): string[] => {
+    if (value === undefined) return [path]
+    if (value === null || typeof value !== 'object') return []
+    return Object.entries(value).flatMap(([k, v]) => undefinedPaths(v, `${path}.${k}`))
+  }
+
+  it('fight rooms and Reprieves hold no undefined fields after round changes', () => {
+    let state = nextRoomRound(start())
+    expect(undefinedPaths(state.dm!.room)).toEqual([])
+    state = {
+      ...state,
+      dm: { ...state.dm!, floorPlan: ['combat', 'reprieve', 'combat', 'combat'] },
+      run: { ...state.run, room: 2 },
+    }
+    state = enterRoom(state, seeded(6))
+    expect(state.dm?.room?.kind).toBe('reprieve')
+    expect(undefinedPaths(state.dm!.room)).toEqual([])
   })
 })
