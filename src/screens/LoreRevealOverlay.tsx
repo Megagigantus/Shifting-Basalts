@@ -28,6 +28,8 @@ interface OverlayProps {
   reveal: LoreRevealDoc
   /** Library mode: shows all present text, swaps Minimize for Close, and never auto-fades. */
   readOnly?: boolean
+  /** Library only; shown only in `readOnly` mode. */
+  readAloud?: string
   /** Optional callback invoked when the user closes a read-only overlay. */
   onClose?: () => void
 }
@@ -62,7 +64,7 @@ export function LoreRevealLayer({
  * Full-screen lore reveal overlay handling `image`, `text`, `more`, and `closed` stages,
  * minimize-to-chip, `prefers-reduced-motion`, and `readOnly` note playback.
  */
-export function LoreRevealOverlay({ reveal, readOnly = false, onClose }: OverlayProps) {
+export function LoreRevealOverlay({ reveal, readOnly = false, readAloud, onClose }: OverlayProps) {
   const reducedMotion = usePrefersReducedMotion()
   const [mountedOpen] = useState(() => reveal.stage !== 'closed')
   const [minimized, setMinimized] = useState(false)
@@ -104,10 +106,15 @@ export function LoreRevealOverlay({ reveal, readOnly = false, onClose }: Overlay
   const titleFadeMs = reducedMotion || readOnly ? 200 : 600
   const titleDelayMs = reducedMotion || readOnly ? 0 : 800
 
+  const showReadAloud =
+    readOnly && typeof readAloud === 'string' && readAloud.trim().length > 0
+
   const showPush =
     typeof reveal.push === 'string' &&
     reveal.push.trim().length > 0 &&
     (readOnly || reveal.stage === 'more' || reveal.stage === 'closed')
+
+  const showText = showReadAloud || showPush
 
   const showImage = Boolean(reveal.imageUrl) && failedImageUrl !== reveal.imageUrl
 
@@ -178,7 +185,7 @@ export function LoreRevealOverlay({ reveal, readOnly = false, onClose }: Overlay
         aria-hidden="true"
         className={cx(
           'pointer-events-none absolute inset-0 bg-gradient-to-t',
-          showPush
+          showText
             ? 'from-black/95 via-black/65 to-black/25'
             : 'from-black/90 via-black/25 to-black/15',
         )}
@@ -220,21 +227,33 @@ export function LoreRevealOverlay({ reveal, readOnly = false, onClose }: Overlay
             {reveal.title}
           </h2>
 
-          {showPush && (
+          {showText && (
             <div
-              className="box-border max-h-[48dvh] overflow-y-auto rounded-xl border border-stone-800/70 bg-stone-950/75 px-4 py-3.5 shadow-xl backdrop-blur-sm sm:max-h-[50dvh] sm:px-6 sm:py-4"
+              className="box-border flex max-h-[48dvh] flex-col gap-2.5 overflow-y-auto rounded-xl border border-stone-800/70 bg-stone-950/75 px-4 py-3.5 shadow-xl backdrop-blur-sm sm:max-h-[50dvh] sm:px-6 sm:py-4"
               style={{
                 animation: `lore-fade-in ${fadeMs}ms ease-out both`,
               }}
             >
-              <p
-                className="m-0 select-text whitespace-pre-line text-sm italic leading-relaxed text-stone-400 sm:text-base"
-                style={{
-                  animation: `lore-fade-in ${fadeMs}ms ease-out both`,
-                }}
-              >
-                {reveal.push}
-              </p>
+              {showReadAloud && (
+                <p
+                  className="m-0 shrink-0 select-text whitespace-pre-line text-sm leading-relaxed text-stone-200 sm:text-base"
+                  style={{
+                    animation: `lore-fade-in ${fadeMs}ms ease-out both`,
+                  }}
+                >
+                  {readAloud}
+                </p>
+              )}
+              {showPush && (
+                <p
+                  className="m-0 shrink-0 select-text whitespace-pre-line text-sm italic leading-relaxed text-stone-400 sm:text-base"
+                  style={{
+                    animation: `lore-fade-in ${fadeMs}ms ease-out both`,
+                  }}
+                >
+                  {reveal.push}
+                </p>
+              )}
             </div>
           )}
         </div>
