@@ -14,7 +14,7 @@ import { Howler } from 'howler'
 export const SYNTH_KEYS = [
   'deal', 'dim', 'flipNew', 'flipDeepened', 'flipHidden', 'fuseLead', 'flipFused', 'evolveLead', 'flipEvolved',
   'accentThils', 'claimed', 'conditionMet',
-  'roomOpen', 'bossReveal', 'shift', 'trap', 'loot',
+  'roomOpen', 'bossReveal', 'bossPhase2', 'shift', 'trap', 'loot',
   'lootCommon', 'lootUncommon', 'lootRare', 'lootVeryRare', 'lootLegendary',
   'fusionDone', 'evolutionDone', 'lore', 'spendBasalts', 'spendDevotions',
   'vaultOpen', 'relicClaimed', 'relicWake',
@@ -740,6 +740,55 @@ const RECIPES: Record<SynthKey, Recipe> = {
     timpani(v, t + 0.75, 38, 0.5, k)
   },
 
+  // Deep sub drop, shattering glass/stone crack, and a slow ominous D minor swell
+  bossPhase2(v, t, k) {
+    // Deep sub drop
+    const sub = O('sine', 55 * k, t, t + 1.85)
+    sub.frequency.setValueAtTime(55 * k, t)
+    sub.frequency.exponentialRampToValueAtTime(30 * k, t + 1.4)
+    const subG = G(0); swell(subG.gain, t, 0.06, 0.65, 0.35, 1.35)
+    sub.connect(subG)
+    out(subG, v, 0.95, 0.2)
+
+    // Sharp shattering crack: bright noise bursts, scattered detuned glass/bell hits, stone tail
+    const crack = t + 0.15
+    noiseBurst(v, crack, 'highpass', 3200, 0.7, 0.55, 0.06, 0.35)
+    noiseBurst(v, crack + 0.025, 'highpass', 4800, 0.8, 0.35, 0.045, 0.3, -0.55)
+    noiseBurst(v, crack + 0.06, 'highpass', 5600, 0.8, 0.28, 0.04, 0.3, 0.6)
+    const shards = [
+      [0, 93, 0.97, 0.055, 0.32, -0.75, 1.43],
+      [0.03, 98, 1.03, 0.05, 0.28, 0.65, 1.71],
+      [0.065, 89, 0.96, 0.045, 0.36, -0.35, 1.57],
+      [0.1, 101, 1.04, 0.04, 0.26, 0.8, 1.41],
+    ] as const
+    for (const [dt, note, det, vol, dur, pan, ratio] of shards) {
+      bell(v, crack + dt, note, vol, dur, 0.55, k * det, pan, 0.6, ratio)
+    }
+    thud(v, crack, 125 * k, 42 * k, 0.55, 0.45)
+    dust(v, crack + 0.08, 0.75, 0.07)
+
+    // Ominous D minor chord swell with a G# tritone edge, opening slowly
+    const chordStart = t + 0.3, chordEnd = t + 3.0, sum = G(1)
+    const notes = [38, 50, 53, 56, 57]
+    for (const n of notes) {
+      for (const det of [-6, 6]) {
+        const o = O('sawtooth', mtof(n) * k, chordStart, chordEnd)
+        o.detune.value = det
+        const g = G(0.24 / notes.length); o.connect(g); g.connect(sum)
+      }
+    }
+    const lp = F('lowpass', 140, 1.8)
+    lp.frequency.setValueAtTime(140, chordStart)
+    lp.frequency.exponentialRampToValueAtTime(1350, t + 1.7)
+    lp.frequency.exponentialRampToValueAtTime(600, t + 2.9)
+    const cg = G(0); swell(cg.gain, chordStart, 1.0, 0.38, 0.5, 1.1)
+    sum.connect(lp); lp.connect(cg)
+    out(cg, v, 0.7, 0.55, -0.15)
+    out(cg, v, 0.3, 0.2, 0.2)
+
+    timpani(v, t + 0.5, 38, 0.55, k)
+  },
+
   // The floor lurching, columns sliding and locking
   shift(v, t, k) {
     thud(v, t, 95 * k, 38 * k, 0.6, 0.6)
@@ -936,7 +985,7 @@ const RECIPES: Record<SynthKey, Recipe> = {
 /** How long each recipe rings, in seconds. */
 const LENGTH: Partial<Record<SynthKey, number>> = {
   deal: 0.8, dim: 1.2, flipNew: 1, flipDeepened: 1.3, flipHidden: 2.4, fuseLead: 0.4, flipFused: 2.3, evolveLead: 0.4, flipEvolved: 2.6,
-  accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, shift: 2, trap: 1.3,
+  accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, bossPhase2: 3.2, shift: 2, trap: 1.3,
   lootCommon: 0.6, lootUncommon: 1.6, lootRare: 2, lootVeryRare: 2.6, lootLegendary: 4.6,
   fusionDone: 2.4, evolutionDone: 2.8, lore: 3.2, spendBasalts: 1.4, spendDevotions: 2.6,
   vaultOpen: 6, relicClaimed: 3, relicWake: 3.4,
@@ -950,7 +999,9 @@ const LENGTH: Partial<Record<SynthKey, number>> = {
  */
 const TRIM: Partial<Record<SynthKey, number>> = {
   deal: 1.74, dim: 0.36, flipNew: 2.88, flipDeepened: 2.72, flipHidden: 0.67, fuseLead: 1, flipFused: 0.85, evolveLead: 0.85, flipEvolved: 0.5,
-  accentThils: 1.33, claimed: 2.75, conditionMet: 0.87, roomOpen: 0.45, bossReveal: 0.7, shift: 1.64, trap: 2.6,
+  accentThils: 1.33, claimed: 2.75, conditionMet: 0.87, roomOpen: 0.45, bossReveal: 0.7,
+  bossPhase2: 0.7, // estimate (not measured; matched to bossReveal)
+  shift: 1.64, trap: 2.6,
   loot: 1.88, lootCommon: 3.09, lootUncommon: 1.88, lootRare: 2.37, lootVeryRare: 2.88, lootLegendary: 0.87,
   fusionDone: 0.75, evolutionDone: 1.23, lore: 1.11, spendBasalts: 0.56, spendDevotions: 0.94,
   vaultOpen: 0.84, relicClaimed: 1.86, relicWake: 1.36,
