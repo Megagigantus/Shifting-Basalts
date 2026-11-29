@@ -14,6 +14,13 @@ export interface LoreDispatch {
   answerCardId?: string
 }
 
+export interface PendingArchiveQuestion {
+  id: string
+  question: string
+  floor: number
+  askedAtMs: number
+}
+
 export interface AdHocAnswerFields {
   question: string
   title: string
@@ -55,6 +62,36 @@ export function dispatchFromDoc(id: string, data: Record<string, unknown>): Lore
     dispatch.answerCardId = data.answerCardId
   }
   return dispatch
+}
+
+/** Map a Firestore `runs/{runId}/archive/pending` document into sorted `PendingArchiveQuestion` entries safely. */
+export function pendingQuestionsFromDoc(
+  data: Record<string, unknown> | null | undefined,
+): PendingArchiveQuestion[] {
+  if (!data || typeof data !== 'object') return []
+
+  const items: PendingArchiveQuestion[] = []
+  for (const [id, raw] of Object.entries(data)) {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue
+    const entry = raw as Record<string, unknown>
+    const question = typeof entry.question === 'string' ? entry.question.trim() : ''
+    if (!question) continue
+
+    items.push({
+      id,
+      question,
+      floor: typeof entry.floor === 'number' && Number.isFinite(entry.floor) ? entry.floor : 0,
+      askedAtMs:
+        typeof entry.askedAtMs === 'number' && Number.isFinite(entry.askedAtMs)
+          ? entry.askedAtMs
+          : 0,
+    })
+  }
+
+  return items.sort((a, b) => {
+    if (a.askedAtMs !== b.askedAtMs) return a.askedAtMs - b.askedAtMs
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  })
 }
 
 /** Return the dispatch already sent for a given run and floor, if any. */
