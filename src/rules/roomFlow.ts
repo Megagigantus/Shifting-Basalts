@@ -3,16 +3,17 @@
 // new state or throws. The DM-only part lives in state.dm; the player view is
 // state.run.roomView.
 import type { RunState } from '../model/run'
+import markersData from '../data/room-markers.json'
 import type { Random } from './draft'
 import { conditionOf, generateRoom, planFloor, playerView, type Room } from './rooms'
 import { floorInfo } from './run'
 import { isBossRoom } from './runFlow'
 import { generateEncounter } from './encounters'
-import { bossOf, pickBoss, restlessShiftActions } from './bosses'
+import { bossOf, buildBoss, pickBoss, restlessShiftActions } from './bosses'
 import { applyHp, bossBloodied, emptyHp, hpShown, hpTrackers } from './hp'
 import { addObject, mapPhase, movePiece, placeArena, placeMap, removeObject, shiftEffectOf, swapForm, type BattleMap } from './battleMap'
 import { planShift } from './shiftEffects'
-import { advanceRing, nextRound, pullBackRing, ringOf, ringSettings, squaresAcross, startRing, type RingState } from './closingRing'
+import { advanceRing, hasRing, nextRound, pullBackRing, ringOf, ringSettings, squaresAcross, startRing, type RingState } from './closingRing'
 
 function withRoom(state: RunState, room: Room | null, floorPlan = state.dm?.floorPlan ?? []): RunState {
   // Refresh the Bloodied facts players may see before building their view.
@@ -36,8 +37,10 @@ function restlessCount(pressures: string[]): number {
 function populate(state: RunState, room: Room, random: Random): Room {
   const { run } = state
   const living = state.players.filter((p) => p.alive)
-  // A new fight starts unhurt.
-  room = { ...room, hp: emptyHp() }
+  // A new fight starts unhurt and unmarked.
+  const nextRoom = { ...room, hp: emptyHp() }
+  delete nextRoom.marks
+  room = nextRoom
   if (room.kind === 'reprieve') return { ...room, encounter: null, boss: null, shifts: [], map: null, ring: null }
   if (room.kind === 'boss') {
     const id = state.dm?.bossId ?? pickBoss(run.floor, random)
@@ -48,7 +51,7 @@ function populate(state: RunState, room: Room, random: Random): Room {
       shifts: [{ bossId: id, revealed: false }],
     }
     const map = placeArena(bossRoom)
-    return { ...bossRoom, map, ring: startRing({ ...bossRoom, map }, run.pressures) }
+    return { ...bossRoom, map, ring: startRing({ ...bossRoom, map }, run.pressures), round: 1 }
   }
   const levels = living.map((p) => p.level ?? run.partyLevel)
   const encounter = generateEncounter(run.floor, room.kind === 'elite', levels, run.partyLevel, random)
@@ -57,7 +60,7 @@ function populate(state: RunState, room: Room, random: Random): Room {
   // Rerolling only the encounter keeps the layout and re-places the enemies.
   const map = placeMap(next, random, room.map ?? null)
   // A new fight starts the Closing Ring over at round 1.
-  return { ...next, map, ring: startRing({ ...next, map }, run.pressures) }
+  return { ...next, map, ring: startRing({ ...next, map }, run.pressures), round: 1 }
 }
 
 function rollRoom(state: RunState, kind: Room['kind'], random: Random): Room {
@@ -96,7 +99,9 @@ export function rerollBoss(state: RunState, random: Random): RunState {
       boss: { id: bossId, partySize: room.boss?.partySize ?? 0 },
       shifts: [{ bossId, revealed: false }],
       hp: emptyHp(),
+      ...(room.legendary ? { legendary: { actionsUsed: 0, resistancesUsed: 0 } } : {}),
     }
+    delete bossRoom.marks
     return withRoom(next, { ...bossRoom, map: placeArena(bossRoom) })
   }
   return next
@@ -114,21 +119,34 @@ export type RevealTarget =
 
 /** Show players one hidden part of the current room. */
 export function reveal(state: RunState, target: RevealTarget): RunState {
+  return setShown(state, target, true)
+}
+
+/**
+ * Hide a part of the current room again (the DM revealed it by mistake). A met
+ * condition can't be hidden: its gifts have already been offered.
+ */
+export function hide(state: RunState, target: Exclude<RevealTarget, 'condition'>): RunState {
+  if ((target as RevealTarget) === 'condition') throw new Error('A met condition can\'t be hidden again.')
+  return setShown(state, target, false)
+}
+
+function setShown(state: RunState, target: RevealTarget, shown: boolean): RunState {
   const room = state.dm?.room
-  if (!room) throw new Error('There\'s no room to reveal anything in.')
+  if (!room) throw new Error(`There's no room to ${shown ? 'reveal' : 'hide'} anything in.`)
   let next: Room
   if (target === 'enemies' || (typeof target === 'object' && 'enemy' in target)) {
-    if (!room.encounter) throw new Error('This room has no enemies to reveal.')
+    if (!room.encounter) throw new Error(`This room has no enemies to ${shown ? 'reveal' : 'hide'}.`)
     const groups = room.encounter.groups.map((g, i) =>
-      target === 'enemies' || i === target.enemy ? { ...g, revealed: true } : g,
+      target === 'enemies' || i === target.enemy ? { ...g, revealed: shown } : g,
     )
     next = { ...room, encounter: { ...room.encounter, groups } }
   } else if (typeof target === 'object' && 'shift' in target) {
-    next = { ...room, shifts: (room.shifts ?? []).map((s) => (s.bossId === target.shift ? { ...s, revealed: true } : s)) }
+    next = { ...room, shifts: (room.shifts ?? []).map((s) => (s.bossId === target.shift ? { ...s, revealed: shown } : s)) }
   } else if (typeof target === 'object') {
-    next = { ...room, tricks: room.tricks.map((t) => (t.id === target.trick ? { ...t, revealed: true } : t)) }
+    next = { ...room, tricks: room.tricks.map((t) => (t.id === target.trick ? { ...t, revealed: shown } : t)) }
   } else {
-    next = { ...room, revealed: { ...room.revealed, [target]: true } }
+    next = { ...room, revealed: { ...room.revealed, [target]: shown } }
   }
   return withRoom(state, next)
 }
@@ -145,6 +163,17 @@ export function changeHp(state: RunState, key: string, amount: number): RunState
   if (!t) throw new Error('That creature isn\'t in this room.')
   if (!Number.isFinite(amount) || amount === 0) return state
   return withRoom(state, { ...room, hp: applyHp(room.hp, key, t.max, amount) })
+}
+
+/** Restore one HP tracker's damage to an exact earlier value (for DM undo). */
+export function restoreHp(state: RunState, key: string, damage: number | undefined): RunState {
+  const room = state.dm?.room
+  if (!room) throw new Error('There\'s no room to track HP in.')
+  const base = room.hp ?? emptyHp()
+  const rest = { ...base.damage }
+  delete rest[key]
+  const nextDamage = damage !== undefined && damage !== 0 ? { ...rest, [key]: damage } : rest
+  return withRoom(state, { ...room, hp: { ...base, damage: nextDamage } })
 }
 
 /** The DM's Bloodied button for the boss: true or false by hand, or null to follow its HP. */
@@ -219,13 +248,82 @@ export function cycleShift(state: RunState, delta: 1 | -1): RunState {
   return withRoom(state, { ...room, cycle: next })
 }
 
+/** Current Legendary Action and Resistance limits for the boss room (Phase 2 adds phase2ExtraLegendaryActions). */
+export function legendaryLimits(state: RunState): { actions: number; resistances: number } {
+  const room = state.dm?.room
+  if (!room?.boss) throw new Error('There\'s no boss in this room.')
+  const { run } = state
+  const ctx = { partyLevel: run.partyLevel, pressures: run.pressures }
+  const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, run.pressures)
+  return {
+    actions: boss.legendaryActions + (bossBloodied(room, ctx) ? boss.phase2ExtraLegendaryActions : 0),
+    resistances: boss.legendaryResistances,
+  }
+}
+
+/** Spend (delta +1) or return (delta -1) a Legendary Action or Resistance in the boss room, clamped to 0..limit. */
+export function spendLegendary(state: RunState, kind: 'action' | 'resistance', delta: 1 | -1): RunState {
+  const limits = legendaryLimits(state)
+  const room = state.dm!.room!
+  const current = {
+    actionsUsed: room.legendary?.actionsUsed ?? 0,
+    resistancesUsed: room.legendary?.resistancesUsed ?? 0,
+  }
+  const clamp = (n: number, max: number) => Math.max(0, Math.min(max, n))
+  const legendary =
+    kind === 'action'
+      ? { actionsUsed: clamp(current.actionsUsed + delta, limits.actions), resistancesUsed: current.resistancesUsed }
+      : { actionsUsed: current.actionsUsed, resistancesUsed: clamp(current.resistancesUsed + delta, limits.resistances) }
+  return withRoom(state, { ...room, legendary })
+}
+
+/** Refill spent Legendary Actions for the current boss room, keeping Legendary Resistances spent. */
+export function refreshLegendaryActions(state: RunState): RunState {
+  const room = state.dm?.room
+  if (!room?.boss) throw new Error('There\'s no boss in this room.')
+  return withRoom(state, {
+    ...room,
+    legendary: { actionsUsed: 0, resistancesUsed: room.legendary?.resistancesUsed ?? 0 },
+  })
+}
+
+/** Current combat round for a fight room (synced with Closing Ring when active). */
+export function roomRound(room: Room, pressures: string[]): number {
+  return ringOf(room, pressures)?.round ?? room.round ?? 1
+}
+
+/** Move the current fight room to its next round, advancing and growing the Closing Ring when active. */
+export function nextRoomRound(state: RunState): RunState {
+  const room = state.dm?.room
+  if (!room || !hasRing(room)) throw new Error("There's no fight to count rounds in.")
+  const legendaryPatch = room.boss
+    ? { legendary: { actionsUsed: 0, resistancesUsed: room.legendary?.resistancesUsed ?? 0 } }
+    : {}
+  const ring = ringOf(room, state.run.pressures)
+  if (ring) {
+    const next = nextRound(ring, ringSettings(state.run.pressures)!, squaresAcross(room))
+    return withRoom(state, { ...room, ...legendaryPatch, ring: next, round: next.round })
+  }
+  return withRoom(state, { ...room, ...legendaryPatch, round: roomRound(room, state.run.pressures) + 1 })
+}
+
+/** Step the current fight room's round back by 1 (minimum 1), keeping Closing Ring width unchanged. */
+export function previousRoomRound(state: RunState): RunState {
+  const room = state.dm?.room
+  if (!room || !hasRing(room)) throw new Error("There's no fight to count rounds in.")
+  const round = Math.max(1, roomRound(room, state.run.pressures) - 1)
+  const ring = ringOf(room, state.run.pressures)
+  return withRoom(state, ring ? { ...room, round, ring: { ...ring, round } } : { ...room, round })
+}
+
 /** Change the current room's Closing Ring with a closingRing helper. */
 function withRing(state: RunState, change: (ring: RingState, squares: number) => RingState): RunState {
   const room = state.dm?.room
   if (!room) throw new Error('There\'s no room for the ring to close in.')
   const current = ringOf(room, state.run.pressures)
   if (!current) throw new Error('Closing Ring isn\'t in play in this room.')
-  return withRoom(state, { ...room, ring: change(current, squaresAcross(room)) })
+  const ring = change(current, squaresAcross(room))
+  return withRoom(state, { ...room, ring, round: ring.round })
 }
 
 /** Closing Ring: the fight moves to its next round, and the ring grows when that round is on its schedule. */
@@ -259,6 +357,83 @@ export function rerollEncounter(state: RunState, random: Random): RunState {
   const room = state.dm?.room
   if (!room || (room.kind !== 'combat' && room.kind !== 'elite')) throw new Error('This room has no encounter to reroll.')
   return withRoom(state, populate(state, room, random))
+}
+
+export const PUDDLES: { id: string; label: string; rider: string | null }[] = markersData.puddles
+export const PUDDLE_SUMMARY: string = markersData.puddleSummary
+export const ENEMY_CONDITIONS: { id: string; label: string }[] = markersData.enemyConditions
+
+function requireTrackerRoom(state: RunState, key: string): Room {
+  const room = state.dm?.room
+  if (!room) throw new Error("There's no room to tag anything in.")
+  const ctx = { partyLevel: state.run.partyLevel, pressures: state.run.pressures }
+  if (!hpTrackers(room, ctx).some((t) => t.key === key)) {
+    throw new Error("That creature isn't in this room.")
+  }
+  return room
+}
+
+/** Toggle a DM-only condition reminder tag on one HP tracker in the current room. */
+export function toggleMark(state: RunState, key: string, conditionId: string): RunState {
+  const room = requireTrackerRoom(state, key)
+  if (!ENEMY_CONDITIONS.some((c) => c.id === conditionId)) {
+    throw new Error('Unknown condition.')
+  }
+  const current = room.marks?.[key] ?? []
+  const nextSet = new Set(current)
+  if (nextSet.has(conditionId)) nextSet.delete(conditionId)
+  else nextSet.add(conditionId)
+  const ordered = ENEMY_CONDITIONS.map((c) => c.id).filter((id) => nextSet.has(id))
+  const marks = { ...(room.marks ?? {}) }
+  if (ordered.length === 0) delete marks[key]
+  else marks[key] = ordered
+  return withRoom(state, { ...room, marks })
+}
+
+/** Remove all DM-only condition reminder tags from one HP tracker in the current room. */
+export function clearMarks(state: RunState, key: string): RunState {
+  const room = requireTrackerRoom(state, key)
+  if (!room.marks || !(key in room.marks)) return state
+  const marks = { ...room.marks }
+  delete marks[key]
+  return withRoom(state, { ...room, marks })
+}
+
+/** Add or remove one Elemental Residue puddle of a given type in the current fight room. */
+export function changePuddles(state: RunState, puddleId: string, delta: 1 | -1): RunState {
+  const room = state.dm?.room
+  if (!room || !hasRing(room)) throw new Error("There's no fight to drop puddles in.")
+  if (!PUDDLES.some((p) => p.id === puddleId)) throw new Error('Unknown puddle type.')
+  const next = { ...(room.puddles ?? {}) }
+  const count = Math.max(0, (next[puddleId] ?? 0) + delta)
+  if (count === 0) delete next[puddleId]
+  else next[puddleId] = count
+  return withRoom(state, { ...room, puddles: next })
+}
+
+/** Clear all Elemental Residue puddles in the current fight room. */
+export function clearPuddles(state: RunState): RunState {
+  const room = state.dm?.room
+  if (!room || !hasRing(room)) throw new Error("There's no fight to drop puddles in.")
+  return withRoom(state, { ...room, puddles: {} })
+}
+
+/** True when any living player holds a puddle-making source, or the current room already has puddles. */
+export function puddlesInPlay(state: RunState): boolean {
+  const puddles = state.dm?.room?.puddles ?? {}
+  if (Object.values(puddles).some((n) => n > 0)) return true
+  const { boons, evolutions, combinations } = markersData.puddleSources
+  return state.players.some(
+    (p) =>
+      p.alive &&
+      (p.slots ?? []).some(
+        (s) =>
+          s !== null &&
+          ((s.kind === 'boon' && boons.includes(s.boonId)) ||
+            (s.kind === 'evolution' && evolutions.includes(s.evolutionId)) ||
+            (s.kind === 'combination' && combinations.includes(s.combinationId))),
+      ),
+  )
 }
 
 /**

@@ -1,18 +1,18 @@
 // DM screen: the fight in the current room. An encounter's creatures (with
 // roster CR, reskin source, twist and echo boons) or a boss's full stat block
 // built from the benchmarks. Players never receive any of this.
-import type { ReactNode } from 'react'
-import { Crown, Skull, Swords, Zap } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Crown, RotateCcw, Skull, Swords, Undo2, Zap } from 'lucide-react'
 import type { RunState } from '../model/run'
 import type { Room } from '../rules/rooms'
 import { crLabel, creatureOf, creatureStats, creatureXp, familyOf, pushedStats, type Encounter } from '../rules/encounters'
 import { bossBloodied, hpTrackers, type Tracker } from '../rules/hp'
-import { BloodiedControl, HpList, StatLine } from './HpTracker'
+import { BloodiedControl, HpList, StatLine, type HpMarks } from './HpTracker'
 import { bossOf, buildBoss, floorBossDc, signatureHazards, type AbilityProfile, type BossStats } from '../rules/bosses'
 import { ABILITIES, type Ability } from '../rules/encounters'
 import { boon } from '../rules/boons'
 import { currentForm } from '../rules/battleMap'
-import { changeHp, cycleShift, rerollEncounter, reveal, setBossBloodied, swapBossForm } from '../rules/roomFlow'
+import { changeHp, cycleShift, legendaryLimits, refreshLegendaryActions, rerollEncounter, hide, restoreHp, reveal, setBossBloodied, spendLegendary, swapBossForm, toggleMark } from '../rules/roomFlow'
 import { artUrl, partArtId, phase2ArtId, type ArtKind } from '../art'
 import { RevealControl } from './RevealControl'
 import { useShiftMap } from './useShiftMap'
@@ -25,6 +25,27 @@ import { cx, initials } from '../ui/tone'
 
 type Step = (s: RunState) => RunState
 type Act = (step: Step, confirmText?: string) => void
+
+interface UndoControl {
+  label: string
+  onUndo: () => void
+}
+
+interface HpEdit {
+  key: string
+  label: string
+  amount: number
+  before: number | undefined
+}
+
+function UndoHpButton({ undo, busy }: { undo: UndoControl; busy: boolean }) {
+  return (
+    <button type="button" className={cx(SMALL_BUTTON, 'self-start text-stone-200')} disabled={busy} onClick={undo.onUndo}>
+      <Undo2 size={12} />
+      Undo: {undo.label}
+    </button>
+  )
+}
 
 /** A round (or rounded-square) portrait that enlarges on click, or initials when there's no art. */
 function Portrait({ kind, id, name, size = 'h-12 w-12', square }: { kind: ArtKind; id: string; name: string; size?: string; square?: boolean }) {
@@ -55,12 +76,18 @@ export function EncounterPanel({
   trackers = [],
   busy,
   act,
+  onHpChange,
+  undo,
+  marks,
 }: {
   encounter: Encounter
   /** HP rows for this room's creatures (from hpTrackers). */
   trackers?: Tracker[]
   busy: boolean
   act: Act
+  onHpChange?: (key: string, amount: number) => void
+  undo?: UndoControl | null
+  marks?: HpMarks
 }) {
   const family = familyOf(encounter.family)
   const families = [family, ...(encounter.splashFamily ? [familyOf(encounter.splashFamily)] : [])]
@@ -92,6 +119,7 @@ export function EncounterPanel({
         </>
       }
     >
+      {undo && <UndoHpButton undo={undo} busy={busy} />}
       <div className="flex flex-col gap-2">
         {encounter.groups.map((g, i) => {
           const c = creatureOf(g.creatureId)
@@ -114,7 +142,7 @@ export function EncounterPanel({
                   </div>
                   <div className="text-[0.6875rem] text-stone-400">Reskin of {c.reskin}</div>
                 </div>
-                <RevealControl shown={g.revealed} busy={busy} onReveal={() => act((s) => reveal(s, { enemy: i }))} />
+                <RevealControl shown={g.revealed} busy={busy} onReveal={() => act((s) => reveal(s, { enemy: i }))} onHide={() => act((s) => hide(s, { enemy: i }))} />
               </div>
               {pushed && (
                 <p className="m-0 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-[0.6875rem] text-amber-100">
@@ -131,7 +159,12 @@ export function EncounterPanel({
                 )
               })}
               <StatLine {...creatureStats(g)} />
-              <HpList trackers={trackers.filter((t) => t.group === i)} busy={busy} onChange={(key, amount) => act((s) => changeHp(s, key, amount))} />
+              <HpList
+                trackers={trackers.filter((t) => t.group === i)}
+                busy={busy}
+                onChange={onHpChange ?? ((key, amount) => act((s) => changeHp(s, key, amount)))}
+                marks={marks}
+              />
             </div>
           )
         })}
@@ -160,6 +193,8 @@ interface BossHp {
   override: boolean | null
   onChange: (key: string, amount: number) => void
   onSetBloodied: (value: boolean | null) => void
+  undo?: UndoControl | null
+  marks?: HpMarks
 }
 
 /** Floor geometry cycle for a boss's Shift Action (e.g. Grand Reconstruction). */
@@ -169,6 +204,80 @@ interface ShiftCycle {
   dc: number
   onNext: () => void
   onBack: () => void
+}
+
+/** Clickable Legendary Action / Resistance usage for a boss block (DM's live fight only). */
+interface BossLegendary {
+  actions: number
+  resistances: number
+  actionsUsed: number
+  resistancesUsed: number
+  onUse: (kind: 'action' | 'resistance', delta: 1 | -1) => void
+  onRefresh: () => void
+}
+
+const PIP_TONES = {
+  amber: {
+    filled: 'border-amber-400 bg-amber-400 hover:bg-amber-300',
+    hollow: 'border-amber-500/50 bg-transparent hover:border-amber-400 hover:bg-amber-500/15',
+  },
+  rose: {
+    filled: 'border-rose-400 bg-rose-400 hover:bg-rose-300',
+    hollow: 'border-rose-500/50 bg-transparent hover:border-rose-400 hover:bg-rose-500/15',
+  },
+} as const
+
+/** One row of clickable Legendary pips (filled = available, hollow = spent). */
+function LegendaryRow({
+  label,
+  singular,
+  emptyText,
+  limit,
+  used,
+  tone,
+  busy,
+  onToggle,
+  after,
+}: {
+  label: string
+  singular: string
+  emptyText: string
+  limit: number
+  used: number
+  tone: keyof typeof PIP_TONES
+  busy: boolean
+  onToggle: (delta: 1 | -1) => void
+  after?: ReactNode
+}) {
+  if (limit <= 0) return <div className="text-stone-400">{emptyText}</div>
+  const clampedUsed = Math.max(0, Math.min(limit, used))
+  const available = limit - clampedUsed
+  const classes = PIP_TONES[tone]
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="font-semibold text-stone-200">{label}</span>
+      <span className="inline-flex items-center gap-1.5">
+        {Array.from({ length: limit }, (_, i) => {
+          const isAvailable = i < available
+          return (
+            <button
+              key={i}
+              type="button"
+              disabled={busy}
+              aria-label={`${singular} ${i + 1} of ${limit}, ${isAvailable ? 'available' : 'spent'}`}
+              title={isAvailable ? 'Spend' : 'Restore'}
+              onClick={() => onToggle(isAvailable ? 1 : -1)}
+              className={cx(
+                'h-4 w-4 shrink-0 cursor-pointer rounded-full border p-0 transition-colors disabled:cursor-default disabled:opacity-50',
+                isAvailable ? classes.filled : classes.hollow,
+              )}
+            />
+          )
+        })}
+      </span>
+      {after}
+    </div>
+  )
 }
 
 const scoresOf = (p: AbilityProfile) => Object.fromEntries(ABILITIES.map((a) => [a, p[a].score])) as Record<Ability, number>
@@ -192,6 +301,7 @@ export function BossBlock({
   hp,
   cycle,
   form,
+  legendary,
 }: {
   boss: BossStats
   revealed: boolean
@@ -200,6 +310,7 @@ export function BossBlock({
   hp?: BossHp
   cycle?: ShiftCycle
   form?: { current: string; onSwap: () => void }
+  legendary?: BossLegendary
 }) {
   const showArt = useLightbox()
   const mainArt = artUrl('bosses', boss.bossId)
@@ -243,8 +354,11 @@ export function BossBlock({
         <div className="min-w-0 flex-1 flex flex-col gap-3">
           {hp && (
             <div className="flex flex-col gap-2 rounded-lg border border-rose-500/25 bg-stone-950/60 p-2.5">
-              <BloodiedControl bloodied={hp.bloodied} override={hp.override} busy={busy} onSet={hp.onSetBloodied} />
-              <HpList trackers={hp.trackers} busy={busy} onChange={hp.onChange} />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <BloodiedControl bloodied={hp.bloodied} override={hp.override} busy={busy} onSet={hp.onSetBloodied} />
+                {hp.undo && <UndoHpButton undo={hp.undo} busy={busy} />}
+              </div>
+              <HpList trackers={hp.trackers} busy={busy} onChange={hp.onChange} marks={hp.marks} />
             </div>
           )}
           <Fact label="Defense">
@@ -346,19 +460,68 @@ export function BossBlock({
       )}
 
       <Fact label="Legendary">
-        {boss.legendaryActions > 0 ? (
-          <>
-            {boss.legendaryActions} Legendary Action{boss.legendaryActions === 1 ? '' : 's'}
-            {boss.phase2ExtraLegendaryActions > 0 && ` (+${boss.phase2ExtraLegendaryActions} in phase 2)`}:{' '}
-            {boss.legendaryOptions.map((o) => `${o.name} (${o.text})`).join('; ')}. {boss.legendaryRefresh}
-          </>
+        {legendary ? (
+          <div className="flex flex-col gap-1.5">
+            <LegendaryRow
+              label="Legendary Actions"
+              singular="Legendary Action"
+              emptyText="No Legendary Actions"
+              limit={legendary.actions}
+              used={legendary.actionsUsed}
+              tone="amber"
+              busy={busy}
+              onToggle={(delta) => legendary.onUse('action', delta)}
+              after={
+                <>
+                  {!bloodied && boss.phase2ExtraLegendaryActions > 0 && (
+                    <span className="text-stone-400">(+{boss.phase2ExtraLegendaryActions} in phase 2)</span>
+                  )}
+                  <button
+                    type="button"
+                    className={SMALL_BUTTON}
+                    disabled={busy || legendary.actionsUsed <= 0}
+                    onClick={legendary.onRefresh}
+                  >
+                    <RotateCcw size={12} />
+                    Refresh
+                  </button>
+                </>
+              }
+            />
+            {legendary.actions > 0 && (
+              <p className="m-0 text-stone-300">
+                {boss.legendaryOptions.length > 0 && `${boss.legendaryOptions.map((o) => `${o.name} (${o.text})`).join('; ')}. `}
+                {boss.legendaryRefresh}
+              </p>
+            )}
+            <LegendaryRow
+              label="Legendary Resistances"
+              singular="Legendary Resistance"
+              emptyText="no Legendary Resistances"
+              limit={legendary.resistances}
+              used={legendary.resistancesUsed}
+              tone="rose"
+              busy={busy}
+              onToggle={(delta) => legendary.onUse('resistance', delta)}
+            />
+          </div>
         ) : (
-          'No Legendary Actions'
+          <>
+            {boss.legendaryActions > 0 ? (
+              <>
+                {boss.legendaryActions} Legendary Action{boss.legendaryActions === 1 ? '' : 's'}
+                {boss.phase2ExtraLegendaryActions > 0 && ` (+${boss.phase2ExtraLegendaryActions} in phase 2)`}:{' '}
+                {boss.legendaryOptions.map((o) => `${o.name} (${o.text})`).join('; ')}. {boss.legendaryRefresh}
+              </>
+            ) : (
+              'No Legendary Actions'
+            )}
+            {' · '}
+            {boss.legendaryResistances > 0
+              ? `${boss.legendaryResistances} Legendary Resistance${boss.legendaryResistances === 1 ? '' : 's'}`
+              : 'no Legendary Resistances'}
+          </>
         )}
-        {' · '}
-        {boss.legendaryResistances > 0
-          ? `${boss.legendaryResistances} Legendary Resistance${boss.legendaryResistances === 1 ? '' : 's'}`
-          : 'no Legendary Resistances'}
       </Fact>
 
       <div className="flex flex-col gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5">
@@ -439,12 +602,44 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
   const ctx = { partyLevel: run.partyLevel, pressures: run.pressures }
   const trackers = hpTrackers(room, ctx)
   const shift = useShiftMap(state, room, act)
-  const onChange = (key: string, amount: number) => act((s) => changeHp(s, key, amount))
+  const roomKey = `${room.floor}:${room.room}:${room.kind}`
+  const [edits, setEdits] = useState<HpEdit[]>([])
+  useEffect(() => {
+    setEdits([])
+  }, [roomKey])
+  const onChange = (key: string, amount: number) => {
+    if (!Number.isFinite(amount) || amount === 0) return
+    const label = trackers.find((t) => t.key === key)?.label ?? key
+    const before = room.hp?.damage[key]
+    setEdits((prev) => [...prev, { key, label, amount, before }].slice(-5))
+    act((s) => changeHp(s, key, amount))
+  }
+  const latest = edits[edits.length - 1]
+  const undo: UndoControl | null = latest
+    ? {
+        label: `${latest.label} ${latest.amount > 0 ? `−${latest.amount}` : `+${-latest.amount}`}`,
+        onUndo: () => {
+          setEdits((prev) => prev.slice(0, -1))
+          act((s) => restoreHp(s, latest.key, latest.before))
+        },
+      }
+    : null
+  const marks: HpMarks = {
+    tags: room.marks ?? {},
+    onToggle: (key, id) => act((s) => toggleMark(s, key, id)),
+  }
   if (room.boss) {
     const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, run.pressures)
     const roomShift = room.shifts?.find((s) => s.bossId === room.boss!.id)
     const hazards = signatureHazards(room.boss.id, room.cycle ?? 0, state.dm?.bossesBeaten)
     const activeForm = currentForm(room.map)
+    const bloodied = bossBloodied(room, ctx)
+    const limits = state.dm?.room?.boss
+      ? legendaryLimits(state)
+      : {
+          actions: boss.legendaryActions + (bloodied ? boss.phase2ExtraLegendaryActions : 0),
+          resistances: boss.legendaryResistances,
+        }
     return (
       <>
         <BossBlock
@@ -465,10 +660,19 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
           }
           hp={{
             trackers,
-            bloodied: bossBloodied(room, ctx),
+            bloodied,
             override: room.hp?.bossBloodied ?? null,
             onChange,
             onSetBloodied: (value) => act((s) => setBossBloodied(s, value)),
+            undo,
+            marks,
+          }}
+          legendary={{
+            ...limits,
+            actionsUsed: room.legendary?.actionsUsed ?? 0,
+            resistancesUsed: room.legendary?.resistancesUsed ?? 0,
+            onUse: (kind, delta) => act((s) => spendLegendary(s, kind, delta)),
+            onRefresh: () => act((s) => refreshLegendaryActions(s)),
           }}
         />
         {shift?.picker}
@@ -485,7 +689,7 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
           </button>
         </Panel>
       )}
-      {room.encounter && <EncounterPanel encounter={room.encounter} trackers={trackers} busy={busy} act={act} />}
+      {room.encounter && <EncounterPanel encounter={room.encounter} trackers={trackers} busy={busy} act={act} onHpChange={onChange} undo={undo} marks={marks} />}
       <RestlessShifts room={room} partyLevel={run.partyLevel} busy={busy} act={act} />
     </>
   )

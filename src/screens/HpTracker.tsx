@@ -1,14 +1,28 @@
 // DM tools for the fight: an HP row per tracked creature or boss part, and a
 // compact ability/save line. Players never see any of this.
 import { useState } from 'react'
+import { X } from 'lucide-react'
 import type { Tracker } from '../rules/hp'
 import { ABILITIES, type Ability } from '../rules/encounters'
+import { ENEMY_CONDITIONS } from '../rules/roomFlow'
 import { Pill } from '../ui/Pill'
 import { FIELD, SMALL_BUTTON } from '../ui/styles'
-import { cx } from '../ui/tone'
+import { cx, toneClasses } from '../ui/tone'
 
 const signed = (n: number) => (n >= 0 ? `+${n}` : `−${-n}`)
 const mod = (score: number) => Math.floor((score - 10) / 2)
+const conditionLabel = new Map(ENEMY_CONDITIONS.map((c) => [c.id, c.label]))
+
+/** DM-only condition reminder tags keyed by HP tracker key. */
+export interface HpMarks {
+  tags: Record<string, string[]>
+  onToggle: (key: string, conditionId: string) => void
+}
+
+interface RowMarks {
+  tags: string[]
+  onToggle: (conditionId: string) => void
+}
 
 /** AC, HP and the six abilities with their saves, as small chips. */
 export function StatLine({
@@ -38,7 +52,7 @@ export function StatLine({
 }
 
 /** One HP row: current / max, a bar, Bloodied or Down, and damage/heal buttons. */
-function HpRow({ t, busy, onChange }: { t: Tracker; busy: boolean; onChange: (amount: number) => void }) {
+function HpRow({ t, busy, onChange, marks }: { t: Tracker; busy: boolean; onChange: (amount: number) => void; marks?: RowMarks }) {
   const [value, setValue] = useState('')
   const amount = Number(value)
   const ok = value.trim() !== '' && Number.isFinite(amount) && amount > 0
@@ -48,6 +62,10 @@ function HpRow({ t, busy, onChange }: { t: Tracker; busy: boolean; onChange: (am
     setValue('')
   }
   const pct = t.max > 0 ? (t.current / t.max) * 100 : 0
+  const half = Math.floor(t.current / 2)
+  const quickBtn = cx(SMALL_BUTTON, 'px-1.5 text-rose-200')
+  const active = marks ? new Set(marks.tags) : null
+  const available = active ? ENEMY_CONDITIONS.filter((c) => !active.has(c.id)) : []
   return (
     <li
       className={cx(
@@ -55,21 +73,22 @@ function HpRow({ t, busy, onChange }: { t: Tracker; busy: boolean; onChange: (am
         t.down ? 'border-stone-800 bg-stone-950/40 opacity-60' : t.bloodied ? 'border-rose-500/30 bg-rose-950/20' : 'border-stone-800 bg-stone-950/60',
       )}
     >
-      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-stone-200">{t.label}</span>
+      <span className="min-w-28 flex-1 truncate text-xs font-semibold text-stone-200">{t.label}</span>
       <span className={cx('font-mono text-xs font-bold', t.down ? 'text-stone-500' : t.bloodied ? 'text-rose-300' : 'text-emerald-300')}>
         {t.current} / {t.max}
       </span>
       {t.down ? <Pill>Down</Pill> : t.bloodied && <Pill tone="rose">Bloodied</Pill>}
-      <span className="flex items-center gap-1">
+      <span className="flex flex-wrap items-center gap-1">
         <input
           type="number"
           min={1}
           inputMode="numeric"
           aria-label={`Amount for ${t.label}`}
+          title="Enter: damage · Shift+Enter: heal"
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') apply(1)
+            if (e.key === 'Enter') apply(e.shiftKey ? -1 : 1)
           }}
           className={cx(FIELD, 'w-16 px-2 py-1 text-xs')}
         />
@@ -79,23 +98,96 @@ function HpRow({ t, busy, onChange }: { t: Tracker; busy: boolean; onChange: (am
         <button type="button" className={cx(SMALL_BUTTON, 'text-emerald-200')} disabled={busy || !ok} onClick={() => apply(-1)}>
           Heal
         </button>
+        <button type="button" className={quickBtn} disabled={busy || t.down} onClick={() => onChange(5)}>
+          -5
+        </button>
+        <button type="button" className={quickBtn} disabled={busy || t.down} onClick={() => onChange(10)}>
+          -10
+        </button>
+        <button type="button" className={quickBtn} title="Half its current HP" disabled={busy || t.down || half === 0} onClick={() => onChange(half)}>
+          ½
+        </button>
+        <button type="button" className={quickBtn} title="Drop to 0 HP" disabled={busy || t.down} onClick={() => onChange(t.current)}>
+          Down
+        </button>
       </span>
       <span className="block h-1.5 w-full overflow-hidden rounded-full bg-stone-800" aria-hidden="true">
         <span
-          className={cx('block h-full rounded-full', t.down ? 'bg-stone-600' : t.bloodied ? 'bg-rose-500' : 'bg-emerald-500')}
+          className={cx(
+            'block h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none',
+            t.down ? 'bg-stone-600' : t.bloodied ? 'bg-rose-500' : 'bg-emerald-500',
+          )}
           style={{ width: `${pct}%` }}
         />
       </span>
+      {marks && (
+        <div className="flex w-full flex-wrap items-center gap-1 pt-0.5">
+          {marks.tags.map((id) => {
+            const label = conditionLabel.get(id) ?? id
+            return (
+              <button
+                key={id}
+                type="button"
+                disabled={busy}
+                aria-label={`Remove ${label}`}
+                onClick={() => marks.onToggle(id)}
+                className={cx(
+                  'inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[0.6875rem] font-semibold leading-4 whitespace-nowrap hover:bg-violet-500/30 disabled:cursor-default disabled:opacity-50',
+                  toneClasses.violet.pill,
+                )}
+              >
+                {label}
+                <X size={11} aria-hidden="true" />
+              </button>
+            )
+          })}
+          <select
+            value=""
+            disabled={busy}
+            aria-label={`Add a condition to ${t.label}`}
+            onChange={(e) => {
+              const id = e.target.value
+              if (!id) return
+              e.target.value = ''
+              marks.onToggle(id)
+            }}
+            className={cx(FIELD, 'px-2 py-0.5 text-[0.6875rem] text-stone-300 disabled:opacity-50')}
+          >
+            <option value="">+ Condition</option>
+            {available.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
     </li>
   )
 }
 
-export function HpList({ trackers, busy, onChange }: { trackers: Tracker[]; busy: boolean; onChange: (key: string, amount: number) => void }) {
+export function HpList({
+  trackers,
+  busy,
+  onChange,
+  marks,
+}: {
+  trackers: Tracker[]
+  busy: boolean
+  onChange: (key: string, amount: number) => void
+  marks?: HpMarks
+}) {
   if (trackers.length === 0) return null
   return (
     <ul className="m-0 list-none flex flex-col gap-1.5 p-0">
       {trackers.map((t) => (
-        <HpRow key={t.key} t={t} busy={busy} onChange={(amount) => onChange(t.key, amount)} />
+        <HpRow
+          key={t.key}
+          t={t}
+          busy={busy}
+          onChange={(amount) => onChange(t.key, amount)}
+          marks={marks ? { tags: marks.tags[t.key] ?? [], onToggle: (id) => marks.onToggle(t.key, id) } : undefined}
+        />
       ))}
     </ul>
   )

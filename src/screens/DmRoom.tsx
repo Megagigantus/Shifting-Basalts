@@ -1,21 +1,30 @@
 // DM screen: the current room in full (the main stage), with a Reveal button
 // for each part players can't see yet.
+import { useState } from 'react'
 import { Crown, DoorOpen, Eye, Sparkles, TriangleExclamationPoint } from 'lucide-react'
 import type { RunState } from '../model/run'
 import {
+  changePuddles,
+  clearPuddles,
   declineReprieve,
   enterRoom,
+  nextRoomRound,
+  previousRoomRound,
+  puddlesInPlay,
   rerollBoss,
   rerollRoom,
+  hide,
   reveal,
   ringAdvance,
-  ringNextRound,
   ringPullBack,
   ringReset,
+  roomRound,
   startFloor,
 } from '../rules/roomFlow'
 import { ringOf } from '../rules/closingRing'
 import { ClosingRingNote } from './ClosingRing'
+import { PuddleBar } from './PuddleBar'
+import { RoundStrip } from './RoundStrip'
 import { bossOf } from '../rules/bosses'
 import { EMBEDDED_LORE_DECK } from '../lore/deck'
 import { DmFight } from './DmFight'
@@ -45,7 +54,7 @@ import {
 import { ConfirmButton } from '../ui/ConfirmButton'
 import { Panel, SectionLabel } from '../ui/Panel'
 import { Pill } from '../ui/Pill'
-import { PRIMARY_BUTTON, WELL } from '../ui/styles'
+import { PRIMARY_BUTTON, SMALL_BUTTON, WELL } from '../ui/styles'
 import { cx, type Tone } from '../ui/tone'
 
 type Step = (s: RunState) => RunState
@@ -54,12 +63,14 @@ interface Props {
   state: RunState
   busy: boolean
   act: (step: Step, confirmText?: string) => void
+  part?: 'all' | 'map' | 'room' | 'fight'
 }
 
 const KIND_LABELS = { combat: 'Combat room', elite: 'Elite room', reprieve: 'Reprieve', boss: 'Boss room' }
 const KIND_TONES: Record<keyof typeof KIND_LABELS, Tone> = { combat: 'stone', elite: 'amber', reprieve: 'emerald', boss: 'rose' }
 
-export function DmRoom({ state, busy, act }: Props) {
+export function DmRoom({ state, busy, act, part = 'all' }: Props) {
+  const [showRoomArt, setShowRoomArt] = useState(false)
   const { run } = state
   const room = state.dm?.room ?? null
 
@@ -114,45 +125,78 @@ export function DmRoom({ state, busy, act }: Props) {
       )?.openingScene
     : undefined
 
-  // Map first (what the table plays on), then the room in full, then the fight.
+  const isFight = room.kind === 'combat' || room.kind === 'elite' || room.kind === 'boss'
+  const showMap = part === 'all' || part === 'map'
+  const showRoom = part === 'all' || part === 'room'
+  const showFight = part === 'all' || part === 'fight'
+
+  // Round counter (in fight rooms), map first (what the table plays on), then the room in full, then the fight.
   return (
     <>
-      <DmBattleMap state={state} room={room} busy={busy} act={act} />
-
-      <Panel
-        tone={KIND_TONES[room.kind]}
-        title={`${KIND_LABELS[room.kind]} · floor ${room.floor}${room.kind !== 'boss' ? `, room ${room.room}` : ''}`}
-        actions={
-          <ConfirmButton tone="amber" disabled={busy} confirmLabel="Yes, reroll the room" onConfirm={() => act((s) => rerollRoom(s, Math.random))}>
-            Reroll room
-          </ConfirmButton>
-        }
-      >
-        {room.kind === 'reprieve' ? (
-          <>
-            <ReprieveScene />
-            <ReprieveChoices
-              state={state}
-              players={state.players}
+      {showMap && (
+        <>
+          {isFight && (
+            <RoundStrip
+              round={roomRound(room, run.pressures)}
               busy={busy}
-              onChoose={(characterId, choice) => act((s) => applyChoice(s, characterId, choice, Math.random))}
+              shiftReminder={room.kind === 'boss' || (room.shifts?.length ?? 0) > 0}
+              onNext={() => act(nextRoomRound)}
+              onBack={() => act(previousRoomRound)}
             />
-          </>
-        ) : (
-          <RoomCard
-            eyebrow={where}
-            shape={room.shape}
-            size={room.size}
-            lighting={room.lighting}
-            exits={room.exits}
-            trueExit={room.trueExit}
-            terrain={room.terrain}
-            tricks={room.tricks.map((t) => t.id)}
-            hidden={hiddenIcons}
-            arenaId={room.boss?.id}
-            arenaName={room.boss ? `${bossOf(room.boss.id).name}'s arena` : undefined}
-          />
-        )}
+          )}
+          <DmBattleMap state={state} room={room} busy={busy} act={act} />
+        </>
+      )}
+
+      {showRoom && (
+        <Panel
+          tone={KIND_TONES[room.kind]}
+          title={`${KIND_LABELS[room.kind]} · floor ${room.floor}${room.kind !== 'boss' ? `, room ${room.room}` : ''}`}
+          actions={
+            <ConfirmButton tone="amber" disabled={busy} confirmLabel="Yes, reroll the room" onConfirm={() => act((s) => rerollRoom(s, Math.random))}>
+              Reroll room
+            </ConfirmButton>
+          }
+        >
+          {room.kind === 'reprieve' ? (
+            <>
+              <ReprieveScene />
+              <ReprieveChoices
+                state={state}
+                players={state.players}
+                busy={busy}
+                onChoose={(characterId, choice) => act((s) => applyChoice(s, characterId, choice, Math.random))}
+              />
+            </>
+          ) : (
+            <>
+              {room.map && (
+                <button
+                  type="button"
+                  aria-expanded={showRoomArt}
+                  onClick={() => setShowRoomArt((v) => !v)}
+                  className={cx(SMALL_BUTTON, 'self-start')}
+                >
+                  {showRoomArt ? 'Hide room art & icons' : 'Show room art & icons'}
+                </button>
+              )}
+              {(!room.map || showRoomArt) && (
+                <RoomCard
+                  eyebrow={where}
+                  shape={room.shape}
+                  size={room.size}
+                  lighting={room.lighting}
+                  exits={room.exits}
+                  trueExit={room.trueExit}
+                  terrain={room.terrain}
+                  tricks={room.tricks.map((t) => t.id)}
+                  hidden={hiddenIcons}
+                  arenaId={room.boss?.id}
+                  arenaName={room.boss ? `${bossOf(room.boss.id).name}'s arena` : undefined}
+                />
+              )}
+            </>
+          )}
 
         <ClosingRingNote
           ring={ringOf(room, run.pressures)}
@@ -162,12 +206,22 @@ export function DmRoom({ state, busy, act }: Props) {
           room={room}
           controls={{
             busy,
-            onNextRound: () => act(ringNextRound),
             onAdvance: () => act(ringAdvance),
             onPullBack: () => act(ringPullBack),
             onReset: () => act(ringReset),
           }}
         />
+
+        {isFight && puddlesInPlay(state) && (
+          <PuddleBar
+            puddles={room.puddles ?? {}}
+            controls={{
+              busy,
+              onChange: (id, d) => act((s) => changePuddles(s, id, d)),
+              onClear: () => act(clearPuddles),
+            }}
+          />
+        )}
 
         {room.kind === 'reprieve' && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
@@ -234,7 +288,7 @@ export function DmRoom({ state, busy, act }: Props) {
               True exit: <strong className="text-emerald-300">#{room.trueExit}</strong>{' '}
               <span className="text-stone-400">(Survival DC {trueExitDC(room.floor)})</span>
             </span>
-            <RevealControl shown={room.revealed.trueExit} busy={busy} onReveal={() => act((s) => reveal(s, 'trueExit'))} />
+            <RevealControl shown={room.revealed.trueExit} busy={busy} onReveal={() => act((s) => reveal(s, 'trueExit'))} onHide={() => act((s) => hide(s, 'trueExit'))} />
           </div>
         )}
 
@@ -254,7 +308,7 @@ export function DmRoom({ state, busy, act }: Props) {
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <strong className="text-xs text-stone-100">{terrainOf(id).name}</strong>
                   {id === 'false-wall' && falseWall && (
-                    <RevealControl shown={room.revealed.falseWall} busy={busy} onReveal={() => act((s) => reveal(s, 'falseWall'))} />
+                    <RevealControl shown={room.revealed.falseWall} busy={busy} onReveal={() => act((s) => reveal(s, 'falseWall'))} onHide={() => act((s) => hide(s, 'falseWall'))} />
                   )}
                 </div>
                 <p className="m-0 text-[0.6875rem] text-stone-400">{terrainOf(id).effect}</p>
@@ -269,7 +323,7 @@ export function DmRoom({ state, busy, act }: Props) {
               <strong className="flex items-center gap-1.5 text-xs text-violet-200">
                 <Sparkles size={13} /> Oddity
               </strong>
-              <RevealControl shown={room.revealed.oddity} busy={busy} onReveal={() => act((s) => reveal(s, 'oddity'))} />
+              <RevealControl shown={room.revealed.oddity} busy={busy} onReveal={() => act((s) => reveal(s, 'oddity'))} onHide={() => act((s) => hide(s, 'oddity'))} />
             </div>
             <p className="m-0 text-[0.6875rem] text-stone-300">{oddityText(room.oddity)}</p>
           </div>
@@ -302,6 +356,7 @@ export function DmRoom({ state, busy, act }: Props) {
                         label="Spring / reveal"
                         shownLabel="Sprung"
                         onReveal={() => act((s) => reveal(s, { trick: t.id }))}
+                        onHide={() => act((s) => hide(s, { trick: t.id }))}
                       />
                     </div>
                     <p className="m-0 text-[0.6875rem] text-stone-300">
@@ -346,9 +401,10 @@ export function DmRoom({ state, busy, act }: Props) {
             )}
           </div>
         )}
-      </Panel>
+        </Panel>
+      )}
 
-      <DmFight state={state} room={room} busy={busy} act={act} />
+      {showFight && <DmFight state={state} room={room} busy={busy} act={act} />}
     </>
   )
 }

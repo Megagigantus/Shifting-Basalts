@@ -65,8 +65,16 @@ export interface Room {
   map?: BattleMap | null
   /** Closing Ring: the fight's round and the hazardous ring's depth (fight rooms only). */
   ring?: RingState | null
+  /** Fight rooms: the current combat round (missing = 1). Kept equal to ring.round when the Closing Ring is active. */
+  round?: number
   /** Index into the boss's cycleFloors (DM only; missing = 0). */
   cycle?: number
+  /** Boss rooms: Legendary Actions and Resistances spent (DM only; missing = none). */
+  legendary?: { actionsUsed: number; resistancesUsed: number }
+  /** Elemental Residue puddles in this room, by puddle id (counts above 0 only). Public. */
+  puddles?: Record<string, number>
+  /** DM-only reminder tags per HP tracker key (enemyConditions ids). Never in the player view. */
+  marks?: Record<string, string[]>
 }
 
 const roll =(sides: number, random: Random) => 1 + Math.floor(random() * sides)
@@ -263,10 +271,15 @@ export interface RoomView {
   shifts?: string[]
   /** Closing Ring: the round and the ring's depth. Never hidden. */
   ring?: RingState | null
+  /** Fight rooms: the current round; null in other rooms. Never hidden. */
+  round?: number | null
+  /** Elemental Residue puddles in this room (counts above 0). A list, not a map: the run document is saved with merge, which would keep removed map keys. */
+  puddles?: { id: string; count: number }[]
 }
 
 export function playerView(room: Room): RoomView {
   const hiddenTerrain = new Set(TERRAIN.filter((t) => t.hidden).map((t) => t.id))
+  const isFight = room.kind === 'combat' || room.kind === 'elite' || room.kind === 'boss'
   return {
     floor: room.floor,
     room: room.room,
@@ -288,5 +301,9 @@ export function playerView(room: Room): RoomView {
     map: playerMap(room),
     shifts: (room.shifts ?? []).filter((s) => s.revealed).map((s) => s.bossId),
     ring: room.ring ?? null,
+    round: isFight ? (room.ring?.round ?? room.round ?? 1) : null,
+    puddles: Object.entries(room.puddles ?? {})
+      .filter(([, count]) => count > 0)
+      .map(([id, count]) => ({ id, count })),
   }
 }

@@ -3,20 +3,39 @@ import { emptyDungeonLayer, emptyProfile, type Character } from '../model/charac
 import type { RunState } from '../model/run'
 import {
   changeHp,
+  changePuddles,
+  clearMarks,
+  clearPuddles,
   cycleShift,
   declineReprieve,
+  ENEMY_CONDITIONS,
   enterRoom,
+  hide,
+  legendaryLimits,
+  nextRoomRound,
+  previousRoomRound,
+  PUDDLES,
+  PUDDLE_SUMMARY,
+  puddlesInPlay,
+  refreshLegendaryActions,
   rerollBoss,
   rerollEncounter,
+  rerollRoom,
+  restoreHp,
   reveal,
+  ringReset,
+  roomRound,
   setBossBloodied,
   spendHiddenSight,
+  spendLegendary,
   startFloor,
+  toggleMark,
 } from './roomFlow'
 import { conditionOf } from './rooms'
 import { clearRoom, defeatBoss, descend, markDead, newRunState } from './runFlow'
-import { bossesOnFloor, signatureHazards } from './bosses'
+import { bossesOnFloor, buildBoss, signatureHazards } from './bosses'
 import { hpTrackers } from './hp'
+import { nextRound, ringSettings, squaresAcross } from './closingRing'
 
 function seeded(seed: number) {
   let s = seed
@@ -36,6 +55,14 @@ const char = (id: string, upgrades: Record<string, number> = {}): Character => (
 })
 
 const start = (chars = [char('a'), char('b')], seed = 1) => startFloor(newRunState('r', 'X', chars, []), seeded(seed))
+
+const bossRoom = (chars = [char('a'), char('b')], pressures: string[] = []) => {
+  let state = startFloor(newRunState('r', 'X', chars, pressures), seeded(1))
+  for (let i = 0; i < 4; i++) state = enterRoom(clearRoom(state, 'combat'), seeded(70 + i))
+  return state
+}
+
+const ctx = (s: RunState) => ({ partyLevel: s.run.partyLevel, pressures: s.run.pressures })
 
 describe('entering rooms', () => {
   it('a new run plans floor 1 and enters room 1, with a player view', () => {
@@ -84,6 +111,31 @@ describe('reveals', () => {
     state = reveal(state, { trick: first.id })
     expect(state.run.roomView?.tricks).toEqual([first.id])
     expect(state.run.roomView?.tricks).not.toContain(second?.id)
+  })
+
+  it('can be hidden again, and players stop seeing them', () => {
+    let state = start([char('a')], 3)
+    state = { ...state, run: { ...state.run, floor: 4 } }
+    state = startFloor(state, seeded(5))
+    const [trick] = state.dm!.room!.tricks
+    state = reveal(reveal(reveal(state, 'trueExit'), 'oddity'), { trick: trick.id })
+    state = reveal(state, 'enemies')
+    state = hide(state, 'trueExit')
+    expect(state.run.roomView?.trueExit).toBeNull()
+    state = hide(state, 'oddity')
+    expect(state.run.roomView?.oddity).toBeNull()
+    state = hide(state, { trick: trick.id })
+    expect(state.run.roomView?.tricks).toEqual([])
+    state = hide(state, { enemy: 0 })
+    expect(state.dm!.room!.encounter!.groups[0].revealed).toBe(false)
+    state = hide(state, 'enemies')
+    expect(state.run.roomView?.enemies).toEqual([])
+  })
+
+  it('a met condition stays shown', () => {
+    const state = reveal(start(), 'condition')
+    expect(() => hide(state, 'condition' as never)).toThrow('can\'t be hidden')
+    expect(state.run.roomView?.condition).not.toBeNull()
   })
 })
 
@@ -241,13 +293,6 @@ describe('the DM-only part of a run', () => {
 })
 
 describe('HP tracking', () => {
-  const bossRoom = (chars = [char('a'), char('b')]) => {
-    let state = start(chars)
-    for (let i = 0; i < 4; i++) state = enterRoom(clearRoom(state, 'combat'), seeded(70 + i))
-    return state
-  }
-  const ctx = (s: RunState) => ({ partyLevel: s.run.partyLevel, pressures: s.run.pressures })
-
   it('tracks each creature separately, Bloodied at half HP, and players see only the count', () => {
     let state = reveal(start(), 'enemies')
     const t = hpTrackers(state.dm!.room!, ctx(state))
@@ -300,6 +345,53 @@ describe('HP tracking', () => {
     boss = rerollBoss(boss, seeded(91))
     expect(boss.dm!.room!.hp).toEqual({ damage: {}, bossBloodied: null })
     expect(boss.run.roomView!.bossBloodied).toBe(false)
+  })
+
+  it('restoreHp puts back an earlier damage value exactly, even after overflow past 0 HP', () => {
+    let state = start()
+    const t = hpTrackers(state.dm!.room!, ctx(state))[0]
+    const earlier = Math.max(1, Math.min(t.max - 1, t.max - 5))
+    state = changeHp(state, t.key, earlier)
+    const before = state.dm!.room!.hp!.damage[t.key]
+    state = changeHp(state, t.key, t.max * 2)
+    expect(hpTrackers(state.dm!.room!, ctx(state))[0]).toMatchObject({ current: 0, down: true })
+    state = restoreHp(state, t.key, before)
+    expect(state.dm!.room!.hp!.damage[t.key]).toBe(earlier)
+    expect(hpTrackers(state.dm!.room!, ctx(state))[0].current).toBe(t.max - earlier)
+  })
+
+  it('restoreHp with undefined or 0 removes the key and returns the creature to full', () => {
+    let state = start()
+    const t = hpTrackers(state.dm!.room!, ctx(state))[0]
+    state = changeHp(state, t.key, 5)
+    expect(state.dm!.room!.hp!.damage[t.key]).toBe(5)
+    state = restoreHp(state, t.key, undefined)
+    expect(t.key in state.dm!.room!.hp!.damage).toBe(false)
+    expect(hpTrackers(state.dm!.room!, ctx(state))[0].current).toBe(t.max)
+
+    state = restoreHp(changeHp(state, t.key, 5), t.key, 0)
+    expect(t.key in state.dm!.room!.hp!.damage).toBe(false)
+  })
+
+  it('restoreHp keeps bossBloodied and rebuilds roomView (hpShown reflects the restored HP)', () => {
+    let state = reveal(start(), 'enemies')
+    const t = hpTrackers(state.dm!.room!, ctx(state))[0]
+    state = changeHp(state, t.key, Math.ceil(t.max / 2))
+    expect(state.run.roomView!.enemies![0].bloodied).toBe(1)
+    state = restoreHp(state, t.key, undefined)
+    expect(state.run.roomView!.enemies![0].bloodied).toBe(0)
+
+    let boss = setBossBloodied(bossRoom(), true)
+    const pool = hpTrackers(boss.dm!.room!, ctx(boss))
+    boss = changeHp(boss, pool[0].key, 5)
+    boss = restoreHp(boss, pool[0].key, undefined)
+    expect(boss.dm!.room!.hp!.bossBloodied).toBe(true)
+    expect(boss.run.roomView!.bossBloodied).toBe(true)
+  })
+
+  it('restoreHp throws when there is no room', () => {
+    const noRoom = enterRoom(defeatBoss(bossRoom()), seeded(99))
+    expect(() => restoreHp(noRoom, 'boss', 5)).toThrow("There's no room to track HP in.")
   })
 })
 
@@ -369,5 +461,433 @@ describe('Grand Reconstruction', () => {
     expect(unrecorded?.hazards.map((h) => h.bossId)).toEqual(bossesOnFloor(1).map((b) => b.id))
 
     expect(signatureHazards('ophaniel', 0, beaten)).toBeNull()
+  })
+})
+
+describe('room rounds', () => {
+  it('without Closing Ring, combat rooms start at 1, advance, step back, and never drop below 1', () => {
+    let state = start()
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(1)
+    expect(state.run.roomView?.round).toBe(1)
+
+    state = nextRoomRound(nextRoomRound(state))
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(3)
+    expect(state.dm?.room?.round).toBe(3)
+    expect(state.run.roomView?.round).toBe(3)
+
+    state = previousRoomRound(state)
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(2)
+    expect(state.run.roomView?.round).toBe(2)
+
+    state = previousRoomRound(previousRoomRound(previousRoomRound(state)))
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(1)
+    expect(state.run.roomView?.round).toBe(1)
+  })
+
+  it('with Closing Ring, nextRoomRound and previousRoomRound stay synced with the ring', () => {
+    let state = startFloor(newRunState('r', 'X', [char('a'), char('b')], ['closing-ring']), seeded(1))
+    const settings = ringSettings(state.run.pressures)!
+    const squares = squaresAcross(state.dm!.room!)
+    let expected = state.dm!.room!.ring!
+
+    for (let i = 0; i < 6; i++) {
+      state = nextRoomRound(state)
+      expected = nextRound(expected, settings, squares)
+      expect(state.dm?.room?.ring).toEqual(expected)
+      expect(state.dm?.room?.round).toBe(expected.round)
+      expect(state.run.roomView?.round).toBe(expected.round)
+      expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(expected.round)
+    }
+
+    const widthBefore = state.dm!.room!.ring!.width
+    state = previousRoomRound(state)
+    expect(state.dm?.room?.round).toBe(6)
+    expect(state.dm?.room?.ring).toEqual({ round: 6, width: widthBefore })
+    expect(state.run.roomView?.round).toBe(6)
+
+    for (let i = 0; i < 8; i++) state = previousRoomRound(state)
+    expect(state.dm?.room?.round).toBe(1)
+    expect(state.dm?.room?.ring).toEqual({ round: 1, width: widthBefore })
+  })
+
+  it('ringReset sets both the ring and room round back to 1', () => {
+    let state = startFloor(newRunState('r', 'X', [char('a'), char('b')], ['closing-ring']), seeded(1))
+    state = nextRoomRound(nextRoomRound(state))
+    expect(state.dm?.room?.ring).toEqual({ round: 3, width: 2 })
+    expect(state.dm?.room?.round).toBe(3)
+
+    state = ringReset(state)
+    expect(state.dm?.room?.ring).toEqual({ round: 1, width: 1 })
+    expect(state.dm?.room?.round).toBe(1)
+    expect(state.run.roomView?.round).toBe(1)
+  })
+
+  it('entering a new room starts back at round 1', () => {
+    let state = nextRoomRound(nextRoomRound(start()))
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(3)
+    state = enterRoom(clearRoom(state, 'combat'), seeded(2))
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(1)
+    expect(state.run.roomView?.round).toBe(1)
+
+    let ringed = nextRoomRound(nextRoomRound(startFloor(newRunState('r', 'X', [char('a'), char('b')], ['closing-ring']), seeded(1))))
+    ringed = enterRoom(clearRoom(ringed, 'combat'), seeded(2))
+    expect(ringed.dm?.room?.ring?.round).toBe(1)
+    expect(ringed.dm?.room?.round).toBe(1)
+    expect(ringed.run.roomView?.round).toBe(1)
+  })
+
+  it('Reprieve has null roomView.round and throws on round changes, as does no room', () => {
+    let state = start()
+    state = {
+      ...state,
+      dm: { ...state.dm!, floorPlan: ['combat', 'reprieve', 'combat', 'combat'] },
+      run: { ...state.run, room: 2 },
+    }
+    state = enterRoom(state, seeded(6))
+    expect(state.dm?.room?.kind).toBe('reprieve')
+    expect(state.run.roomView?.round).toBeNull()
+    expect(() => nextRoomRound(state)).toThrow("There's no fight to count rounds in.")
+    expect(() => previousRoomRound(state)).toThrow("There's no fight to count rounds in.")
+
+    let boss = start()
+    for (let i = 0; i < 4; i++) boss = enterRoom(clearRoom(boss, 'combat'), seeded(70 + i))
+    const noRoom = enterRoom(defeatBoss(boss), seeded(20))
+    expect(noRoom.dm?.room).toBeNull()
+    expect(() => nextRoomRound(noRoom)).toThrow("There's no fight to count rounds in.")
+  })
+})
+
+describe('saved rooms', () => {
+  // Firestore rejects undefined field values, so rooms must never contain them.
+  const undefinedPaths = (value: unknown, path = ''): string[] => {
+    if (value === undefined) return [path]
+    if (value === null || typeof value !== 'object') return []
+    return Object.entries(value).flatMap(([k, v]) => undefinedPaths(v, `${path}.${k}`))
+  }
+
+  it('fight rooms and Reprieves hold no undefined fields after round changes', () => {
+    let state = nextRoomRound(start())
+    expect(undefinedPaths(state.dm!.room)).toEqual([])
+    state = {
+      ...state,
+      dm: { ...state.dm!, floorPlan: ['combat', 'reprieve', 'combat', 'combat'] },
+      run: { ...state.run, room: 2 },
+    }
+    state = enterRoom(state, seeded(6))
+    expect(state.dm?.room?.kind).toBe('reprieve')
+    expect(undefinedPaths(state.dm!.room)).toEqual([])
+  })
+})
+
+describe('legendary actions and resistances', () => {
+  const ophanielRoom = (pressures: string[] = []): RunState => {
+    const state = startFloor(newRunState('r', 'X', [char('a'), char('b')], pressures), seeded(1))
+    return enterRoom(
+      {
+        ...state,
+        run: { ...state.run, floor: 5, room: 1 },
+        dm: { floorPlan: [], room: null, bossId: 'ophaniel' },
+      },
+      seeded(1),
+    )
+  }
+
+  it('limits match buildBoss numbers, and phase 2 adds phase2ExtraLegendaryActions when Bloodied', () => {
+    const floor1 = bossRoom()
+    const floor1Boss = buildBoss(floor1.dm!.room!.boss!.id, floor1.run.partyLevel, floor1.dm!.room!.boss!.partySize, floor1.run.pressures)
+    expect(legendaryLimits(floor1)).toEqual({
+      actions: floor1Boss.legendaryActions,
+      resistances: floor1Boss.legendaryResistances,
+    })
+
+    const crowned = bossRoom([char('a'), char('b')], ['heavy-crown-2'])
+    const crownedBoss = buildBoss(crowned.dm!.room!.boss!.id, crowned.run.partyLevel, crowned.dm!.room!.boss!.partySize, crowned.run.pressures)
+    expect(legendaryLimits(crowned)).toEqual({
+      actions: crownedBoss.legendaryActions,
+      resistances: crownedBoss.legendaryResistances,
+    })
+
+    let state = ophanielRoom()
+    const boss = buildBoss('ophaniel', state.run.partyLevel, state.dm!.room!.boss!.partySize, state.run.pressures)
+    expect(boss.phase2ExtraLegendaryActions).toBeGreaterThan(0)
+    expect(legendaryLimits(state)).toEqual({
+      actions: boss.legendaryActions,
+      resistances: boss.legendaryResistances,
+    })
+
+    state = setBossBloodied(state, true)
+    expect(legendaryLimits(state)).toEqual({
+      actions: boss.legendaryActions + boss.phase2ExtraLegendaryActions,
+      resistances: boss.legendaryResistances,
+    })
+  })
+
+  it('spending and returning Legendary Actions and Resistances clamps at 0 and the limit', () => {
+    let state = ophanielRoom()
+    const limits = legendaryLimits(state)
+
+    state = spendLegendary(state, 'action', -1)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: 0, resistancesUsed: 0 })
+
+    for (let i = 0; i < limits.actions + 2; i++) state = spendLegendary(state, 'action', 1)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: limits.actions, resistancesUsed: 0 })
+
+    state = spendLegendary(state, 'action', -1)
+    expect(state.dm?.room?.legendary?.actionsUsed).toBe(limits.actions - 1)
+    for (let i = 0; i < limits.actions + 2; i++) state = spendLegendary(state, 'action', -1)
+    expect(state.dm?.room?.legendary?.actionsUsed).toBe(0)
+
+    state = spendLegendary(state, 'resistance', -1)
+    expect(state.dm?.room?.legendary?.resistancesUsed).toBe(0)
+
+    for (let i = 0; i < limits.resistances + 2; i++) state = spendLegendary(state, 'resistance', 1)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: 0, resistancesUsed: limits.resistances })
+
+    state = spendLegendary(state, 'resistance', -1)
+    expect(state.dm?.room?.legendary?.resistancesUsed).toBe(limits.resistances - 1)
+    for (let i = 0; i < limits.resistances + 2; i++) state = spendLegendary(state, 'resistance', -1)
+    expect(state.dm?.room?.legendary?.resistancesUsed).toBe(0)
+  })
+
+  it('refreshLegendaryActions resets actions only', () => {
+    let state = ophanielRoom()
+    state = spendLegendary(spendLegendary(state, 'action', 1), 'action', 1)
+    state = spendLegendary(state, 'resistance', 1)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: 2, resistancesUsed: 1 })
+
+    state = refreshLegendaryActions(state)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: 0, resistancesUsed: 1 })
+  })
+
+  it('nextRoomRound in a boss room resets actions and keeps resistances, and leaves non-boss rooms without legendary', () => {
+    let state = ophanielRoom()
+    state = spendLegendary(spendLegendary(state, 'action', 1), 'action', 1)
+    state = spendLegendary(state, 'resistance', 1)
+    state = nextRoomRound(state)
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(2)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: 0, resistancesUsed: 1 })
+
+    let ringed = ophanielRoom(['closing-ring'])
+    ringed = spendLegendary(spendLegendary(ringed, 'action', 1), 'resistance', 1)
+    ringed = nextRoomRound(ringed)
+    expect(ringed.dm?.room?.ring?.round).toBe(2)
+    expect(ringed.dm?.room?.legendary).toEqual({ actionsUsed: 0, resistancesUsed: 1 })
+
+    const combat = nextRoomRound(start())
+    expect('legendary' in combat.dm!.room!).toBe(false)
+  })
+
+  it('run.roomView never contains legendary usage', () => {
+    let state = ophanielRoom()
+    state = spendLegendary(spendLegendary(state, 'action', 1), 'resistance', 1)
+    const serialized = JSON.stringify(state.run.roomView)
+    expect(serialized).not.toContain('actionsUsed')
+    expect(serialized).not.toContain('resistancesUsed')
+    expect('legendary' in (state.run.roomView ?? {})).toBe(false)
+  })
+
+  it('throws in a non-boss room or when there is no room', () => {
+    const combat = start()
+    expect(() => legendaryLimits(combat)).toThrow("There's no boss in this room.")
+    expect(() => spendLegendary(combat, 'action', 1)).toThrow("There's no boss in this room.")
+    expect(() => refreshLegendaryActions(combat)).toThrow("There's no boss in this room.")
+
+    const noRoom = enterRoom(defeatBoss(bossRoom()), seeded(99))
+    expect(() => legendaryLimits(noRoom)).toThrow("There's no boss in this room.")
+    expect(() => spendLegendary(noRoom, 'resistance', 1)).toThrow("There's no boss in this room.")
+    expect(() => refreshLegendaryActions(noRoom)).toThrow("There's no boss in this room.")
+  })
+})
+
+describe('Elemental Residue puddles', () => {
+  it('drops puddles publicly into dm.room and run.roomView', () => {
+    let state = start()
+    expect('puddles' in state.dm!.room!).toBe(false)
+    expect(state.run.roomView?.puddles).toEqual([])
+
+    state = changePuddles(state, 'fire', 1)
+    state = changePuddles(state, 'fire', 1)
+    state = changePuddles(state, 'cold', 1)
+    expect(state.dm?.room?.puddles).toEqual({ fire: 2, cold: 1 })
+    expect(state.run.roomView?.puddles).toEqual([{ id: 'fire', count: 2 }, { id: 'cold', count: 1 }])
+  })
+
+  it('removing to 0 deletes the key and never goes below 0', () => {
+    let state = changePuddles(changePuddles(start(), 'fire', 1), 'cold', 1)
+    state = changePuddles(state, 'fire', -1)
+    expect(state.dm?.room?.puddles).toEqual({ cold: 1 })
+    expect('fire' in state.dm!.room!.puddles!).toBe(false)
+
+    state = changePuddles(state, 'fire', -1)
+    expect(state.dm?.room?.puddles).toEqual({ cold: 1 })
+    expect('fire' in state.dm!.room!.puddles!).toBe(false)
+    expect(state.run.roomView?.puddles).toEqual([{ id: 'cold', count: 1 }])
+  })
+
+  it('clearPuddles empties puddles, and throws on unknown id, Reprieve, or no room', () => {
+    let state = changePuddles(changePuddles(start(), 'fire', 1), 'cold', 1)
+    state = clearPuddles(state)
+    expect(state.dm?.room?.puddles).toEqual({})
+    expect(state.run.roomView?.puddles).toEqual([])
+
+    expect(() => changePuddles(state, 'steam', 1)).toThrow('Unknown puddle type.')
+
+    let reprieve = start()
+    reprieve = {
+      ...reprieve,
+      dm: { ...reprieve.dm!, floorPlan: ['combat', 'reprieve', 'combat', 'combat'] },
+      run: { ...reprieve.run, room: 2 },
+    }
+    reprieve = enterRoom(reprieve, seeded(6))
+    expect(reprieve.dm?.room?.kind).toBe('reprieve')
+    expect(() => changePuddles(reprieve, 'fire', 1)).toThrow("There's no fight to drop puddles in.")
+    expect(() => clearPuddles(reprieve)).toThrow("There's no fight to drop puddles in.")
+
+    const noRoom = enterRoom(defeatBoss(bossRoom()), seeded(99))
+    expect(() => changePuddles(noRoom, 'fire', 1)).toThrow("There's no fight to drop puddles in.")
+    expect(() => clearPuddles(noRoom)).toThrow("There's no fight to drop puddles in.")
+  })
+
+  it('entering the next room or rerolling the room starts with no puddles', () => {
+    const withPuddles = changePuddles(start(), 'fire', 1)
+    const nextRoom = enterRoom(clearRoom(withPuddles, 'combat'), seeded(2))
+    expect('puddles' in nextRoom.dm!.room!).toBe(false)
+    expect(nextRoom.run.roomView?.puddles).toEqual([])
+
+    const rerolled = rerollRoom(withPuddles, seeded(3))
+    expect('puddles' in rerolled.dm!.room!).toBe(false)
+    expect(rerolled.run.roomView?.puddles).toEqual([])
+  })
+
+  it('puddlesInPlay tracks living holders of puddle sources and existing puddles', () => {
+    const base = start([char('a'), char('b')])
+    expect(puddlesInPlay(base)).toBe(false)
+
+    const withBoon: RunState = {
+      ...base,
+      players: base.players.map((p, i) =>
+        i === 0 ? { ...p, slots: [{ kind: 'boon', boonId: 'elemental-residue', level: 1 }] } : p,
+      ),
+    }
+    expect(puddlesInPlay(withBoon)).toBe(true)
+
+    const deadHolder = markDead(withBoon, 'a', () => 1)
+    expect(puddlesInPlay(deadHolder)).toBe(false)
+
+    const withEvolution: RunState = {
+      ...base,
+      players: base.players.map((p, i) =>
+        i === 1 ? { ...p, slots: [{ kind: 'evolution', evolutionId: 'battlefield-artist' }] } : p,
+      ),
+    }
+    expect(puddlesInPlay(withEvolution)).toBe(true)
+
+    const withCombination: RunState = {
+      ...base,
+      players: base.players.map((p, i) =>
+        i === 1 ? { ...p, slots: [{ kind: 'combination', combinationId: 'dragnet' }] } : p,
+      ),
+    }
+    expect(puddlesInPlay(withCombination)).toBe(true)
+
+    const withPuddleOnFloor = changePuddles(base, 'fire', 1)
+    expect(puddlesInPlay(withPuddleOnFloor)).toBe(true)
+  })
+
+  it('room-markers JSON has unique puddle ids and riders on the six bible elements', () => {
+    expect(PUDDLE_SUMMARY.length).toBeGreaterThan(0)
+    const ids = PUDDLES.map((p) => p.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const id of ['fire', 'cold', 'lightning', 'necrotic', 'poison', 'radiant']) {
+      const entry = PUDDLES.find((p) => p.id === id)
+      expect(entry).toBeDefined()
+      expect(entry?.rider).not.toBeNull()
+      expect(entry?.rider?.length).toBeGreaterThan(0)
+    }
+  })
+})
+
+describe('enemy condition marks', () => {
+  it('toggling adds then removes in ENEMY_CONDITIONS order, and deletes empty tracker keys', () => {
+    let state = start()
+    const [t] = hpTrackers(state.dm!.room!, ctx(state))
+
+    state = toggleMark(state, t.key, 'marked')
+    expect(state.dm?.room?.marks?.[t.key]).toEqual(['marked'])
+
+    state = toggleMark(state, t.key, 'blinded')
+    expect(state.dm?.room?.marks?.[t.key]).toEqual(['blinded', 'marked'])
+
+    state = toggleMark(state, t.key, 'marked')
+    expect(state.dm?.room?.marks?.[t.key]).toEqual(['blinded'])
+
+    state = toggleMark(state, t.key, 'blinded')
+    expect(t.key in (state.dm!.room!.marks ?? {})).toBe(false)
+  })
+
+  it('clearMarks removes the tracker key', () => {
+    let state = start()
+    const trackers = hpTrackers(state.dm!.room!, ctx(state))
+    const first = trackers[0]
+    state = toggleMark(toggleMark(state, first.key, 'stunned'), first.key, 'concentrating')
+    expect(state.dm?.room?.marks?.[first.key]).toEqual(['stunned', 'concentrating'])
+
+    state = clearMarks(state, first.key)
+    expect(first.key in (state.dm!.room!.marks ?? {})).toBe(false)
+  })
+
+  it('throws on unknown condition, unknown tracker key, or when there is no room', () => {
+    const state = start()
+    const [t] = hpTrackers(state.dm!.room!, ctx(state))
+    expect(() => toggleMark(state, t.key, 'floating')).toThrow('Unknown condition.')
+    expect(() => toggleMark(state, 'enemy:99:0', 'stunned')).toThrow("That creature isn't in this room.")
+    expect(() => clearMarks(state, 'enemy:99:0')).toThrow("That creature isn't in this room.")
+
+    const noRoom = enterRoom(defeatBoss(bossRoom()), seeded(99))
+    expect(() => toggleMark(noRoom, 'boss', 'stunned')).toThrow("There's no room to tag anything in.")
+    expect(() => clearMarks(noRoom, 'boss')).toThrow("There's no room to tag anything in.")
+  })
+
+  it('works for a boss tracker', () => {
+    let boss = bossRoom()
+    const [t] = hpTrackers(boss.dm!.room!, ctx(boss))
+    boss = toggleMark(boss, t.key, 'stunned')
+    expect(boss.dm?.room?.marks?.[t.key]).toEqual(['stunned'])
+    boss = clearMarks(boss, t.key)
+    expect(t.key in (boss.dm!.room!.marks ?? {})).toBe(false)
+  })
+
+  it('run.roomView never contains the marks', () => {
+    let state = start()
+    const [t] = hpTrackers(state.dm!.room!, ctx(state))
+    state = toggleMark(state, t.key, 'concentrating')
+    const serialized = JSON.stringify(state.run.roomView)
+    expect(serialized).not.toContain('marks')
+    expect(serialized).not.toContain('concentrating')
+    expect('marks' in (state.run.roomView ?? {})).toBe(false)
+  })
+
+  it('marks start empty and are gone after entering the next room or rerolling the encounter', () => {
+    const initial = start()
+    expect('marks' in initial.dm!.room!).toBe(false)
+
+    const [t] = hpTrackers(initial.dm!.room!, ctx(initial))
+    const marked = toggleMark(initial, t.key, 'marked')
+    expect(marked.dm?.room?.marks?.[t.key]).toEqual(['marked'])
+
+    const nextRoom = enterRoom(clearRoom(marked, 'combat'), seeded(2))
+    expect('marks' in nextRoom.dm!.room!).toBe(false)
+
+    const rerolled = rerollEncounter(marked, seeded(3))
+    expect('marks' in rerolled.dm!.room!).toBe(false)
+
+    const rerolledRoom = rerollRoom(marked, seeded(4))
+    expect('marks' in rerolledRoom.dm!.room!).toBe(false)
+  })
+
+  it('room-markers JSON has unique enemyConditions ids', () => {
+    expect(ENEMY_CONDITIONS).toHaveLength(16)
+    const ids = ENEMY_CONDITIONS.map((c) => c.id)
+    expect(new Set(ids).size).toBe(ids.length)
   })
 })

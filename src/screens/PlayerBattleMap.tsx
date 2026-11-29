@@ -58,6 +58,7 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true }: Pro
           <span className="font-normal text-stone-400">
             {map.squares} × {map.squares} ({map.squares * 5} ft)
           </span>
+          {typeof view.round === 'number' && <Pill>Round {view.round}</Pill>}
           {view.ring && view.ring.width > 0 && <Pill tone="rose">Ring {view.ring.width * 5} ft</Pill>}
         </>
       }
