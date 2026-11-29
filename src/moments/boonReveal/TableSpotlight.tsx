@@ -3,7 +3,7 @@ import confetti from 'canvas-confetti'
 import gsap from 'gsap'
 import { combination } from '../../rules/boons'
 import { BoonIcon } from '../../ui/BoonIcon'
-import { playSound, stopAllSounds } from '../audio'
+import { playSound, stopSounds } from '../audio'
 import type { MomentPlayerProps } from '../moduleTypes'
 import { accentById, THEME, tierById, type RevealTier } from '../theme'
 import { CardBackPattern, HoodedSilhouette, MazeSigil } from './BoonRevealPlayer'
@@ -195,7 +195,7 @@ export function TableSpotlight({
     if (!skipped) return
     timelineRef.current?.kill()
     timelineRef.current = null
-    stopAllSounds()
+    stopSounds('cinematic')
     confettiRef.current?.reset()
     finishOnce()
   }, [skipped, finishOnce])
@@ -203,7 +203,7 @@ export function TableSpotlight({
   useLayoutEffect(() => {
     if (!hasContent) return
     if (skippedRef.current) {
-      stopAllSounds()
+      stopSounds('cinematic')
       finishOnce()
       return
     }
