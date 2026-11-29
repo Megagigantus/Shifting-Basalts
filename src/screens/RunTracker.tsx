@@ -311,10 +311,13 @@ export function RunTracker({ state, characters, onEnded }: Props) {
 
         <ExitVoteTally state={state} votes={votes} />
 
-        <StageControls state={state} busy={busy} act={act} />
-        <StageCueBar state={state} busy={busy} act={act} />
-        <CustomLoreCard runId={run.id} />
-        <DmScratchpad runId={run.id} />
+        {/* Two columns on wide screens: TV + Live cues, then Custom lore card + DM notes. */}
+        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2 lg:items-start">
+          <StageControls state={state} busy={busy} act={act} />
+          <StageCueBar state={state} busy={busy} act={act} />
+          <CustomLoreCard runId={run.id} />
+          <DmScratchpad runId={run.id} />
+        </div>
 
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-800 bg-stone-950/70 p-2.5">
           {run.awaitingChoice ? (
