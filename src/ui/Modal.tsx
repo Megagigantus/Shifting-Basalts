@@ -1,8 +1,9 @@
 // A pop-up window over the page, e.g. the invite list. Esc, the X button or a
 // click outside closes it.
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { cx } from './tone'
+import { useDialog, useEntered } from './useDialog'
 
 interface Props {
   title: ReactNode
@@ -13,28 +14,27 @@ interface Props {
 }
 
 export function Modal({ title, onClose, wide, children }: Props) {
+  const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    closeRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useDialog(dialogRef, onClose, closeRef)
+  const entered = useEntered()
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm sm:pt-16"
+      className={cx(
+        'fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm transition-opacity duration-200 motion-reduce:transition-none sm:pt-16',
+        entered ? 'opacity-100' : 'opacity-0',
+      )}
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         className={cx(
-          'box-border w-full rounded-2xl border border-stone-700 bg-stone-900 text-stone-100 shadow-2xl',
+          'box-border w-full rounded-2xl border border-stone-700 bg-stone-900 text-stone-100 shadow-2xl transition duration-200 motion-reduce:transition-none',
           wide ? 'max-w-4xl' : 'max-w-xl',
+          entered ? 'opacity-100 scale-100' : 'opacity-0 scale-95',
         )}
         onClick={(e) => e.stopPropagation()}
       >
