@@ -241,17 +241,22 @@ export function cuesFromChange(prev: RunState | null, next: RunState): CueEvent[
   return events
 }
 
-/** Return true when a sound cue event should play on the given viewer screen. */
+/**
+ * Return true when a sound cue event should play on the given viewer screen.
+ * When `noTv` is true, `player` viewers play all `table` and `tableAndOwn` cues
+ * regardless of `characterId` (the `dm` viewer remains silent).
+ */
 export function cuePlaysOn(
   event: CueEvent,
   viewer: MomentViewer,
   cues: Record<string, CueScreens> = SOUND_CUES,
+  noTv = false,
 ): boolean {
   if (!Object.hasOwn(cues, event.key)) return false
   const screens = cues[event.key]
   if (screens === 'own') return false
   if (viewer.kind === 'dm') return false
-  if (viewer.kind === 'table') return screens === 'table' || screens === 'tableAndOwn'
+  if (viewer.kind === 'table' || noTv) return screens === 'table' || screens === 'tableAndOwn'
   return (
     screens === 'tableAndOwn' &&
     event.characterId !== null &&

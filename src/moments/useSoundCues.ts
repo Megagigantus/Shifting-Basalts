@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { RunState } from '../model/run'
+import { stageOf } from '../rules/tableStage'
 import { playSound, preloadSounds } from './audio'
 import { playFx } from './fx'
 import { SOUND_CUES, cuePlaysOn, cuesFromChange, type CueEvent } from './soundCues'
@@ -31,9 +32,10 @@ export function useSoundCues(state: RunState | null, viewer: MomentViewer): void
     prevStateRef.current = current
     if (!current) return
 
+    const noTv = stageOf(current.run).noTv
     const eventsToPlay = new Map<string, CueEvent>()
     for (const event of cuesFromChange(prev, current)) {
-      if (cuePlaysOn(event, viewerRef.current) && !eventsToPlay.has(event.key)) {
+      if (cuePlaysOn(event, viewerRef.current, SOUND_CUES, noTv) && !eventsToPlay.has(event.key)) {
         eventsToPlay.set(event.key, event)
       }
     }
