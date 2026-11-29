@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Maximize2, Minimize2 } from 'lucide-react'
 import type { RunState } from '../model/run'
+import { stageOf } from '../rules/tableStage'
 import { FxLayer } from '../moments/FxLayer'
 import { MomentLayer } from '../moments/MomentLayer'
 import { SoundPrompt, SoundSettingsButton } from '../moments/SoundControls'
@@ -10,7 +11,9 @@ import { useSoundCues } from '../moments/useSoundCues'
 import { LoreRevealLayer } from './LoreRevealOverlay'
 import { SMALL_BUTTON } from '../ui/styles'
 import { cx } from '../ui/tone'
-import { PlayerRoom } from './PlayerRoom'
+import { TableParty } from './TableParty'
+import { TableRoom } from './TableRoom'
+import { TableStageOverlay } from './TableStageOverlay'
 
 function supportsFullscreen(): boolean {
   if (typeof document === 'undefined') return false
@@ -49,9 +52,11 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
     }
   }
 
+  const stage = isActive ? stageOf(safe.run) : null
+  const round = isActive ? safe.run.roomView?.round : null
   const locationLabel = isActive
     ? safe.run.roomView
-      ? `Floor ${safe.run.floor} · Room ${safe.run.room}`
+      ? `Floor ${safe.run.floor} · Room ${safe.run.room}${typeof round === 'number' ? ` · Round ${round}` : ''}`
       : 'Between floors'
     : 'Table display'
 
@@ -63,29 +68,13 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
       {isActive && <FxLayer quality="full" shakeTargetRef={rootRef} />}
       {isActive && <LoreRevealLayer runId={safe.run.id} characterIds={['_table']} />}
       {isActive && <SoundPrompt />}
-    <div ref={rootRef} className="mx-auto flex min-h-screen max-w-7xl flex-col gap-6 px-4 py-4 text-stone-100 sm:px-8 sm:py-6">
+      {isActive && stage && <TableStageOverlay stage={stage} onExit={onExit} />}
+    <div ref={rootRef} className="flex min-h-screen flex-col gap-6 px-4 py-4 text-stone-100 sm:px-8 sm:py-6 lg:h-screen lg:gap-4 lg:overflow-hidden lg:py-4">
 
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-800/90 bg-stone-900/85 px-4 py-2.5 backdrop-blur">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-800/90 bg-stone-900/85 px-4 py-2.5 backdrop-blur">
         <div className="text-sm font-semibold tracking-wide text-stone-200">{locationLabel}</div>
 
-        {isActive && safe.players.length > 0 && (
-          <div className="flex flex-wrap items-center justify-center gap-1.5" aria-label="Party">
-            {safe.players.map((p) => (
-              <span
-                key={p.characterId}
-                className={cx(
-                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium',
-                  p.alive
-                    ? 'border-stone-700 bg-stone-950/80 text-stone-100'
-                    : 'border-stone-800 bg-stone-950/50 text-stone-400 opacity-55',
-                )}
-              >
-                <span>{p.name}</span>
-                {!p.alive && <span className="text-[0.6875rem] text-stone-500">fallen</span>}
-              </span>
-            ))}
-          </div>
-        )}
+        {isActive && safe.players.length > 0 && <TableParty players={safe.players} />}
 
         <div className="flex flex-wrap items-center gap-2">
           <SoundSettingsButton />
@@ -109,9 +98,9 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
         </div>
       </header>
 
-      <main className="flex flex-1 flex-col gap-4">
+      <main className="flex flex-1 min-h-0 flex-col gap-4 lg:overflow-y-auto">
         {isActive && safe.run.roomView ? (
-          <PlayerRoom state={safe} me={null} readOnly myCharacterIds={[]} tableView />
+          <TableRoom state={safe} layout={stage?.layout ?? 'balanced'} />
         ) : (
           <div className="flex flex-1 items-center justify-center">
             <p className="m-0 rounded-2xl border border-stone-800 bg-stone-900/75 px-6 py-4 text-sm text-stone-300 backdrop-blur">

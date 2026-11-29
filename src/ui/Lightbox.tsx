@@ -7,24 +7,58 @@
 //
 // Callers decide visibility: only pass pictures and text the viewer may see.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { X } from 'lucide-react'
-import { LightboxContext, type LightboxArt } from './lightboxContext'
+import { MonitorUp, X } from 'lucide-react'
+import {
+  LightboxContext,
+  LightboxTableContext,
+  type LightboxArt,
+  type ShowOnTable,
+} from './lightboxContext'
 import { cx } from './tone'
+
+type TvStatus = 'idle' | 'sending' | 'sent' | 'error'
 
 export function LightboxProvider({ children }: { children: ReactNode }) {
   const [art, setArt] = useState<LightboxArt | null>(null)
+  const [onShowOnTable, setOnShowOnTable] = useState<ShowOnTable | null>(null)
   const open = useCallback((next: LightboxArt) => setArt(next), [])
+  // Wrap in a functional updater so React stores the handler instead of calling it.
+  const registerShowOnTable = useCallback((handler: ShowOnTable | null) => {
+    setOnShowOnTable(() => handler)
+  }, [])
+
   return (
     <LightboxContext.Provider value={open}>
-      {children}
-      {art && <LightboxView art={art} onClose={() => setArt(null)} />}
+      <LightboxTableContext.Provider value={registerShowOnTable}>
+        {children}
+        {art && <LightboxView art={art} onClose={() => setArt(null)} onShowOnTable={onShowOnTable} />}
+      </LightboxTableContext.Provider>
     </LightboxContext.Provider>
   )
 }
 
-function LightboxView({ art, onClose }: { art: LightboxArt; onClose: () => void }) {
+function LightboxView({
+  art,
+  onClose,
+  onShowOnTable,
+}: {
+  art: LightboxArt
+  onClose: () => void
+  onShowOnTable: ShowOnTable | null
+}) {
   const [showAlternate, setShowAlternate] = useState(false)
+  const [tvStatus, setTvStatus] = useState<TvStatus>('idle')
   const closeRef = useRef<HTMLButtonElement>(null)
+  const mountedRef = useRef(true)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (timerRef.current !== null) clearTimeout(timerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     closeRef.current?.focus()
@@ -35,8 +69,51 @@ function LightboxView({ art, onClose }: { art: LightboxArt; onClose: () => void 
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const src = showAlternate && art.alternate ? art.alternate.src : art.src
+  const showingAlternate = Boolean(showAlternate && art.alternate)
+  const src = showingAlternate && art.alternate ? art.alternate.src : art.src
+  const tableTitle = showingAlternate && art.alternate ? `${art.title} · ${art.alternate.label}` : art.title
   const toggleButton = 'rounded-md px-2.5 py-1 text-xs font-semibold border cursor-pointer'
+
+  function switchPicture(nextAlternate: boolean) {
+    setShowAlternate(nextAlternate)
+    if (tvStatus !== 'sending') {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      setTvStatus('idle')
+    }
+  }
+
+  async function handleShowOnTable() {
+    if (!onShowOnTable || tvStatus === 'sending') return
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    setTvStatus('sending')
+    try {
+      await onShowOnTable({ src, title: tableTitle, subtitle: art.subtitle ?? null })
+      if (!mountedRef.current) return
+      setTvStatus('sent')
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null
+        if (mountedRef.current) setTvStatus('idle')
+      }, 2000)
+    } catch {
+      if (!mountedRef.current) return
+      setTvStatus('error')
+    }
+  }
+
+  const tvLabel =
+    tvStatus === 'sending'
+      ? 'Sending…'
+      : tvStatus === 'sent'
+        ? 'On the TV'
+        : tvStatus === 'error'
+          ? "Couldn't send"
+          : 'Show on TV'
 
   return (
     <div
@@ -66,24 +143,46 @@ function LightboxView({ art, onClose }: { art: LightboxArt; onClose: () => void 
               <h2 className="m-0 text-base font-bold text-amber-300">{art.title}</h2>
               {art.subtitle && <p className="m-0 text-xs text-stone-400">{art.subtitle}</p>}
             </div>
-            {art.alternate && (
-              <div className="flex gap-1.5" role="group" aria-label="Which picture">
-                <button
-                  type="button"
-                  aria-pressed={!showAlternate}
-                  onClick={() => setShowAlternate(false)}
-                  className={cx(toggleButton, !showAlternate ? 'border-amber-500/40 bg-amber-500/20 text-amber-200' : 'border-stone-700 bg-stone-800 text-stone-300')}
-                >
-                  {art.primaryLabel ?? 'Main'}
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={showAlternate}
-                  onClick={() => setShowAlternate(true)}
-                  className={cx(toggleButton, showAlternate ? 'border-amber-500/40 bg-amber-500/20 text-amber-200' : 'border-stone-700 bg-stone-800 text-stone-300')}
-                >
-                  {art.alternate.label}
-                </button>
+            {(art.alternate || onShowOnTable) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {art.alternate && (
+                  <div className="flex gap-1.5" role="group" aria-label="Which picture">
+                    <button
+                      type="button"
+                      aria-pressed={!showAlternate}
+                      onClick={() => switchPicture(false)}
+                      className={cx(toggleButton, !showAlternate ? 'border-amber-500/40 bg-amber-500/20 text-amber-200' : 'border-stone-700 bg-stone-800 text-stone-300')}
+                    >
+                      {art.primaryLabel ?? 'Main'}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showAlternate}
+                      onClick={() => switchPicture(true)}
+                      className={cx(toggleButton, showAlternate ? 'border-amber-500/40 bg-amber-500/20 text-amber-200' : 'border-stone-700 bg-stone-800 text-stone-300')}
+                    >
+                      {art.alternate.label}
+                    </button>
+                  </div>
+                )}
+                {onShowOnTable && (
+                  <button
+                    type="button"
+                    disabled={tvStatus === 'sending'}
+                    onClick={() => void handleShowOnTable()}
+                    className={cx(
+                      'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-default disabled:opacity-60',
+                      tvStatus === 'error'
+                        ? 'border-rose-500/40 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                        : tvStatus === 'sent'
+                          ? 'border-emerald-500/40 bg-emerald-500/20 text-emerald-200'
+                          : 'border-stone-700 bg-stone-800 text-stone-200 hover:bg-stone-700',
+                    )}
+                  >
+                    <MonitorUp size={13} aria-hidden="true" />
+                    {tvLabel}
+                  </button>
+                )}
               </div>
             )}
           </div>
