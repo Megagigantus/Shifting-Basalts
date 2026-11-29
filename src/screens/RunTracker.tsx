@@ -4,7 +4,7 @@
 import { portraitHonors } from '../rules/portraitHonors'
 import { Portrait } from '../ui/Portrait'
 import { useEffect, useRef, useState } from 'react'
-import { Compass, Hourglass, Skull, Sparkles } from 'lucide-react'
+import { Compass, Crosshair, Hourglass, Skull, Sparkles } from 'lucide-react'
 import { lostAndFoundLeft, returnFromMaze, vanishNote, vanishTiming } from '../rules/lostAndFound'
 import type { Character } from '../model/character'
 import type { RoomKind, RunPlayer, RunResult, RunState } from '../model/run'
@@ -49,6 +49,31 @@ const ROOM_LABELS = { combat: 'Combat', elite: 'Elite', reprieve: 'Reprieve', bo
 const SMALL_BUTTON = 'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50'
 const ACTION_BUTTON = 'inline-flex items-center gap-1.5 rounded-lg border-0 px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50'
 
+const COMBAT_FOCUS_KEY = 'sb.combatFocus'
+
+type FocusTab = 'fight' | 'room' | 'party'
+const FOCUS_TABS: readonly { id: FocusTab; label: string }[] = [
+  { id: 'fight', label: 'Fight & HP' },
+  { id: 'room', label: 'Room & Secrets' },
+  { id: 'party', label: 'Party' },
+]
+
+function savedCombatFocus(): boolean {
+  try {
+    return localStorage.getItem(COMBAT_FOCUS_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function saveCombatFocus(on: boolean) {
+  try {
+    localStorage.setItem(COMBAT_FOCUS_KEY, on ? '1' : '0')
+  } catch {
+    // Storage blocked (private window): the toggle still works for this session.
+  }
+}
+
 interface Props {
   state: RunState
   characters: Character[]
@@ -61,6 +86,8 @@ export function RunTracker({ state, characters, onEnded }: Props) {
   const [open, setOpen] = useState<{ id: string; kind: 'boons' | 'draft' } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [refreshOnClear, setRefreshOnClear] = useState(true)
+  const [combatFocus, setCombatFocus] = useState(savedCombatFocus)
+  const [focusTab, setFocusTab] = useState<FocusTab>('fight')
   const { run, players } = state
   const requests = useLootRequests(run.id)
   const lootDone = useLootDone(run.id)
@@ -138,8 +165,21 @@ export function RunTracker({ state, characters, onEnded }: Props) {
     }
   }
 
-  const toggle = (id: string, kind: 'boons' | 'draft') =>
-    setOpen(open?.id === id && open.kind === kind ? null : { id, kind })
+  const isFightRoom = roomKind === 'combat' || roomKind === 'elite' || roomKind === 'boss'
+  const applies = !run.awaitingChoice && isFightRoom
+  const focusOn = combatFocus && applies
+
+  const toggleCombatFocus = () => {
+    const next = !combatFocus
+    setCombatFocus(next)
+    saveCombatFocus(next)
+  }
+
+  const toggle = (id: string, kind: 'boons' | 'draft') => {
+    const next = open?.id === id && open.kind === kind ? null : { id, kind }
+    setOpen(next)
+    if (next && focusOn) setFocusTab('party')
+  }
 
   const where = run.awaitingChoice
     ? `Floor ${run.floor} boss defeated`
@@ -162,6 +202,62 @@ export function RunTracker({ state, characters, onEnded }: Props) {
     ? players.find((p) => p.characterId === open.id && p.alive && (open.kind === 'boons' || p.draft || p.hiddenOffer))
     : undefined
   const openCharacter = openPlayer ? characters.find((c) => c.id === openPlayer.characterId) : undefined
+
+  const openPlayerPanel = openPlayer && open && (
+    <Panel
+      tone={open.kind === 'draft' ? 'violet' : 'stone'}
+      title={open.kind === 'draft' ? `${openPlayer.name}'s draft` : `${openPlayer.name}'s boons`}
+      actions={
+        <button type="button" onClick={() => setOpen(null)} className={QUIET_BUTTON}>
+          Close
+        </button>
+      }
+    >
+      {open.kind === 'boons' ? (
+        <>
+          <PlayerBoons player={openPlayer} character={openCharacter} busy={busy} act={act} />
+          <CountersEditor player={openPlayer} busy={busy} act={act} />
+          <RecoveryEditor player={openPlayer} busy={busy} act={act} />
+        </>
+      ) : (
+        <DraftOffers
+          player={openPlayer}
+          who={openPlayer.name}
+          passValue={passValue}
+          rerollsLeft={rerollsLeft(openPlayer, run.floor)}
+          busy={busy}
+          onChoose={(choice) => act((s) => applyChoice(s, openPlayer.characterId, choice, Math.random))}
+        />
+      )}
+    </Panel>
+  )
+
+  const partyCards = players.map((p) => (
+    <PlayerCard
+      key={p.characterId}
+      player={p}
+      character={characters.find((c) => c.id === p.characterId)}
+      sent={choices[p.characterId]}
+      open={open?.id === p.characterId ? open.kind : null}
+      floor={run.floor}
+      canTrigger={canTriggerClass(state, p)}
+      busy={busy}
+      act={act}
+      onToggle={(kind) => toggle(p.characterId, kind)}
+    />
+  ))
+
+  const roomsClearedPanel = run.log.length > 0 && (
+    <Panel title={`Rooms cleared (${run.log.length})`}>
+      <ol className="m-0 max-h-40 flex flex-col gap-0.5 overflow-y-auto pl-5 font-mono text-[0.6875rem] text-stone-400">
+        {run.log.map((entry, i) => (
+          <li key={i}>
+            Floor {entry.floor}, {entry.kind === 'boss' ? 'boss' : `room ${entry.room}`}: {ROOM_LABELS[entry.kind]}
+          </li>
+        ))}
+      </ol>
+    </Panel>
+  )
 
   return (
     <div className="flex flex-col gap-4">
@@ -287,87 +383,106 @@ export function RunTracker({ state, characters, onEnded }: Props) {
 
       {run.awaitingChoice && <DispatchPanel state={state} characters={characters} runEnded={false} />}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Main column: the open player panel, then the room and the party's shared things. */}
-        <div className="min-w-0 flex flex-col gap-4 lg:col-span-8">
-          {openPlayer && open && (
-            <Panel
-              tone={open.kind === 'draft' ? 'violet' : 'stone'}
-              title={open.kind === 'draft' ? `${openPlayer.name}'s draft` : `${openPlayer.name}'s boons`}
-              actions={
-                <button type="button" onClick={() => setOpen(null)} className={QUIET_BUTTON}>
-                  Close
-                </button>
-              }
-            >
-              {open.kind === 'boons' ? (
+      {applies && (
+        <div className="hidden lg:flex items-center justify-end">
+          <button
+            type="button"
+            aria-pressed={combatFocus}
+            onClick={toggleCombatFocus}
+            className={cx(
+              'hidden lg:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors',
+              combatFocus
+                ? 'border-amber-500/40 bg-amber-500/20 text-amber-200'
+                : 'border-stone-700 bg-stone-900 text-stone-200 hover:bg-stone-800',
+            )}
+          >
+            <Crosshair size={14} /> Combat Focus
+          </button>
+        </div>
+      )}
+
+      {focusOn ? (
+        <>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="min-w-0 flex flex-col gap-4 lg:col-span-7">
+              <DmRoom state={state} busy={busy} act={act} part="map" />
+            </div>
+
+            <div className="min-w-0 flex flex-col gap-3 lg:col-span-5 lg:self-start lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
+              <div
+                role="tablist"
+                aria-label="Combat focus panels"
+                className="flex shrink-0 gap-1 overflow-x-auto rounded-xl border border-stone-800 bg-stone-950/80 p-1"
+              >
+                {FOCUS_TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={focusTab === t.id}
+                    onClick={() => setFocusTab(t.id)}
+                    className={cx(
+                      SMALL_BUTTON,
+                      'flex-1 justify-center whitespace-nowrap',
+                      focusTab === t.id
+                        ? 'border-amber-500/40 bg-amber-500/20 text-amber-300'
+                        : 'border-transparent bg-transparent text-stone-400 hover:bg-stone-800 hover:text-stone-200',
+                    )}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {focusTab === 'fight' && <DmRoom state={state} busy={busy} act={act} part="fight" />}
+              {focusTab === 'room' && <DmRoom state={state} busy={busy} act={act} part="room" />}
+              {focusTab === 'party' && (
                 <>
-                  <PlayerBoons player={openPlayer} character={openCharacter} busy={busy} act={act} />
-                  <CountersEditor player={openPlayer} busy={busy} act={act} />
-                  <RecoveryEditor player={openPlayer} busy={busy} act={act} />
+                  {openPlayerPanel}
+                  <div className="flex flex-col gap-3" aria-label="Party">
+                    {partyCards}
+                  </div>
                 </>
-              ) : (
-                <DraftOffers
-                  player={openPlayer}
-                  who={openPlayer.name}
-                  passValue={passValue}
-                  rerollsLeft={rerollsLeft(openPlayer, run.floor)}
-                  busy={busy}
-                  onChoose={(choice) => act((s) => applyChoice(s, openPlayer.characterId, choice, Math.random))}
-                />
               )}
-            </Panel>
-          )}
-
-          {run.lootCall && run.awaitingChoice && (
-            <ExtractPanel
-              state={state}
-              busy={busy}
-              act={act}
-              requests={requests}
-              done={lootDone}
-              onClose={() => act((s) => ({ ...s, run: { ...s.run, lootCall: false } }))}
-            />
-          )}
-
-          <VaultPanel state={state} busy={busy} act={act} />
-
-          <DmRoom state={state} busy={busy} act={act} />
+            </div>
+          </div>
 
           <DmLootPanel state={state} busy={busy} act={act} requests={requests} />
 
+          {roomsClearedPanel}
+        </>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Main column: the open player panel, then the room and the party's shared things. */}
+          <div className="min-w-0 flex flex-col gap-4 lg:col-span-8">
+            {openPlayerPanel}
 
-          {run.log.length > 0 && (
-            <Panel title={`Rooms cleared (${run.log.length})`}>
-              <ol className="m-0 max-h-40 flex flex-col gap-0.5 overflow-y-auto pl-5 font-mono text-[0.6875rem] text-stone-400">
-                {run.log.map((entry, i) => (
-                  <li key={i}>
-                    Floor {entry.floor}, {entry.kind === 'boss' ? 'boss' : `room ${entry.room}`}: {ROOM_LABELS[entry.kind]}
-                  </li>
-                ))}
-              </ol>
-            </Panel>
-          )}
+            {run.lootCall && run.awaitingChoice && (
+              <ExtractPanel
+                state={state}
+                busy={busy}
+                act={act}
+                requests={requests}
+                done={lootDone}
+                onClose={() => act((s) => ({ ...s, run: { ...s.run, lootCall: false } }))}
+              />
+            )}
+
+            <VaultPanel state={state} busy={busy} act={act} />
+
+            <DmRoom state={state} busy={busy} act={act} />
+
+            <DmLootPanel state={state} busy={busy} act={act} requests={requests} />
+
+            {roomsClearedPanel}
+          </div>
+
+          {/* Sidebar: one card per player. */}
+          <aside className="min-w-0 flex flex-col gap-3 lg:col-span-4" aria-label="Party">
+            {partyCards}
+          </aside>
         </div>
-
-        {/* Sidebar: one card per player. */}
-        <aside className="min-w-0 flex flex-col gap-3 lg:col-span-4" aria-label="Party">
-          {players.map((p) => (
-            <PlayerCard
-              key={p.characterId}
-              player={p}
-              character={characters.find((c) => c.id === p.characterId)}
-              sent={choices[p.characterId]}
-              open={open?.id === p.characterId ? open.kind : null}
-              floor={run.floor}
-              canTrigger={canTriggerClass(state, p)}
-              busy={busy}
-              act={act}
-              onToggle={(kind) => toggle(p.characterId, kind)}
-            />
-          ))}
-        </aside>
-      </div>
+      )}
     </div>
   )
 }

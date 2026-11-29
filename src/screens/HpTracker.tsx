@@ -73,7 +73,7 @@ function HpRow({ t, busy, onChange, marks }: { t: Tracker; busy: boolean; onChan
         t.down ? 'border-stone-800 bg-stone-950/40 opacity-60' : t.bloodied ? 'border-rose-500/30 bg-rose-950/20' : 'border-stone-800 bg-stone-950/60',
       )}
     >
-      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-stone-200">{t.label}</span>
+      <span className="min-w-28 flex-1 truncate text-xs font-semibold text-stone-200">{t.label}</span>
       <span className={cx('font-mono text-xs font-bold', t.down ? 'text-stone-500' : t.bloodied ? 'text-rose-300' : 'text-emerald-300')}>
         {t.current} / {t.max}
       </span>

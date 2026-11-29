@@ -1,5 +1,6 @@
 // DM screen: the current room in full (the main stage), with a Reveal button
 // for each part players can't see yet.
+import { useState } from 'react'
 import { Crown, DoorOpen, Eye, Sparkles, TriangleExclamationPoint } from 'lucide-react'
 import type { RunState } from '../model/run'
 import {
@@ -53,7 +54,7 @@ import {
 import { ConfirmButton } from '../ui/ConfirmButton'
 import { Panel, SectionLabel } from '../ui/Panel'
 import { Pill } from '../ui/Pill'
-import { PRIMARY_BUTTON, WELL } from '../ui/styles'
+import { PRIMARY_BUTTON, SMALL_BUTTON, WELL } from '../ui/styles'
 import { cx, type Tone } from '../ui/tone'
 
 type Step = (s: RunState) => RunState
@@ -62,12 +63,14 @@ interface Props {
   state: RunState
   busy: boolean
   act: (step: Step, confirmText?: string) => void
+  part?: 'all' | 'map' | 'room' | 'fight'
 }
 
 const KIND_LABELS = { combat: 'Combat room', elite: 'Elite room', reprieve: 'Reprieve', boss: 'Boss room' }
 const KIND_TONES: Record<keyof typeof KIND_LABELS, Tone> = { combat: 'stone', elite: 'amber', reprieve: 'emerald', boss: 'rose' }
 
-export function DmRoom({ state, busy, act }: Props) {
+export function DmRoom({ state, busy, act, part = 'all' }: Props) {
+  const [showRoomArt, setShowRoomArt] = useState(false)
   const { run } = state
   const room = state.dm?.room ?? null
 
@@ -123,55 +126,77 @@ export function DmRoom({ state, busy, act }: Props) {
     : undefined
 
   const isFight = room.kind === 'combat' || room.kind === 'elite' || room.kind === 'boss'
+  const showMap = part === 'all' || part === 'map'
+  const showRoom = part === 'all' || part === 'room'
+  const showFight = part === 'all' || part === 'fight'
 
   // Round counter (in fight rooms), map first (what the table plays on), then the room in full, then the fight.
   return (
     <>
-      {isFight && (
-        <RoundStrip
-          round={roomRound(room, run.pressures)}
-          busy={busy}
-          shiftReminder={room.kind === 'boss' || (room.shifts?.length ?? 0) > 0}
-          onNext={() => act(nextRoomRound)}
-          onBack={() => act(previousRoomRound)}
-        />
-      )}
-      <DmBattleMap state={state} room={room} busy={busy} act={act} />
-
-      <Panel
-        tone={KIND_TONES[room.kind]}
-        title={`${KIND_LABELS[room.kind]} · floor ${room.floor}${room.kind !== 'boss' ? `, room ${room.room}` : ''}`}
-        actions={
-          <ConfirmButton tone="amber" disabled={busy} confirmLabel="Yes, reroll the room" onConfirm={() => act((s) => rerollRoom(s, Math.random))}>
-            Reroll room
-          </ConfirmButton>
-        }
-      >
-        {room.kind === 'reprieve' ? (
-          <>
-            <ReprieveScene />
-            <ReprieveChoices
-              state={state}
-              players={state.players}
+      {showMap && (
+        <>
+          {isFight && (
+            <RoundStrip
+              round={roomRound(room, run.pressures)}
               busy={busy}
-              onChoose={(characterId, choice) => act((s) => applyChoice(s, characterId, choice, Math.random))}
+              shiftReminder={room.kind === 'boss' || (room.shifts?.length ?? 0) > 0}
+              onNext={() => act(nextRoomRound)}
+              onBack={() => act(previousRoomRound)}
             />
-          </>
-        ) : (
-          <RoomCard
-            eyebrow={where}
-            shape={room.shape}
-            size={room.size}
-            lighting={room.lighting}
-            exits={room.exits}
-            trueExit={room.trueExit}
-            terrain={room.terrain}
-            tricks={room.tricks.map((t) => t.id)}
-            hidden={hiddenIcons}
-            arenaId={room.boss?.id}
-            arenaName={room.boss ? `${bossOf(room.boss.id).name}'s arena` : undefined}
-          />
-        )}
+          )}
+          <DmBattleMap state={state} room={room} busy={busy} act={act} />
+        </>
+      )}
+
+      {showRoom && (
+        <Panel
+          tone={KIND_TONES[room.kind]}
+          title={`${KIND_LABELS[room.kind]} · floor ${room.floor}${room.kind !== 'boss' ? `, room ${room.room}` : ''}`}
+          actions={
+            <ConfirmButton tone="amber" disabled={busy} confirmLabel="Yes, reroll the room" onConfirm={() => act((s) => rerollRoom(s, Math.random))}>
+              Reroll room
+            </ConfirmButton>
+          }
+        >
+          {room.kind === 'reprieve' ? (
+            <>
+              <ReprieveScene />
+              <ReprieveChoices
+                state={state}
+                players={state.players}
+                busy={busy}
+                onChoose={(characterId, choice) => act((s) => applyChoice(s, characterId, choice, Math.random))}
+              />
+            </>
+          ) : (
+            <>
+              {room.map && (
+                <button
+                  type="button"
+                  aria-expanded={showRoomArt}
+                  onClick={() => setShowRoomArt((v) => !v)}
+                  className={cx(SMALL_BUTTON, 'self-start')}
+                >
+                  {showRoomArt ? 'Hide room art & icons' : 'Show room art & icons'}
+                </button>
+              )}
+              {(!room.map || showRoomArt) && (
+                <RoomCard
+                  eyebrow={where}
+                  shape={room.shape}
+                  size={room.size}
+                  lighting={room.lighting}
+                  exits={room.exits}
+                  trueExit={room.trueExit}
+                  terrain={room.terrain}
+                  tricks={room.tricks.map((t) => t.id)}
+                  hidden={hiddenIcons}
+                  arenaId={room.boss?.id}
+                  arenaName={room.boss ? `${bossOf(room.boss.id).name}'s arena` : undefined}
+                />
+              )}
+            </>
+          )}
 
         <ClosingRingNote
           ring={ringOf(room, run.pressures)}
@@ -376,9 +401,10 @@ export function DmRoom({ state, busy, act }: Props) {
             )}
           </div>
         )}
-      </Panel>
+        </Panel>
+      )}
 
-      <DmFight state={state} room={room} busy={busy} act={act} />
+      {showFight && <DmFight state={state} room={room} busy={busy} act={act} />}
     </>
   )
 }
