@@ -2,7 +2,7 @@
 // their own characters' hubs (profile, Basalt Shrine, Basalt Markets) and
 // their past runs. The DM can also open this read-only via "Player view".
 import { useState } from 'react'
-import { UserPlus } from 'lucide-react'
+import { ScrollText, Swords, User, UserPlus } from 'lucide-react'
 import { createCharacter } from '../characterStore'
 import { emptyProfile, type CharacterProfile } from '../model/character'
 import { useActiveRun } from '../runStore'
@@ -22,6 +22,15 @@ import { useSoundCues } from '../moments/useSoundCues'
 import { LoreRevealLayer } from './LoreRevealOverlay'
 import { Panel } from '../ui/Panel'
 import { PRIMARY_BUTTON } from '../ui/styles'
+import { cx } from '../ui/tone'
+
+type PlayerTab = 'run' | 'character' | 'history'
+
+const RUN_TABS: { id: PlayerTab; label: string; icon: typeof Swords }[] = [
+  { id: 'run', label: 'Active Run', icon: Swords },
+  { id: 'character', label: 'My Character', icon: User },
+  { id: 'history', label: 'History', icon: ScrollText },
+]
 
 interface Props {
   email: string
@@ -34,14 +43,23 @@ export function PlayerHome({ email, readOnly = false }: Props) {
   const { state } = useActiveRun()
   const [selected, setSelected] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  // The chosen phone tab, remembered with the run it was chosen in: a new run starts on Active Run.
+  const [picked, setPicked] = useState<{ runId: string | null; tab: PlayerTab }>({ runId: null, tab: 'run' })
 
   const mine = (characters ?? []).filter((c) => c.playerEmail === email.toLowerCase())
   const myIds = mine.map((c) => c.id)
   const myRun = state && state.run.characterIds.some((id) => myIds.includes(id)) ? state : null
+  const runId = myRun?.run.id ?? null
   const current = mine.find((c) => c.id === selected) ?? mine[0] ?? null
+  const tab: PlayerTab = picked.runId === runId ? picked.tab : 'run'
 
   useSoundCues(myRun && !readOnly ? myRun : null, { kind: 'player', characterIds: myIds })
   useRelicWakeCue(readOnly || !characters ? null : mine)
+
+  function selectTab(next: PlayerTab) {
+    setPicked({ runId, tab: next })
+    window.scrollTo(0, 0)
+  }
 
   async function handleCreate(profile: CharacterProfile) {
     const newId = await createCharacter(profile)
@@ -62,59 +80,100 @@ export function PlayerHome({ email, readOnly = false }: Props) {
         />
       )}
       {myRun && !readOnly && <SoundPrompt />}
-      {myRun && <PlayerRun state={myRun} myCharacterIds={myIds} readOnly={readOnly} />}
-
-      <div className="mt-6 flex flex-col gap-4">
-        {characters === null && !error && <p className="m-0 text-sm text-stone-400">Loading…</p>}
-        {error && <p className="m-0 text-sm text-rose-300">{error}</p>}
-        {characters && mine.length === 0 && (!creating || readOnly) && (
-          <Panel title="No character yet">
-            <p className="m-0 text-xs text-stone-300">
-              {readOnly
-                ? `Your DM hasn't assigned you a character yet. They set the player email on your character to ${email.toLowerCase()}.`
-                : "You don't have a character yet. Use New character to make one, or ask your DM to assign you one."}
-            </p>
-          </Panel>
-        )}
-        {!myRun && mine.length > 0 && <p className="m-0 text-xs text-stone-400">You're not in a run right now.</p>}
-
-        {!readOnly && characters && (
-          <div>
-            <button type="button" className={PRIMARY_BUTTON} disabled={creating} onClick={() => setCreating(true)}>
-              <UserPlus size={15} /> New character
-            </button>
+      <div className={myRun ? 'pb-20 lg:pb-0' : undefined}>
+        {myRun && (
+          <div className={tab !== 'run' ? 'hidden lg:block' : undefined}>
+            <PlayerRun state={myRun} myCharacterIds={myIds} readOnly={readOnly} />
           </div>
         )}
 
-        {!readOnly && creating && (
-          <Panel hero tone="amber" title="New character">
-            <CharacterForm
-              mode="player"
-              initial={{ ...emptyProfile(), playerEmail: email.toLowerCase() }}
-              onSave={handleCreate}
-              onCancel={() => setCreating(false)}
-            />
-          </Panel>
-        )}
+        <div className={cx('mt-6 flex-col gap-4', myRun && tab !== 'character' ? 'hidden lg:flex' : 'flex')}>
+          {characters === null && !error && <p className="m-0 text-sm text-stone-400">Loading…</p>}
+          {error && <p className="m-0 text-sm text-rose-300">{error}</p>}
+          {characters && mine.length === 0 && (!creating || readOnly) && (
+            <Panel title="No character yet">
+              <p className="m-0 text-xs text-stone-300">
+                {readOnly
+                  ? `Your DM hasn't assigned you a character yet. They set the player email on your character to ${email.toLowerCase()}.`
+                  : "You don't have a character yet. Use New character to make one, or ask your DM to assign you one."}
+              </p>
+            </Panel>
+          )}
+          {!myRun && mine.length > 0 && <p className="m-0 text-xs text-stone-400">You're not in a run right now.</p>}
 
-        {current && (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            {mine.length > 1 && (
-              <div className="lg:col-span-3">
-                <Roster characters={mine} selectedId={current.id} onSelect={setSelected} title="Your characters" />
-              </div>
-            )}
-            <div className={mine.length > 1 ? 'min-w-0 lg:col-span-9' : 'min-w-0 lg:col-span-12'}>
-              <div className="flex flex-col gap-4">
-                <PressureWishes key={`wish-${current.id}`} character={current} everyone={characters ?? []} readOnly={readOnly} />
-                <CharacterHub key={current.id} character={current} mode={readOnly ? 'preview' : 'player'} />
+          {!readOnly && characters && (
+            <div>
+              <button type="button" className={PRIMARY_BUTTON} disabled={creating} onClick={() => setCreating(true)}>
+                <UserPlus size={15} /> New character
+              </button>
+            </div>
+          )}
+
+          {!readOnly && creating && (
+            <Panel hero tone="amber" title="New character">
+              <CharacterForm
+                mode="player"
+                initial={{ ...emptyProfile(), playerEmail: email.toLowerCase() }}
+                onSave={handleCreate}
+                onCancel={() => setCreating(false)}
+              />
+            </Panel>
+          )}
+
+          {current && (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              {mine.length > 1 && (
+                <div className="lg:col-span-3">
+                  <Roster characters={mine} selectedId={current.id} onSelect={setSelected} title="Your characters" />
+                </div>
+              )}
+              <div className={mine.length > 1 ? 'min-w-0 lg:col-span-9' : 'min-w-0 lg:col-span-12'}>
+                <div className="flex flex-col gap-4">
+                  <PressureWishes key={`wish-${current.id}`} character={current} everyone={characters ?? []} readOnly={readOnly} />
+                  <CharacterHub key={current.id} character={current} mode={readOnly ? 'preview' : 'player'} />
+                </div>
               </div>
             </div>
+          )}
+        </div>
+
+        {mine.length > 0 && (
+          <div className={myRun && tab !== 'history' ? 'hidden lg:block' : undefined}>
+            <RunHistory characterIds={myIds} title="Your past runs" />
           </div>
         )}
       </div>
 
-      {mine.length > 0 && <RunHistory characterIds={myIds} title="Your past runs" />}
+      {myRun && (
+        <nav
+          aria-label="Run sections"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-800 bg-stone-950/90 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+        >
+          <div role="tablist" className="grid grid-cols-3">
+            {RUN_TABS.map(({ id, label, icon: Icon }) => {
+              const active = tab === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => selectTab(id)}
+                  className={cx(
+                    'flex cursor-pointer flex-col items-center justify-center gap-1 rounded-none border-0 px-2 py-2.5 text-[0.6875rem] font-semibold transition-colors',
+                    active
+                      ? 'bg-amber-500/10 text-amber-300'
+                      : 'bg-transparent text-stone-400 hover:bg-stone-900/60 hover:text-stone-200',
+                  )}
+                >
+                  <Icon size={18} />
+                  <span>{label}</span>
+                </button>
+              )
+            })}
+          </div>
+        </nav>
+      )}
     </>
   )
 }

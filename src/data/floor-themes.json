@@ -1,0 +1,16 @@
+{
+  "_note": "Background color washes. floors: by floor number. scenes override the floor (vault > postBoss > reprieve > boss). wash is a CSS background drawn over the backdrop picture; keep it subtle (low alpha).",
+  "floors": {
+    "1": { "wash": "radial-gradient(ellipse at 50% 30%, rgb(120 140 160 / 0.18), transparent 70%)" },
+    "2": { "wash": "radial-gradient(ellipse at 50% 30%, rgb(140 130 110 / 0.18), transparent 70%)" },
+    "3": { "wash": "radial-gradient(ellipse at 50% 35%, rgb(200 150 60 / 0.20), transparent 70%)" },
+    "4": { "wash": "radial-gradient(ellipse at 50% 35%, rgb(150 40 60 / 0.22), transparent 70%)" },
+    "5": { "wash": "radial-gradient(ellipse at 50% 35%, rgb(110 40 140 / 0.26), transparent 70%)" }
+  },
+  "scenes": {
+    "boss": { "wash": "radial-gradient(ellipse at 50% 40%, rgb(170 30 40 / 0.24), transparent 70%)" },
+    "reprieve": { "wash": "radial-gradient(ellipse at 50% 35%, rgb(40 160 110 / 0.22), transparent 70%)" },
+    "postBoss": { "wash": "radial-gradient(ellipse at 50% 35%, rgb(200 170 90 / 0.18), transparent 70%)" },
+    "vault": { "wash": "radial-gradient(ellipse at 50% 35%, rgb(240 170 50 / 0.30), transparent 70%)" }
+  }
+}

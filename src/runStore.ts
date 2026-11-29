@@ -9,6 +9,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   increment,
   limit,
   onSnapshot,
@@ -197,6 +198,17 @@ export async function saveRunState(
       results,
       endedAt: serverTimestamp(),
     })
+    if (next.dm) {
+      try {
+        const notesSnap = await getDoc(doc(db, 'runs', id, 'dmOnly', 'notes'))
+        const text = notesSnap.exists() ? notesSnap.data().text : null
+        if (typeof text === 'string' && text.trim().length > 0) {
+          batch.set(doc(db, 'runHistory', id, 'dmNotes', 'main'), { text, savedAt: serverTimestamp() })
+        }
+      } catch {
+        // DM notes are optional: never block ending the run.
+      }
+    }
   }
 
   if (previous !== null) {
@@ -413,8 +425,42 @@ export async function cancelRun(state: RunState): Promise<void> {
     batch.update(doc(db, 'characters', player.characterId), { activeRunId: null, updatedAt: serverTimestamp() })
   }
   batch.delete(doc(db, 'runs', state.run.id, 'dmOnly', 'room'))
+  batch.delete(doc(db, 'runs', state.run.id, 'dmOnly', 'notes'))
   batch.delete(doc(db, 'runs', state.run.id))
   await batch.commit()
+}
+
+// ---------------------------------------------------------------------------
+// DM notes: runs/{runId}/dmOnly/notes holds the DM's private scratchpad for
+// a run. Players can never read dmOnly documents.
+
+/** Live DM scratchpad text for a run ('' if none yet, null while loading). */
+export function useDmNotes(runId: string | null): { text: string | null; error: string | null } {
+  const [loaded, setLoaded] = useState<{ runId: string; text: string | null; error: string | null } | null>(null)
+  useEffect(() => {
+    if (!db || !runId) return
+    return onSnapshot(
+      doc(db, 'runs', runId, 'dmOnly', 'notes'),
+      (snap) => {
+        const raw = snap.exists() ? snap.data().text : ''
+        setLoaded({ runId, text: typeof raw === 'string' ? raw : '', error: null })
+      },
+      () =>
+        setLoaded((prev) => ({
+          runId,
+          text: prev && prev.runId === runId ? prev.text : null,
+          error: 'Could not load DM notes.',
+        })),
+    )
+  }, [runId])
+  if (!runId || !loaded || loaded.runId !== runId) return { text: null, error: null }
+  return { text: loaded.text, error: loaded.error }
+}
+
+/** Save the DM's private scratchpad text for a run. */
+export async function saveDmNotes(runId: string, text: string): Promise<void> {
+  if (!db) throw new Error('Firebase is not set up.')
+  await setDoc(doc(db, 'runs', runId, 'dmOnly', 'notes'), { text, updatedAt: serverTimestamp() })
 }
 
 // ---------------------------------------------------------------------------
@@ -436,12 +482,29 @@ export interface RunHistoryEntry {
 }
 
 /**
- * DM only: delete one run's history entry. This removes the record only; the
- * rewards the run already gave its characters stay with them.
+ * DM only: delete one run's history entry (and any saved DM notes). This
+ * removes the record only; the rewards the run already gave its characters
+ * stay with them.
  */
 export async function deleteRunHistory(runId: string): Promise<void> {
   if (!db) throw new Error('Firebase is not set up.')
-  await deleteDoc(doc(db, 'runHistory', runId))
+  const batch = writeBatch(db)
+  batch.delete(doc(db, 'runHistory', runId))
+  batch.delete(doc(db, 'runHistory', runId, 'dmNotes', 'main'))
+  await batch.commit()
+}
+
+/** DM only: load the DM's private notes for an ended run, or null if none. */
+export async function fetchHistoryNotes(runId: string): Promise<string | null> {
+  if (!db) return null
+  try {
+    const snap = await getDoc(doc(db, 'runHistory', runId, 'dmNotes', 'main'))
+    if (!snap.exists()) return null
+    const text = snap.data().text
+    return typeof text === 'string' && text.trim().length > 0 ? text : null
+  } catch {
+    return null
+  }
 }
 
 /** The latest finished runs, newest first. */

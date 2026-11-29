@@ -480,6 +480,11 @@ service cloud.firestore {
     match /runHistory/{runId} {
       allow read: if isInvited();
       allow write: if isDM();
+
+      // The DM's private notes for an ended run; players never read them.
+      match /dmNotes/{docId} {
+        allow read, write: if isDM();
+      }
     }
 
     // Lore Moment cards hold campaign secrets ("DM truth"). DM only, always.

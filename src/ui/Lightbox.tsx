@@ -15,6 +15,7 @@ import {
   type ShowOnTable,
 } from './lightboxContext'
 import { cx } from './tone'
+import { useDialog, useEntered } from './useDialog'
 
 type TvStatus = 'idle' | 'sending' | 'sent' | 'error'
 
@@ -48,9 +49,13 @@ function LightboxView({
 }) {
   const [showAlternate, setShowAlternate] = useState(false)
   const [tvStatus, setTvStatus] = useState<TvStatus>('idle')
+  const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const mountedRef = useRef(true)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useDialog(dialogRef, onClose, closeRef)
+  const entered = useEntered()
 
   useEffect(() => {
     mountedRef.current = true
@@ -59,15 +64,6 @@ function LightboxView({
       if (timerRef.current !== null) clearTimeout(timerRef.current)
     }
   }, [])
-
-  useEffect(() => {
-    closeRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
 
   const showingAlternate = Boolean(showAlternate && art.alternate)
   const src = showingAlternate && art.alternate ? art.alternate.src : art.src
@@ -117,14 +113,21 @@ function LightboxView({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={art.title}
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className={cx(
+        'fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm transition-opacity duration-200 motion-reduce:transition-none',
+        entered ? 'opacity-100' : 'opacity-0',
+      )}
       onClick={onClose}
     >
       <div
-        className="relative box-border flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-stone-700 bg-stone-900 text-stone-100 shadow-2xl"
+        className={cx(
+          'relative box-border flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-stone-700 bg-stone-900 text-stone-100 shadow-2xl transition duration-200 motion-reduce:transition-none',
+          entered ? 'opacity-100 scale-100' : 'opacity-0 scale-95',
+        )}
         onClick={(e) => e.stopPropagation()}
       >
         <button

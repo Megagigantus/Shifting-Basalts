@@ -26,6 +26,11 @@ const RULES: Record<string, { maxWidth: number; quality: number }> = {
   bosses: { maxWidth: 1024, quality: 80 },
   // Relic pictures show on Vault cards, at most about 300 px wide.
   relics: { maxWidth: 768, quality: 80 },
+  // Lore card art shows in the reveal overlay and on the TV; 1280 px stays sharp there.
+  lore: { maxWidth: 1280, quality: 80 },
+  'lore-groups': { maxWidth: 1280, quality: 80 },
+  // Creature portraits show as small tokens and in the picture viewer.
+  creatures: { maxWidth: 768, quality: 80 },
 }
 
 const MIN_SAVING = 0.2

@@ -12,6 +12,7 @@ import { AppHeader } from './screens/AppHeader'
 import { DM_TABS, type DmTab } from './screens/dmTabs'
 import { Backdrop } from './screens/Backdrop'
 import { Modal } from './ui/Modal'
+import { sceneOf } from './ui/floorTheme'
 import { cx } from './ui/tone'
 import { artUrl } from './art'
 
@@ -124,10 +125,16 @@ function SignedIn({ email, role }: { email: string; role: 'dm' | 'player' }) {
 
   useShowOnTableHandler(showArtOnTable)
 
+  const backdropProps = {
+    inRun: state !== null,
+    floor: state?.run.floor ?? null,
+    scene: state ? sceneOf(state.run) : null,
+  }
+
   if (isDm && tableView) {
     return (
       <>
-        <Backdrop inRun={state !== null} />
+        <Backdrop {...backdropProps} />
         <Suspense fallback={loadingLine}>
           <TableDisplay state={state} onExit={() => setTableView(false)} />
         </Suspense>
@@ -140,7 +147,7 @@ function SignedIn({ email, role }: { email: string; role: 'dm' | 'player' }) {
 
   return (
     <>
-      <Backdrop inRun={state !== null} />
+      <Backdrop {...backdropProps} />
       <AppHeader
         email={email}
         role={role}

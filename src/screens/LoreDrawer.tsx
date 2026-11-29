@@ -1,9 +1,16 @@
 // DM-only floating drawer for the next queued lore card and its reveal controls.
 import { useState } from 'react'
-import { ChevronDown, ChevronUp, ScrollText } from 'lucide-react'
+import { ArrowUpToLine, ChevronDown, ChevronUp, ListOrdered, ScrollText } from 'lucide-react'
 import { loreImageUrl } from '../lore/loreArt'
-import { fillPlaceholders, missingFills, type LoreQueueItem, type RevealTarget } from '../lore/reveal'
-import { advanceReveal, dismissItem, finishReveal, skipItem, startReveal } from '../lore/revealStore'
+import {
+  fillPlaceholders,
+  missingFills,
+  orderToMakeNext,
+  waitingItems,
+  type LoreQueueItem,
+  type RevealTarget,
+} from '../lore/reveal'
+import { advanceReveal, dismissItem, finishReveal, makeNext, skipItem, startReveal } from '../lore/revealStore'
 import type { LoreCard, LoreGroup, LoreSource, LoreTier } from '../lore/types'
 import { useLoreDeck } from '../lore/useLoreDeck'
 import { useLoreQueue } from '../lore/useLoreReveal'
@@ -14,7 +21,7 @@ import { SectionLabel } from '../ui/Panel'
 import { CheckLine } from './LoreCheckLine'
 import { LoreArt } from './LoreArt'
 import { Pill } from '../ui/Pill'
-import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, QUIET_BUTTON, WELL } from '../ui/styles'
+import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, QUIET_BUTTON, SMALL_BUTTON, WELL } from '../ui/styles'
 import { cx, type Tone } from '../ui/tone'
 
 const TIER_TONE: Record<LoreTier, Tone> = {
@@ -44,7 +51,7 @@ const STAGE_LABEL: Record<'image' | 'text' | 'more', string> = {
 /** Floating bottom-right drawer showing the DM's current queued lore card and reveal controls. */
 export function LoreDrawer({ state }: { state: RunState | null }) {
   const runId = state?.run.id ?? null
-  const { current, waiting } = useLoreQueue(runId)
+  const { items, current, waiting } = useLoreQueue(runId)
   const { cards, groups, error: deckError } = useLoreDeck()
   const { characters } = useCharacters()
 
@@ -55,6 +62,7 @@ export function LoreDrawer({ state }: { state: RunState | null }) {
       key={current.id}
       runId={state.run.id}
       players={state.players}
+      items={items}
       item={current}
       waiting={waiting}
       cards={cards}
@@ -68,6 +76,7 @@ export function LoreDrawer({ state }: { state: RunState | null }) {
 interface CardProps {
   runId: string
   players: RunPlayer[]
+  items: LoreQueueItem[]
   item: LoreQueueItem
   waiting: number
   cards: LoreCard[] | null
@@ -76,17 +85,30 @@ interface CardProps {
   characters: { id: string; playerEmail: string }[] | null
 }
 
-function LoreDrawerCard({ runId, players, item, waiting, cards, groups, deckError, characters }: CardProps) {
+function LoreDrawerCard({
+  runId,
+  players,
+  items,
+  item,
+  waiting,
+  cards,
+  groups,
+  deckError,
+  characters,
+}: CardProps) {
   const [expanded, setExpanded] = useState(true)
+  const [queueOpen, setQueueOpen] = useState(false)
   const [fills, setFills] = useState<Record<string, string>>({})
   const [pickingAudience, setPickingAudience] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const card = cards?.find((entry) => entry.id === item.cardId) ?? null
+  const cardById = new Map((cards ?? []).map((entry) => [entry.id, entry]))
+  const card = cardById.get(item.cardId) ?? null
   const group = card && groups ? groups.find((entry) => entry.id === card.group) : undefined
   const imageUrl = card ? loreImageUrl(card, group) : null
+  const queued = waitingItems(items)
 
   const emailByCharId = new Map((characters ?? []).map((c) => [c.id, c.playerEmail]))
   const playerNameById = new Map(players.map((p) => [p.characterId, p.name]))
@@ -172,6 +194,21 @@ function LoreDrawerCard({ runId, players, item, waiting, cards, groups, deckErro
     void runAction(() => finishReveal({ runId, item, card, imageUrl }), 'Could not finish the reveal.')
   }
 
+  function handleMakeNext(targetId: string) {
+    void runAction(
+      () => makeNext(runId, targetId, orderToMakeNext(items)),
+      'Could not move this card next.',
+    )
+  }
+
+  function handleSkipQueued(targetId: string) {
+    void runAction(() => skipItem(runId, targetId), 'Could not skip this card.')
+  }
+
+  function handleDismissQueued(targetItem: LoreQueueItem) {
+    void runAction(() => dismissItem(runId, targetItem), 'Could not dismiss this card.')
+  }
+
   const headerTitle = card ? card.title : cards === null && !deckError ? 'Loading…' : item.cardId || 'Missing card'
 
   return (
@@ -198,6 +235,74 @@ function LoreDrawerCard({ runId, players, item, waiting, cards, groups, deckErro
 
       {expanded && (
         <div className="box-border flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto border-t border-stone-800 p-3.5">
+          {queued.length > 0 && (
+            <div className="flex flex-col gap-2 border-b border-stone-800 pb-3">
+              <button
+                type="button"
+                aria-expanded={queueOpen}
+                onClick={() => setQueueOpen((prev) => !prev)}
+                className={cx(QUIET_BUTTON, 'self-start px-2.5 py-1.5')}
+              >
+                <ListOrdered size={14} aria-hidden="true" />
+                <span>Queue ({queued.length})</span>
+                {queueOpen ? (
+                  <ChevronDown size={14} className="text-stone-400" aria-hidden="true" />
+                ) : (
+                  <ChevronUp size={14} className="text-stone-400" aria-hidden="true" />
+                )}
+              </button>
+
+              {queueOpen && (
+                <ul className="m-0 flex max-h-48 list-none flex-col gap-1.5 overflow-y-auto p-0 text-xs">
+                  {queued.map(({ item: queuedItem, eligible }) => {
+                    const queuedTitle =
+                      cardById.get(queuedItem.cardId)?.title || queuedItem.cardId || 'Missing card'
+                    return (
+                      <li
+                        key={queuedItem.id}
+                        className="flex flex-col gap-1.5 rounded-lg border border-stone-800 bg-stone-950/70 p-2"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="min-w-0 flex-1 truncate font-semibold text-stone-200">
+                            {queuedTitle}
+                          </span>
+                          {!eligible && <Pill tone="stone">after the boss</Pill>}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleMakeNext(queuedItem.id)}
+                            className={SMALL_BUTTON}
+                          >
+                            <ArrowUpToLine size={12} aria-hidden="true" />
+                            <span>Make next</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleSkipQueued(queuedItem.id)}
+                            className={SMALL_BUTTON}
+                          >
+                            Skip
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleDismissQueued(queuedItem)}
+                            className={SMALL_BUTTON}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+
           {cards === null && !deckError && <p className="m-0 text-sm text-stone-400">Loading…</p>}
 
           {deckError && (
