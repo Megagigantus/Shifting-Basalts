@@ -7,6 +7,7 @@ import {
   enterRoom,
   rerollBoss,
   rerollRoom,
+  hide,
   reveal,
   ringAdvance,
   ringNextRound,
@@ -234,7 +235,7 @@ export function DmRoom({ state, busy, act }: Props) {
               True exit: <strong className="text-emerald-300">#{room.trueExit}</strong>{' '}
               <span className="text-stone-400">(Survival DC {trueExitDC(room.floor)})</span>
             </span>
-            <RevealControl shown={room.revealed.trueExit} busy={busy} onReveal={() => act((s) => reveal(s, 'trueExit'))} />
+            <RevealControl shown={room.revealed.trueExit} busy={busy} onReveal={() => act((s) => reveal(s, 'trueExit'))} onHide={() => act((s) => hide(s, 'trueExit'))} />
           </div>
         )}
 
@@ -254,7 +255,7 @@ export function DmRoom({ state, busy, act }: Props) {
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <strong className="text-xs text-stone-100">{terrainOf(id).name}</strong>
                   {id === 'false-wall' && falseWall && (
-                    <RevealControl shown={room.revealed.falseWall} busy={busy} onReveal={() => act((s) => reveal(s, 'falseWall'))} />
+                    <RevealControl shown={room.revealed.falseWall} busy={busy} onReveal={() => act((s) => reveal(s, 'falseWall'))} onHide={() => act((s) => hide(s, 'falseWall'))} />
                   )}
                 </div>
                 <p className="m-0 text-[0.6875rem] text-stone-400">{terrainOf(id).effect}</p>
@@ -269,7 +270,7 @@ export function DmRoom({ state, busy, act }: Props) {
               <strong className="flex items-center gap-1.5 text-xs text-violet-200">
                 <Sparkles size={13} /> Oddity
               </strong>
-              <RevealControl shown={room.revealed.oddity} busy={busy} onReveal={() => act((s) => reveal(s, 'oddity'))} />
+              <RevealControl shown={room.revealed.oddity} busy={busy} onReveal={() => act((s) => reveal(s, 'oddity'))} onHide={() => act((s) => hide(s, 'oddity'))} />
             </div>
             <p className="m-0 text-[0.6875rem] text-stone-300">{oddityText(room.oddity)}</p>
           </div>
@@ -302,6 +303,7 @@ export function DmRoom({ state, busy, act }: Props) {
                         label="Spring / reveal"
                         shownLabel="Sprung"
                         onReveal={() => act((s) => reveal(s, { trick: t.id }))}
+                        onHide={() => act((s) => hide(s, { trick: t.id }))}
                       />
                     </div>
                     <p className="m-0 text-[0.6875rem] text-stone-300">

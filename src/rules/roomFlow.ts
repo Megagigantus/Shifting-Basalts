@@ -114,21 +114,34 @@ export type RevealTarget =
 
 /** Show players one hidden part of the current room. */
 export function reveal(state: RunState, target: RevealTarget): RunState {
+  return setShown(state, target, true)
+}
+
+/**
+ * Hide a part of the current room again (the DM revealed it by mistake). A met
+ * condition can't be hidden: its gifts have already been offered.
+ */
+export function hide(state: RunState, target: Exclude<RevealTarget, 'condition'>): RunState {
+  if ((target as RevealTarget) === 'condition') throw new Error('A met condition can\'t be hidden again.')
+  return setShown(state, target, false)
+}
+
+function setShown(state: RunState, target: RevealTarget, shown: boolean): RunState {
   const room = state.dm?.room
-  if (!room) throw new Error('There\'s no room to reveal anything in.')
+  if (!room) throw new Error(`There's no room to ${shown ? 'reveal' : 'hide'} anything in.`)
   let next: Room
   if (target === 'enemies' || (typeof target === 'object' && 'enemy' in target)) {
-    if (!room.encounter) throw new Error('This room has no enemies to reveal.')
+    if (!room.encounter) throw new Error(`This room has no enemies to ${shown ? 'reveal' : 'hide'}.`)
     const groups = room.encounter.groups.map((g, i) =>
-      target === 'enemies' || i === target.enemy ? { ...g, revealed: true } : g,
+      target === 'enemies' || i === target.enemy ? { ...g, revealed: shown } : g,
     )
     next = { ...room, encounter: { ...room.encounter, groups } }
   } else if (typeof target === 'object' && 'shift' in target) {
-    next = { ...room, shifts: (room.shifts ?? []).map((s) => (s.bossId === target.shift ? { ...s, revealed: true } : s)) }
+    next = { ...room, shifts: (room.shifts ?? []).map((s) => (s.bossId === target.shift ? { ...s, revealed: shown } : s)) }
   } else if (typeof target === 'object') {
-    next = { ...room, tricks: room.tricks.map((t) => (t.id === target.trick ? { ...t, revealed: true } : t)) }
+    next = { ...room, tricks: room.tricks.map((t) => (t.id === target.trick ? { ...t, revealed: shown } : t)) }
   } else {
-    next = { ...room, revealed: { ...room.revealed, [target]: true } }
+    next = { ...room, revealed: { ...room.revealed, [target]: shown } }
   }
   return withRoom(state, next)
 }

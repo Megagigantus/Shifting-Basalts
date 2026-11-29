@@ -6,6 +6,7 @@ import {
   cycleShift,
   declineReprieve,
   enterRoom,
+  hide,
   rerollBoss,
   rerollEncounter,
   restoreHp,
@@ -85,6 +86,31 @@ describe('reveals', () => {
     state = reveal(state, { trick: first.id })
     expect(state.run.roomView?.tricks).toEqual([first.id])
     expect(state.run.roomView?.tricks).not.toContain(second?.id)
+  })
+
+  it('can be hidden again, and players stop seeing them', () => {
+    let state = start([char('a')], 3)
+    state = { ...state, run: { ...state.run, floor: 4 } }
+    state = startFloor(state, seeded(5))
+    const [trick] = state.dm!.room!.tricks
+    state = reveal(reveal(reveal(state, 'trueExit'), 'oddity'), { trick: trick.id })
+    state = reveal(state, 'enemies')
+    state = hide(state, 'trueExit')
+    expect(state.run.roomView?.trueExit).toBeNull()
+    state = hide(state, 'oddity')
+    expect(state.run.roomView?.oddity).toBeNull()
+    state = hide(state, { trick: trick.id })
+    expect(state.run.roomView?.tricks).toEqual([])
+    state = hide(state, { enemy: 0 })
+    expect(state.dm!.room!.encounter!.groups[0].revealed).toBe(false)
+    state = hide(state, 'enemies')
+    expect(state.run.roomView?.enemies).toEqual([])
+  })
+
+  it('a met condition stays shown', () => {
+    const state = reveal(start(), 'condition')
+    expect(() => hide(state, 'condition' as never)).toThrow('can\'t be hidden')
+    expect(state.run.roomView?.condition).not.toBeNull()
   })
 })
 

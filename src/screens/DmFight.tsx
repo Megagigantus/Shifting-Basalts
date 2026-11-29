@@ -12,7 +12,7 @@ import { bossOf, buildBoss, floorBossDc, signatureHazards, type AbilityProfile, 
 import { ABILITIES, type Ability } from '../rules/encounters'
 import { boon } from '../rules/boons'
 import { currentForm } from '../rules/battleMap'
-import { changeHp, cycleShift, rerollEncounter, restoreHp, reveal, setBossBloodied, swapBossForm } from '../rules/roomFlow'
+import { changeHp, cycleShift, rerollEncounter, hide, restoreHp, reveal, setBossBloodied, swapBossForm } from '../rules/roomFlow'
 import { artUrl, partArtId, phase2ArtId, type ArtKind } from '../art'
 import { RevealControl } from './RevealControl'
 import { useShiftMap } from './useShiftMap'
@@ -140,7 +140,7 @@ export function EncounterPanel({
                   </div>
                   <div className="text-[0.6875rem] text-stone-400">Reskin of {c.reskin}</div>
                 </div>
-                <RevealControl shown={g.revealed} busy={busy} onReveal={() => act((s) => reveal(s, { enemy: i }))} />
+                <RevealControl shown={g.revealed} busy={busy} onReveal={() => act((s) => reveal(s, { enemy: i }))} onHide={() => act((s) => hide(s, { enemy: i }))} />
               </div>
               {pushed && (
                 <p className="m-0 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-[0.6875rem] text-amber-100">
