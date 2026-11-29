@@ -4,12 +4,16 @@ import { useSyncExternalStore } from 'react'
 export interface DeviceSettings {
   soundOn: boolean
   volume: number
+  dungeonOn: boolean
+  uiOn: boolean
 }
 
 /** Default moment sound settings when nothing valid is saved. */
 export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
   soundOn: true,
   volume: 0.7,
+  dungeonOn: true,
+  uiOn: true,
 }
 
 /** localStorage key for per-device moment sound settings. */
@@ -28,6 +32,10 @@ function safeLocalStorage(): Storage | null {
 function normalizeVolume(value: unknown, fallback: number): number {
   if (typeof value !== 'number' || Number.isNaN(value)) return fallback
   return Math.min(1, Math.max(0, value))
+}
+
+function normalizeBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback
 }
 
 /** Read and validate saved moment sound settings, falling back to defaults for missing or invalid fields. */
@@ -51,9 +59,10 @@ export function readDeviceSettings(
     }
     const record = parsed as Record<string, unknown>
     return {
-      soundOn:
-        typeof record.soundOn === 'boolean' ? record.soundOn : DEFAULT_DEVICE_SETTINGS.soundOn,
+      soundOn: normalizeBoolean(record.soundOn, DEFAULT_DEVICE_SETTINGS.soundOn),
       volume: normalizeVolume(record.volume, DEFAULT_DEVICE_SETTINGS.volume),
+      dungeonOn: normalizeBoolean(record.dungeonOn, DEFAULT_DEVICE_SETTINGS.dungeonOn),
+      uiOn: normalizeBoolean(record.uiOn, DEFAULT_DEVICE_SETTINGS.uiOn),
     }
   } catch {
     return { ...DEFAULT_DEVICE_SETTINGS }
@@ -84,11 +93,13 @@ export function getDeviceSettings(): DeviceSettings {
 /** Merge a partial settings update, clamp volume, persist, and notify subscribers. */
 export function setDeviceSettings(change: Partial<DeviceSettings>): void {
   const next: DeviceSettings = {
-    soundOn: typeof change.soundOn === 'boolean' ? change.soundOn : currentSettings.soundOn,
+    soundOn: normalizeBoolean(change.soundOn, currentSettings.soundOn),
     volume:
       change.volume !== undefined
         ? normalizeVolume(change.volume, currentSettings.volume)
         : currentSettings.volume,
+    dungeonOn: normalizeBoolean(change.dungeonOn, currentSettings.dungeonOn),
+    uiOn: normalizeBoolean(change.uiOn, currentSettings.uiOn),
   }
   currentSettings = next
   writeDeviceSettings(next)

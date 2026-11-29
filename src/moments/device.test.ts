@@ -27,7 +27,7 @@ describe('device settings storage', () => {
 
   it('round-trips settings through writeDeviceSettings and readDeviceSettings', () => {
     const storage = createFakeStorage()
-    const custom = { soundOn: false, volume: 0.35 }
+    const custom = { soundOn: false, volume: 0.35, dungeonOn: true, uiOn: false }
 
     writeDeviceSettings(custom, storage)
 
@@ -55,12 +55,71 @@ describe('device settings storage', () => {
     const badSoundOnly = createFakeStorage({
       [DEVICE_SETTINGS_KEY]: JSON.stringify({ soundOn: 'yes', volume: 0.4 }),
     })
-    expect(readDeviceSettings(badSoundOnly)).toEqual({ soundOn: true, volume: 0.4 })
+    expect(readDeviceSettings(badSoundOnly)).toEqual({
+      soundOn: true,
+      volume: 0.4,
+      dungeonOn: true,
+      uiOn: true,
+    })
 
     const nanVolume = createFakeStorage({
       [DEVICE_SETTINGS_KEY]: JSON.stringify({ soundOn: false, volume: null }),
     })
-    expect(readDeviceSettings(nanVolume)).toEqual({ soundOn: false, volume: 0.7 })
+    expect(readDeviceSettings(nanVolume)).toEqual({
+      soundOn: false,
+      volume: 0.7,
+      dungeonOn: true,
+      uiOn: true,
+    })
+  })
+
+  it('defaults dungeonOn and uiOn to true when missing from saved settings', () => {
+    expect(DEFAULT_DEVICE_SETTINGS.dungeonOn).toBe(true)
+    expect(DEFAULT_DEVICE_SETTINGS.uiOn).toBe(true)
+
+    const legacy = createFakeStorage({
+      [DEVICE_SETTINGS_KEY]: JSON.stringify({ soundOn: false, volume: 0.4 }),
+    })
+    expect(readDeviceSettings(legacy)).toEqual({
+      soundOn: false,
+      volume: 0.4,
+      dungeonOn: true,
+      uiOn: true,
+    })
+  })
+
+  it('keeps saved false values for dungeonOn and uiOn', () => {
+    const bothFalse = createFakeStorage({
+      [DEVICE_SETTINGS_KEY]: JSON.stringify({
+        soundOn: true,
+        volume: 0.5,
+        dungeonOn: false,
+        uiOn: false,
+      }),
+    })
+    expect(readDeviceSettings(bothFalse)).toEqual({
+      soundOn: true,
+      volume: 0.5,
+      dungeonOn: false,
+      uiOn: false,
+    })
+  })
+
+  it('falls back to true for invalid dungeonOn and uiOn values', () => {
+    const invalidCategories = createFakeStorage({
+      [DEVICE_SETTINGS_KEY]: JSON.stringify({
+        soundOn: false,
+        volume: 0.5,
+        dungeonOn: 'no',
+        uiOn: 0,
+      }),
+    })
+    expect(readDeviceSettings(invalidCategories)).toEqual({
+      soundOn: false,
+      volume: 0.5,
+      dungeonOn: true,
+      uiOn: true,
+    })
   })
 
   it('clamps volume to 0..1', () => {
@@ -87,7 +146,12 @@ describe('device settings storage', () => {
 
     expect(() => readDeviceSettings(throwingStorage)).not.toThrow()
     expect(readDeviceSettings(throwingStorage)).toEqual(DEFAULT_DEVICE_SETTINGS)
-    expect(() => writeDeviceSettings({ soundOn: false, volume: 0.5 }, throwingStorage)).not.toThrow()
+    expect(() =>
+      writeDeviceSettings(
+        { soundOn: false, volume: 0.5, dungeonOn: true, uiOn: true },
+        throwingStorage,
+      ),
+    ).not.toThrow()
   })
 })
 
@@ -98,16 +162,33 @@ describe('device settings store', () => {
 
   it('merges partial updates, clamps volume, and works in memory without localStorage', () => {
     setDeviceSettings({ soundOn: false })
-    expect(getDeviceSettings()).toEqual({ soundOn: false, volume: DEFAULT_DEVICE_SETTINGS.volume })
+    expect(getDeviceSettings()).toEqual({
+      soundOn: false,
+      volume: DEFAULT_DEVICE_SETTINGS.volume,
+      dungeonOn: true,
+      uiOn: true,
+    })
 
     setDeviceSettings({ volume: 1.7 })
-    expect(getDeviceSettings()).toEqual({ soundOn: false, volume: 1 })
+    expect(getDeviceSettings()).toEqual({ soundOn: false, volume: 1, dungeonOn: true, uiOn: true })
 
     setDeviceSettings({ volume: -3 })
-    expect(getDeviceSettings()).toEqual({ soundOn: false, volume: 0 })
+    expect(getDeviceSettings()).toEqual({ soundOn: false, volume: 0, dungeonOn: true, uiOn: true })
 
     setDeviceSettings({ volume: Number.NaN })
-    expect(getDeviceSettings()).toEqual({ soundOn: false, volume: 0 })
+    expect(getDeviceSettings()).toEqual({ soundOn: false, volume: 0, dungeonOn: true, uiOn: true })
+  })
+
+  it('updates dungeonOn and uiOn independently', () => {
+    setDeviceSettings({ dungeonOn: false })
+    expect(getDeviceSettings()).toEqual({ ...DEFAULT_DEVICE_SETTINGS, dungeonOn: false })
+
+    setDeviceSettings({ uiOn: false })
+    expect(getDeviceSettings()).toEqual({
+      ...DEFAULT_DEVICE_SETTINGS,
+      dungeonOn: false,
+      uiOn: false,
+    })
   })
 
   it('keeps the same snapshot reference between changes and notifies subscribers once per change', () => {
@@ -122,7 +203,7 @@ describe('device settings store', () => {
 
     expect(listener).toHaveBeenCalledTimes(1)
     expect(after).not.toBe(before)
-    expect(after).toEqual({ soundOn: true, volume: 0.45 })
+    expect(after).toEqual({ soundOn: true, volume: 0.45, dungeonOn: true, uiOn: true })
     expect(getDeviceSettings()).toBe(after)
 
     unsubscribe()

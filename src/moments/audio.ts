@@ -147,13 +147,17 @@ export function preloadSounds(
 }
 
 /**
- * Play a sound by theme key when sound is enabled and unlocked. Plays the MP3
- * when it has loaded; otherwise (no file, failed to load, or still loading)
- * plays the synthesized version from synth.ts. Silent on errors.
+ * Play a sound by theme key when sound and its category are enabled and audio
+ * is unlocked. Plays the MP3 when it has loaded; otherwise (no file, failed to
+ * load, or still loading) plays the synthesized version from synth.ts. Silent
+ * on errors.
  */
 export function playSound(key: string, opts: SynthOptions = {}): void {
   const settings = getDeviceSettings()
   if (!settings.soundOn || !isAudioUnlocked()) return
+
+  const group = opts.group ?? soundGroup(key)
+  if (group === 'ui' ? !settings.uiOn : !settings.dungeonOn) return
 
   const entry = getOrCreateHowl(key)
   try {
@@ -172,10 +176,16 @@ export function playSound(key: string, opts: SynthOptions = {}): void {
   }
   playSynth(key, {
     ...opts,
-    group: opts.group ?? soundGroup(key),
+    group,
     duck: opts.duck ?? duckKeys.has(key),
     duckDb: opts.duckDb ?? soundCues.duck.db,
   })
+}
+
+/** Unlock browser audio from a user gesture and play the room-open cue to test device output. */
+export function playTestSound(): void {
+  unlockAudio()
+  playSound('roomOpen')
 }
 
 /** Unlock browser audio from a user gesture and notify subscribers. */
