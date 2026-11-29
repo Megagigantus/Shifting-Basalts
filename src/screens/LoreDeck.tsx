@@ -1,14 +1,15 @@
 // DM screen for browsing the lore deck, viewing cards, and resetting seen cards.
 import { useState } from 'react'
-import { RotateCcw, ScrollText } from 'lucide-react'
+import { Eye, EyeOff, RotateCcw, ScrollText, Search } from 'lucide-react'
+import { cardMatches } from '../lore/deckSearch'
 import { loreImageUrl } from '../lore/loreArt'
-import { resetSeen } from '../lore/loreStore'
+import { resetSeen, setSeen } from '../lore/loreStore'
 import type { LoreCard, LoreGroup, LoreTier } from '../lore/types'
 import { useLoreDeck } from '../lore/useLoreDeck'
 import { ConfirmButton } from '../ui/ConfirmButton'
 import { Panel } from '../ui/Panel'
 import { Pill } from '../ui/Pill'
-import { FIELD, FIELD_LABEL, WELL } from '../ui/styles'
+import { FIELD, FIELD_LABEL, SMALL_BUTTON, WELL } from '../ui/styles'
 import { cx } from '../ui/tone'
 import { LoreArt } from './LoreArt'
 import { LoreCardView, REPEAT_LABEL, SOURCE_LABEL, TIER_LABEL, TIER_TONE } from './LoreCardView'
@@ -18,6 +19,7 @@ import { WholeStoryPanel } from './WholeStoryPanel'
 export function LoreDeck() {
   const { cards, groups, state, error } = useLoreDeck()
 
+  const [searchQuery, setSearchQuery] = useState('')
   const [groupFilter, setGroupFilter] = useState('')
   const [tierFilter, setTierFilter] = useState<'' | LoreTier>('')
   const [seenFilter, setSeenFilter] = useState<'' | 'seen' | 'unseen'>('')
@@ -33,6 +35,7 @@ export function LoreDeck() {
     const isSeen = state ? Object.hasOwn(state.seen, card.id) : false
     if (seenFilter === 'seen' && !isSeen) return false
     if (seenFilter === 'unseen' && isSeen) return false
+    if (!cardMatches(card, searchQuery)) return false
     return true
   })
 
@@ -55,6 +58,31 @@ export function LoreDeck() {
 
         {loaded && cards.length > 0 && (
           <>
+            <div className="relative flex items-center">
+              <Search
+                size={15}
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 text-stone-400"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search title, text, trigger or DM truth"
+                aria-label="Search lore cards"
+                className={cx(FIELD, 'w-full pl-9', searchQuery && 'pr-16')}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className={cx(SMALL_BUTTON, 'absolute right-1.5')}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <label className={FIELD_LABEL}>
                 <span>Group</span>
@@ -144,13 +172,29 @@ function LoreCardRow({
   seen: boolean
   onOpen: () => void
 }) {
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState(false)
   const thumbUrl = loreImageUrl(card, group)
+
+  async function handleToggleSeen() {
+    if (saving) return
+    setSaving(true)
+    setSaveError(false)
+    try {
+      await setSeen(card.id, !seen)
+    } catch {
+      setSaveError(true)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
-    <li>
+    <li className="flex items-start gap-3 rounded-lg border border-stone-800 bg-stone-950/60 p-2.5 transition-colors hover:border-stone-700 hover:bg-stone-900/80">
       <button
         type="button"
         onClick={onOpen}
-        className="flex w-full cursor-pointer items-start gap-3 rounded-lg border border-stone-800 bg-stone-950/60 p-2.5 text-left transition-colors hover:border-stone-700 hover:bg-stone-900/80"
+        className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 border-0 bg-transparent p-0 text-left hover:bg-transparent"
       >
         <div className="aspect-video w-20 shrink-0 overflow-hidden rounded-md border border-stone-800 bg-stone-950 sm:w-24">
           {thumbUrl && <LoreArt src={thumbUrl} />}
@@ -173,6 +217,23 @@ function LoreCardRow({
           </div>
         </div>
       </button>
+      <div className="flex shrink-0 flex-col items-end gap-1">
+        <button
+          type="button"
+          aria-pressed={seen}
+          disabled={saving}
+          onClick={handleToggleSeen}
+          className={SMALL_BUTTON}
+        >
+          {seen ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
+          {seen ? 'Mark unseen' : 'Mark seen'}
+        </button>
+        {saveError && (
+          <span role="alert" className="text-[0.6875rem] text-rose-300">
+            Couldn't save
+          </span>
+        )}
+      </div>
     </li>
   )
 }

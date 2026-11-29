@@ -1,6 +1,6 @@
 // Firestore store for the DM's seen lore cards and ad hoc dispatch answer cards.
 // The deck itself is embedded (src/data/lore-deck.json, loaded by ./deck).
-import { collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore'
+import { FieldPath, collection, deleteField, doc, getDoc, getDocs, setDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import { EMBEDDED_LORE_DECK, LORE_BANNED_TERMS } from './deck'
 import { validateDeckFile } from './deckFile'
@@ -121,6 +121,24 @@ export async function saveCard(
   const cleanCard = validation.deck.cards[0]
   await setDoc(doc(firestore, 'loreCards', cleanCard.id), toCardDoc(cleanCard, order))
   return []
+}
+
+/** Mark a single card seen or unseen on loreState/main. */
+export async function setSeen(cardId: string, seen: boolean): Promise<void> {
+  if (!db) throw new Error('Firebase is not set up.')
+  const ref = doc(db, 'loreState', 'main')
+  if (seen) {
+    await setDoc(ref, { seen: { [cardId]: Date.now() } }, { merge: true })
+    return
+  }
+  try {
+    await updateDoc(ref, new FieldPath('seen', cardId), deleteField())
+  } catch (err) {
+    if (typeof err === 'object' && err !== null && 'code' in err && err.code === 'not-found') {
+      return
+    }
+    throw err
+  }
 }
 
 /** Clear the seen map on loreState/main, replacing it rather than merging. */
