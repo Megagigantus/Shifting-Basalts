@@ -36,8 +36,9 @@ export function Backdrop({ inRun, floor = null, scene = null }: Props) {
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 bg-stone-950">
       {url && <img src={url} alt="" className="h-full w-full object-cover opacity-60" />}
-      {wash && <WashLayer key={wash} background={wash} />}
       <div className="absolute inset-0 bg-gradient-to-b from-stone-950/40 via-stone-950/55 to-stone-950/75" />
+      {/* Above the dark fade so the floor's color still shows around the panels. */}
+      {wash && <WashLayer key={wash} background={wash} />}
     </div>
   )
 }
