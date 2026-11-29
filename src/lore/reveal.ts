@@ -128,6 +128,11 @@ function isEligibleWaiting(item: LoreQueueItem): boolean {
   return item.status === 'waiting' && (item.manual || Boolean(item.immediate) || Boolean(item.ready))
 }
 
+function compareOrder(a: LoreQueueItem, b: LoreQueueItem): number {
+  if (a.order !== b.order) return a.order - b.order
+  return a.createdAtMs - b.createdAtMs
+}
+
 function compareWaiting(a: LoreQueueItem, b: LoreQueueItem): number {
   if (a.manual !== b.manual) return a.manual ? -1 : 1
   const aImmediate = Boolean(a.immediate)
@@ -136,8 +141,7 @@ function compareWaiting(a: LoreQueueItem, b: LoreQueueItem): number {
   const aReady = Boolean(a.ready)
   const bReady = Boolean(b.ready)
   if (aReady !== bReady) return aReady ? -1 : 1
-  if (a.order !== b.order) return a.order - b.order
-  return a.createdAtMs - b.createdAtMs
+  return compareOrder(a, b)
 }
 
 /**
@@ -160,4 +164,45 @@ export function nextQueueItem(items: LoreQueueItem[]): LoreQueueItem | null {
 export function waitingCount(items: LoreQueueItem[]): number {
   const current = nextQueueItem(items)
   return items.filter((item) => item.status === 'waiting' && item !== current).length
+}
+
+/**
+ * Every `'waiting'` item except the one returned by `nextQueueItem`, with eligible items first
+ * (sorted by `compareWaiting`) followed by not-yet-eligible items (sorted by `order` then `createdAtMs`).
+ */
+export function waitingItems(
+  items: LoreQueueItem[],
+): Array<{ item: LoreQueueItem; eligible: boolean }> {
+  const current = nextQueueItem(items)
+  const eligible: LoreQueueItem[] = []
+  const ineligible: LoreQueueItem[] = []
+
+  for (const item of items) {
+    if (item.status !== 'waiting' || item === current) continue
+    if (isEligibleWaiting(item)) {
+      eligible.push(item)
+    } else {
+      ineligible.push(item)
+    }
+  }
+
+  eligible.sort(compareWaiting)
+  ineligible.sort(compareOrder)
+
+  return [
+    ...eligible.map((item) => ({ item, eligible: true })),
+    ...ineligible.map((item) => ({ item, eligible: false })),
+  ]
+}
+
+/** One less than the smallest `order` among `'waiting'` items, or `0` when none are waiting. */
+export function orderToMakeNext(items: LoreQueueItem[]): number {
+  let minOrder: number | null = null
+  for (const item of items) {
+    if (item.status !== 'waiting') continue
+    if (minOrder === null || item.order < minOrder) {
+      minOrder = item.order
+    }
+  }
+  return minOrder === null ? 0 : minOrder - 1
 }

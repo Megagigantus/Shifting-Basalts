@@ -5,7 +5,9 @@ import {
   fillPlaceholders,
   missingFills,
   nextQueueItem,
+  orderToMakeNext,
   waitingCount,
+  waitingItems,
   type LoreQueueItem,
   type RevealStage,
 } from './reveal'
@@ -352,5 +354,102 @@ describe('nextQueueItem and waitingCount', () => {
 
     expect(nextQueueItem([readyFirst, immediateItem, manualItem])?.id).toBe('man-9')
     expect(waitingCount([readyFirst, immediateItem, manualItem])).toBe(2)
+  })
+})
+
+describe('waitingItems and orderToMakeNext', () => {
+  it('excludes the current item and orders eligible items before ineligible ones', () => {
+    const currentManual = makeQueueItem({ id: 'cur-man', manual: true, order: 0, createdAtMs: 100 })
+    const nextManual = makeQueueItem({ id: 'next-man', manual: true, order: 4, createdAtMs: 200 })
+    const immItem = makeQueueItem({ id: 'imm', immediate: true, order: 2, createdAtMs: 100 })
+    const readyLate = makeQueueItem({ id: 'ready-late', ready: true, order: 3, createdAtMs: 300 })
+    const readyEarly = makeQueueItem({ id: 'ready-early', ready: true, order: 1, createdAtMs: 100 })
+    const unready2 = makeQueueItem({ id: 'unready-2', order: 2, createdAtMs: 50 })
+    const unready0Late = makeQueueItem({ id: 'unready-0-late', order: 0, createdAtMs: 500 })
+    const unready0Early = makeQueueItem({ id: 'unready-0-early', order: 0, createdAtMs: 100 })
+    const doneItem = makeQueueItem({ id: 'done', status: 'done', order: -10 })
+
+    const items = [
+      unready2,
+      readyLate,
+      doneItem,
+      unready0Late,
+      immItem,
+      currentManual,
+      readyEarly,
+      nextManual,
+      unready0Early,
+    ]
+    const originalIds = items.map((entry) => entry.id)
+
+    const result = waitingItems(items)
+    expect(items.map((entry) => entry.id)).toEqual(originalIds)
+    expect(result.map((entry) => ({ id: entry.item.id, eligible: entry.eligible }))).toEqual([
+      { id: 'next-man', eligible: true },
+      { id: 'imm', eligible: true },
+      { id: 'ready-early', eligible: true },
+      { id: 'ready-late', eligible: true },
+      { id: 'unready-0-early', eligible: false },
+      { id: 'unready-0-late', eligible: false },
+      { id: 'unready-2', eligible: false },
+    ])
+  })
+
+  it('includes all waiting items when a live item is current', () => {
+    const live = makeQueueItem({ id: 'live', status: 'live', order: 10 })
+    const waitingReady = makeQueueItem({ id: 'w-ready', ready: true, order: 1 })
+    const waitingUnready = makeQueueItem({ id: 'w-unready', order: 0 })
+
+    expect(
+      waitingItems([waitingUnready, live, waitingReady]).map((entry) => ({
+        id: entry.item.id,
+        eligible: entry.eligible,
+      })),
+    ).toEqual([
+      { id: 'w-ready', eligible: true },
+      { id: 'w-unready', eligible: false },
+    ])
+  })
+
+  it('returns min order minus 1 across waiting items, or 0 when none are waiting', () => {
+    expect(orderToMakeNext([])).toBe(0)
+    expect(
+      orderToMakeNext([
+        makeQueueItem({ id: 'live', status: 'live', order: -5 }),
+        makeQueueItem({ id: 'done', status: 'done', order: -2 }),
+        makeQueueItem({ id: 'skip', status: 'skipped', order: 1 }),
+      ]),
+    ).toBe(0)
+
+    expect(
+      orderToMakeNext([
+        makeQueueItem({ id: 'live', status: 'live', order: -99 }),
+        makeQueueItem({ id: 'w1', order: 3 }),
+        makeQueueItem({ id: 'w2', order: 0 }),
+        makeQueueItem({ id: 'w3', order: 5 }),
+      ]),
+    ).toBe(-1)
+
+    expect(
+      orderToMakeNext([
+        makeQueueItem({ id: 'w1', order: -3 }),
+        makeQueueItem({ id: 'w2', order: 2 }),
+      ]),
+    ).toBe(-4)
+  })
+
+  it('makes an item nextQueueItem when updated with manual true and orderToMakeNext', () => {
+    const items: LoreQueueItem[] = [
+      makeQueueItem({ id: 'man-first', manual: true, order: 0, createdAtMs: 10 }),
+      makeQueueItem({ id: 'imm', immediate: true, order: 1, createdAtMs: 20 }),
+      makeQueueItem({ id: 'target', manual: false, ready: false, order: 5, createdAtMs: 30 }),
+    ]
+
+    const nextOrder = orderToMakeNext(items)
+    const updated = items.map((entry) =>
+      entry.id === 'target' ? { ...entry, manual: true, order: nextOrder } : entry,
+    )
+
+    expect(nextQueueItem(updated)?.id).toBe('target')
   })
 })

@@ -245,6 +245,12 @@ export async function fileNotes({
   await recountProgress(targetEmails)
 }
 
+/** Promote a waiting lore card to be next in the queue by marking it manual with a lower order. */
+export async function makeNext(runId: string, itemId: string, order: number): Promise<void> {
+  if (!db) throw new Error('Firebase is not set up.')
+  await updateDoc(doc(db, 'runs', runId, 'loreQueue', itemId), { manual: true, order })
+}
+
 /** Skip a queued lore card without marking it seen. */
 export async function skipItem(runId: string, itemId: string): Promise<void> {
   if (!db) throw new Error('Firebase is not set up.')
