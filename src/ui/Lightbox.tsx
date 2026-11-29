@@ -102,14 +102,19 @@ function LightboxView({
     }
   }
 
+  const toPlayers = Boolean(onShowOnTable?.toPlayers)
   const tvLabel =
     tvStatus === 'sending'
       ? 'Sending…'
       : tvStatus === 'sent'
-        ? 'On the TV'
+        ? toPlayers
+          ? "On players' screens"
+          : 'On the TV'
         : tvStatus === 'error'
           ? "Couldn't send"
-          : 'Show on TV'
+          : toPlayers
+            ? 'Show to players'
+            : 'Show on TV'
 
   return (
     <div
