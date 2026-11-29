@@ -8,6 +8,7 @@ import {
   enterRoom,
   rerollBoss,
   rerollEncounter,
+  restoreHp,
   reveal,
   setBossBloodied,
   spendHiddenSight,
@@ -300,6 +301,53 @@ describe('HP tracking', () => {
     boss = rerollBoss(boss, seeded(91))
     expect(boss.dm!.room!.hp).toEqual({ damage: {}, bossBloodied: null })
     expect(boss.run.roomView!.bossBloodied).toBe(false)
+  })
+
+  it('restoreHp puts back an earlier damage value exactly, even after overflow past 0 HP', () => {
+    let state = start()
+    const t = hpTrackers(state.dm!.room!, ctx(state))[0]
+    const earlier = Math.max(1, Math.min(t.max - 1, t.max - 5))
+    state = changeHp(state, t.key, earlier)
+    const before = state.dm!.room!.hp!.damage[t.key]
+    state = changeHp(state, t.key, t.max * 2)
+    expect(hpTrackers(state.dm!.room!, ctx(state))[0]).toMatchObject({ current: 0, down: true })
+    state = restoreHp(state, t.key, before)
+    expect(state.dm!.room!.hp!.damage[t.key]).toBe(earlier)
+    expect(hpTrackers(state.dm!.room!, ctx(state))[0].current).toBe(t.max - earlier)
+  })
+
+  it('restoreHp with undefined or 0 removes the key and returns the creature to full', () => {
+    let state = start()
+    const t = hpTrackers(state.dm!.room!, ctx(state))[0]
+    state = changeHp(state, t.key, 5)
+    expect(state.dm!.room!.hp!.damage[t.key]).toBe(5)
+    state = restoreHp(state, t.key, undefined)
+    expect(t.key in state.dm!.room!.hp!.damage).toBe(false)
+    expect(hpTrackers(state.dm!.room!, ctx(state))[0].current).toBe(t.max)
+
+    state = restoreHp(changeHp(state, t.key, 5), t.key, 0)
+    expect(t.key in state.dm!.room!.hp!.damage).toBe(false)
+  })
+
+  it('restoreHp keeps bossBloodied and rebuilds roomView (hpShown reflects the restored HP)', () => {
+    let state = reveal(start(), 'enemies')
+    const t = hpTrackers(state.dm!.room!, ctx(state))[0]
+    state = changeHp(state, t.key, Math.ceil(t.max / 2))
+    expect(state.run.roomView!.enemies![0].bloodied).toBe(1)
+    state = restoreHp(state, t.key, undefined)
+    expect(state.run.roomView!.enemies![0].bloodied).toBe(0)
+
+    let boss = setBossBloodied(bossRoom(), true)
+    const pool = hpTrackers(boss.dm!.room!, ctx(boss))
+    boss = changeHp(boss, pool[0].key, 5)
+    boss = restoreHp(boss, pool[0].key, undefined)
+    expect(boss.dm!.room!.hp!.bossBloodied).toBe(true)
+    expect(boss.run.roomView!.bossBloodied).toBe(true)
+  })
+
+  it('restoreHp throws when there is no room', () => {
+    const noRoom = enterRoom(defeatBoss(bossRoom()), seeded(99))
+    expect(() => restoreHp(noRoom, 'boss', 5)).toThrow("There's no room to track HP in.")
   })
 })
 

@@ -1,8 +1,8 @@
 // DM screen: the fight in the current room. An encounter's creatures (with
 // roster CR, reskin source, twist and echo boons) or a boss's full stat block
 // built from the benchmarks. Players never receive any of this.
-import type { ReactNode } from 'react'
-import { Crown, Skull, Swords, Zap } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Crown, Skull, Swords, Undo2, Zap } from 'lucide-react'
 import type { RunState } from '../model/run'
 import type { Room } from '../rules/rooms'
 import { crLabel, creatureOf, creatureStats, creatureXp, familyOf, pushedStats, type Encounter } from '../rules/encounters'
@@ -12,7 +12,7 @@ import { bossOf, buildBoss, floorBossDc, signatureHazards, type AbilityProfile, 
 import { ABILITIES, type Ability } from '../rules/encounters'
 import { boon } from '../rules/boons'
 import { currentForm } from '../rules/battleMap'
-import { changeHp, cycleShift, rerollEncounter, reveal, setBossBloodied, swapBossForm } from '../rules/roomFlow'
+import { changeHp, cycleShift, rerollEncounter, restoreHp, reveal, setBossBloodied, swapBossForm } from '../rules/roomFlow'
 import { artUrl, partArtId, phase2ArtId, type ArtKind } from '../art'
 import { RevealControl } from './RevealControl'
 import { useShiftMap } from './useShiftMap'
@@ -25,6 +25,27 @@ import { cx, initials } from '../ui/tone'
 
 type Step = (s: RunState) => RunState
 type Act = (step: Step, confirmText?: string) => void
+
+interface UndoControl {
+  label: string
+  onUndo: () => void
+}
+
+interface HpEdit {
+  key: string
+  label: string
+  amount: number
+  before: number | undefined
+}
+
+function UndoHpButton({ undo, busy }: { undo: UndoControl; busy: boolean }) {
+  return (
+    <button type="button" className={cx(SMALL_BUTTON, 'self-start text-stone-200')} disabled={busy} onClick={undo.onUndo}>
+      <Undo2 size={12} />
+      Undo: {undo.label}
+    </button>
+  )
+}
 
 /** A round (or rounded-square) portrait that enlarges on click, or initials when there's no art. */
 function Portrait({ kind, id, name, size = 'h-12 w-12', square }: { kind: ArtKind; id: string; name: string; size?: string; square?: boolean }) {
@@ -55,12 +76,16 @@ export function EncounterPanel({
   trackers = [],
   busy,
   act,
+  onHpChange,
+  undo,
 }: {
   encounter: Encounter
   /** HP rows for this room's creatures (from hpTrackers). */
   trackers?: Tracker[]
   busy: boolean
   act: Act
+  onHpChange?: (key: string, amount: number) => void
+  undo?: UndoControl | null
 }) {
   const family = familyOf(encounter.family)
   const families = [family, ...(encounter.splashFamily ? [familyOf(encounter.splashFamily)] : [])]
@@ -92,6 +117,7 @@ export function EncounterPanel({
         </>
       }
     >
+      {undo && <UndoHpButton undo={undo} busy={busy} />}
       <div className="flex flex-col gap-2">
         {encounter.groups.map((g, i) => {
           const c = creatureOf(g.creatureId)
@@ -131,7 +157,11 @@ export function EncounterPanel({
                 )
               })}
               <StatLine {...creatureStats(g)} />
-              <HpList trackers={trackers.filter((t) => t.group === i)} busy={busy} onChange={(key, amount) => act((s) => changeHp(s, key, amount))} />
+              <HpList
+                trackers={trackers.filter((t) => t.group === i)}
+                busy={busy}
+                onChange={onHpChange ?? ((key, amount) => act((s) => changeHp(s, key, amount)))}
+              />
             </div>
           )
         })}
@@ -160,6 +190,7 @@ interface BossHp {
   override: boolean | null
   onChange: (key: string, amount: number) => void
   onSetBloodied: (value: boolean | null) => void
+  undo?: UndoControl | null
 }
 
 /** Floor geometry cycle for a boss's Shift Action (e.g. Grand Reconstruction). */
@@ -243,7 +274,10 @@ export function BossBlock({
         <div className="min-w-0 flex-1 flex flex-col gap-3">
           {hp && (
             <div className="flex flex-col gap-2 rounded-lg border border-rose-500/25 bg-stone-950/60 p-2.5">
-              <BloodiedControl bloodied={hp.bloodied} override={hp.override} busy={busy} onSet={hp.onSetBloodied} />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <BloodiedControl bloodied={hp.bloodied} override={hp.override} busy={busy} onSet={hp.onSetBloodied} />
+                {hp.undo && <UndoHpButton undo={hp.undo} busy={busy} />}
+              </div>
               <HpList trackers={hp.trackers} busy={busy} onChange={hp.onChange} />
             </div>
           )}
@@ -439,7 +473,28 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
   const ctx = { partyLevel: run.partyLevel, pressures: run.pressures }
   const trackers = hpTrackers(room, ctx)
   const shift = useShiftMap(state, room, act)
-  const onChange = (key: string, amount: number) => act((s) => changeHp(s, key, amount))
+  const roomKey = `${room.floor}:${room.room}:${room.kind}`
+  const [edits, setEdits] = useState<HpEdit[]>([])
+  useEffect(() => {
+    setEdits([])
+  }, [roomKey])
+  const onChange = (key: string, amount: number) => {
+    if (!Number.isFinite(amount) || amount === 0) return
+    const label = trackers.find((t) => t.key === key)?.label ?? key
+    const before = room.hp?.damage[key]
+    setEdits((prev) => [...prev, { key, label, amount, before }].slice(-5))
+    act((s) => changeHp(s, key, amount))
+  }
+  const latest = edits[edits.length - 1]
+  const undo: UndoControl | null = latest
+    ? {
+        label: `${latest.label} ${latest.amount > 0 ? `−${latest.amount}` : `+${-latest.amount}`}`,
+        onUndo: () => {
+          setEdits((prev) => prev.slice(0, -1))
+          act((s) => restoreHp(s, latest.key, latest.before))
+        },
+      }
+    : null
   if (room.boss) {
     const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, run.pressures)
     const roomShift = room.shifts?.find((s) => s.bossId === room.boss!.id)
@@ -469,6 +524,7 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
             override: room.hp?.bossBloodied ?? null,
             onChange,
             onSetBloodied: (value) => act((s) => setBossBloodied(s, value)),
+            undo,
           }}
         />
         {shift?.picker}
@@ -485,7 +541,7 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
           </button>
         </Panel>
       )}
-      {room.encounter && <EncounterPanel encounter={room.encounter} trackers={trackers} busy={busy} act={act} />}
+      {room.encounter && <EncounterPanel encounter={room.encounter} trackers={trackers} busy={busy} act={act} onHpChange={onChange} undo={undo} />}
       <RestlessShifts room={room} partyLevel={run.partyLevel} busy={busy} act={act} />
     </>
   )

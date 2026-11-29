@@ -147,6 +147,17 @@ export function changeHp(state: RunState, key: string, amount: number): RunState
   return withRoom(state, { ...room, hp: applyHp(room.hp, key, t.max, amount) })
 }
 
+/** Restore one HP tracker's damage to an exact earlier value (for DM undo). */
+export function restoreHp(state: RunState, key: string, damage: number | undefined): RunState {
+  const room = state.dm?.room
+  if (!room) throw new Error('There\'s no room to track HP in.')
+  const base = room.hp ?? emptyHp()
+  const rest = { ...base.damage }
+  delete rest[key]
+  const nextDamage = damage !== undefined && damage !== 0 ? { ...rest, [key]: damage } : rest
+  return withRoom(state, { ...room, hp: { ...base, damage: nextDamage } })
+}
+
 /** The DM's Bloodied button for the boss: true or false by hand, or null to follow its HP. */
 export function setBossBloodied(state: RunState, value: boolean | null): RunState {
   const room = state.dm?.room

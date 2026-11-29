@@ -48,6 +48,8 @@ function HpRow({ t, busy, onChange }: { t: Tracker; busy: boolean; onChange: (am
     setValue('')
   }
   const pct = t.max > 0 ? (t.current / t.max) * 100 : 0
+  const half = Math.floor(t.current / 2)
+  const quickBtn = cx(SMALL_BUTTON, 'px-1.5 text-rose-200')
   return (
     <li
       className={cx(
@@ -60,16 +62,17 @@ function HpRow({ t, busy, onChange }: { t: Tracker; busy: boolean; onChange: (am
         {t.current} / {t.max}
       </span>
       {t.down ? <Pill>Down</Pill> : t.bloodied && <Pill tone="rose">Bloodied</Pill>}
-      <span className="flex items-center gap-1">
+      <span className="flex flex-wrap items-center gap-1">
         <input
           type="number"
           min={1}
           inputMode="numeric"
           aria-label={`Amount for ${t.label}`}
+          title="Enter: damage · Shift+Enter: heal"
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') apply(1)
+            if (e.key === 'Enter') apply(e.shiftKey ? -1 : 1)
           }}
           className={cx(FIELD, 'w-16 px-2 py-1 text-xs')}
         />
@@ -79,10 +82,25 @@ function HpRow({ t, busy, onChange }: { t: Tracker; busy: boolean; onChange: (am
         <button type="button" className={cx(SMALL_BUTTON, 'text-emerald-200')} disabled={busy || !ok} onClick={() => apply(-1)}>
           Heal
         </button>
+        <button type="button" className={quickBtn} disabled={busy || t.down} onClick={() => onChange(5)}>
+          -5
+        </button>
+        <button type="button" className={quickBtn} disabled={busy || t.down} onClick={() => onChange(10)}>
+          -10
+        </button>
+        <button type="button" className={quickBtn} title="Half its current HP" disabled={busy || t.down || half === 0} onClick={() => onChange(half)}>
+          ½
+        </button>
+        <button type="button" className={quickBtn} title="Drop to 0 HP" disabled={busy || t.down} onClick={() => onChange(t.current)}>
+          Down
+        </button>
       </span>
       <span className="block h-1.5 w-full overflow-hidden rounded-full bg-stone-800" aria-hidden="true">
         <span
-          className={cx('block h-full rounded-full', t.down ? 'bg-stone-600' : t.bloodied ? 'bg-rose-500' : 'bg-emerald-500')}
+          className={cx(
+            'block h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none',
+            t.down ? 'bg-stone-600' : t.bloodied ? 'bg-rose-500' : 'bg-emerald-500',
+          )}
           style={{ width: `${pct}%` }}
         />
       </span>
