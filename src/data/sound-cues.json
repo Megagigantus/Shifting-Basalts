@@ -18,7 +18,16 @@
     "relicClaimed": "tableAndOwn",
     "relicWake": "own",
     "spendBasalts": "own",
-    "spendDevotions": "own"
+    "spendDevotions": "own",
+    "bossDefeated": "table",
+    "playerDown": "table",
+    "playerVanished": "table",
+    "partyWipe": "table",
+    "extractSuccess": "table",
+    "fullClear": "table",
+    "reprieve": "table",
+    "ringAdvance": "table",
+    "fortuneDie": "tableAndOwn"
   },
   "lootByRarity": {
     "common": "lootCommon",

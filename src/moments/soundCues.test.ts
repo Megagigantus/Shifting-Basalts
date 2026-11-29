@@ -735,3 +735,56 @@ describe('boss phase 2 cue', () => {
     expect(SOUND_CUES.bossPhase2).toBe('table')
   })
 })
+
+describe('Phase 5 dungeon and party cues', () => {
+  const keys = (prev: RunState, next: RunState) => cuesFromChange(prev, next).map((c) => c.key)
+  const withView = (s: RunState, view: RoomView): RunState => ({ ...s, run: { ...s.run, roomView: view } })
+  const withPlayers = (s: RunState, change: (p: RunState['players'][number], i: number) => RunState['players'][number]): RunState => ({
+    ...s,
+    players: s.players.map(change),
+  })
+
+  it('a Reprieve room plays the Reprieve chime instead of the room sound', () => {
+    const base = withView(makeState(), makeRoomView({ room: 1 }))
+    expect(keys(base, withView(base, makeRoomView({ room: 2, kind: 'reprieve' })))).toEqual(['reprieve'])
+    expect(keys(base, withView(base, makeRoomView({ room: 2 })))).toEqual(['roomOpen'])
+  })
+
+  it('the Closing Ring growing plays once, and not when it is pulled back', () => {
+    const base = withView(makeState(), makeRoomView({ ring: { round: 2, width: 1 } }))
+    const grown = withView(base, makeRoomView({ ring: { round: 3, width: 2 } }))
+    expect(keys(base, grown)).toEqual(['ringAdvance'])
+    expect(keys(grown, base)).toEqual([])
+  })
+
+  it('a boss beaten plays boss defeated', () => {
+    const base = makeState()
+    expect(keys(base, { ...base, run: { ...base.run, lastBossFloor: 1 } })).toEqual(['bossDefeated'])
+  })
+
+  it('a player going down plays the toll, but the last one standing falling plays nothing here (the wipe listener does)', () => {
+    const base = makeState()
+    const oneDown = withPlayers(base, (p, i) => (i === 0 ? { ...p, alive: false } : p))
+    expect(keys(base, oneDown)).toEqual(['playerDown'])
+    expect(keys(oneDown, withPlayers(oneDown, (p) => ({ ...p, alive: false })))).toEqual([])
+  })
+
+  it('a player vanishing plays the shimmer', () => {
+    const base = makeState()
+    expect(keys(base, withPlayers(base, (p, i) => (i === 1 ? { ...p, vanished: 'nextRoom' } : p)))).toEqual(['playerVanished'])
+  })
+
+  it('a Fortune Die spent plays for that player (Table and their own phone)', () => {
+    const base = withPlayers(makeState(), (p) => ({ ...p, fortuneDice: 2 }))
+    const spent = withPlayers(base, (p, i) => (i === 0 ? { ...p, fortuneDice: 1 } : p))
+    expect(cuesFromChange(base, spent)).toEqual([{ key: 'fortuneDie', characterId: base.players[0].characterId }])
+    expect(SOUND_CUES.fortuneDie).toBe('tableAndOwn')
+  })
+
+  it('every new cue has a theme sound entry and a synth recipe', () => {
+    for (const key of ['bossDefeated', 'playerDown', 'playerVanished', 'partyWipe', 'extractSuccess', 'fullClear', 'reprieve', 'ringAdvance', 'fortuneDie']) {
+      expect(Object.hasOwn(THEME.sounds, key), key).toBe(true)
+      expect(Object.hasOwn(SOUND_CUES, key), key).toBe(true)
+    }
+  })
+})
