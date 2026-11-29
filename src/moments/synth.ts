@@ -19,6 +19,7 @@ export const SYNTH_KEYS = [
   'lootCommon', 'lootUncommon', 'lootRare', 'lootVeryRare', 'lootLegendary',
   'fusionDone', 'evolutionDone', 'lore', 'spendBasalts', 'spendDevotions',
   'vaultOpen', 'relicClaimed', 'relicWake',
+  'extractSuccess', 'fullClear', 'reprieve', 'ringAdvance', 'fortuneDie',
 ] as const
 
 export type SynthKey = (typeof SYNTH_KEYS)[number]
@@ -1052,6 +1053,61 @@ const RECIPES: Record<SynthKey, Recipe> = {
     ;[74, 81, 86, 90].forEach((n, i) => bell(v, hit + i * 0.05, n, 0.08, 1.6, 0.7, k, (i / 3 - 0.5) * 1.2))
     shimmer(v, hit + 0.15, 1.3, 0.04, k, 18)
   },
+
+  // ---- Run & room cues ----
+
+  // Party escapes with its loot: warm rising D major brass, golden chimes and coins
+  extractSuccess(v, t, k) {
+    breath(v, t, 0.55, 0.07, 420 * k, 1800 * k, 0.45, 1.0)
+    brass(v, t + 0.04, [50, 57, 62, 66], 0.7, 0.19, k, 0.16)
+    brass(v, t + 0.5, [50, 57, 62, 66, 69, 74], 1.7, 0.27, k, 0.22)
+    coins(v, t + 0.35, 5, 0.08, k, 0.55)
+    ;[74, 78, 81, 86, 90].forEach((n, i) => bell(v, t + 0.55 + i * 0.1, n, 0.07, 1.35, 0.6, k, (i / 4 - 0.5) * 1.2))
+    shimmer(v, t + 0.8, 1.1, 0.025, k, 10)
+  },
+
+  // Legendary boss cleared: timpani roll into full D major brass, choir, rising shimmer and gold chimes
+  fullClear(v, t, k) {
+    for (let i = 0; i < 4; i++) timpani(v, t + i * 0.09, 38, 0.22 + i * 0.08, k)
+    brass(v, t, [50, 57, 62, 66], 0.55, 0.24, k, 0.12)
+    const hit = t + 0.45
+    timpani(v, hit, 38, 0.68, k)
+    prayerBell(v, hit, 50, 0.14, k, 0.7)
+    brass(v, hit, [38, 50, 57, 62, 66, 69, 74], 2.7, 0.36, k, 0.12)
+    choir(v, hit + 0.1, [50, 62, 66, 69, 74, 78], 0.45, 1.5, 1.8, 0.32, k)
+    breath(v, hit + 0.1, 1.6, 0.12, 600 * k, 4200 * k, 0.75, 0.9)
+    coins(v, hit + 0.25, 10, 0.085, k, 0.8)
+    ;[74, 78, 81, 86, 88, 90, 93, 98, 102].forEach((n, i) => bell(v, hit + 0.2 + i * 0.09, n, 0.07, 1.9, 0.75, k, (i / 8 - 0.5) * 1.6))
+    shimmer(v, hit + 0.3, 1.2, 0.03, k, 14)
+    shimmer(v, hit + 1.1, 1.8, 0.042, k, 20)
+  },
+
+  // Safe room entered: calm major-9th chime in D over a soft breath of air
+  reprieve(v, t, k) {
+    breath(v, t, 1.3, 0.09, 1400 * k, 420 * k, 0.75, 1.1)
+    ;[74, 78, 81, 88].forEach((n, i) => bell(v, t + 0.08 + i * 0.11, n, 0.06, 1.6, 0.75, k, (i / 3 - 0.5) * 0.8, 0.45))
+  },
+
+  // Closing Ring tightens: rising stone scrape locking into a low thud and grit
+  ringAdvance(v, t, k) {
+    grind(v, t, 0.95, 0.44, 220 * k, 640 * k, -0.25)
+    grind(v, t + 0.05, 0.9, 0.22, 260 * k, 720 * k, 0.25)
+    thud(v, t + 0.92, 105 * k, 38 * k, 0.58, 0.45)
+    noiseBurst(v, t + 0.92, 'highpass', 2600, 0.7, 0.2, 0.04, 0.12)
+    dust(v, t + 0.95, 0.5, 0.06)
+  },
+
+  // Fortune Die spent: bouncing clicks slowing on stone, ending with a bright crystal ping
+  fortuneDie(v, t, k) {
+    const bounces = [0, 0.045, 0.1, 0.17, 0.26, 0.37]
+    bounces.forEach((dt, i) => {
+      const decay = 1 - i * 0.08, pan = rand(-0.35, 0.35)
+      noiseBurst(v, t + dt, 'bandpass', rand(1800, 3200) * k, 2.2, 0.16 * decay, 0.018, 0.2, pan)
+      ping(v, t + dt, rand(1400, 2200) * k, 0.045 * decay, pan, 0.15)
+    })
+    ping(v, t + 0.48, mtof(98) * k, 0.085, 0, 0.35)
+    bell(v, t + 0.48, 98, 0.035, 0.42, 0.35, k)
+  },
 }
 
 /** How long each recipe rings, in seconds. */
@@ -1062,6 +1118,7 @@ const LENGTH: Partial<Record<SynthKey, number>> = {
   lootCommon: 0.6, lootUncommon: 1.6, lootRare: 2, lootVeryRare: 2.6, lootLegendary: 4.6,
   fusionDone: 2.4, evolutionDone: 2.8, lore: 3.2, spendBasalts: 1.4, spendDevotions: 2.6,
   vaultOpen: 6, relicClaimed: 3, relicWake: 3.4,
+  extractSuccess: 3, fullClear: 5, reprieve: 2.5, ringAdvance: 1.6, fortuneDie: 1,
 }
 
 /**
@@ -1082,4 +1139,9 @@ const TRIM: Partial<Record<SynthKey, number>> = {
   loot: 1.88, lootCommon: 3.09, lootUncommon: 1.88, lootRare: 2.37, lootVeryRare: 2.88, lootLegendary: 0.87,
   fusionDone: 0.75, evolutionDone: 1.23, lore: 1.11, spendBasalts: 0.56, spendDevotions: 0.94,
   vaultOpen: 0.84, relicClaimed: 1.86, relicWake: 1.36,
+  extractSuccess: 1.1, // estimate (not measured; dungeon-cue range, lighter than fullClear)
+  fullClear: 0.85, // estimate (not measured; near vaultOpen, most triumphant)
+  reprieve: 2.4, // estimate (not measured; UI-chime loudness, louder than deal)
+  ringAdvance: 1.6, // estimate (not measured; mid loudness matched to shift)
+  fortuneDie: 2.4, // estimate (not measured; UI-chime loudness)
 }
