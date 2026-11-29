@@ -10,7 +10,7 @@ import { useSoundCues } from '../moments/useSoundCues'
 import { LoreRevealLayer } from './LoreRevealOverlay'
 import { SMALL_BUTTON } from '../ui/styles'
 import { cx } from '../ui/tone'
-import { PlayerRoom } from './PlayerRoom'
+import { TableRoom } from './TableRoom'
 
 function supportsFullscreen(): boolean {
   if (typeof document === 'undefined') return false
@@ -63,9 +63,9 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
       {isActive && <FxLayer quality="full" shakeTargetRef={rootRef} />}
       {isActive && <LoreRevealLayer runId={safe.run.id} characterIds={['_table']} />}
       {isActive && <SoundPrompt />}
-    <div ref={rootRef} className="mx-auto flex min-h-screen max-w-7xl flex-col gap-6 px-4 py-4 text-stone-100 sm:px-8 sm:py-6">
+    <div ref={rootRef} className="flex min-h-screen flex-col gap-6 px-4 py-4 text-stone-100 sm:px-8 sm:py-6 lg:h-screen lg:gap-4 lg:overflow-hidden lg:py-4">
 
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-800/90 bg-stone-900/85 px-4 py-2.5 backdrop-blur">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-800/90 bg-stone-900/85 px-4 py-2.5 backdrop-blur">
         <div className="text-sm font-semibold tracking-wide text-stone-200">{locationLabel}</div>
 
         {isActive && safe.players.length > 0 && (
@@ -109,9 +109,9 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
         </div>
       </header>
 
-      <main className="flex flex-1 flex-col gap-4">
+      <main className="flex flex-1 min-h-0 flex-col gap-4 lg:overflow-y-auto">
         {isActive && safe.run.roomView ? (
-          <PlayerRoom state={safe} me={null} readOnly myCharacterIds={[]} tableView />
+          <TableRoom state={safe} />
         ) : (
           <div className="flex flex-1 items-center justify-center">
             <p className="m-0 rounded-2xl border border-stone-800 bg-stone-900/75 px-6 py-4 text-sm text-stone-300 backdrop-blur">

@@ -19,9 +19,11 @@ interface Props {
   readOnly: boolean
   /** The help line under the map (off on the shared table display). */
   showNote?: boolean
+  /** Overrides the CSS max-width on the board so the table display can size it to the viewport. */
+  boardMaxWidth?: string
 }
 
-export function PlayerBattleMap({ state, myIds, readOnly, showNote = true }: Props) {
+export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, boardMaxWidth }: Props) {
   const { run } = state
   const view = run.roomView
   const tokens = useTokens(run.id)
@@ -73,6 +75,7 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true }: Pro
         pieces={pieces}
         busy={false}
         ringWidth={view.ring?.width ?? 0}
+        style={boardMaxWidth ? { maxWidth: boardMaxWidth } : undefined}
         onMove={(key, x, y) => {
           const owner = tokenOwner(key)
           if (readOnly || !owner || !mine(owner)) return

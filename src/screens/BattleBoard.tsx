@@ -47,6 +47,8 @@ interface Props {
   busy: boolean
   /** Closing Ring: how many squares deep the hazardous outer ring is (0 or unset for none). */
   ringWidth?: number
+  /** Optional inline style on the root board element (e.g. to override CSS max-width on the Table display). */
+  style?: CSSProperties
   onMove: (key: string, x: number, y: number) => void
   onRemove?: (key: string) => void
 }
@@ -79,7 +81,7 @@ function areaArtStyle(a: MapArea): CSSProperties | null {
   }
 }
 
-export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, flipArt = false, pieces, busy, ringWidth = 0, onMove, onRemove }: Props) {
+export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, flipArt = false, pieces, busy, ringWidth = 0, style, onMove, onRemove }: Props) {
   const ring = Math.min(ringWidth, Math.floor(n / 2))
   const boardRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
@@ -106,6 +108,7 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
     <div
       ref={boardRef}
       className="battle-map"
+      style={style}
       onPointerMove={(e) => {
         if (!drag) return
         const at = toSquares(e)
