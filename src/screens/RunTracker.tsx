@@ -30,6 +30,7 @@ import { clearLootDone, useExitVotes, useLootDone, useLootRequests } from '../ru
 import { ExitVoteTally } from './ExitVote'
 import { StageControls } from './StageControls'
 import { StageCueBar } from './StageCueBar'
+import { CustomLoreCard } from './CustomLoreCard'
 import { applyChoice } from '../rules/draftChoice'
 import { classHiddenBoon } from '../rules/draft'
 import { applyChoiceDoc, cancelRun, saveRunState, useChoices, type ChoiceDoc } from '../runStore'
@@ -311,6 +312,7 @@ export function RunTracker({ state, characters, onEnded }: Props) {
 
         <StageControls state={state} busy={busy} act={act} />
         <StageCueBar state={state} busy={busy} act={act} />
+        <CustomLoreCard runId={run.id} />
 
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-800 bg-stone-950/70 p-2.5">
           {run.awaitingChoice ? (
