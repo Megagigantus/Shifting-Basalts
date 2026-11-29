@@ -132,7 +132,12 @@ const P = {
   glitchA: 'rgba(255,40,120,0.85)',
   glitchB: 'rgba(40,255,170,0.85)',
   titleFont: '"Cinzel", "Trajan Pro", Georgia, "Times New Roman", serif',
-  labelFont: 'system-ui, -apple-system, "Segoe UI", sans-serif',
+  labelFont: '"Inter", system-ui, -apple-system, "Segoe UI", sans-serif',
+}
+
+// Canvas text doesn't trigger web font downloads, so warm the title and label fonts up front.
+if (typeof document !== 'undefined' && document.fonts) {
+  void Promise.all([document.fonts.load(`600 48px ${P.titleFont}`), document.fonts.load(`700 16px ${P.labelFont}`)]).catch(() => {})
 }
 
 const RARITIES: FxRarity[] = ['common', 'uncommon', 'rare', 'very-rare', 'legendary']

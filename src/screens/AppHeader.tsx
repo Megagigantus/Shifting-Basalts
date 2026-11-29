@@ -50,7 +50,7 @@ export function AppHeader({ email, role, testMode, dm, onSignOut }: Props) {
         <div className="mr-auto flex min-w-0 items-center gap-2.5">
           {LOGO_ICON && <img src={LOGO_ICON} alt="" className="h-10 w-10 shrink-0 rounded-full" />}
           <div className="min-w-0">
-            <div className="text-lg font-bold leading-tight text-amber-400">Shifting Basalts</div>
+            <div className="font-display text-lg font-bold leading-tight tracking-wide text-amber-400">Shifting Basalts</div>
             <div className="text-[0.6875rem] text-stone-400">Dungeon tracker &amp; generator</div>
           </div>
         </div>

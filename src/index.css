@@ -6,10 +6,18 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 
+/* Fonts (loaded in index.html): display for titles, sans for UI, mono for numbers. */
+@theme {
+  --font-display: "Cinzel", "Trajan Pro", Georgia, "Times New Roman", serif;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "Cinzel", Georgia, "Times New Roman", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
 /* The original stylesheet, unchanged apart from sitting in this layer. */
 @layer legacy {
   :root {
-    font-family: system-ui, sans-serif;
+    font-family: var(--font-sans);
     color: #e8e4dc;
     background: #1c1b1f;
   }

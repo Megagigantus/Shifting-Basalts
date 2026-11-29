@@ -87,7 +87,7 @@ export function RoomCard({ shape, size, lighting, exits, trueExit, terrain, tric
           <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/30 to-transparent" />
           <figcaption className="absolute inset-x-0 bottom-0 p-3 text-left">
             {eyebrow && <div className="text-[0.625rem] font-bold uppercase tracking-wider text-amber-300">{eyebrow}</div>}
-            <div className="text-base font-bold text-stone-50 drop-shadow">{title}</div>
+            <div className="font-display text-base font-bold tracking-wide text-stone-50 drop-shadow">{title}</div>
             <div className="text-[0.6875rem] text-stone-300">{details}</div>
           </figcaption>
         </button>
