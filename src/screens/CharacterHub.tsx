@@ -16,6 +16,7 @@ import { artUrl } from '../art'
 import { useLoreNotes, useLoreSummary } from '../lore/useLoreLibrary'
 import { BasaltEchoes } from './BasaltEchoes'
 import { BuildPanel } from './BuildPanel'
+import { DmFixButton } from './DmFixPanel'
 import { DraftPreferences } from './DraftPreferences'
 import { LookPicker } from './LookPicker'
 import { LoreLibrary } from './LoreLibrary'
@@ -156,6 +157,7 @@ export function CharacterHub({ character: c, mode, actions }: Props) {
                   </button>
                 </span>
               )}
+              {mode === 'dm' && <DmFixButton character={c} />}
             </div>
             {clearsError && <p className="m-0 text-xs text-rose-300">{clearsError}</p>}
           </div>
