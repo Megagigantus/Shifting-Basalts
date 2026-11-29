@@ -375,7 +375,7 @@
     "raised": { "art": "areas:raised-section", "tile": false },
     "pit": { "art": "objects:pit", "tile": false },
     "chasm": { "art": "areas:void-chasm", "tile": true, "tileSquares": 2 },
-    "meadow": { "art": "areas:golden-meadow", "tile": true, "tileSquares": 2, "opacity": 0.45 },
-    "stone": { "art": "areas:shattered-stone", "tile": true, "tileSquares": 2, "opacity": 0.45 }
+    "meadow": { "art": "areas:golden-meadow", "tile": true, "tileSquares": 2, "opacity": 0.35 },
+    "stone": { "art": "areas:shattered-stone", "tile": true, "tileSquares": 2, "opacity": 0.35 }
   }
 }
