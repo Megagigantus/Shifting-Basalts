@@ -194,6 +194,16 @@ function LoreDrawerCard({
     void runAction(() => finishReveal({ runId, item, card, imageUrl }), 'Could not finish the reveal.')
   }
 
+  function handleNext() {
+    const next = queued[0]?.item
+    if (!card || !next) return
+    void runAction(async () => {
+      await finishReveal({ runId, item, card, imageUrl })
+      // Promote the next queued card so the drawer shows it now, even if its trigger has not fired yet.
+      await makeNext(runId, next.id, orderToMakeNext(items))
+    }, 'Could not move on to the next card.')
+  }
+
   function handleMakeNext(targetId: string) {
     void runAction(
       () => makeNext(runId, targetId, orderToMakeNext(items)),
@@ -355,6 +365,7 @@ function LoreDrawerCard({
               onDismiss={handleDismiss}
               onAdvance={handleAdvance}
               onDone={handleDone}
+              onNext={queued.length > 0 ? handleNext : null}
             />
           )}
         </div>
@@ -384,6 +395,8 @@ interface BodyProps {
   onDismiss: () => void
   onAdvance: (stage: 'more') => void
   onDone: () => void
+  /** Finish this card and bring up the next queued one; null when nothing else is queued. */
+  onNext: (() => void) | null
 }
 
 function uniquePlaceholders(names: string[]): string[] {
@@ -418,6 +431,7 @@ function LoreDrawerBody({
   onDismiss,
   onAdvance,
   onDone,
+  onNext,
 }: BodyProps) {
   const isLive = item.status === 'live'
   const savedFills = item.fills ?? {}
@@ -575,7 +589,12 @@ function LoreDrawerBody({
             >
               Show more
             </button>
-            <button type="button" disabled={busy} onClick={onDone} className={PRIMARY_BUTTON}>
+            {onNext && (
+              <button type="button" disabled={busy} onClick={onNext} className={PRIMARY_BUTTON}>
+                Next
+              </button>
+            )}
+            <button type="button" disabled={busy} onClick={onDone} className={onNext ? QUIET_BUTTON : PRIMARY_BUTTON}>
               Done
             </button>
           </div>
