@@ -21,9 +21,11 @@ interface Props {
   showNote?: boolean
   /** Overrides the CSS max-width on the board so the table display can size it to the viewport. */
   boardMaxWidth?: string
+  /** Show column letters and row numbers along the top and left edges (off on phones, optional on TV). */
+  labels?: boolean
 }
 
-export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, boardMaxWidth }: Props) {
+export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, boardMaxWidth, labels = false }: Props) {
   const { run } = state
   const view = run.roomView
   const tokens = useTokens(run.id)
@@ -72,6 +74,8 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
         areas={(map.areas ?? []).filter((a) => inPhase(a, phase))}
         mapArt={mapArt}
         flipArt={Boolean(map.flipped)}
+        lighting={view.lighting}
+        labels={labels}
         pieces={pieces}
         busy={false}
         ringWidth={view.ring?.width ?? 0}

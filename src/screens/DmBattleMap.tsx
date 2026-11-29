@@ -171,6 +171,8 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
         areas={(map.areas ?? []).filter((a) => inPhase(a, phase))}
         mapArt={mapArt}
         flipArt={Boolean(map.flipped)}
+        lighting={room.lighting}
+        labels
         pieces={pieces}
         busy={busy}
         ringWidth={ring?.width ?? 0}

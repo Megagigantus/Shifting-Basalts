@@ -7,6 +7,8 @@
 import { useRef, useState, type CSSProperties } from 'react'
 import { areaArtOf, dims, doorSquares, type MapArea, type Side } from '../rules/battleMap'
 import { artUrl, type ArtKind } from '../art'
+import { cx } from '../ui/tone'
+import { LIGHT_TINT, lightFlickerClass } from './RoomCard'
 
 export interface BoardPiece {
   key: string
@@ -43,6 +45,10 @@ interface Props {
   mapArt: string | null
   /** Flip the arena art north-to-south (Fold Space). */
   flipArt?: boolean
+  /** Room lighting id (e.g. 'dim-seam-light', 'flickering'); applies the shared room tint over the map art. */
+  lighting?: string | null
+  /** Show column letters (A–N) along the top and row numbers (1–14) along the left. */
+  labels?: boolean
   pieces: BoardPiece[]
   busy: boolean
   /** Closing Ring: how many squares deep the hazardous outer ring is (0 or unset for none). */
@@ -59,6 +65,23 @@ interface Drag {
   dy: number
   x: number
   y: number
+}
+
+const LABEL_SHADOW: CSSProperties = {
+  textShadow: '0 1px 2px rgb(0 0 0 / 0.95), 0 0 4px rgb(0 0 0 / 0.8)',
+}
+const LABEL_CLASS = 'pointer-events-none absolute m-0.5 rounded-sm bg-stone-950/60 px-0.5 font-mono text-[0.7rem] font-semibold leading-tight text-stone-100'
+
+/** Zero-based column index to spreadsheet-style label: 0 -> "A", 25 -> "Z", 26 -> "AA". */
+export function columnLabel(i: number): string {
+  if (i < 0) return ''
+  let n = i
+  let out = ''
+  do {
+    out = String.fromCharCode(65 + (n % 26)) + out
+    n = Math.floor(n / 26) - 1
+  } while (n >= 0)
+  return out
 }
 
 /**
@@ -81,8 +104,9 @@ function areaArtStyle(a: MapArea): CSSProperties | null {
   }
 }
 
-export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, flipArt = false, pieces, busy, ringWidth = 0, style, onMove, onRemove }: Props) {
+export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, flipArt = false, lighting, labels = false, pieces, busy, ringWidth = 0, style, onMove, onRemove }: Props) {
   const ring = Math.min(ringWidth, Math.floor(n / 2))
+  const lightingTint = lighting ? LIGHT_TINT[lighting] : undefined
   const boardRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
   /** A dropped position, shown until the piece's saved position changes. */
@@ -123,6 +147,9 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
       onPointerCancel={() => setDrag(null)}
     >
       {mapArt && <img className={flipArt ? 'battle-map-art is-flipped' : 'battle-map-art'} src={mapArt} alt="" draggable={false} />}
+      {lighting && lightingTint && (
+        <div aria-hidden="true" style={lightingTint} className={cx('pointer-events-none absolute inset-0', lightFlickerClass(lighting))} />
+      )}
       <svg className="battle-map-grid" viewBox={`0 0 ${n} ${n}`} preserveAspectRatio="none" aria-hidden="true">
         {ring > 0 && (
           <g className="closing-ring">
@@ -154,6 +181,31 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
           </div>
         )
       })}
+      {labels && (
+        <>
+          {Array.from({ length: n }, (_, i) => (
+            <span
+              key={`col:${i}`}
+              aria-hidden="true"
+              className={cx(LABEL_CLASS, i === 0 && 'flex flex-col gap-px')}
+              style={{ ...LABEL_SHADOW, left: pct(i), top: 0 }}
+            >
+              <span>{columnLabel(i)}</span>
+              {i === 0 && <span>1</span>}
+            </span>
+          ))}
+          {Array.from({ length: Math.max(0, n - 1) }, (_, i) => (
+            <span
+              key={`row:${i + 1}`}
+              aria-hidden="true"
+              className={LABEL_CLASS}
+              style={{ ...LABEL_SHADOW, left: 0, top: pct(i + 1) }}
+            >
+              {i + 2}
+            </span>
+          ))}
+        </>
+      )}
       {pieces.map((p) => {
         const { w, h } = dims(p)
         const stillMoving = dropped?.key === p.key && dropped.fromX === p.x && dropped.fromY === p.y
