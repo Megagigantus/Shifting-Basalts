@@ -10,10 +10,11 @@ import { bossBloodied, hpTrackers } from '../rules/hp'
 import { ringOf } from '../rules/closingRing'
 import { arenaOf, currentForm, inPhase, mapPhase, PALETTE, type MapPiece } from '../rules/battleMap'
 import { dropMapObject, layOutMap, moveMapPiece, removeMapObject, swapBossForm } from '../rules/roomFlow'
-import { moveTemplate } from '../rules/templates'
+import { addTemplate, clearTemplates, moveTemplate, removeTemplate, rotateTemplate } from '../rules/templates'
 import { moveToken, roomKeyOf, useTokens } from '../runStore'
 import { artUrl } from '../art'
 import { BattleBoard } from './BattleBoard'
+import { TemplateTool } from './TemplateTool'
 import { playerPieces, roomPieces, spotAfterMove, tokenOwner, useLooks } from './mapPieces'
 import { useMapEffect, useShiftMap } from './useShiftMap'
 import { Grid3x3 } from 'lucide-react'
@@ -199,6 +200,14 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
           Drop in the middle
         </button>
       </div>
+      <TemplateTool
+        templates={room.templates ?? []}
+        busy={busy}
+        onAdd={(shape, size) => act((s) => addTemplate(s, shape, size))}
+        onRotate={(id, direction) => act((s) => rotateTemplate(s, id, direction))}
+        onRemove={(id) => act((s) => removeTemplate(s, id))}
+        onClear={() => act((s) => clearTemplates(s))}
+      />
       <p className="m-0 text-[0.6875rem] text-stone-500">
         Drag any piece, or select it and use the arrow keys. Select an object and press × (or Delete) to remove it. Dashed and faded pieces
         are hidden from players. Gold rings are the players; each player can move only their own. The shaded squares are the entrance.
