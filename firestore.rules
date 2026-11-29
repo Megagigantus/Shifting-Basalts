@@ -365,6 +365,14 @@ service cloud.firestore {
         allow delete: if ownsRunCharacter(runId, characterId);
       }
 
+      // Player-safe copy of the party's unanswered Caretaker-9 questions
+      // (question text and floor only), so players see "awaiting reply".
+      // The full dispatches stay DM-only in loreDispatches.
+      match /archive/{docId} {
+        allow read: if isInvited();
+        allow write: if isDM();
+      }
+
       // A player's descend-or-extract vote after a boss. Everyone in the app
       // can see votes; only that character's player casts one, as a single
       // choice for one floor. The DM decides with the votes in view.

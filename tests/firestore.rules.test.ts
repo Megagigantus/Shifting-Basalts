@@ -1024,6 +1024,15 @@ describe('lore moments', () => {
     await assertFails(setDoc(doc(db, 'loreDispatches', 'd1'), { cardId: 'arr-welcome' }))
   })
 
+  it('players can read the run\'s pending Archive questions, but only the DM writes them', async () => {
+    await assertSucceeds(
+      setDoc(doc(as(DM), 'runs', 'r1', 'archive', 'pending'), { d1: { question: 'Who is Thils?', floor: 1, askedAtMs: 1 } }),
+    )
+    await assertSucceeds(getDoc(doc(as(PLAYER), 'runs', 'r1', 'archive', 'pending')))
+    await assertFails(setDoc(doc(as(PLAYER), 'runs', 'r1', 'archive', 'pending'), { d2: { question: 'Hi', floor: 1 } }))
+    await assertFails(getDoc(doc(as(STRANGER), 'runs', 'r1', 'archive', 'pending')))
+  })
+
   it('any invited player can read loreProgress counts, but only the DM writes them', async () => {
     await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'loreProgress', OTHER_PLAYER), { count: 3 }))
     await assertSucceeds(getDoc(doc(as(PLAYER), 'loreProgress', OTHER_PLAYER)))

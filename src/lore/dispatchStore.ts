@@ -2,16 +2,16 @@
 // Never logs card text or questions.
 import { useEffect, useState } from 'react'
 import {
-  addDoc,
   collection,
+  deleteField,
   doc,
   getDocs,
   onSnapshot,
   query,
   serverTimestamp,
   setDoc,
-  updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore'
 import { db } from '../firebase'
 import {
@@ -19,7 +19,9 @@ import {
   askedThisRoom,
   dispatchFromDoc,
   newAdHocId,
+  pendingQuestionsFromDoc,
   type LoreDispatch,
+  type PendingArchiveQuestion,
 } from './dispatches'
 import { loreImageUrl } from './loreArt'
 import { saveCard } from './loreStore'
@@ -68,14 +70,23 @@ export async function askDispatch(
     throw new Error('This room already sent a question.')
   }
 
-  const ref = await addDoc(collection(firestore, 'loreDispatches'), {
+  const askedAtMs = Date.now()
+  const ref = doc(collection(firestore, 'loreDispatches'))
+  const batch = writeBatch(firestore)
+  batch.set(ref, {
     question: trimmed,
     runId,
     floor,
     status: 'pending',
     createdAt: serverTimestamp(),
-    createdAtMs: Date.now(),
+    createdAtMs: askedAtMs,
   })
+  batch.set(
+    doc(firestore, 'runs', runId, 'archive', 'pending'),
+    { [ref.id]: { question: trimmed, floor, askedAtMs } },
+    { merge: true },
+  )
+  await batch.commit()
   return ref.id
 }
 
@@ -112,11 +123,18 @@ export async function answerDispatch({
     )
   }
 
-  await updateDoc(doc(firestore, 'loreDispatches', dispatch.id), {
+  const batch = writeBatch(firestore)
+  batch.update(doc(firestore, 'loreDispatches', dispatch.id), {
     status: 'answered',
     answerCardId: card.id,
     answeredAt: serverTimestamp(),
   })
+  batch.set(
+    doc(firestore, 'runs', runId, 'archive', 'pending'),
+    { [dispatch.id]: deleteField() },
+    { merge: true },
+  )
+  await batch.commit()
 }
 
 /**
@@ -170,6 +188,30 @@ export function useDispatches(runId: string | null): LoreDispatch[] {
         const items = snapshot.docs.map((d) =>
           dispatchFromDoc(d.id, d.data({ serverTimestamps: 'estimate' })),
         )
+        setLoaded({ runId: activeRunId, items })
+      },
+      () => setLoaded({ runId: activeRunId, items: [] }),
+    )
+  }, [runId])
+
+  return runId && loaded && loaded.runId === runId ? loaded.items : []
+}
+
+/** Listen to `runs/{runId}/archive/pending` for unanswered party questions, returning `[]` when unavailable. */
+export function usePendingArchiveQuestions(runId: string | null): PendingArchiveQuestion[] {
+  const [loaded, setLoaded] = useState<{
+    runId: string
+    items: PendingArchiveQuestion[]
+  } | null>(null)
+
+  useEffect(() => {
+    if (!db || !runId) return
+    const firestore = db
+    const activeRunId = runId
+    return onSnapshot(
+      doc(firestore, 'runs', activeRunId, 'archive', 'pending'),
+      (snap) => {
+        const items = pendingQuestionsFromDoc(snap.exists() ? snap.data() : null)
         setLoaded({ runId: activeRunId, items })
       },
       () => setLoaded({ runId: activeRunId, items: [] }),

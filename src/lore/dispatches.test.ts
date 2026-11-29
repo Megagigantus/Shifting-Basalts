@@ -5,6 +5,7 @@ import {
   dispatchFromDoc,
   dueDispatches,
   newAdHocId,
+  pendingQuestionsFromDoc,
   type LoreDispatch,
 } from './dispatches'
 
@@ -203,5 +204,83 @@ describe('newAdHocId', () => {
     })
     expect(generated).toMatch(/^dis-adhoc-[a-z0-9]{8}$/)
     expect(generated).toBe('dis-adhoc-ajs19do2')
+  })
+})
+
+describe('pendingQuestionsFromDoc', () => {
+  it('returns an empty list for null, undefined, or empty objects', () => {
+    expect(pendingQuestionsFromDoc(null)).toEqual([])
+    expect(pendingQuestionsFromDoc(undefined)).toEqual([])
+    expect(pendingQuestionsFromDoc({})).toEqual([])
+  })
+
+  it('returns valid entries sorted by askedAtMs ascending with their ids', () => {
+    const result = pendingQuestionsFromDoc({
+      'd-later': { question: 'Where did Thils go?', floor: 3, askedAtMs: 5000 },
+      'd-earlier': { question: 'Who built the gate?', floor: 1, askedAtMs: 2000 },
+      'd-tie-b': { question: 'Tie B?', floor: 2, askedAtMs: 3000 },
+      'd-tie-a': { question: 'Tie A?', floor: 2, askedAtMs: 3000 },
+    })
+
+    expect(result).toEqual([
+      { id: 'd-earlier', question: 'Who built the gate?', floor: 1, askedAtMs: 2000 },
+      { id: 'd-tie-a', question: 'Tie A?', floor: 2, askedAtMs: 3000 },
+      { id: 'd-tie-b', question: 'Tie B?', floor: 2, askedAtMs: 3000 },
+      { id: 'd-later', question: 'Where did Thils go?', floor: 3, askedAtMs: 5000 },
+    ])
+  })
+
+  it('skips entries with non-object values, missing questions, or empty/whitespace questions', () => {
+    const result = pendingQuestionsFromDoc({
+      'bad-null': null,
+      'bad-string': 'not an object',
+      'bad-array': ['Who?'],
+      'bad-missing': { floor: 1, askedAtMs: 1000 },
+      'bad-empty': { question: '', floor: 1, askedAtMs: 1000 },
+      'bad-whitespace': { question: '   \t\n ', floor: 1, askedAtMs: 1000 },
+      'bad-type': { question: 42, floor: 1, askedAtMs: 1000 },
+      valid: { question: '  Is the Archive listening?  ', floor: 2, askedAtMs: 1500 },
+    })
+
+    expect(result).toEqual([
+      { id: 'valid', question: 'Is the Archive listening?', floor: 2, askedAtMs: 1500 },
+    ])
+  })
+
+  it('falls back to 0 when floor or askedAtMs is not a finite number', () => {
+    const result = pendingQuestionsFromDoc({
+      'bad-nums': {
+        question: 'Why does the stair shift?',
+        floor: Number.NaN,
+        askedAtMs: '1234',
+      },
+      'inf-nums': {
+        question: 'What lies beneath?',
+        floor: Number.POSITIVE_INFINITY,
+        askedAtMs: Number.NEGATIVE_INFINITY,
+      },
+    })
+
+    expect(result).toEqual([
+      { id: 'bad-nums', question: 'Why does the stair shift?', floor: 0, askedAtMs: 0 },
+      { id: 'inf-nums', question: 'What lies beneath?', floor: 0, askedAtMs: 0 },
+    ])
+  })
+
+  it('strips extra fields such as answerCardId and dmTruth from each output item', () => {
+    const result = pendingQuestionsFromDoc({
+      'd-extra': {
+        question: 'Who is Caretaker-9?',
+        floor: 4,
+        askedAtMs: 9000,
+        answerCardId: 'dis-caretaker',
+        dmTruth: 'An archive construct.',
+      },
+    })
+
+    expect(result).toEqual([
+      { id: 'd-extra', question: 'Who is Caretaker-9?', floor: 4, askedAtMs: 9000 },
+    ])
+    expect(Object.keys(result[0]).sort()).toEqual(['askedAtMs', 'floor', 'id', 'question'])
   })
 })

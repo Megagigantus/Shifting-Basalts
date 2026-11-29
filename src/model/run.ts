@@ -64,6 +64,8 @@ export interface TableStage {
   /** Grid coordinate labels on the TV map. */
   labels: boolean
   art: TableArt | null
+  /** No TV tonight: TV-only sounds, effects and pushed art play on players' devices instead. */
+  noTv: boolean
 }
 
 /**

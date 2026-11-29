@@ -1,8 +1,8 @@
 // DM controls for the Table display (TV): curtain toggle, layout switch, and
 // clearing pushed art. Changes are saved to run.tableStage via act().
-import { EyeOff, Monitor, X } from 'lucide-react'
+import { EyeOff, Monitor, MonitorOff, X } from 'lucide-react'
 import type { RunState } from '../model/run'
-import { clearTable, setCurtain, setGridLabels, setTableLayout, stageOf } from '../rules/tableStage'
+import { clearTable, setCurtain, setGridLabels, setNoTv, setTableLayout, stageOf } from '../rules/tableStage'
 import { SMALL_BUTTON } from '../ui/styles'
 import { cx } from '../ui/tone'
 
@@ -29,6 +29,24 @@ export function StageControls({
         <Monitor size={14} className="text-stone-400" aria-hidden="true" />
         TV
       </span>
+
+      <button
+        type="button"
+        aria-pressed={stage.noTv}
+        disabled={busy}
+        onClick={() => act((s) => setNoTv(s, !stage.noTv))}
+        title="Play TV-only sounds, effects and pushed art on players' devices instead"
+        className={cx(
+          SMALL_BUTTON,
+          stage.noTv && 'border-violet-500/40 bg-violet-500/20 text-violet-200',
+        )}
+      >
+        <MonitorOff size={12} aria-hidden="true" /> No TV tonight
+      </button>
+
+      {stage.noTv && (
+        <span className="text-[0.6875rem] text-violet-300">Playing on players' devices</span>
+      )}
 
       <button
         type="button"

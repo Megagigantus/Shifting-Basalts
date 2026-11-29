@@ -1,5 +1,5 @@
 // DM-controlled presentation state for the Table display (TV). Always
-// returns a complete TableStage with all three keys (and no undefined values),
+// returns a complete TableStage with every key (and no undefined values),
 // since Firestore set(..., { merge: true }) keeps omitted nested keys.
 import type { Run, RunState, TableArt, TableStage } from '../model/run'
 
@@ -8,6 +8,7 @@ export const DEFAULT_STAGE: TableStage = {
   layout: 'balanced',
   labels: true,
   art: null,
+  noTv: false,
 }
 
 function validArt(art: TableArt | null | undefined): TableArt | null {
@@ -28,6 +29,7 @@ export function stageOf(run: Run): TableStage {
     layout: s.layout === 'balanced' || s.layout === 'map' ? s.layout : DEFAULT_STAGE.layout,
     labels: typeof s.labels === 'boolean' ? s.labels : DEFAULT_STAGE.labels,
     art: validArt(s.art),
+    noTv: typeof s.noTv === 'boolean' ? s.noTv : DEFAULT_STAGE.noTv,
   }
 }
 
@@ -83,4 +85,9 @@ export function clearTable(state: RunState): RunState {
 /** Shows or hides grid coordinate labels on the TV map. */
 export function setGridLabels(state: RunState, on: boolean): RunState {
   return withStage(state, { labels: Boolean(on) })
+}
+
+/** Switches "No TV tonight" on or off (plays TV-only cues and art on players' devices). */
+export function setNoTv(state: RunState, on: boolean): RunState {
+  return withStage(state, { noTv: Boolean(on) })
 }

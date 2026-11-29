@@ -691,6 +691,28 @@ describe('cuePlaysOn', () => {
       cuePlaysOn({ key: 'spendDevotions', characterId: 'a' }, { kind: 'player', characterIds: ['a'] }),
     ).toBe(false)
   })
+
+  it('plays table and tableAndOwn cues on every player when noTv is true, while keeping own cues and dm silent', () => {
+    expect(
+      cuePlaysOn({ key: 'roomOpen', characterId: null }, { kind: 'player', characterIds: ['a'] }, SOUND_CUES, true),
+    ).toBe(true)
+    expect(
+      cuePlaysOn({ key: 'lootCommon', characterId: 'a' }, { kind: 'player', characterIds: ['b'] }, SOUND_CUES, true),
+    ).toBe(true)
+    expect(
+      cuePlaysOn({ key: 'spendBasalts', characterId: 'a' }, { kind: 'player', characterIds: ['a'] }, SOUND_CUES, true),
+    ).toBe(false)
+    expect(
+      cuePlaysOn({ key: 'doesNotExist', characterId: null }, { kind: 'player', characterIds: ['a'] }, SOUND_CUES, true),
+    ).toBe(false)
+    expect(cuePlaysOn({ key: 'roomOpen', characterId: null }, { kind: 'dm' }, SOUND_CUES, true)).toBe(false)
+    expect(
+      cuePlaysOn({ key: 'roomOpen', characterId: null }, { kind: 'player', characterIds: ['a'] }, SOUND_CUES, false),
+    ).toBe(false)
+    expect(
+      cuePlaysOn({ key: 'roomOpen', characterId: null }, { kind: 'player', characterIds: ['a'] }),
+    ).toBe(false)
+  })
 })
 
 describe('checkSoundCues', () => {

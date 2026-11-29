@@ -13,7 +13,8 @@ import { baseCost, gearName, gearRow, rollGear, usableBases } from './gear'
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'very-rare' | 'legendary'
 export type ItemKind = 'trinket' | 'consumable' | 'gear' | 'wondrous' | 'trophy' | 'relic'
-export type LootSource = 'room' | 'elite' | 'cache' | 'cache-bonus' | 'trophy' | 'strider' | 'shrine' | 'vault'
+/** `'dm'` marks an item the DM granted by hand. */
+export type LootSource = 'room' | 'elite' | 'cache' | 'cache-bonus' | 'trophy' | 'strider' | 'shrine' | 'vault' | 'dm'
 
 /** One item in the party's pool (or, after extraction, on a character). */
 export interface LootItem {
