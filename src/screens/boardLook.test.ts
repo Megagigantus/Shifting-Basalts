@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { columnLabel } from './BattleBoard'
+import { columnLabel } from './boardLook'
 
 describe('columnLabel', () => {
   it('labels grid columns like a spreadsheet', () => {

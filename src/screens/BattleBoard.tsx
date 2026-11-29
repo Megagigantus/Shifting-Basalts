@@ -10,7 +10,7 @@ import type { SpellTemplate } from '../rules/rooms'
 import { LINE_WIDTH_FEET, TEMPLATE_SHAPES } from '../rules/templates'
 import { artUrl, type ArtKind } from '../art'
 import { cx } from '../ui/tone'
-import { LIGHT_TINT, lightFlickerClass } from './RoomCard'
+import { columnLabel, LIGHT_TINT, lightFlickerClass } from './boardLook'
 
 export interface BoardPiece {
   key: string
@@ -125,18 +125,6 @@ function renderTemplateShape(t: SpellTemplate, x: number, y: number) {
     default:
       return null
   }
-}
-
-/** Zero-based column index to spreadsheet-style label: 0 -> "A", 25 -> "Z", 26 -> "AA". */
-export function columnLabel(i: number): string {
-  if (i < 0) return ''
-  let n = i
-  let out = ''
-  do {
-    out = String.fromCharCode(65 + (n % 26)) + out
-    n = Math.floor(n / 26) - 1
-  } while (n >= 0)
-  return out
 }
 
 /**
