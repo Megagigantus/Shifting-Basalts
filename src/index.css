@@ -1167,6 +1167,36 @@
     filter: grayscale(1) brightness(0.6);
   }
 
+  .map-enemy.is-bloodied::after,
+  .map-boss.is-bloodied::after {
+    content: '';
+    position: absolute;
+    inset: -6%;
+    border-radius: 50%;
+    border: 2px solid rgb(244 63 94 / 0.85);
+    pointer-events: none;
+    animation: bloodied-pulse 1.6s ease-in-out infinite;
+  }
+
+  @keyframes bloodied-pulse {
+    0%,
+    100% {
+      transform: scale(1);
+      opacity: 0.9;
+    }
+    50% {
+      transform: scale(1.12);
+      opacity: 0.2;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .map-enemy.is-bloodied::after,
+    .map-boss.is-bloodied::after {
+      animation: none;
+    }
+  }
+
   .map-area {
     position: absolute;
     border: 2px dashed rgb(232 228 220 / 0.55);

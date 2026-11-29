@@ -108,7 +108,8 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
           : t?.bloodied
             ? ('bloodied' as const)
             : null
-      return { ...bp, state }
+      const hpPct = t && t.max > 0 ? t.current / t.max : undefined
+      return { ...bp, state, hpPct }
     }),
     ...playerPieces(state.players, looks, map, tokens, roomKey, () => true, () => false),
   ]

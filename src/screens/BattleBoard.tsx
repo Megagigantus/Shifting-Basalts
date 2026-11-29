@@ -28,6 +28,8 @@ export interface BoardPiece {
   /** DM only: hidden from players (drawn dashed and faded). */
   hidden?: boolean
   state?: 'bloodied' | 'down' | null
+  /** DM only: remaining HP fraction (0..1), shown as a thin rim on circular tokens. */
+  hpPct?: number
   /** The viewer's own token. */
   mine?: boolean
   /** Honor glow classes (rules/portraitHonors.ts honorClasses): full-clear gold, full-collection green. */
@@ -71,6 +73,8 @@ const LABEL_SHADOW: CSSProperties = {
   textShadow: '0 1px 2px rgb(0 0 0 / 0.95), 0 0 4px rgb(0 0 0 / 0.8)',
 }
 const LABEL_CLASS = 'pointer-events-none absolute m-0.5 rounded-sm bg-stone-950/60 px-0.5 font-mono text-[0.7rem] font-semibold leading-tight text-stone-100'
+const HP_RING_R = 16
+const HP_RING_CIRCUMFERENCE = 2 * Math.PI * HP_RING_R
 
 /** Zero-based column index to spreadsheet-style label: 0 -> "A", 25 -> "Z", 26 -> "AA". */
 export function columnLabel(i: number): string {
@@ -227,6 +231,8 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
           .filter(Boolean)
           .join(' ')
         const tag = p.state === 'down' ? ', down' : p.state === 'bloodied' ? ', Bloodied' : ''
+        const showHpRing = p.hpPct !== undefined && p.state !== 'down' && w === h
+        const hpFraction = showHpRing ? Math.max(0, Math.min(1, p.hpPct!)) : 0
         return (
           <button
             key={p.key}
@@ -258,6 +264,36 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
             }}
           >
             {p.art ? <img src={p.art} alt="" draggable={false} /> : <span className="map-fallback">{p.fallback}</span>}
+            {showHpRing && (
+              <svg
+                className="pointer-events-none absolute"
+                style={{ inset: '-8%', width: '116%', height: '116%' }}
+                viewBox="0 0 36 36"
+                aria-hidden="true"
+              >
+                <circle
+                  cx={18}
+                  cy={18}
+                  r={HP_RING_R}
+                  fill="none"
+                  stroke="rgb(255 255 255 / 0.16)"
+                  strokeWidth={2.5}
+                />
+                {hpFraction > 0 && (
+                  <circle
+                    cx={18}
+                    cy={18}
+                    r={HP_RING_R}
+                    fill="none"
+                    stroke={hpFraction > 0.5 ? '#34d399' : '#fb7185'}
+                    strokeWidth={2.5}
+                    strokeLinecap="round"
+                    strokeDasharray={`${hpFraction * HP_RING_CIRCUMFERENCE} ${HP_RING_CIRCUMFERENCE}`}
+                    transform="rotate(-90 18 18)"
+                  />
+                )}
+              </svg>
+            )}
             {p.badge && <span className="map-badge">{p.badge}</span>}
             {p.removable && onRemove && selected === p.key && (
               <span
