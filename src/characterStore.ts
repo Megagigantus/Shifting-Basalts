@@ -5,6 +5,7 @@ import { totalLevel, type BuildFields } from './rules/build'
 import { addDoc, arrayRemove, arrayUnion, collection, doc, FieldPath, runTransaction, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore'
 import { db } from './firebase'
 import { emptyDungeonLayer, type CharacterProfile } from './model/character'
+import type { DmFix } from './rules/dmFix'
 import type { EchoGroup } from './rules/echoes'
 import { investmentCap } from './rules/statTracks'
 import { nextRankCost, ownedRankCost, upgradeById } from './rules/upgrades'
@@ -160,4 +161,11 @@ export async function createCharacter(profile: CharacterProfile): Promise<string
     updatedAt: serverTimestamp(),
   })
   return ref.id
+}
+
+/** Save a DM correction to a character's dungeon layer. */
+export async function saveDmFix(characterId: string, fix: DmFix): Promise<void> {
+  if (!db) throw new Error('Firebase is not set up.')
+  if (Object.keys(fix).length === 0) return
+  await updateDoc(doc(db, 'characters', characterId), { ...fix, updatedAt: serverTimestamp() })
 }
