@@ -3,10 +3,13 @@
 import { Crown, DoorOpen, Eye, Sparkles, TriangleExclamationPoint } from 'lucide-react'
 import type { RunState } from '../model/run'
 import {
+  changePuddles,
+  clearPuddles,
   declineReprieve,
   enterRoom,
   nextRoomRound,
   previousRoomRound,
+  puddlesInPlay,
   rerollBoss,
   rerollRoom,
   hide,
@@ -19,6 +22,7 @@ import {
 } from '../rules/roomFlow'
 import { ringOf } from '../rules/closingRing'
 import { ClosingRingNote } from './ClosingRing'
+import { PuddleBar } from './PuddleBar'
 import { RoundStrip } from './RoundStrip'
 import { bossOf } from '../rules/bosses'
 import { EMBEDDED_LORE_DECK } from '../lore/deck'
@@ -182,6 +186,17 @@ export function DmRoom({ state, busy, act }: Props) {
             onReset: () => act(ringReset),
           }}
         />
+
+        {isFight && puddlesInPlay(state) && (
+          <PuddleBar
+            puddles={room.puddles ?? {}}
+            controls={{
+              busy,
+              onChange: (id, d) => act((s) => changePuddles(s, id, d)),
+              onClear: () => act(clearPuddles),
+            }}
+          />
+        )}
 
         {room.kind === 'reprieve' && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">

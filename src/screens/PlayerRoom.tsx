@@ -22,6 +22,7 @@ import { bossOf, floorBossDc } from '../rules/bosses'
 import { RoomCard } from './RoomCard'
 import { PlayerBattleMap } from './PlayerBattleMap'
 import { ClosingRingNote } from './ClosingRing'
+import { PuddleBar } from './PuddleBar'
 import { PhaseReveal } from './PhaseReveal'
 import { ReprieveScene } from './Scene'
 import { artUrl, phase2ArtId } from '../art'
@@ -170,6 +171,7 @@ export function PlayerRoom({ state, me, readOnly = false, myCharacterIds, tableV
         )}
 
         <ClosingRingNote ring={view.ring ?? null} pressures={run.pressures} floor={view.floor} partyLevel={run.partyLevel} room={view} />
+        <PuddleBar puddles={view.puddles ?? {}} />
 
         {view.shifts?.map((id) => {
           const action = bossOf(id).shiftAction
