@@ -7,12 +7,12 @@ import type { RunState } from '../model/run'
 import type { Room } from '../rules/rooms'
 import { crLabel, creatureOf, creatureStats, creatureXp, familyOf, pushedStats, type Encounter } from '../rules/encounters'
 import { bossBloodied, hpTrackers, type Tracker } from '../rules/hp'
-import { BloodiedControl, HpList, StatLine } from './HpTracker'
+import { BloodiedControl, HpList, StatLine, type HpMarks } from './HpTracker'
 import { bossOf, buildBoss, floorBossDc, signatureHazards, type AbilityProfile, type BossStats } from '../rules/bosses'
 import { ABILITIES, type Ability } from '../rules/encounters'
 import { boon } from '../rules/boons'
 import { currentForm } from '../rules/battleMap'
-import { changeHp, cycleShift, legendaryLimits, refreshLegendaryActions, rerollEncounter, hide, restoreHp, reveal, setBossBloodied, spendLegendary, swapBossForm } from '../rules/roomFlow'
+import { changeHp, cycleShift, legendaryLimits, refreshLegendaryActions, rerollEncounter, hide, restoreHp, reveal, setBossBloodied, spendLegendary, swapBossForm, toggleMark } from '../rules/roomFlow'
 import { artUrl, partArtId, phase2ArtId, type ArtKind } from '../art'
 import { RevealControl } from './RevealControl'
 import { useShiftMap } from './useShiftMap'
@@ -78,6 +78,7 @@ export function EncounterPanel({
   act,
   onHpChange,
   undo,
+  marks,
 }: {
   encounter: Encounter
   /** HP rows for this room's creatures (from hpTrackers). */
@@ -86,6 +87,7 @@ export function EncounterPanel({
   act: Act
   onHpChange?: (key: string, amount: number) => void
   undo?: UndoControl | null
+  marks?: HpMarks
 }) {
   const family = familyOf(encounter.family)
   const families = [family, ...(encounter.splashFamily ? [familyOf(encounter.splashFamily)] : [])]
@@ -161,6 +163,7 @@ export function EncounterPanel({
                 trackers={trackers.filter((t) => t.group === i)}
                 busy={busy}
                 onChange={onHpChange ?? ((key, amount) => act((s) => changeHp(s, key, amount)))}
+                marks={marks}
               />
             </div>
           )
@@ -191,6 +194,7 @@ interface BossHp {
   onChange: (key: string, amount: number) => void
   onSetBloodied: (value: boolean | null) => void
   undo?: UndoControl | null
+  marks?: HpMarks
 }
 
 /** Floor geometry cycle for a boss's Shift Action (e.g. Grand Reconstruction). */
@@ -354,7 +358,7 @@ export function BossBlock({
                 <BloodiedControl bloodied={hp.bloodied} override={hp.override} busy={busy} onSet={hp.onSetBloodied} />
                 {hp.undo && <UndoHpButton undo={hp.undo} busy={busy} />}
               </div>
-              <HpList trackers={hp.trackers} busy={busy} onChange={hp.onChange} />
+              <HpList trackers={hp.trackers} busy={busy} onChange={hp.onChange} marks={hp.marks} />
             </div>
           )}
           <Fact label="Defense">
@@ -620,6 +624,10 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
         },
       }
     : null
+  const marks: HpMarks = {
+    tags: room.marks ?? {},
+    onToggle: (key, id) => act((s) => toggleMark(s, key, id)),
+  }
   if (room.boss) {
     const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, run.pressures)
     const roomShift = room.shifts?.find((s) => s.bossId === room.boss!.id)
@@ -657,6 +665,7 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
             onChange,
             onSetBloodied: (value) => act((s) => setBossBloodied(s, value)),
             undo,
+            marks,
           }}
           legendary={{
             ...limits,
@@ -680,7 +689,7 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
           </button>
         </Panel>
       )}
-      {room.encounter && <EncounterPanel encounter={room.encounter} trackers={trackers} busy={busy} act={act} onHpChange={onChange} undo={undo} />}
+      {room.encounter && <EncounterPanel encounter={room.encounter} trackers={trackers} busy={busy} act={act} onHpChange={onChange} undo={undo} marks={marks} />}
       <RestlessShifts room={room} partyLevel={run.partyLevel} busy={busy} act={act} />
     </>
   )
