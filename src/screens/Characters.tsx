@@ -10,6 +10,7 @@ import { emptyProfile, profileOf, type CharacterProfile } from '../model/charact
 import { useCharacters } from '../useCharacters'
 import { CharacterForm } from './CharacterForm'
 import { CharacterHub } from './CharacterHub'
+import { DmFixButton } from './DmFixPanel'
 import { Roster } from './Roster'
 import { ConfirmButton } from '../ui/ConfirmButton'
 import { Panel } from '../ui/Panel'
@@ -102,6 +103,7 @@ export function Characters() {
                 <button type="button" className={SMALL_BUTTON} onClick={() => setEditing(current.id)}>
                   <Pencil size={12} /> Edit
                 </button>
+                <DmFixButton character={current} />
                 {current.lockoutDays > 0 && (
                   <ConfirmButton tone="emerald" confirmLabel="Yes, clear it" onConfirm={() => clearLockout(current.id, current.name)}>
                     <LockOpen size={12} /> Clear lockout
