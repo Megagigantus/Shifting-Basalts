@@ -30,7 +30,7 @@ function markSeen(key: string) {
 export function RunEntryVideo({ runId }: { runId: string }) {
   const key = seenKey(runId)
   const [open, setOpen] = useState(() => !wasSeen(key))
-  const [muted, setMuted] = useState(false)
+  const [muted, setMuted] = useState(() => !getDeviceSettings().soundOn)
   const video = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
@@ -50,8 +50,8 @@ export function RunEntryVideo({ runId }: { runId: string }) {
         v.play().catch(() => setOpen(false))
       })
     } else {
+      // Sound is off on this device: play muted (the button already shows "Sound on").
       v.muted = true
-      setMuted(true)
       v.play().catch(() => setOpen(false))
     }
     const onKey = (e: KeyboardEvent) => {
