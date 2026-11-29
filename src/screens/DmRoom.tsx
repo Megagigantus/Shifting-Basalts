@@ -5,18 +5,21 @@ import type { RunState } from '../model/run'
 import {
   declineReprieve,
   enterRoom,
+  nextRoomRound,
+  previousRoomRound,
   rerollBoss,
   rerollRoom,
   hide,
   reveal,
   ringAdvance,
-  ringNextRound,
   ringPullBack,
   ringReset,
+  roomRound,
   startFloor,
 } from '../rules/roomFlow'
 import { ringOf } from '../rules/closingRing'
 import { ClosingRingNote } from './ClosingRing'
+import { RoundStrip } from './RoundStrip'
 import { bossOf } from '../rules/bosses'
 import { EMBEDDED_LORE_DECK } from '../lore/deck'
 import { DmFight } from './DmFight'
@@ -115,9 +118,20 @@ export function DmRoom({ state, busy, act }: Props) {
       )?.openingScene
     : undefined
 
-  // Map first (what the table plays on), then the room in full, then the fight.
+  const isFight = room.kind === 'combat' || room.kind === 'elite' || room.kind === 'boss'
+
+  // Round counter (in fight rooms), map first (what the table plays on), then the room in full, then the fight.
   return (
     <>
+      {isFight && (
+        <RoundStrip
+          round={roomRound(room, run.pressures)}
+          busy={busy}
+          shiftReminder={room.kind === 'boss' || (room.shifts?.length ?? 0) > 0}
+          onNext={() => act(nextRoomRound)}
+          onBack={() => act(previousRoomRound)}
+        />
+      )}
       <DmBattleMap state={state} room={room} busy={busy} act={act} />
 
       <Panel
@@ -163,7 +177,6 @@ export function DmRoom({ state, busy, act }: Props) {
           room={room}
           controls={{
             busy,
-            onNextRound: () => act(ringNextRound),
             onAdvance: () => act(ringAdvance),
             onPullBack: () => act(ringPullBack),
             onReset: () => act(ringReset),

@@ -1,11 +1,11 @@
 // The Closing Ring Pressure on the room card. Everyone sees how deep the ring
-// is, when it next grows and what it does. The DM also gets the controls:
-// Next round (the ring grows on its schedule), and Advance, Pull back and
-// Reset for corrections. Nothing here is hidden, so players see the same text.
+// is, when it next grows and what it does. Rounds are moved by the round strip
+// (which grows the ring on its schedule); the DM also gets Advance, Pull back
+// and Reset here for corrections. Nothing here is hidden, so players see the same text.
 import { CircleDashed } from 'lucide-react'
 import { ringHazardText, ringSettings, ringSummary, squaresAcross, type RingState } from '../rules/closingRing'
 import { ConfirmButton } from '../ui/ConfirmButton'
-import { PRIMARY_BUTTON, SMALL_BUTTON } from '../ui/styles'
+import { SMALL_BUTTON } from '../ui/styles'
 
 interface Props {
   ring: RingState | null
@@ -16,7 +16,6 @@ interface Props {
   /** DM only: the controls. */
   controls?: {
     busy: boolean
-    onNextRound: () => void
     onAdvance: () => void
     onPullBack: () => void
     onReset: () => void
@@ -38,9 +37,6 @@ export function ClosingRingNote({ ring, pressures, floor, partyLevel, room, cont
       </p>
       {controls && (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={PRIMARY_BUTTON} disabled={controls.busy} onClick={controls.onNextRound}>
-            Next round (to {ring.round + 1})
-          </button>
           <button type="button" className={SMALL_BUTTON} disabled={controls.busy} onClick={controls.onAdvance}>
             Advance ring
           </button>
