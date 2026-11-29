@@ -4,44 +4,50 @@ import type { Character } from '../model/character'
 import { playSound } from './audio'
 import { playFx } from './fx'
 
-/** Collect `${characterId}:${item.uid}` keys for every woken relic owned by `characters`. */
-export function wokenRelicKeys(characters: Character[] | null | undefined): Set<string> {
+function relicKeys(characters: Character[] | null | undefined, state: 'dormant' | 'woken'): Set<string> {
   const keys = new Set<string>()
   if (!characters) return keys
   for (const character of characters) {
     for (const item of character.loot ?? []) {
-      if (item.kind === 'relic' && item.relicState === 'woken') {
-        keys.add(`${character.id}:${item.uid}`)
-      }
+      if (item.kind !== 'relic') continue
+      const woken = item.relicState === 'woken'
+      if (woken === (state === 'woken')) keys.add(`${character.id}:${item.uid}`)
     }
   }
   return keys
 }
 
-/** Return woken relic keys present in `characters` that were not in `prev` (or `[]` on first load). */
-export function newlyWokenRelics(
-  prev: Set<string> | null,
-  characters: Character[] | null | undefined,
-): string[] {
-  if (!prev || !characters) return []
-  const woken: string[] = []
-  for (const key of wokenRelicKeys(characters)) {
-    if (!prev.has(key)) {
-      woken.push(key)
-    }
-  }
-  return woken
+/** Collect `${characterId}:${item.uid}` keys for every woken relic owned by `characters`. */
+export function wokenRelicKeys(characters: Character[] | null | undefined): Set<string> {
+  return relicKeys(characters, 'woken')
 }
 
-/** Play the relicWake sound and effect on a player's phone when one of their relics wakes. */
+/** Collect `${characterId}:${item.uid}` keys for every Dormant relic owned by `characters`. */
+export function dormantRelicKeys(characters: Character[] | null | undefined): Set<string> {
+  return relicKeys(characters, 'dormant')
+}
+
+/**
+ * Return woken relic keys in `characters` that were Dormant in `prevDormant` (or `[]` on first load).
+ * A relic that arrives already Awoken (from Thils's Vault at entry 11+) is not a wake: the Vault
+ * cards show its Awoken glow during the run, so no cue plays when it lands at the end of the run.
+ */
+export function newlyWokenRelics(
+  prevDormant: Set<string> | null,
+  characters: Character[] | null | undefined,
+): string[] {
+  if (!prevDormant || !characters) return []
+  return [...wokenRelicKeys(characters)].filter((key) => prevDormant.has(key))
+}
+
+/** Play the relicWake sound and effect on a player's phone when one of their Dormant relics wakes. */
 export function useRelicWakeCue(characters: Character[] | null | undefined): void {
-  const prevWokenRef = useRef<Set<string> | null>(null)
+  const prevDormantRef = useRef<Set<string> | null>(null)
 
   useEffect(() => {
     if (!characters) return
-    const prev = prevWokenRef.current
-    const current = wokenRelicKeys(characters)
-    prevWokenRef.current = current
+    const prev = prevDormantRef.current
+    prevDormantRef.current = dormantRelicKeys(characters)
 
     if (newlyWokenRelics(prev, characters).length > 0) {
       playSound('relicWake')
