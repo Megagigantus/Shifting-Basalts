@@ -50,6 +50,20 @@ export interface RoomLogEntry {
   kind: RoomKind
 }
 
+/** Art the DM pushed to the Table display. */
+export interface TableArt {
+  src: string
+  title: string
+  subtitle: string | null
+}
+
+/** What the Table display shows (DM-controlled; TV only). Always written whole. */
+export interface TableStage {
+  curtain: boolean
+  layout: 'balanced' | 'map'
+  art: TableArt | null
+}
+
 export interface Run {
   id: string
   /** Short code players will use to find the run (Phase 2). */
@@ -87,6 +101,8 @@ export interface Run {
   vaultOpen?: boolean
   /** The DM has opened the extraction share: players are asked to request loot and tap Done. */
   lootCall?: boolean
+  /** What the Table display (TV) shows: curtain, layout mode and DM-pushed art. */
+  tableStage?: TableStage | null
 }
 
 export interface RunPlayer {
