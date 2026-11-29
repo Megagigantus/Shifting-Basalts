@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Volume2, VolumeX } from 'lucide-react'
+import { Play, Volume2, VolumeX } from 'lucide-react'
 import { PRIMARY_BUTTON, QUIET_BUTTON, SMALL_BUTTON } from '../ui/styles'
 import { cx } from '../ui/tone'
-import { unlockAudio, useAudioUnlocked } from './audio'
+import { playTestSound, unlockAudio, useAudioUnlocked } from './audio'
 import { useDeviceSettings } from './device'
+
+const CATEGORY_TOGGLES = [
+  { key: 'dungeonOn', label: 'Dungeon & Reveals' },
+  { key: 'uiOn', label: 'UI chimes' },
+] as const
 
 let promptDismissed = false
 const dismissListeners = new Set<() => void>()
@@ -51,9 +56,10 @@ export function SoundPrompt() {
   )
 }
 
-/** Header button toggling a compact per-device sound on/off and volume popover. */
+/** Header button toggling a compact per-device sound settings popover. */
 export function SoundSettingsButton() {
   const [settings, setDeviceSettings] = useDeviceSettings()
+  const unlocked = useAudioUnlocked()
   const [open, setOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
 
@@ -97,7 +103,7 @@ export function SoundSettingsButton() {
         <div
           role="dialog"
           aria-label="Sound settings"
-          className="absolute right-0 top-full z-50 mt-2 w-56 rounded-xl border border-stone-700 bg-stone-900 p-3 text-xs text-stone-100 shadow-2xl shadow-black/60"
+          className="absolute right-0 top-full z-50 mt-2 w-60 rounded-xl border border-stone-700 bg-stone-900 p-3 text-xs text-stone-100 shadow-2xl shadow-black/60"
         >
           <label className="flex cursor-pointer items-center justify-between gap-2 font-semibold text-stone-200">
             <span>Sound</span>
@@ -112,6 +118,22 @@ export function SoundSettingsButton() {
               className="h-4 w-4 cursor-pointer accent-stone-300"
             />
           </label>
+
+          {settings.soundOn && !unlocked && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-amber-200">
+              <span className="font-semibold">Audio locked</span>
+              <button
+                type="button"
+                onClick={unlockAudio}
+                className={cx(
+                  SMALL_BUTTON,
+                  'border-amber-500/40 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30',
+                )}
+              >
+                Tap to enable
+              </button>
+            </div>
+          )}
 
           <label
             className={cx(
@@ -136,6 +158,47 @@ export function SoundSettingsButton() {
               className="w-full cursor-pointer accent-stone-300 disabled:cursor-not-allowed disabled:opacity-50"
             />
           </label>
+
+          <div className="mt-3 flex flex-col gap-2 border-t border-stone-800 pt-2.5">
+            {CATEGORY_TOGGLES.map(({ key, label }) => (
+              <label
+                key={key}
+                className={cx(
+                  'flex items-center justify-between gap-2 font-semibold',
+                  settings.soundOn
+                    ? 'cursor-pointer text-stone-200'
+                    : 'cursor-not-allowed text-stone-500',
+                )}
+              >
+                <span>{label}</span>
+                <input
+                  type="checkbox"
+                  checked={settings[key]}
+                  disabled={!settings.soundOn}
+                  onChange={(e) => {
+                    setDeviceSettings({ [key]: e.target.checked })
+                    unlockAudio()
+                  }}
+                  className="h-4 w-4 cursor-pointer accent-stone-300 disabled:cursor-not-allowed disabled:opacity-50"
+                />
+              </label>
+            ))}
+          </div>
+
+          <div className="mt-3 border-t border-stone-800 pt-2.5">
+            <button
+              type="button"
+              disabled={!settings.soundOn}
+              onClick={playTestSound}
+              className={cx(
+                SMALL_BUTTON,
+                'w-full border-stone-700 bg-stone-800/80 text-stone-200 hover:bg-stone-800 disabled:cursor-not-allowed',
+              )}
+            >
+              <Play size={12} aria-hidden="true" />
+              Test sound
+            </button>
+          </div>
         </div>
       )}
     </div>

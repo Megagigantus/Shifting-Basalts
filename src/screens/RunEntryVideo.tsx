@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from 'react'
 import { SkipForward, Volume2, VolumeX } from 'lucide-react'
 import videoUrl from '../media/basalts-entering.mp4?url'
 import { PRIMARY_BUTTON, QUIET_BUTTON } from '../ui/styles'
+import { unlockAudio } from '../moments/audio'
+import { getDeviceSettings } from '../moments/device'
 
 const seenKey = (runId: string) => `sb-entered-run:${runId}`
 
@@ -28,7 +30,7 @@ function markSeen(key: string) {
 export function RunEntryVideo({ runId }: { runId: string }) {
   const key = seenKey(runId)
   const [open, setOpen] = useState(() => !wasSeen(key))
-  const [muted, setMuted] = useState(false)
+  const [muted, setMuted] = useState(() => !getDeviceSettings().soundOn)
   const video = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
@@ -36,13 +38,22 @@ export function RunEntryVideo({ runId }: { runId: string }) {
     markSeen(key)
     const v = video.current
     if (!v) return
-    v.muted = false
-    v.play().catch(() => {
-      // Sound blocked until the player interacts: play muted instead.
+    // Follow this device's sound settings: its volume, and muted when sound is off.
+    const settings = getDeviceSettings()
+    v.volume = settings.volume
+    if (settings.soundOn) {
+      v.muted = false
+      v.play().catch(() => {
+        // Sound blocked until the player interacts: play muted instead.
+        v.muted = true
+        setMuted(true)
+        v.play().catch(() => setOpen(false))
+      })
+    } else {
+      // Sound is off on this device: play muted (the button already shows "Sound on").
       v.muted = true
-      setMuted(true)
       v.play().catch(() => setOpen(false))
-    })
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false)
     }
@@ -57,6 +68,11 @@ export function RunEntryVideo({ runId }: { runId: string }) {
     if (!v) return
     v.muted = !v.muted
     setMuted(v.muted)
+    // The same tap unlocks the app's own sounds.
+    if (!v.muted) {
+      v.volume = getDeviceSettings().volume
+      unlockAudio()
+    }
   }
 
   return (
@@ -68,7 +84,15 @@ export function RunEntryVideo({ runId }: { runId: string }) {
             <button type="button" onClick={toggleSound} className={QUIET_BUTTON}>
               {muted ? <VolumeX size={14} /> : <Volume2 size={14} />} {muted ? 'Sound on' : 'Mute'}
             </button>
-            <button type="button" onClick={() => setOpen(false)} className={PRIMARY_BUTTON} autoFocus>
+            <button
+              type="button"
+              onClick={() => {
+                if (getDeviceSettings().soundOn) unlockAudio()
+                setOpen(false)
+              }}
+              className={PRIMARY_BUTTON}
+              autoFocus
+            >
               <SkipForward size={14} /> Skip
             </button>
           </div>

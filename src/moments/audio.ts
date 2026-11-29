@@ -1,8 +1,24 @@
 import { useSyncExternalStore } from 'react'
 import { Howl, Howler } from 'howler'
+import soundCues from '../data/sound-cues.json'
 import { getDeviceSettings, subscribeDeviceSettings } from './device'
 import { THEME, type MomentTheme } from './theme'
-import { playSynth, stopSynth, type SynthOptions } from './synth'
+import { playSynth, stopSynth, type SoundGroup, type SynthOptions } from './synth'
+
+export type { SoundGroup }
+
+const groupMap = new Map<string, SoundGroup>()
+for (const [group, keys] of Object.entries(soundCues.groups) as [SoundGroup, string[]][]) {
+  for (const key of keys) {
+    groupMap.set(key, group)
+  }
+}
+const duckKeys = new Set<string>(soundCues.duck.keys)
+
+/** Return the mixer group for a sound key (`'cinematic'`, `'ui'`, or `'dungeon'` by default). */
+export function soundGroup(key: string): SoundGroup {
+  return groupMap.get(key) ?? 'dungeon'
+}
 
 interface HowlEntry {
   howl: Howl
@@ -131,13 +147,17 @@ export function preloadSounds(
 }
 
 /**
- * Play a sound by theme key when sound is enabled and unlocked. Plays the MP3
- * when it has loaded; otherwise (no file, failed to load, or still loading)
- * plays the synthesized version from synth.ts. Silent on errors.
+ * Play a sound by theme key when sound and its category are enabled and audio
+ * is unlocked. Plays the MP3 when it has loaded; otherwise (no file, failed to
+ * load, or still loading) plays the synthesized version from synth.ts. Silent
+ * on errors.
  */
 export function playSound(key: string, opts: SynthOptions = {}): void {
   const settings = getDeviceSettings()
   if (!settings.soundOn || !isAudioUnlocked()) return
+
+  const group = opts.group ?? soundGroup(key)
+  if (group === 'ui' ? !settings.uiOn : !settings.dungeonOn) return
 
   const entry = getOrCreateHowl(key)
   try {
@@ -154,7 +174,18 @@ export function playSound(key: string, opts: SynthOptions = {}): void {
   } catch {
     // Fall through to the synth.
   }
-  playSynth(key, opts)
+  playSynth(key, {
+    ...opts,
+    group,
+    duck: opts.duck ?? duckKeys.has(key),
+    duckDb: opts.duckDb ?? soundCues.duck.db,
+  })
+}
+
+/** Unlock browser audio from a user gesture and play the room-open cue to test device output. */
+export function playTestSound(): void {
+  unlockAudio()
+  playSound('roomOpen')
 }
 
 /** Unlock browser audio from a user gesture and notify subscribers. */
@@ -187,6 +218,19 @@ export function isAudioUnlocked(): boolean {
 /** React hook tracking whether browser audio is currently unlocked. */
 export function useAudioUnlocked(): boolean {
   return useSyncExternalStore(subscribeAudioUnlocked, isAudioUnlocked, () => false)
+}
+
+/** Stop all currently playing sounds in one mixer group. */
+export function stopSounds(group: SoundGroup): void {
+  for (const [key, entry] of howlCache) {
+    if (soundGroup(key) !== group) continue
+    try {
+      entry.howl.stop()
+    } catch {
+      // Ignore environments without audio support.
+    }
+  }
+  stopSynth(group)
 }
 
 /** Stop every currently playing sound. */

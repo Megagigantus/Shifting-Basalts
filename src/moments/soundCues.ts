@@ -89,10 +89,17 @@ function roomCues(
             }
           : { name: 'bossReveal' }
       emit('bossReveal', null, fx)
+    } else if (nextRoom.kind === 'reprieve') {
+      emit('reprieve', null)
     } else {
       emit('roomOpen', null, { name: 'roomOpen' })
     }
     return
+  }
+
+  // The Closing Ring grows inward.
+  if ((nextRoom.ring?.width ?? 0) > (prevRoom.ring?.width ?? 0)) {
+    emit('ringAdvance', null)
   }
 
   // The boss turns Bloodied (its phase 2). The picture is PhaseReveal; this is the sound.
@@ -191,6 +198,25 @@ function vaultCues(
 }
 
 /**
+ * A boss beaten, characters going down or vanishing, and Fortune Dice spent.
+ * When nobody is left standing the run ends as a wipe, and the Table display's
+ * end-of-run listener plays that instead (the run leaves the active list).
+ */
+function partyCues(prev: RunState, next: RunState, emit: EmitCue): void {
+  if (next.run.lastBossFloor > prev.run.lastBossFloor) emit('bossDefeated', null)
+
+  const prevById = new Map(prev.players.map((p) => [p.characterId, p]))
+  const anyoneStanding = next.players.some((p) => p.alive)
+  for (const player of next.players) {
+    const before = prevById.get(player.characterId)
+    if (!before) continue
+    if (before.alive && !player.alive && anyoneStanding) emit('playerDown', null)
+    if (player.alive && !before.vanished && player.vanished) emit('playerVanished', null)
+    if ((player.fortuneDice ?? 0) < (before.fortuneDice ?? 0)) emit('fortuneDie', player.characterId)
+  }
+}
+
+/**
  * Compare two player-safe run snapshots and return deduplicated sound cue events.
  * Never reads `state.dm` or mutates its inputs.
  */
@@ -210,6 +236,7 @@ export function cuesFromChange(prev: RunState | null, next: RunState): CueEvent[
   lootCues(prev.run, next.run, emit)
   slotCues(prev.players, next.players, emit)
   vaultCues(prev.run, next.run, prev.players, next.players, emit)
+  partyCues(prev, next, emit)
 
   return events
 }

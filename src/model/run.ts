@@ -66,6 +66,15 @@ export interface TableStage {
   art: TableArt | null
 }
 
+/**
+ * A one-shot sound command from the DM to the Table display: the TV acts once
+ * each time id changes. key is a sound key from dmCues, or 'stop' to stop all audio.
+ */
+export interface TableCue {
+  id: number
+  key: string
+}
+
 export interface Run {
   id: string
   /** Short code players will use to find the run (Phase 2). */
@@ -105,6 +114,8 @@ export interface Run {
   lootCall?: boolean
   /** What the Table display (TV) shows: curtain, layout mode and DM-pushed art. */
   tableStage?: TableStage | null
+  /** One-shot sound command from the DM to the Table display. Always written whole. */
+  tableCue?: TableCue | null
 }
 
 export interface RunPlayer {

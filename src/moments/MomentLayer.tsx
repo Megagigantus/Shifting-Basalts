@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { preloadSounds, stopAllSounds } from './audio'
+import { preloadSounds, stopSounds } from './audio'
 import { usePrefersReducedMotion } from './device'
 import { useMomentQueue } from './momentStore'
 import { momentModule } from './registry'
@@ -138,7 +138,7 @@ export function MomentLayer({ runId, viewer }: { runId: string | null; viewer: M
 
     return () => {
       clearTimeout(timer)
-      stopAllSounds()
+      stopSounds('cinematic')
     }
   }, [isDm, isReady, currentId, mod, completeMoment])
 

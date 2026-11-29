@@ -14,13 +14,21 @@ import { Howler } from 'howler'
 export const SYNTH_KEYS = [
   'deal', 'dim', 'flipNew', 'flipDeepened', 'flipHidden', 'fuseLead', 'flipFused', 'evolveLead', 'flipEvolved',
   'accentThils', 'claimed', 'conditionMet',
-  'roomOpen', 'bossReveal', 'bossPhase2', 'shift', 'trap', 'loot',
+  'roomOpen', 'bossReveal', 'bossPhase2', 'bossDefeated', 'shift', 'trap',
+  'playerDown', 'playerVanished', 'partyWipe', 'loot',
   'lootCommon', 'lootUncommon', 'lootRare', 'lootVeryRare', 'lootLegendary',
   'fusionDone', 'evolutionDone', 'lore', 'spendBasalts', 'spendDevotions',
   'vaultOpen', 'relicClaimed', 'relicWake',
+  'extractSuccess', 'fullClear', 'reprieve', 'ringAdvance', 'fortuneDie',
 ] as const
 
 export type SynthKey = (typeof SYNTH_KEYS)[number]
+
+export type SoundGroup = 'cinematic' | 'dungeon' | 'ui'
+
+const GROUPS: readonly SoundGroup[] = ['cinematic', 'dungeon', 'ui']
+const DUCK_ATTACK = 0.15
+const DUCK_RELEASE = 0.6
 
 export interface SynthOptions {
   /** 0..1 for this play (default 1). */
@@ -31,11 +39,21 @@ export interface SynthOptions {
   vary?: boolean
   /** Lead-in sounds: seconds from start until the impact they build to (the card flip). */
   span?: number
+  /** Mixer group for independent stopping and ducking (default 'dungeon'). */
+  group?: SoundGroup
+  /** Duck the other mixer groups while this sound rings (live contexts only). */
+  duck?: boolean
+  /** Duck attenuation in dB (default -6). */
+  duckDb?: number
 }
 
 interface Bus {
   sfx: GainNode
   rev: GainNode
+  groupSfx: Record<SoundGroup, GainNode>
+  groupRev: Record<SoundGroup, GainNode>
+  duckUntil: Record<SoundGroup, number>
+  duckLevel: Record<SoundGroup, number>
   noise: AudioBuffer
   sat: Float32Array<ArrayBuffer>
 }
@@ -44,6 +62,9 @@ interface Bus {
 interface Voice {
   sfx: GainNode
   rev: GainNode
+  group: SoundGroup
+  ctx: BaseAudioContext
+  duckUntil?: number
 }
 
 type Recipe = (v: Voice, t: number, k: number, span: number) => void
@@ -95,15 +116,20 @@ export function scheduleSynth(
   try {
     ac = ctx
     const bus = busFor(ctx, dest)
+    const group: SoundGroup = opts.group ?? 'dungeon'
     const delay = Math.max(0, opts.delay ?? 0)
     const t = ctx.currentTime + 0.01 + delay
     const vol = Math.max(0, Math.min(1, opts.volume ?? 1)) * (TRIM[key as SynthKey] ?? 1)
     const live = !(typeof OfflineAudioContext === 'function' && ctx instanceof OfflineAudioContext)
     const span = Math.max(0.3, opts.span ?? 1.2)
     const isLead = key === 'fuseLead' || key === 'evolveLead'
-    const life = delay + (LENGTH[key as SynthKey] ?? 4) + (isLead ? span : 0) + 3
-    const v = makeVoice(bus, vol, live ? life : 0)
+    const recipeLen = LENGTH[key as SynthKey] ?? 4
+    const life = delay + recipeLen + (isLead ? span : 0) + 3
+    const v = makeVoice(bus, group, vol, live ? life : 0)
     recipe(v, t, opts.vary === false ? 1 : rand(0.985, 1.015), span)
+    if (live && opts.duck) {
+      v.duckUntil = duckOthers(ctx, bus, group, delay + recipeLen, opts.duckDb ?? -6)
+    }
     return true
   } catch (err) {
     broken.add(key)
@@ -138,6 +164,19 @@ function busFor(ctx: BaseAudioContext, dest: AudioNode): Bus {
   const revOut = ctx.createGain(); revOut.gain.value = 0.42
   rev.connect(conv); conv.connect(revOut); revOut.connect(comp)
 
+  const groupSfx = {} as Record<SoundGroup, GainNode>
+  const groupRev = {} as Record<SoundGroup, GainNode>
+  for (const g of GROUPS) {
+    const gs = ctx.createGain()
+    gs.connect(sfx)
+    groupSfx[g] = gs
+    const gr = ctx.createGain()
+    gr.connect(rev)
+    groupRev[g] = gr
+  }
+  const duckUntil: Record<SoundGroup, number> = { cinematic: 0, dungeon: 0, ui: 0 }
+  const duckLevel: Record<SoundGroup, number> = { cinematic: 1, dungeon: 1, ui: 1 }
+
   const len = Math.floor(ctx.sampleRate * 2)
   const noise = ctx.createBuffer(1, len, ctx.sampleRate)
   const d = noise.getChannelData(0)
@@ -145,7 +184,7 @@ function busFor(ctx: BaseAudioContext, dest: AudioNode): Bus {
   const sat = new Float32Array(1024)
   for (let i = 0; i < 1024; i++) sat[i] = Math.tanh((i / 511.5 - 1) * 2.2) / Math.tanh(2.2)
 
-  const bus: Bus = { sfx, rev, noise, sat }
+  const bus: Bus = { sfx, rev, groupSfx, groupRev, duckUntil, duckLevel, noise, sat }
   buses.set(ctx, bus)
   return bus
 }
@@ -168,10 +207,10 @@ function hallIR(ctx: BaseAudioContext, seconds: number): AudioBuffer {
 }
 
 /** `life` > 0 disconnects the voice after that many seconds (live playback only). */
-function makeVoice(bus: Bus, vol: number, life: number): Voice {
-  const sfx = ac.createGain(); sfx.gain.value = vol; sfx.connect(bus.sfx)
-  const rev = ac.createGain(); rev.gain.value = vol; rev.connect(bus.rev)
-  const v = { sfx, rev }
+function makeVoice(bus: Bus, group: SoundGroup, vol: number, life: number): Voice {
+  const sfx = ac.createGain(); sfx.gain.value = vol; sfx.connect(bus.groupSfx[group])
+  const rev = ac.createGain(); rev.gain.value = vol; rev.connect(bus.groupRev[group])
+  const v: Voice = { sfx, rev, group, ctx: ac }
   if (life > 0) {
     liveVoices.add(v)
     setTimeout(() => {
@@ -182,9 +221,100 @@ function makeVoice(bus: Bus, vol: number, life: number): Voice {
   return v
 }
 
-/** Fade out and cut every synthesized sound still ringing (e.g. when a reveal is skipped). */
-export function stopSynth(): void {
+function duckOthers(
+  ctx: BaseAudioContext,
+  bus: Bus,
+  sourceGroup: SoundGroup,
+  holdFor: number,
+  db: number,
+): number {
+  const now = ctx.currentTime
+  const level = Math.pow(10, db / 20)
+  const holdEnd = now + DUCK_ATTACK + holdFor
+
+  for (const g of GROUPS) {
+    if (g === sourceGroup) continue
+    const oldUntil = bus.duckUntil[g]
+    const oldLevel = bus.duckLevel[g]
+    const params = [bus.groupSfx[g].gain, bus.groupRev[g].gain]
+
+    if (now >= oldUntil) {
+      bus.duckUntil[g] = holdEnd
+      bus.duckLevel[g] = level
+      for (const p of params) {
+        p.cancelScheduledValues(now)
+        p.setValueAtTime(p.value, now)
+        p.linearRampToValueAtTime(level, now + DUCK_ATTACK)
+        p.setValueAtTime(level, holdEnd)
+        p.linearRampToValueAtTime(1, holdEnd + DUCK_RELEASE)
+      }
+    } else if (level < oldLevel) {
+      const nextUntil = Math.max(oldUntil, holdEnd)
+      bus.duckUntil[g] = nextUntil
+      bus.duckLevel[g] = level
+      for (const p of params) {
+        p.cancelScheduledValues(now)
+        p.setValueAtTime(p.value, now)
+        p.linearRampToValueAtTime(level, now + DUCK_ATTACK)
+        p.setValueAtTime(level, nextUntil)
+        p.linearRampToValueAtTime(1, nextUntil + DUCK_RELEASE)
+      }
+    } else if (holdEnd > oldUntil) {
+      bus.duckUntil[g] = holdEnd
+      for (const p of params) {
+        p.cancelScheduledValues(oldUntil)
+        p.setValueAtTime(oldLevel, holdEnd)
+        p.linearRampToValueAtTime(1, holdEnd + DUCK_RELEASE)
+      }
+    }
+  }
+  return holdEnd
+}
+
+function syncDuckAfterStop(ctx: BaseAudioContext): void {
+  const bus = buses.get(ctx)
+  if (!bus) return
+  try {
+    const now = ctx.currentTime
+    for (const tg of GROUPS) {
+      const oldUntil = bus.duckUntil[tg]
+      if (oldUntil <= now) continue
+      let nextUntil = 0
+      for (const v of liveVoices) {
+        if (v.ctx === ctx && v.group !== tg && v.duckUntil !== undefined && v.duckUntil > nextUntil) {
+          nextUntil = v.duckUntil
+        }
+      }
+      const params = [bus.groupSfx[tg].gain, bus.groupRev[tg].gain]
+      if (nextUntil <= now) {
+        bus.duckUntil[tg] = 0
+        bus.duckLevel[tg] = 1
+        for (const p of params) {
+          p.cancelScheduledValues(now)
+          p.setValueAtTime(p.value, now)
+          p.linearRampToValueAtTime(1, now + DUCK_RELEASE)
+        }
+      } else if (nextUntil < oldUntil) {
+        bus.duckUntil[tg] = nextUntil
+        for (const p of params) {
+          p.cancelScheduledValues(oldUntil)
+          p.setValueAtTime(bus.duckLevel[tg], nextUntil)
+          p.linearRampToValueAtTime(1, nextUntil + DUCK_RELEASE)
+        }
+      }
+    }
+  } catch { /* context gone */ }
+}
+
+/** Fade out and cut ringing synthesized sounds (all, or only one mixer group). */
+export function stopSynth(group?: SoundGroup): void {
+  const affectedContexts = new Set<BaseAudioContext>()
   for (const v of liveVoices) {
+    if (group !== undefined && v.group !== group) continue
+    liveVoices.delete(v)
+    if (v.duckUntil !== undefined) {
+      affectedContexts.add(v.ctx)
+    }
     try {
       const now = v.sfx.context.currentTime
       for (const g of [v.sfx.gain, v.rev.gain]) {
@@ -197,7 +327,9 @@ export function stopSynth(): void {
       }, 100)
     } catch { /* context gone */ }
   }
-  liveVoices.clear()
+  for (const ctx of affectedContexts) {
+    syncDuckAfterStop(ctx)
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -789,6 +921,16 @@ const RECIPES: Record<SynthKey, Recipe> = {
     timpani(v, t + 0.5, 38, 0.55, k)
   },
 
+  // Resonant D major triumph chord with a timpani hit, then an echoing stone settle
+  bossDefeated(v, t, k) {
+    timpani(v, t, 38, 0.6, k)
+    brass(v, t, [38, 50, 57, 62, 66, 69], 2.0, 0.32, k, 0.05)
+    choir(v, t + 0.08, D_MAJ, 0.25, 0.9, 1.5, 0.26, k)
+    thud(v, t + 1.35, 95 * k, 36 * k, 0.45, 0.55)
+    grind(v, t + 1.45, 1.1, 0.22, 240 * k, 140 * k, -0.25)
+    dust(v, t + 1.85, 0.9, 0.05)
+  },
+
   // The floor lurching, columns sliding and locking
   shift(v, t, k) {
     thud(v, t, 95 * k, 38 * k, 0.6, 0.6)
@@ -809,6 +951,67 @@ const RECIPES: Record<SynthKey, Recipe> = {
     thud(v, t + 0.09, 190 * k, 60 * k, 0.45, 0.18)
     // A low dissonant ring hangs in the air after the snap
     bell(v, t + 0.1, 61, 0.05, 1.0, 0.7, k, 0, 0.3, 2.37)
+  },
+
+  // Low, hollow bell toll with a soft dark hum underneath
+  playerDown(v, t, k) {
+    prayerBell(v, t, 50, 0.15, k, 0.85)
+    hum(v, t + 0.05, 2.4, 73.4 * k, 0.09, 150, 3.5)
+  },
+
+  // Eerie winding-maze shimmer: rising-then-falling detuned swirl and breathy noise fading away
+  playerVanished(v, t, k) {
+    breath(v, t, 1.3, 0.11, 550 * k, 2200 * k, 0.85, 1.5, -0.25)
+    breath(v, t + 0.7, 1.6, 0.08, 2000 * k, 340 * k, 0.9, 1.4, 0.25)
+    converge(v, t + 0.05, 62, 0.85, 1.7, 0.09, k)
+    for (const [note, peakMult, endMult, pan0, pan1] of [[74, 1.12, 0.84, -0.65, 0.55], [77, 1.09, 0.79, 0.65, -0.55]] as const) {
+      const f = mtof(note) * k
+      const o = O('sine', f, t, t + 2.2)
+      o.frequency.setValueAtTime(f, t)
+      o.frequency.exponentialRampToValueAtTime(f * peakMult, t + 0.75)
+      o.frequency.exponentialRampToValueAtTime(f * endMult, t + 2.15)
+      const p = ac.createStereoPanner()
+      p.pan.setValueAtTime(pan0, t)
+      p.pan.linearRampToValueAtTime(pan1, t + 2.15)
+      const g = G(0); swell(g.gain, t, 0.35, 0.045, 0.4, 1.4)
+      o.connect(p); p.connect(g)
+      out(g, v, 0.35, 0.95)
+    }
+    shimmer(v, t + 0.25, 1.6, 0.022, k, 12)
+  },
+
+  // Heavy descending basalt rumble fading to silence, ending on a quiet low D minor drone
+  partyWipe(v, t, k) {
+    boom(v, t, 0.75, 2.4, k, 68)
+    const sub = O('sine', 62 * k, t, t + 3.2)
+    sub.frequency.setValueAtTime(62 * k, t)
+    sub.frequency.exponentialRampToValueAtTime(24 * k, t + 2.8)
+    const subG = G(0); swell(subG.gain, t, 0.08, 0.5, 0.7, 2.3)
+    sub.connect(subG)
+    out(subG, v, 0.9, 0.3)
+    grind(v, t + 0.08, 2.8, 0.38, 360 * k, 110 * k, -0.3)
+    grind(v, t + 0.16, 2.7, 0.25, 390 * k, 120 * k, 0.3)
+    thud(v, t + 0.25, 115 * k, 38 * k, 0.48, 0.5)
+    thud(v, t + 0.95, 95 * k, 34 * k, 0.38, 0.5)
+    thud(v, t + 1.85, 82 * k, 30 * k, 0.28, 0.45)
+    dust(v, t + 1.1, 1.5, 0.05)
+
+    const droneStart = t + 1.4, droneEnd = t + 4.35, sum = G(1)
+    const notes = [38, 45, 50, 53]
+    for (const n of notes) {
+      for (const det of [-5, 5]) {
+        const o = O('sawtooth', mtof(n) * k, droneStart, droneEnd)
+        o.detune.value = det
+        const g = G(0.2 / notes.length); o.connect(g); g.connect(sum)
+      }
+    }
+    const lp = F('lowpass', 420, 1.0)
+    lp.frequency.setValueAtTime(420, droneStart)
+    lp.frequency.exponentialRampToValueAtTime(110, droneEnd - 0.05)
+    const dg = G(0); swell(dg.gain, droneStart, 0.7, 0.12, 0.5, 1.7)
+    sum.connect(lp); lp.connect(dg)
+    out(dg, v, 0.5, 0.75, -0.15)
+    out(dg, v, 0.3, 0.55, 0.15)
   },
 
   // ---- Loot, by the best item in the drop ----
@@ -980,15 +1183,72 @@ const RECIPES: Record<SynthKey, Recipe> = {
     ;[74, 81, 86, 90].forEach((n, i) => bell(v, hit + i * 0.05, n, 0.08, 1.6, 0.7, k, (i / 3 - 0.5) * 1.2))
     shimmer(v, hit + 0.15, 1.3, 0.04, k, 18)
   },
+
+  // ---- Run & room cues ----
+
+  // Party escapes with its loot: warm rising D major brass, golden chimes and coins
+  extractSuccess(v, t, k) {
+    breath(v, t, 0.55, 0.07, 420 * k, 1800 * k, 0.45, 1.0)
+    brass(v, t + 0.04, [50, 57, 62, 66], 0.7, 0.19, k, 0.16)
+    brass(v, t + 0.5, [50, 57, 62, 66, 69, 74], 1.7, 0.27, k, 0.22)
+    coins(v, t + 0.35, 5, 0.08, k, 0.55)
+    ;[74, 78, 81, 86, 90].forEach((n, i) => bell(v, t + 0.55 + i * 0.1, n, 0.07, 1.35, 0.6, k, (i / 4 - 0.5) * 1.2))
+    shimmer(v, t + 0.8, 1.1, 0.025, k, 10)
+  },
+
+  // Legendary boss cleared: timpani roll into full D major brass, choir, rising shimmer and gold chimes
+  fullClear(v, t, k) {
+    for (let i = 0; i < 4; i++) timpani(v, t + i * 0.09, 38, 0.22 + i * 0.08, k)
+    brass(v, t, [50, 57, 62, 66], 0.55, 0.24, k, 0.12)
+    const hit = t + 0.45
+    timpani(v, hit, 38, 0.68, k)
+    prayerBell(v, hit, 50, 0.14, k, 0.7)
+    brass(v, hit, [38, 50, 57, 62, 66, 69, 74], 2.7, 0.36, k, 0.12)
+    choir(v, hit + 0.1, [50, 62, 66, 69, 74, 78], 0.45, 1.5, 1.8, 0.32, k)
+    breath(v, hit + 0.1, 1.6, 0.12, 600 * k, 4200 * k, 0.75, 0.9)
+    coins(v, hit + 0.25, 10, 0.085, k, 0.8)
+    ;[74, 78, 81, 86, 88, 90, 93, 98, 102].forEach((n, i) => bell(v, hit + 0.2 + i * 0.09, n, 0.07, 1.9, 0.75, k, (i / 8 - 0.5) * 1.6))
+    shimmer(v, hit + 0.3, 1.2, 0.03, k, 14)
+    shimmer(v, hit + 1.1, 1.8, 0.042, k, 20)
+  },
+
+  // Safe room entered: calm major-9th chime in D over a soft breath of air
+  reprieve(v, t, k) {
+    breath(v, t, 1.3, 0.09, 1400 * k, 420 * k, 0.75, 1.1)
+    ;[74, 78, 81, 88].forEach((n, i) => bell(v, t + 0.08 + i * 0.11, n, 0.06, 1.6, 0.75, k, (i / 3 - 0.5) * 0.8, 0.45))
+  },
+
+  // Closing Ring tightens: rising stone scrape locking into a low thud and grit
+  ringAdvance(v, t, k) {
+    grind(v, t, 0.95, 0.44, 220 * k, 640 * k, -0.25)
+    grind(v, t + 0.05, 0.9, 0.22, 260 * k, 720 * k, 0.25)
+    thud(v, t + 0.92, 105 * k, 38 * k, 0.58, 0.45)
+    noiseBurst(v, t + 0.92, 'highpass', 2600, 0.7, 0.2, 0.04, 0.12)
+    dust(v, t + 0.95, 0.5, 0.06)
+  },
+
+  // Fortune Die spent: bouncing clicks slowing on stone, ending with a bright crystal ping
+  fortuneDie(v, t, k) {
+    const bounces = [0, 0.045, 0.1, 0.17, 0.26, 0.37]
+    bounces.forEach((dt, i) => {
+      const decay = 1 - i * 0.08, pan = rand(-0.35, 0.35)
+      noiseBurst(v, t + dt, 'bandpass', rand(1800, 3200) * k, 2.2, 0.16 * decay, 0.018, 0.2, pan)
+      ping(v, t + dt, rand(1400, 2200) * k, 0.045 * decay, pan, 0.15)
+    })
+    ping(v, t + 0.48, mtof(98) * k, 0.085, 0, 0.35)
+    bell(v, t + 0.48, 98, 0.035, 0.42, 0.35, k)
+  },
 }
 
 /** How long each recipe rings, in seconds. */
 const LENGTH: Partial<Record<SynthKey, number>> = {
   deal: 0.8, dim: 1.2, flipNew: 1, flipDeepened: 1.3, flipHidden: 2.4, fuseLead: 0.4, flipFused: 2.3, evolveLead: 0.4, flipEvolved: 2.6,
-  accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, bossPhase2: 3.2, shift: 2, trap: 1.3,
+  accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, bossPhase2: 3.2, bossDefeated: 3.5, shift: 2, trap: 1.3,
+  playerDown: 3, playerVanished: 2.5, partyWipe: 4.5,
   lootCommon: 0.6, lootUncommon: 1.6, lootRare: 2, lootVeryRare: 2.6, lootLegendary: 4.6,
   fusionDone: 2.4, evolutionDone: 2.8, lore: 3.2, spendBasalts: 1.4, spendDevotions: 2.6,
   vaultOpen: 6, relicClaimed: 3, relicWake: 3.4,
+  extractSuccess: 3, fullClear: 5, reprieve: 2.5, ringAdvance: 1.6, fortuneDie: 1,
 }
 
 /**
@@ -1001,8 +1261,17 @@ const TRIM: Partial<Record<SynthKey, number>> = {
   deal: 1.74, dim: 0.36, flipNew: 2.88, flipDeepened: 2.72, flipHidden: 0.67, fuseLead: 1, flipFused: 0.85, evolveLead: 0.85, flipEvolved: 0.5,
   accentThils: 1.33, claimed: 2.75, conditionMet: 0.87, roomOpen: 0.45, bossReveal: 0.7,
   bossPhase2: 0.7, // estimate (not measured; matched to bossReveal)
+  bossDefeated: 0.7, // estimate (not measured; near bossReveal)
   shift: 1.64, trap: 2.6,
+  playerDown: 0.65, // estimate (not measured; below dungeon cues, quieter than trap)
+  playerVanished: 0.75, // estimate (not measured; light and mysterious)
+  partyWipe: 0.55, // estimate (not measured; heavy rumble near roomOpen/bossReveal)
   loot: 1.88, lootCommon: 3.09, lootUncommon: 1.88, lootRare: 2.37, lootVeryRare: 2.88, lootLegendary: 0.87,
   fusionDone: 0.75, evolutionDone: 1.23, lore: 1.11, spendBasalts: 0.56, spendDevotions: 0.94,
   vaultOpen: 0.84, relicClaimed: 1.86, relicWake: 1.36,
+  extractSuccess: 1.1, // estimate (not measured; dungeon-cue range, lighter than fullClear)
+  fullClear: 0.85, // estimate (not measured; near vaultOpen, most triumphant)
+  reprieve: 2.4, // estimate (not measured; UI-chime loudness, louder than deal)
+  ringAdvance: 1.6, // estimate (not measured; mid loudness matched to shift)
+  fortuneDie: 2.4, // estimate (not measured; UI-chime loudness)
 }

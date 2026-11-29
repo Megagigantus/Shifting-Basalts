@@ -3,7 +3,7 @@ import confetti from 'canvas-confetti'
 import gsap from 'gsap'
 import { combination } from '../../rules/boons'
 import { BoonIcon } from '../../ui/BoonIcon'
-import { playSound, stopAllSounds } from '../audio'
+import { playSound, stopSounds } from '../audio'
 import type { MomentPlayerProps } from '../moduleTypes'
 import { revealOrder, type RevealCard } from '../revealTier'
 import { accentById, THEME, tierById } from '../theme'
@@ -296,7 +296,7 @@ function PhoneBoonReveal({
     if (!skipped) return
     timelineRef.current?.kill()
     timelineRef.current = null
-    stopAllSounds()
+    stopSounds('cinematic')
     confettiRef.current?.reset()
     finishOnce()
   }, [skipped, finishOnce])
@@ -305,7 +305,7 @@ function PhoneBoonReveal({
     const activeCards = cardsRef.current
     if (!handCharacterId || activeCards.length === 0) return
     if (skippedRef.current) {
-      stopAllSounds()
+      stopSounds('cinematic')
       finishOnce()
       return
     }
