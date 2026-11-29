@@ -37,8 +37,10 @@ function restlessCount(pressures: string[]): number {
 function populate(state: RunState, room: Room, random: Random): Room {
   const { run } = state
   const living = state.players.filter((p) => p.alive)
-  // A new fight starts unhurt.
-  room = { ...room, hp: emptyHp() }
+  // A new fight starts unhurt and unmarked.
+  const nextRoom = { ...room, hp: emptyHp() }
+  delete nextRoom.marks
+  room = nextRoom
   if (room.kind === 'reprieve') return { ...room, encounter: null, boss: null, shifts: [], map: null, ring: null }
   if (room.kind === 'boss') {
     const id = state.dm?.bossId ?? pickBoss(run.floor, random)
@@ -99,6 +101,7 @@ export function rerollBoss(state: RunState, random: Random): RunState {
       hp: emptyHp(),
       ...(room.legendary ? { legendary: { actionsUsed: 0, resistancesUsed: 0 } } : {}),
     }
+    delete bossRoom.marks
     return withRoom(next, { ...bossRoom, map: placeArena(bossRoom) })
   }
   return next
@@ -358,6 +361,43 @@ export function rerollEncounter(state: RunState, random: Random): RunState {
 
 export const PUDDLES: { id: string; label: string; rider: string | null }[] = markersData.puddles
 export const PUDDLE_SUMMARY: string = markersData.puddleSummary
+export const ENEMY_CONDITIONS: { id: string; label: string }[] = markersData.enemyConditions
+
+function requireTrackerRoom(state: RunState, key: string): Room {
+  const room = state.dm?.room
+  if (!room) throw new Error("There's no room to tag anything in.")
+  const ctx = { partyLevel: state.run.partyLevel, pressures: state.run.pressures }
+  if (!hpTrackers(room, ctx).some((t) => t.key === key)) {
+    throw new Error("That creature isn't in this room.")
+  }
+  return room
+}
+
+/** Toggle a DM-only condition reminder tag on one HP tracker in the current room. */
+export function toggleMark(state: RunState, key: string, conditionId: string): RunState {
+  const room = requireTrackerRoom(state, key)
+  if (!ENEMY_CONDITIONS.some((c) => c.id === conditionId)) {
+    throw new Error('Unknown condition.')
+  }
+  const current = room.marks?.[key] ?? []
+  const nextSet = new Set(current)
+  if (nextSet.has(conditionId)) nextSet.delete(conditionId)
+  else nextSet.add(conditionId)
+  const ordered = ENEMY_CONDITIONS.map((c) => c.id).filter((id) => nextSet.has(id))
+  const marks = { ...(room.marks ?? {}) }
+  if (ordered.length === 0) delete marks[key]
+  else marks[key] = ordered
+  return withRoom(state, { ...room, marks })
+}
+
+/** Remove all DM-only condition reminder tags from one HP tracker in the current room. */
+export function clearMarks(state: RunState, key: string): RunState {
+  const room = requireTrackerRoom(state, key)
+  if (!room.marks || !(key in room.marks)) return state
+  const marks = { ...room.marks }
+  delete marks[key]
+  return withRoom(state, { ...room, marks })
+}
 
 /** Add or remove one Elemental Residue puddle of a given type in the current fight room. */
 export function changePuddles(state: RunState, puddleId: string, delta: 1 | -1): RunState {

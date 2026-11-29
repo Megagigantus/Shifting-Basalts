@@ -14,5 +14,22 @@
     { "id": "psychic", "label": "Psychic", "rider": null }
   ],
   "puddleSources": { "boons": ["elemental-residue"], "evolutions": ["battlefield-artist"], "combinations": ["dragnet"] },
-  "enemyConditions": []
+  "enemyConditions": [
+    { "id": "blinded", "label": "Blinded" },
+    { "id": "charmed", "label": "Charmed" },
+    { "id": "deafened", "label": "Deafened" },
+    { "id": "frightened", "label": "Frightened" },
+    { "id": "grappled", "label": "Grappled" },
+    { "id": "incapacitated", "label": "Incapacitated" },
+    { "id": "invisible", "label": "Invisible" },
+    { "id": "paralyzed", "label": "Paralyzed" },
+    { "id": "petrified", "label": "Petrified" },
+    { "id": "poisoned", "label": "Poisoned" },
+    { "id": "prone", "label": "Prone" },
+    { "id": "restrained", "label": "Restrained" },
+    { "id": "stunned", "label": "Stunned" },
+    { "id": "unconscious", "label": "Unconscious" },
+    { "id": "marked", "label": "Marked" },
+    { "id": "concentrating", "label": "Concentrating" }
+  ]
 }

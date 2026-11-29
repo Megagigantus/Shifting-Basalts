@@ -73,6 +73,8 @@ export interface Room {
   legendary?: { actionsUsed: number; resistancesUsed: number }
   /** Elemental Residue puddles in this room, by puddle id (counts above 0 only). Public. */
   puddles?: Record<string, number>
+  /** DM-only reminder tags per HP tracker key (enemyConditions ids). Never in the player view. */
+  marks?: Record<string, string[]>
 }
 
 const roll =(sides: number, random: Random) => 1 + Math.floor(random() * sides)

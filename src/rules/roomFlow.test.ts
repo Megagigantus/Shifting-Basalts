@@ -4,9 +4,11 @@ import type { RunState } from '../model/run'
 import {
   changeHp,
   changePuddles,
+  clearMarks,
   clearPuddles,
   cycleShift,
   declineReprieve,
+  ENEMY_CONDITIONS,
   enterRoom,
   hide,
   legendaryLimits,
@@ -27,6 +29,7 @@ import {
   spendHiddenSight,
   spendLegendary,
   startFloor,
+  toggleMark,
 } from './roomFlow'
 import { conditionOf } from './rooms'
 import { clearRoom, defeatBoss, descend, markDead, newRunState } from './runFlow'
@@ -58,6 +61,8 @@ const bossRoom = (chars = [char('a'), char('b')], pressures: string[] = []) => {
   for (let i = 0; i < 4; i++) state = enterRoom(clearRoom(state, 'combat'), seeded(70 + i))
   return state
 }
+
+const ctx = (s: RunState) => ({ partyLevel: s.run.partyLevel, pressures: s.run.pressures })
 
 describe('entering rooms', () => {
   it('a new run plans floor 1 and enters room 1, with a player view', () => {
@@ -288,8 +293,6 @@ describe('the DM-only part of a run', () => {
 })
 
 describe('HP tracking', () => {
-  const ctx = (s: RunState) => ({ partyLevel: s.run.partyLevel, pressures: s.run.pressures })
-
   it('tracks each creature separately, Bloodied at half HP, and players see only the count', () => {
     let state = reveal(start(), 'enemies')
     const t = hpTrackers(state.dm!.room!, ctx(state))
@@ -801,5 +804,90 @@ describe('Elemental Residue puddles', () => {
       expect(entry?.rider).not.toBeNull()
       expect(entry?.rider?.length).toBeGreaterThan(0)
     }
+  })
+})
+
+describe('enemy condition marks', () => {
+  it('toggling adds then removes in ENEMY_CONDITIONS order, and deletes empty tracker keys', () => {
+    let state = start()
+    const [t] = hpTrackers(state.dm!.room!, ctx(state))
+
+    state = toggleMark(state, t.key, 'marked')
+    expect(state.dm?.room?.marks?.[t.key]).toEqual(['marked'])
+
+    state = toggleMark(state, t.key, 'blinded')
+    expect(state.dm?.room?.marks?.[t.key]).toEqual(['blinded', 'marked'])
+
+    state = toggleMark(state, t.key, 'marked')
+    expect(state.dm?.room?.marks?.[t.key]).toEqual(['blinded'])
+
+    state = toggleMark(state, t.key, 'blinded')
+    expect(t.key in (state.dm!.room!.marks ?? {})).toBe(false)
+  })
+
+  it('clearMarks removes the tracker key', () => {
+    let state = start()
+    const trackers = hpTrackers(state.dm!.room!, ctx(state))
+    const first = trackers[0]
+    state = toggleMark(toggleMark(state, first.key, 'stunned'), first.key, 'concentrating')
+    expect(state.dm?.room?.marks?.[first.key]).toEqual(['stunned', 'concentrating'])
+
+    state = clearMarks(state, first.key)
+    expect(first.key in (state.dm!.room!.marks ?? {})).toBe(false)
+  })
+
+  it('throws on unknown condition, unknown tracker key, or when there is no room', () => {
+    const state = start()
+    const [t] = hpTrackers(state.dm!.room!, ctx(state))
+    expect(() => toggleMark(state, t.key, 'floating')).toThrow('Unknown condition.')
+    expect(() => toggleMark(state, 'enemy:99:0', 'stunned')).toThrow("That creature isn't in this room.")
+    expect(() => clearMarks(state, 'enemy:99:0')).toThrow("That creature isn't in this room.")
+
+    const noRoom = enterRoom(defeatBoss(bossRoom()), seeded(99))
+    expect(() => toggleMark(noRoom, 'boss', 'stunned')).toThrow("There's no room to tag anything in.")
+    expect(() => clearMarks(noRoom, 'boss')).toThrow("There's no room to tag anything in.")
+  })
+
+  it('works for a boss tracker', () => {
+    let boss = bossRoom()
+    const [t] = hpTrackers(boss.dm!.room!, ctx(boss))
+    boss = toggleMark(boss, t.key, 'stunned')
+    expect(boss.dm?.room?.marks?.[t.key]).toEqual(['stunned'])
+    boss = clearMarks(boss, t.key)
+    expect(t.key in (boss.dm!.room!.marks ?? {})).toBe(false)
+  })
+
+  it('run.roomView never contains the marks', () => {
+    let state = start()
+    const [t] = hpTrackers(state.dm!.room!, ctx(state))
+    state = toggleMark(state, t.key, 'concentrating')
+    const serialized = JSON.stringify(state.run.roomView)
+    expect(serialized).not.toContain('marks')
+    expect(serialized).not.toContain('concentrating')
+    expect('marks' in (state.run.roomView ?? {})).toBe(false)
+  })
+
+  it('marks start empty and are gone after entering the next room or rerolling the encounter', () => {
+    const initial = start()
+    expect('marks' in initial.dm!.room!).toBe(false)
+
+    const [t] = hpTrackers(initial.dm!.room!, ctx(initial))
+    const marked = toggleMark(initial, t.key, 'marked')
+    expect(marked.dm?.room?.marks?.[t.key]).toEqual(['marked'])
+
+    const nextRoom = enterRoom(clearRoom(marked, 'combat'), seeded(2))
+    expect('marks' in nextRoom.dm!.room!).toBe(false)
+
+    const rerolled = rerollEncounter(marked, seeded(3))
+    expect('marks' in rerolled.dm!.room!).toBe(false)
+
+    const rerolledRoom = rerollRoom(marked, seeded(4))
+    expect('marks' in rerolledRoom.dm!.room!).toBe(false)
+  })
+
+  it('room-markers JSON has unique enemyConditions ids', () => {
+    expect(ENEMY_CONDITIONS).toHaveLength(16)
+    const ids = ENEMY_CONDITIONS.map((c) => c.id)
+    expect(new Set(ids).size).toBe(ids.length)
   })
 })
