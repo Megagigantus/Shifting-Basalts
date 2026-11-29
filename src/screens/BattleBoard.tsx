@@ -1,11 +1,13 @@
 // The battle map board shared by the DM and player screens: map art, a 5 ft
-// grid, the entrance, painted areas (outlined) and pieces. Movable pieces can
-// be dragged, tapped to select and moved by tapping a square, or selected and
-// moved with the arrow keys; they snap to the grid and `onMove` saves them.
-// Removable pieces (objects, for the DM) show a small remove button when
-// selected. Callers decide what's on the board and what each viewer may move.
+// grid, the entrance, painted areas (outlined), spell area templates and pieces.
+// Movable pieces can be dragged, tapped to select and moved by tapping a square,
+// or selected and moved with the arrow keys; they snap to the grid and `onMove`
+// saves them. Removable pieces (objects, for the DM) show a small remove button
+// when selected. Callers decide what's on the board and what each viewer may move.
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { areaArtOf, dims, doorSquares, moveDistanceFeet, type MapArea, type Side } from '../rules/battleMap'
+import type { SpellTemplate } from '../rules/rooms'
+import { LINE_WIDTH_FEET, TEMPLATE_SHAPES } from '../rules/templates'
 import { artUrl, type ArtKind } from '../art'
 import { cx } from '../ui/tone'
 import { LIGHT_TINT, lightFlickerClass } from './RoomCard'
@@ -52,6 +54,7 @@ interface Props {
   /** Show column letters (A–N) along the top and row numbers (1–14) along the left. */
   labels?: boolean
   pieces: BoardPiece[]
+  templates?: SpellTemplate[]
   busy: boolean
   /** Closing Ring: how many squares deep the hazardous outer ring is (0 or unset for none). */
   ringWidth?: number
@@ -59,6 +62,7 @@ interface Props {
   style?: CSSProperties
   onMove: (key: string, x: number, y: number) => void
   onRemove?: (key: string) => void
+  onTemplateMove?: (id: string, x: number, y: number) => void
 }
 
 interface Drag {
@@ -71,12 +75,57 @@ interface Drag {
   movedSquare: boolean
 }
 
+interface TemplateDrag {
+  id: string
+  x: number
+  y: number
+  moved: boolean
+}
+
 const LABEL_SHADOW: CSSProperties = {
   textShadow: '0 1px 2px rgb(0 0 0 / 0.95), 0 0 4px rgb(0 0 0 / 0.8)',
 }
 const LABEL_CLASS = 'pointer-events-none absolute m-0.5 rounded-sm bg-stone-950/60 px-0.5 font-mono text-[0.7rem] font-semibold leading-tight text-stone-100'
 const HP_RING_R = 16
 const HP_RING_CIRCUMFERENCE = 2 * Math.PI * HP_RING_R
+const TEMPLATE_SHAPE_STYLE = {
+  fill: 'rgb(249 115 22 / 0.22)',
+  stroke: 'rgb(251 146 60 / 0.9)',
+  strokeWidth: 2,
+  vectorEffect: 'non-scaling-stroke' as const,
+}
+const TEMPLATE_LABEL_BY_ID = new Map(TEMPLATE_SHAPES.map((s) => [s.id, s.label.toLowerCase()]))
+
+function templateShapeLabel(shape: string): string {
+  return TEMPLATE_LABEL_BY_ID.get(shape) ?? shape.toLowerCase()
+}
+
+/** SVG element for a spell area template at (x, y) in square coordinates. */
+function renderTemplateShape(t: SpellTemplate, x: number, y: number) {
+  const len = t.size / 5
+  const rotate = `rotate(${t.angle} ${x} ${y})`
+  switch (t.shape) {
+    case 'circle':
+      return <circle key={t.id} cx={x} cy={y} r={len} {...TEMPLATE_SHAPE_STYLE} />
+    case 'cube':
+      return <rect key={t.id} x={x - len / 2} y={y - len / 2} width={len} height={len} transform={rotate} {...TEMPLATE_SHAPE_STYLE} />
+    case 'line': {
+      const w = LINE_WIDTH_FEET / 5
+      return <rect key={t.id} x={x} y={y - w / 2} width={len} height={w} transform={rotate} {...TEMPLATE_SHAPE_STYLE} />
+    }
+    case 'cone':
+      return (
+        <polygon
+          key={t.id}
+          points={`${x},${y} ${x + len},${y - len / 2} ${x + len},${y + len / 2}`}
+          transform={rotate}
+          {...TEMPLATE_SHAPE_STYLE}
+        />
+      )
+    default:
+      return null
+  }
+}
 
 /** Zero-based column index to spreadsheet-style label: 0 -> "A", 25 -> "Z", 26 -> "AA". */
 export function columnLabel(i: number): string {
@@ -110,17 +159,36 @@ function areaArtStyle(a: MapArea): CSSProperties | null {
   }
 }
 
-export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, flipArt = false, lighting, labels = false, pieces, busy, ringWidth = 0, style, onMove, onRemove }: Props) {
+export function BattleBoard({
+  squares: n,
+  entrance,
+  door,
+  areas = [],
+  mapArt,
+  flipArt = false,
+  lighting,
+  labels = false,
+  pieces,
+  templates = [],
+  busy,
+  ringWidth = 0,
+  style,
+  onMove,
+  onRemove,
+  onTemplateMove,
+}: Props) {
   const ring = Math.min(ringWidth, Math.floor(n / 2))
   const lightingTint = lighting ? LIGHT_TINT[lighting] : undefined
   const boardRef = useRef<HTMLDivElement>(null)
   const downOnPieceRef = useRef(false)
   const deselectedKeyRef = useRef<string | null>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
+  const [tplDrag, setTplDrag] = useState<TemplateDrag | null>(null)
   /** A dropped position, shown until the piece's saved position changes. */
   const [dropped, setDropped] = useState<{ key: string; x: number; y: number; fromX: number; fromY: number } | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const pct = (v: number) => `${(v / n) * 100}%`
+  const templatePos = (t: SpellTemplate) => (tplDrag?.id === t.id ? { x: tplDrag.x, y: tplDrag.y } : { x: t.x, y: t.y })
 
   useEffect(() => {
     if (!selected) return
@@ -162,9 +230,14 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
       className="battle-map"
       style={style}
       onPointerDown={(e) => {
-        downOnPieceRef.current = e.target instanceof Element && Boolean(e.target.closest('.map-piece'))
+        downOnPieceRef.current = e.target instanceof Element && Boolean(e.target.closest('.map-piece, .map-template-handle'))
       }}
       onPointerMove={(e) => {
+        if (tplDrag) {
+          const at = toSquares(e)
+          setTplDrag({ id: tplDrag.id, x: at.x, y: at.y, moved: true })
+          return
+        }
         if (!drag) return
         const at = toSquares(e)
         const nextX = at.x - drag.dx
@@ -175,6 +248,11 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
         setDrag({ ...drag, x: nextX, y: nextY, movedSquare })
       }}
       onPointerUp={() => {
+        if (tplDrag) {
+          if (tplDrag.moved && onTemplateMove) onTemplateMove(tplDrag.id, tplDrag.x, tplDrag.y)
+          setTplDrag(null)
+          return
+        }
         if (!drag) return
         const p = pieces.find((q) => q.key === drag.key)
         if (p) {
@@ -194,12 +272,13 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
       onPointerCancel={() => {
         downOnPieceRef.current = false
         setDrag(null)
+        setTplDrag(null)
       }}
       onClick={(e) => {
         const startedOnPiece = downOnPieceRef.current
         downOnPieceRef.current = false
         if (startedOnPiece) return
-        if (e.target instanceof Element && e.target.closest('.map-piece')) return
+        if (e.target instanceof Element && e.target.closest('.map-piece, .map-template-handle')) return
         if (busy || !selected) return
         const p = pieces.find((q) => q.key === selected)
         if (!p || !p.movable) return
@@ -266,6 +345,19 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
             </span>
           ))}
         </>
+      )}
+      {templates.length > 0 && (
+        <svg
+          className="pointer-events-none absolute inset-0 h-full w-full"
+          viewBox={`0 0 ${n} ${n}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          {templates.map((t) => {
+            const pos = templatePos(t)
+            return renderTemplateShape(t, pos.x, pos.y)
+          })}
+        </svg>
       )}
       {pieces.map((p) => {
         const { w, h } = dims(p)
@@ -438,6 +530,56 @@ export function BattleBoard({ squares: n, entrance, door, areas = [], mapArt, fl
             {a.name}
           </span>
         ))}
+      {templates.map((t) => {
+        const pos = templatePos(t)
+        const shapeLabel = templateShapeLabel(t.shape)
+        return (
+          <span
+            key={`tpl-label:${t.id}`}
+            style={{ left: pct(pos.x), top: pct(pos.y) }}
+            className={cx(
+              'pointer-events-none absolute z-[4] whitespace-nowrap rounded-full border border-orange-400/40 bg-stone-950/85 px-1.5 py-0.5 font-mono text-[0.65rem] font-semibold leading-tight text-orange-200 shadow',
+              pos.y >= n - 0.6 ? '-translate-y-full -mt-2' : 'mt-2.5',
+              pos.x <= 0.6 ? 'ml-1' : pos.x >= n - 0.6 ? '-translate-x-full -ml-1' : '-translate-x-1/2',
+            )}
+          >
+            {t.size} ft {shapeLabel}
+          </span>
+        )
+      })}
+      {onTemplateMove &&
+        templates.map((t) => {
+          const pos = templatePos(t)
+          const shapeLabel = templateShapeLabel(t.shape)
+          const isDragging = tplDrag?.id === t.id
+          return (
+            <button
+              key={`tpl-handle:${t.id}`}
+              type="button"
+              className={cx(
+                'map-template-handle absolute z-10 -translate-x-1/2 -translate-y-1/2 touch-none rounded-full border-2 border-amber-400 bg-stone-950/85 p-0 shadow-md hover:bg-stone-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300',
+                isDragging ? 'cursor-grabbing ring-2 ring-amber-300/60' : 'cursor-grab',
+              )}
+              style={{ left: pct(pos.x), top: pct(pos.y), width: pct(0.45), height: pct(0.45) }}
+              aria-label={`Move the ${t.size} ft ${shapeLabel} template`}
+              aria-disabled={busy}
+              title={`Move ${t.size} ft ${shapeLabel} (drag or arrow keys)`}
+              onPointerDown={(e) => {
+                if (busy) return
+                e.preventDefault()
+                e.currentTarget.focus()
+                boardRef.current?.setPointerCapture?.(e.pointerId)
+                setTplDrag({ id: t.id, x: t.x, y: t.y, moved: false })
+              }}
+              onKeyDown={(e) => {
+                const step = { ArrowLeft: [-0.5, 0], ArrowRight: [0.5, 0], ArrowUp: [0, -0.5], ArrowDown: [0, 0.5] }[e.key]
+                if (!step || busy) return
+                e.preventDefault()
+                onTemplateMove(t.id, t.x + step[0], t.y + step[1])
+              }}
+            />
+          )
+        })}
     </div>
   )
 }

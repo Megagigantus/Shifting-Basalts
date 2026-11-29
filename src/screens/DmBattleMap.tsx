@@ -10,6 +10,7 @@ import { bossBloodied, hpTrackers } from '../rules/hp'
 import { ringOf } from '../rules/closingRing'
 import { arenaOf, currentForm, inPhase, mapPhase, PALETTE, type MapPiece } from '../rules/battleMap'
 import { dropMapObject, layOutMap, moveMapPiece, removeMapObject, swapBossForm } from '../rules/roomFlow'
+import { moveTemplate } from '../rules/templates'
 import { moveToken, roomKeyOf, useTokens } from '../runStore'
 import { artUrl } from '../art'
 import { BattleBoard } from './BattleBoard'
@@ -175,10 +176,12 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
         lighting={room.lighting}
         labels
         pieces={pieces}
+        templates={room.templates ?? []}
         busy={busy}
         ringWidth={ring?.width ?? 0}
         onMove={onMove}
         onRemove={(key) => act((s) => removeMapObject(s, key))}
+        onTemplateMove={(id, x, y) => act((s) => moveTemplate(s, id, x, y))}
       />
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2 text-xs text-stone-300">

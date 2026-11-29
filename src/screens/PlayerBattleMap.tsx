@@ -77,6 +77,7 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
         lighting={view.lighting}
         labels={labels}
         pieces={pieces}
+        templates={view.templates ?? []}
         busy={false}
         ringWidth={view.ring?.width ?? 0}
         style={boardMaxWidth ? { maxWidth: boardMaxWidth } : undefined}
