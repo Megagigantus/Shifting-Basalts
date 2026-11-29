@@ -4,7 +4,7 @@
 import { portraitHonors } from '../rules/portraitHonors'
 import { Portrait } from '../ui/Portrait'
 import { useEffect, useRef, useState } from 'react'
-import { Compass, Crosshair, Hourglass, Skull, Sparkles } from 'lucide-react'
+import { Compass, Crosshair, Hourglass, LayoutGrid, Skull, Sparkles } from 'lucide-react'
 import { lostAndFoundLeft, returnFromMaze, vanishNote, vanishTiming } from '../rules/lostAndFound'
 import type { Character } from '../model/character'
 import type { RoomKind, RunPlayer, RunResult, RunState } from '../model/run'
@@ -53,7 +53,8 @@ const ROOM_LABELS = { combat: 'Combat', elite: 'Elite', reprieve: 'Reprieve', bo
 const SMALL_BUTTON = 'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50'
 const ACTION_BUTTON = 'inline-flex items-center gap-1.5 rounded-lg border-0 px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50'
 
-const COMBAT_FOCUS_KEY = 'sb.combatFocus'
+// Combat Focus is the default; this remembers when the DM picks the Detailed view instead.
+const DETAILED_VIEW_KEY = 'sb.detailedView'
 
 type FocusTab = 'fight' | 'room' | 'party'
 const FOCUS_TABS: readonly { id: FocusTab; label: string }[] = [
@@ -64,15 +65,15 @@ const FOCUS_TABS: readonly { id: FocusTab; label: string }[] = [
 
 function savedCombatFocus(): boolean {
   try {
-    return localStorage.getItem(COMBAT_FOCUS_KEY) === '1'
+    return localStorage.getItem(DETAILED_VIEW_KEY) !== '1'
   } catch {
-    return false
+    return true
   }
 }
 
 function saveCombatFocus(on: boolean) {
   try {
-    localStorage.setItem(COMBAT_FOCUS_KEY, on ? '1' : '0')
+    localStorage.setItem(DETAILED_VIEW_KEY, on ? '0' : '1')
   } catch {
     // Storage blocked (private window): the toggle still works for this session.
   }
@@ -397,19 +398,36 @@ export function RunTracker({ state, characters, onEnded }: Props) {
 
       {applies && (
         <div className="hidden lg:flex items-center justify-end">
-          <button
-            type="button"
-            aria-pressed={combatFocus}
-            onClick={toggleCombatFocus}
-            className={cx(
-              'hidden lg:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors',
-              combatFocus
-                ? 'border-amber-500/40 bg-amber-500/20 text-amber-200'
-                : 'border-stone-700 bg-stone-900 text-stone-200 hover:bg-stone-800',
-            )}
+          <div
+            role="group"
+            aria-label="Fight layout"
+            className="inline-flex items-center gap-0.5 rounded-lg border border-stone-800 bg-stone-900/80 p-0.5"
           >
-            <Crosshair size={14} /> Combat Focus
-          </button>
+            {[
+              { focus: true, label: 'Combat focus', icon: <Crosshair size={14} /> },
+              { focus: false, label: 'Detailed view', icon: <LayoutGrid size={14} /> },
+            ].map((option) => {
+              const active = combatFocus === option.focus
+              return (
+                <button
+                  key={option.label}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    if (!active) toggleCombatFocus()
+                  }}
+                  className={cx(
+                    'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold cursor-pointer transition-colors',
+                    active
+                      ? 'border-amber-500/40 bg-amber-500/20 text-amber-200'
+                      : 'border-transparent bg-transparent text-stone-400 hover:bg-stone-800 hover:text-stone-200',
+                  )}
+                >
+                  {option.icon} {option.label}
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
 
