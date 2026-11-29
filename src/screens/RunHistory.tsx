@@ -1,9 +1,9 @@
 // Past runs (design bible: App requirements > Characters, "run history").
 // The DM sees every run; players see the runs their characters were in.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, ClockArrowLeft } from 'lucide-react'
 import { PRESSURES } from '../rules/run'
-import { deleteRunHistory, useRunHistory, type RunHistoryEntry } from '../runStore'
+import { deleteRunHistory, fetchHistoryNotes, useRunHistory, type RunHistoryEntry } from '../runStore'
 import { ConfirmButton } from '../ui/ConfirmButton'
 import { LootNames } from '../ui/LootNames'
 import { Panel } from '../ui/Panel'
@@ -61,7 +61,7 @@ export function RunHistory({ characterIds, title = 'Run history', canDelete = fa
                   {e.results.map((r) => r.name).join(', ')} · party level {e.partyLevel}
                 </span>
               </button>
-              {isOpen && <HistoryDetails entry={e} onDelete={canDelete ? () => remove(e.id) : undefined} />}
+              {isOpen && <HistoryDetails entry={e} showDmNotes={canDelete} onDelete={canDelete ? () => remove(e.id) : undefined} />}
             </li>
           )
         })}
@@ -70,7 +70,30 @@ export function RunHistory({ characterIds, title = 'Run history', canDelete = fa
   )
 }
 
-function HistoryDetails({ entry: e, onDelete }: { entry: RunHistoryEntry; onDelete?: () => void }) {
+function HistoryDetails({
+  entry: e,
+  showDmNotes = false,
+  onDelete,
+}: {
+  entry: RunHistoryEntry
+  showDmNotes?: boolean
+  onDelete?: () => void
+}) {
+  const [notes, setNotes] = useState<{ entryId: string; text: string | null } | null>(null)
+
+  useEffect(() => {
+    if (!showDmNotes) return
+    let cancelled = false
+    fetchHistoryNotes(e.id).then((text) => {
+      if (!cancelled) setNotes({ entryId: e.id, text })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [e.id, showDmNotes])
+
+  const dmNotes = showDmNotes && notes?.entryId === e.id ? notes.text : null
+
   return (
     <div className="flex flex-col gap-2 border-t border-stone-800 p-2.5">
       <div className="flex flex-wrap gap-1.5">
@@ -112,6 +135,15 @@ function HistoryDetails({ entry: e, onDelete }: { entry: RunHistoryEntry; onDele
           Kept {e.lootShare.keptPercent}%: {e.lootShare.keptValue.toLocaleString()} credits of value, of which{' '}
           {e.lootShare.creditsPayout.toLocaleString()} was paid out in credits.
         </p>
+      )}
+      {dmNotes && (
+        <div className="flex flex-col gap-1 rounded-lg border border-stone-800 bg-stone-900/50 p-2">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[0.6875rem] font-semibold uppercase tracking-wide text-stone-400">DM notes</span>
+            <Pill>DM only</Pill>
+          </div>
+          <p className="m-0 whitespace-pre-wrap text-xs text-stone-300">{dmNotes}</p>
+        </div>
       )}
       {onDelete && (
         <div className="flex flex-wrap items-center gap-2 border-t border-stone-800 pt-2">

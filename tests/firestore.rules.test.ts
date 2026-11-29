@@ -68,6 +68,7 @@ beforeEach(async () => {
     await setDoc(doc(db, 'runs', 'r1', 'players', 'c1'), { slots: [] })
     await setDoc(doc(db, 'runs', 'r1', 'dmOnly', 'current'), { hiddenCondition: 3 })
     await setDoc(doc(db, 'runHistory', 'h1'), { result: 'extracted' })
+    await setDoc(doc(db, 'runHistory', 'h1', 'dmNotes', 'main'), { text: 'Secret DM note' })
   })
 })
 
@@ -1036,5 +1037,28 @@ describe('lore moments', () => {
     await assertFails(getDoc(doc(db, 'loreSummary', 'main')))
     await assertFails(getDoc(doc(db, 'loreNotes', PLAYER, 'notes', 'n1')))
     await assertFails(getDoc(doc(db, 'loreNotes', STRANGER, 'notes', 'n1')))
+  })
+})
+
+describe('run history DM notes', () => {
+  it('the DM can read and write them', async () => {
+    const ref = doc(as(DM), 'runHistory', 'h1', 'dmNotes', 'main')
+    await assertSucceeds(getDoc(ref))
+    await assertSucceeds(setDoc(ref, { text: 'Updated note' }))
+    await assertSucceeds(deleteDoc(ref))
+  })
+
+  it('a player cannot read or write them', async () => {
+    const ref = doc(as(PLAYER), 'runHistory', 'h1', 'dmNotes', 'main')
+    await assertFails(getDoc(ref))
+    await assertFails(setDoc(ref, { text: 'Sneaky edit' }))
+    await assertFails(deleteDoc(ref))
+  })
+
+  it('a stranger cannot read or write them', async () => {
+    const ref = doc(as(STRANGER), 'runHistory', 'h1', 'dmNotes', 'main')
+    await assertFails(getDoc(ref))
+    await assertFails(setDoc(ref, { text: 'Intruder note' }))
+    await assertFails(deleteDoc(ref))
   })
 })

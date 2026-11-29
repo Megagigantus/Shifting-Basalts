@@ -9,6 +9,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   increment,
   limit,
   onSnapshot,
@@ -197,6 +198,17 @@ export async function saveRunState(
       results,
       endedAt: serverTimestamp(),
     })
+    if (next.dm) {
+      try {
+        const notesSnap = await getDoc(doc(db, 'runs', id, 'dmOnly', 'notes'))
+        const text = notesSnap.exists() ? notesSnap.data().text : null
+        if (typeof text === 'string' && text.trim().length > 0) {
+          batch.set(doc(db, 'runHistory', id, 'dmNotes', 'main'), { text, savedAt: serverTimestamp() })
+        }
+      } catch {
+        // DM notes are optional: never block ending the run.
+      }
+    }
   }
 
   if (previous !== null) {
@@ -470,12 +482,29 @@ export interface RunHistoryEntry {
 }
 
 /**
- * DM only: delete one run's history entry. This removes the record only; the
- * rewards the run already gave its characters stay with them.
+ * DM only: delete one run's history entry (and any saved DM notes). This
+ * removes the record only; the rewards the run already gave its characters
+ * stay with them.
  */
 export async function deleteRunHistory(runId: string): Promise<void> {
   if (!db) throw new Error('Firebase is not set up.')
-  await deleteDoc(doc(db, 'runHistory', runId))
+  const batch = writeBatch(db)
+  batch.delete(doc(db, 'runHistory', runId))
+  batch.delete(doc(db, 'runHistory', runId, 'dmNotes', 'main'))
+  await batch.commit()
+}
+
+/** DM only: load the DM's private notes for an ended run, or null if none. */
+export async function fetchHistoryNotes(runId: string): Promise<string | null> {
+  if (!db) return null
+  try {
+    const snap = await getDoc(doc(db, 'runHistory', runId, 'dmNotes', 'main'))
+    if (!snap.exists()) return null
+    const text = snap.data().text
+    return typeof text === 'string' && text.trim().length > 0 ? text : null
+  } catch {
+    return null
+  }
 }
 
 /** The latest finished runs, newest first. */
