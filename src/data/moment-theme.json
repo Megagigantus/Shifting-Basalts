@@ -203,6 +203,7 @@
     "conditionMet": null,
     "roomOpen": null,
     "bossReveal": null,
+    "bossPhase2": null,
     "shift": null,
     "trap": null,
     "loot": null,

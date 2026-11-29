@@ -3,11 +3,11 @@
 // caller passes only what its viewer may see; the DM can mark items as hidden
 // so they show dashed and dimmed. Renders nothing until at least one picture
 // exists. Clicking a picture enlarges it.
-import type { CSSProperties } from 'react'
 import { artUrl, type ArtKind } from '../art'
 import { lightingName, shapeOf, sizeOf, terrainOf, trickOf } from '../rules/rooms'
 import { useLightbox } from '../ui/lightboxContext'
 import { cx } from '../ui/tone'
+import { LIGHT_TINT, lightFlickerClass } from './boardLook'
 
 interface Props {
   shape: string
@@ -32,20 +32,6 @@ interface Icon {
   id: string
   name: string
   url: string
-}
-
-/**
- * A wash over the banner so the lighting shows (same tints as before the
- * redesign). Flickering uses the room-flicker animation from index.css.
- */
-const LIGHT_TINT: Record<string, CSSProperties> = {
-  'dim-seam-light': { background: 'rgb(10 10 20 / 0.45)' },
-  'golden-light': { background: 'linear-gradient(to top, rgb(230 170 60 / 0.35), transparent 70%)' },
-  flickering: { background: 'rgb(10 10 20 / 0.55)' },
-  'magical-darkness': {
-    background:
-      'radial-gradient(circle at 25% 35%, rgb(0 0 0 / 0.85) 0 18%, transparent 30%), radial-gradient(circle at 70% 65%, rgb(0 0 0 / 0.85) 0 15%, transparent 27%)',
-  },
 }
 
 export function RoomCard({ shape, size, lighting, exits, trueExit, terrain, tricks, hidden, eyebrow, arenaId, arenaName }: Props) {
@@ -82,7 +68,7 @@ export function RoomCard({ shape, size, lighting, exits, trueExit, terrain, tric
           <div
             aria-hidden="true"
             style={LIGHT_TINT[lighting]}
-            className={cx('absolute inset-0', lighting === 'flickering' && 'animate-[room-flicker_3s_steps(2,jump-none)_infinite] motion-reduce:animate-none')}
+            className={cx('absolute inset-0', lightFlickerClass(lighting))}
           />
           <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/30 to-transparent" />
           <figcaption className="absolute inset-x-0 bottom-0 p-3 text-left">

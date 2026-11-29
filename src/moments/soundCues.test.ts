@@ -718,3 +718,20 @@ describe('checkSoundCues', () => {
     expect(problems.filter((p) => p.includes('bothBad'))).toHaveLength(2)
   })
 })
+
+describe('boss phase 2 cue', () => {
+  const bossView = (bloodied: boolean) => makeRoomView({ kind: 'boss', bossId: 'gatewright', bossBloodied: bloodied })
+  const withView = (view: RoomView): RunState => ({ ...makeState(), run: { ...makeState().run, roomView: view } })
+
+  it('plays once when the boss turns Bloodied in the same room', () => {
+    const before = withView(bossView(false))
+    const after = withView(bossView(true))
+    expect(cuesFromChange(before, after).map((c) => c.key)).toEqual(['bossPhase2'])
+    expect(cuesFromChange(after, withView(bossView(true))).map((c) => c.key)).toEqual([])
+  })
+
+  it('stays quiet when the boss stops being Bloodied, and routes to the table', () => {
+    expect(cuesFromChange(withView(bossView(true)), withView(bossView(false)))).toEqual([])
+    expect(SOUND_CUES.bossPhase2).toBe('table')
+  })
+})

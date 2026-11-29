@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { emptyDungeonLayer, emptyProfile, type Character } from '../model/character'
 import { newRunState } from './runFlow'
 import { changeHp, layOutMap, moveMapPiece, rerollEncounter, reveal, startFloor } from './roomFlow'
-import { areaArtOf, avoidSquares, entranceSquares, placeArena, footprint, mirrorMap, movePiece, placeMap, playerMap, startSquares, type BattleMap } from './battleMap'
+import { areaArtOf, avoidSquares, entranceSquares, placeArena, footprint, mirrorMap, moveDistanceFeet, movePiece, placeMap, playerMap, startSquares, type BattleMap } from './battleMap'
 import { mirroredTokenSpots } from '../screens/mapPieces'
 import type { BoardPiece } from '../screens/BattleBoard'
 import { hpTrackers } from './hp'
@@ -315,5 +315,25 @@ describe('area art', () => {
     expect(areaArtOf('pit')!.art).toBe('objects:pit')
     expect(artUrl('objects', 'pit')).not.toBeNull()
     expect(areaArtOf('ledge')).toBeUndefined()
+  })
+})
+
+describe('moveDistanceFeet', () => {
+  it('returns 0 for the same square', () => {
+    expect(moveDistanceFeet({ x: 4, y: 7 }, { x: 4, y: 7 })).toBe(0)
+  })
+
+  it('counts 5 ft per square orthogonally and diagonally', () => {
+    expect(moveDistanceFeet({ x: 2, y: 3 }, { x: 5, y: 3 })).toBe(15)
+    expect(moveDistanceFeet({ x: 2, y: 3 }, { x: 2, y: 6 })).toBe(15)
+    expect(moveDistanceFeet({ x: 1, y: 1 }, { x: 4, y: 4 })).toBe(15)
+    expect(moveDistanceFeet({ x: 2, y: 3 }, { x: 4, y: 4 })).toBe(10)
+  })
+
+  it('works in negative directions and rounds fractional inputs', () => {
+    expect(moveDistanceFeet({ x: 5, y: 3 }, { x: 2, y: 3 })).toBe(15)
+    expect(moveDistanceFeet({ x: 4, y: 4 }, { x: 1, y: 1 })).toBe(15)
+    expect(moveDistanceFeet({ x: 4, y: 4 }, { x: 2, y: 3 })).toBe(10)
+    expect(moveDistanceFeet({ x: 1.2, y: 2.8 }, { x: 3.9, y: 1.1 })).toBe(15)
   })
 })

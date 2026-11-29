@@ -623,3 +623,12 @@ export function movePiece(map: BattleMap, key: string, x: number, y: number): Ba
   if (cx === piece.x && cy === piece.y) return map
   return { ...map, pieces: map.pieces.map((p) => (p.key === key ? { ...p, x: cx, y: cy } : p)) }
 }
+
+/** Distance in feet between two squares (5 ft per square, diagonals included). */
+export function moveDistanceFeet(from: { x: number; y: number }, to: { x: number; y: number }): number {
+  const fx = Math.round(from.x)
+  const fy = Math.round(from.y)
+  const tx = Math.round(to.x)
+  const ty = Math.round(to.y)
+  return 5 * Math.max(Math.abs(tx - fx), Math.abs(ty - fy))
+}

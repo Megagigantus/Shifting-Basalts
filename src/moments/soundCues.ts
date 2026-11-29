@@ -95,6 +95,11 @@ function roomCues(
     return
   }
 
+  // The boss turns Bloodied (its phase 2). The picture is PhaseReveal; this is the sound.
+  if (nextRoom.bossId && !prevRoom.bossBloodied && nextRoom.bossBloodied) {
+    emit('bossPhase2', null)
+  }
+
   if ((nextRoom.shifts ?? []).length > (prevRoom.shifts ?? []).length) {
     emit('shift', null, { name: 'shift' })
   }

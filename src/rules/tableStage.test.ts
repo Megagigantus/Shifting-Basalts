@@ -6,6 +6,7 @@ import {
   clearTable,
   DEFAULT_STAGE,
   setCurtain,
+  setGridLabels,
   setTableLayout,
   showOnTable,
   stageOf,
@@ -28,7 +29,7 @@ const makeState = (tableStage?: RunState['run']['tableStage']): RunState => {
 
 function expectCompleteStage(stage: TableStage | null | undefined) {
   expect(stage).toBeTruthy()
-  expect(Object.keys(stage!).sort()).toEqual(['art', 'curtain', 'layout'])
+  expect(Object.keys(stage!).sort()).toEqual(['art', 'curtain', 'labels', 'layout'])
   for (const val of Object.values(stage!)) {
     expect(val).not.toBeUndefined()
   }
@@ -55,6 +56,7 @@ describe('stageOf', () => {
     expect(stage).toEqual({
       curtain: true,
       layout: 'balanced',
+      labels: true,
       art: null,
     })
     expectCompleteStage(stage)
@@ -72,6 +74,7 @@ describe('tableStage setters', () => {
     expect(next.run.tableStage).toEqual({
       curtain: true,
       layout: 'map',
+      labels: true,
       art: { src: '/art/boss.png', title: 'Boss', subtitle: 'Floor 1' },
     })
     expectCompleteStage(next.run.tableStage)
@@ -86,6 +89,7 @@ describe('tableStage setters', () => {
     expect(next.run.tableStage).toEqual({
       curtain: true,
       layout: 'map',
+      labels: true,
       art: { src: '/art/map.png', title: 'Maze', subtitle: null },
     })
     expectCompleteStage(next.run.tableStage)
@@ -103,6 +107,7 @@ describe('tableStage setters', () => {
     expect(withDetails.run.tableStage).toEqual({
       curtain: true,
       layout: 'map',
+      labels: true,
       art: { src: '/art/relic.png', title: 'Obsidian Key', subtitle: 'Found in vault' },
     })
     expectCompleteStage(withDetails.run.tableStage)
@@ -115,6 +120,7 @@ describe('tableStage setters', () => {
     expect(withDefaults.run.tableStage).toEqual({
       curtain: true,
       layout: 'map',
+      labels: true,
       art: { src: '/art/mystery.png', title: 'Untitled', subtitle: null },
     })
     expectCompleteStage(withDefaults.run.tableStage)
@@ -133,6 +139,7 @@ describe('tableStage setters', () => {
     expect(cleared.run.tableStage).toEqual({
       curtain: true,
       layout: 'map',
+      labels: true,
       art: null,
     })
     expectCompleteStage(cleared.run.tableStage)
@@ -152,5 +159,14 @@ describe('tableStage setters', () => {
     clearTable(original)
 
     expect(original).toEqual(snapshot)
+  })
+})
+
+describe('grid labels', () => {
+  it('default on, toggle off and on, and repair a missing value', () => {
+    expect(stageOf(makeState().run).labels).toBe(true)
+    const off = setGridLabels(makeState(), false)
+    expect(off.run.tableStage).toEqual({ curtain: false, layout: 'balanced', labels: false, art: null })
+    expect(setGridLabels(off, true).run.tableStage?.labels).toBe(true)
   })
 })

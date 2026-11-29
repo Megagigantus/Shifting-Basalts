@@ -1,0 +1,13 @@
+{
+  "_note": "Spell area templates the DM can drop on the battle map. size is in feet. anchor: 'center' = the shape is centred on its point (circle radius = size, cube side = size); 'origin' = the shape starts at its point and extends in its facing direction (cone length = size and its end is as wide as it is long; line length = size, width = lineWidthFeet). rotationStep is in degrees.",
+  "sizes": [10, 15, 20, 30],
+  "lineWidthFeet": 5,
+  "rotationStep": 45,
+  "maxPerRoom": 8,
+  "shapes": [
+    { "id": "circle", "label": "Circle", "anchor": "center" },
+    { "id": "cone", "label": "Cone", "anchor": "origin" },
+    { "id": "line", "label": "Line", "anchor": "origin" },
+    { "id": "cube", "label": "Cube", "anchor": "center" }
+  ]
+}

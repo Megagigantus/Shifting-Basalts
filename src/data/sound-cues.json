@@ -3,6 +3,7 @@
   "cues": {
     "roomOpen": "table",
     "bossReveal": "table",
+    "bossPhase2": "table",
     "shift": "table",
     "trap": "table",
     "lootCommon": "tableAndOwn",

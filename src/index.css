@@ -1130,7 +1130,7 @@
     font-size: 0.95rem;
   }
 
-  /* Boss arenas: objects, outlined areas, the palette and the phase reveal. */
+  /* Boss arenas: objects, outlined areas and the palette. */
   .map-piece.is-rect img,
   .map-object img {
     width: 100%;
@@ -1165,6 +1165,36 @@
 
   .map-boss.is-down img {
     filter: grayscale(1) brightness(0.6);
+  }
+
+  .map-enemy.is-bloodied::after,
+  .map-boss.is-bloodied::after {
+    content: '';
+    position: absolute;
+    inset: -6%;
+    border-radius: 50%;
+    border: 2px solid rgb(244 63 94 / 0.85);
+    pointer-events: none;
+    animation: bloodied-pulse 1.6s ease-in-out infinite;
+  }
+
+  @keyframes bloodied-pulse {
+    0%,
+    100% {
+      transform: scale(1);
+      opacity: 0.9;
+    }
+    50% {
+      transform: scale(1.12);
+      opacity: 0.2;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .map-enemy.is-bloodied::after,
+    .map-boss.is-bloodied::after {
+      animation: none;
+    }
   }
 
   .map-area {
@@ -1299,52 +1329,6 @@
     border: 1px solid #6b665c;
     background: #1c1b1f;
     color: inherit;
-  }
-
-  .phase-reveal {
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    background: rgb(10 9 12 / 0.88);
-    cursor: pointer;
-    animation: phase-reveal-in 0.5s ease-out;
-  }
-
-  .phase-reveal figure {
-    margin: 0;
-    max-width: min(90vw, 32rem);
-    text-align: center;
-  }
-
-  .phase-reveal img {
-    width: 100%;
-    border-radius: 10px;
-    box-shadow: 0 0 40px rgb(201 163 90 / 0.5);
-  }
-
-  .phase-reveal figcaption {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    margin-top: 0.75rem;
-    font-size: 1.1rem;
-  }
-
-  @keyframes phase-reveal-in {
-    from {
-      opacity: 0;
-      transform: scale(0.96);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .phase-reveal {
-      animation: none;
-    }
   }
 
   /* HP tracking and stat lines (src/screens/HpTracker.tsx). DM only. */
