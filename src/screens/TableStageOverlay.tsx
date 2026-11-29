@@ -1,7 +1,8 @@
 // Full-screen DM-controlled presentation overlays for the Table display (TV):
 // a dark misty curtain (z-[95]) and a pushed-art showcase (z-[90]), both kept
 // below the shared Lightbox (z-[100]).
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { artUrl } from '../art'
 import type { TableArt, TableStage } from '../model/run'
 import { cx } from '../ui/tone'
@@ -60,13 +61,43 @@ export function TableStageOverlay({ stage, onExit }: { stage: TableStage; onExit
   )
 }
 
-function ArtOverlay({ art, hiddenByCurtain }: { art: TableArt; hiddenByCurtain: boolean }) {
+/** Full-screen DM-pushed art overlay for players' devices when "No TV tonight" is on. */
+export function PlayerStageArt({ art, onClose }: { art: TableArt; onClose: () => void }) {
+  return <ArtOverlay key={art.src} art={art} onClose={onClose} />
+}
+
+function ArtOverlay({
+  art,
+  hiddenByCurtain = false,
+  onClose,
+}: {
+  art: TableArt
+  hiddenByCurtain?: boolean
+  onClose?: () => void
+}) {
   const [visible, setVisible] = useState(false)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const onCloseRef = useRef(onClose)
+
+  useEffect(() => {
+    onCloseRef.current = onClose
+  })
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => setVisible(true))
     return () => cancelAnimationFrame(frame)
   }, [])
+
+  const closable = Boolean(onClose)
+  useEffect(() => {
+    if (!closable) return
+    closeRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseRef.current?.()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [closable])
 
   return (
     <div
@@ -79,6 +110,17 @@ function ArtOverlay({ art, hiddenByCurtain }: { art: TableArt; hiddenByCurtain: 
         visible ? 'opacity-100' : 'opacity-0',
       )}
     >
+      {onClose && (
+        <button
+          ref={closeRef}
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="box-border fixed right-3 top-3 z-10 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-stone-600/80 bg-stone-950/80 p-2 text-stone-200 backdrop-blur-sm transition-colors hover:bg-stone-800 hover:text-white"
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
+      )}
       <figure
         className={cx(
           'm-0 flex max-w-[90vw] flex-col items-center gap-3 transition duration-500 motion-reduce:transition-none',

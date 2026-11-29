@@ -24,14 +24,22 @@ export function endCueFor(
 }
 
 /**
- * Subscribe to the most recent active run document on the Table display so it
- * still hears the transition to `'extracted'` or `'wiped'` after the
- * active-run query drops it.
+ * Subscribe to the most recent active run document so it still hears the
+ * transition to `'extracted'` or `'wiped'` after the active-run query drops it.
+ * When `options.onlyWhenNoTv` is true, only plays if `tableStage.noTv === true`.
  */
-export function useRunEndCue(activeRunId: string | null): void {
+export function useRunEndCue(
+  activeRunId: string | null,
+  options: { onlyWhenNoTv?: boolean } = {},
+): void {
   const watchedRunIdRef = useRef<string | null>(null)
   const lastStatusRef = useRef<RunStatus | null>(null)
   const unsubRef = useRef<(() => void) | null>(null)
+  const onlyWhenNoTvRef = useRef(Boolean(options.onlyWhenNoTv))
+
+  useEffect(() => {
+    onlyWhenNoTvRef.current = Boolean(options.onlyWhenNoTv)
+  })
 
   useEffect(() => {
     if (!db || !activeRunId) return
@@ -47,7 +55,7 @@ export function useRunEndCue(activeRunId: string | null): void {
       doc(db, 'runs', id),
       (snap) => {
         if (watchedRunIdRef.current !== id || !snap.exists()) return
-        const raw = snap.data() as Partial<Pick<Run, 'status' | 'lastBossFloor'>> | undefined
+        const raw = snap.data() as Partial<Pick<Run, 'status' | 'lastBossFloor' | 'tableStage'>> | undefined
         if (!raw || (raw.status !== 'active' && raw.status !== 'extracted' && raw.status !== 'wiped')) {
           return
         }
@@ -55,9 +63,10 @@ export function useRunEndCue(activeRunId: string | null): void {
           status: raw.status,
           lastBossFloor: typeof raw.lastBossFloor === 'number' ? raw.lastBossFloor : 0,
         }
+        const noTv = raw.tableStage?.noTv === true
         const cue = endCueFor(lastStatusRef.current, data)
         lastStatusRef.current = data.status
-        if (cue) playSound(cue)
+        if (cue && (!onlyWhenNoTvRef.current || noTv)) playSound(cue)
       },
       () => {
         // Ignore listener errors so a transient or permission failure never crashes the TV.

@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { ScrollText, Swords, User, UserPlus } from 'lucide-react'
 import { createCharacter } from '../characterStore'
 import { emptyProfile, type CharacterProfile } from '../model/character'
+import { stageOf } from '../rules/tableStage'
 import { useActiveRun } from '../runStore'
 import { useCharacters } from '../useCharacters'
 import { PlayerRun } from './PlayerRun'
@@ -18,8 +19,11 @@ import { FxLayer } from '../moments/FxLayer'
 import { MomentLayer } from '../moments/MomentLayer'
 import { SoundPrompt } from '../moments/SoundControls'
 import { useRelicWakeCue } from '../moments/useRelicWakeCue'
+import { useRunEndCue } from '../moments/useRunEndCue'
 import { useSoundCues } from '../moments/useSoundCues'
+import { useTableCue } from '../moments/useTableCue'
 import { LoreRevealLayer } from './LoreRevealOverlay'
+import { PlayerStageArt } from './TableStageOverlay'
 import { Panel } from '../ui/Panel'
 import { PRIMARY_BUTTON } from '../ui/styles'
 import { cx } from '../ui/tone'
@@ -43,6 +47,7 @@ export function PlayerHome({ email, readOnly = false }: Props) {
   const { state } = useActiveRun()
   const [selected, setSelected] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [dismissedArt, setDismissedArt] = useState<string | null>(null)
   // The chosen phone tab, remembered with the run it was chosen in: a new run starts on Active Run.
   const [picked, setPicked] = useState<{ runId: string | null; tab: PlayerTab }>({ runId: null, tab: 'run' })
 
@@ -50,11 +55,16 @@ export function PlayerHome({ email, readOnly = false }: Props) {
   const myIds = mine.map((c) => c.id)
   const myRun = state && state.run.characterIds.some((id) => myIds.includes(id)) ? state : null
   const runId = myRun?.run.id ?? null
+  const stage = myRun ? stageOf(myRun.run) : null
+  const noTv = Boolean(stage?.noTv) && !readOnly
+  const stageArt = noTv && stage?.art && stage.art.src !== dismissedArt ? stage.art : null
   const current = mine.find((c) => c.id === selected) ?? mine[0] ?? null
   const tab: PlayerTab = picked.runId === runId ? picked.tab : 'run'
 
   useSoundCues(myRun && !readOnly ? myRun : null, { kind: 'player', characterIds: myIds })
   useRelicWakeCue(readOnly || !characters ? null : mine)
+  useTableCue(myRun && noTv ? myRun.run.tableCue : null, myRun && noTv ? myRun.run.id : null)
+  useRunEndCue(myRun && !readOnly ? myRun.run.id : null, { onlyWhenNoTv: true })
 
   function selectTab(next: PlayerTab) {
     setPicked({ runId, tab: next })
@@ -79,6 +89,7 @@ export function PlayerHome({ email, readOnly = false }: Props) {
           characterIds={myIds.filter((id) => myRun.run.characterIds.includes(id))}
         />
       )}
+      {stageArt && <PlayerStageArt art={stageArt} onClose={() => setDismissedArt(stageArt.src)} />}
       {myRun && !readOnly && <SoundPrompt />}
       <div className={myRun ? 'pb-20 lg:pb-0' : undefined}>
         {myRun && (
