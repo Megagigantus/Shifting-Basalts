@@ -121,7 +121,7 @@ export function MomentIndicator({ runId, names }: { runId: string; names: Record
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 left-4 right-4 z-[65] ml-auto max-w-80 overflow-hidden rounded-xl border border-violet-500/40 bg-stone-900/95 text-stone-100 shadow-2xl shadow-black/60 backdrop-blur sm:left-auto sm:w-80"
+      className="fixed left-4 right-4 top-4 z-[65] ml-auto max-w-80 overflow-hidden rounded-xl border border-violet-500/40 bg-stone-900/95 text-stone-100 shadow-2xl shadow-black/60 backdrop-blur sm:bottom-4 sm:right-auto sm:top-auto sm:ml-0 sm:w-80"
     >
       <div className="flex items-start gap-2.5 p-3">
         <Sparkles size={16} className="mt-0.5 shrink-0 text-violet-300" aria-hidden="true" />

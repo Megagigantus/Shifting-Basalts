@@ -115,7 +115,8 @@ export interface MomentTheme {
   accents: RevealAccent[]
   accentRules: AccentRule[]
   particlePresets: Record<string, ParticlePreset>
-  sounds: Record<string, string>
+  /** Sound file per key; null plays the built-in synth sound (no network request). */
+  sounds: Record<string, string | null>
   timings: ThemeTimings
   playback: ThemePlayback
   loreMaze?: LoreMazeConfig

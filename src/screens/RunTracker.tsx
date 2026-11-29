@@ -71,8 +71,7 @@ export function RunTracker({ state, characters, onEnded }: Props) {
   const passValue = passQuantumBasalts(run.entryMultiplier)
 
   /** Run one step and save it. Steps throw if they aren't allowed right now. */
-  async function act(step: (s: RunState) => RunState, confirmText?: string) {
-    if (confirmText && !window.confirm(confirmText)) return
+  async function act(step: (s: RunState) => RunState) {
     setError(null)
     let next: RunState
     try {
@@ -260,14 +259,16 @@ export function RunTracker({ state, characters, onEnded }: Props) {
                 />
                 Refresh recovery points
               </label>
-              <button
-                type="button"
+              <ConfirmButton
                 disabled={busy}
-                onClick={() => act((s) => refreshRecovery(s), 'Refresh everyone\'s recovery points now? Leftover points are replaced.')}
+                tone="amber"
+                confirmLabel="Yes, replace leftover points"
+                keepLabel="Keep"
+                onConfirm={() => act((s) => refreshRecovery(s))}
                 className={cx(SMALL_BUTTON, 'border-stone-700 bg-stone-900 text-stone-200 hover:bg-stone-800')}
               >
                 Refresh points now
-              </button>
+              </ConfirmButton>
             </>
           )}
           {busy && <span className="text-xs text-stone-400">Saving…</span>}
@@ -371,7 +372,7 @@ export function RunTracker({ state, characters, onEnded }: Props) {
   )
 }
 
-type Act = (step: (s: RunState) => RunState, confirmText?: string) => Promise<void>
+type Act = (step: (s: RunState) => RunState) => Promise<void>
 
 interface CardProps {
   player: RunPlayer

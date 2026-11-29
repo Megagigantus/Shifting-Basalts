@@ -230,7 +230,7 @@ export function cuePlaysOn(
 /** Validate sound cue routing config against available theme sounds, returning human-readable problems. */
 export function checkSoundCues(
   cues: Record<string, string>,
-  sounds: Record<string, string>,
+  sounds: Record<string, string | null>,
 ): string[] {
   const problems: string[] = []
   for (const [key, screens] of Object.entries(cues)) {

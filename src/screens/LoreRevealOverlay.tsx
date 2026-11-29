@@ -212,7 +212,7 @@ export function LoreRevealOverlay({ reveal, readOnly = false, onClose }: Overlay
       <div className="box-border relative z-10 mt-auto w-full px-4 pt-8 pb-6 sm:px-8 sm:pb-10">
         <div className="mx-auto flex w-full max-w-[42rem] flex-col gap-3">
           <h2
-            className="m-0 select-text font-serif text-2xl font-semibold tracking-wide text-amber-300 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] sm:text-3xl"
+            className="m-0 select-text font-display text-2xl font-semibold tracking-wide text-amber-300 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] sm:text-3xl"
             style={{
               animation: `lore-fade-in ${titleFadeMs}ms ease-out ${titleDelayMs}ms both`,
             }}

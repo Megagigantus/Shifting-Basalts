@@ -701,7 +701,7 @@ export function TableSpotlight({
                 className="pointer-events-none absolute -inset-12 rounded-full"
               />
             )}
-            <h2 className="relative z-10 m-0 text-4xl font-semibold tracking-wide text-stone-100 sm:text-5xl">
+            <h2 className="relative z-10 m-0 font-display text-4xl font-semibold tracking-wide text-stone-100 sm:text-5xl">
               Secret condition met
             </h2>
             {moment.payload.conditionText && (
@@ -739,7 +739,7 @@ export function TableSpotlight({
                   className="col-start-1 row-start-1 flex w-full flex-col items-center justify-center"
                 >
                   <header className="mb-6 text-center">
-                    <h2 className="m-0 text-3xl font-semibold tracking-wide text-stone-100 sm:text-4xl">
+                    <h2 className="m-0 font-display text-3xl font-semibold tracking-wide text-stone-100 sm:text-4xl">
                       {spotlight.name}
                     </h2>
                     {/* The tier stays hidden until the card flips, so it doesn't spoil the reveal. */}
