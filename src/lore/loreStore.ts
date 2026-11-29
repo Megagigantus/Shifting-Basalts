@@ -91,16 +91,20 @@ function toCardDoc(card: LoreCard, order: number): Record<string, unknown> {
 }
 
 /** Validate and save a single lore card, returning validation errors without writing if invalid. */
-export async function saveCard(card: LoreCard): Promise<string[]> {
+export async function saveCard(
+  card: LoreCard,
+  options?: { allowBannedTerms?: boolean },
+): Promise<string[]> {
   if (!db) throw new Error('Firebase is not set up.')
   const firestore = db
   const stateSnap = await getDoc(doc(firestore, 'loreState', 'main'))
   const { settings } = mergeLoreState(stateSnap.exists() ? stateSnap.data() : undefined)
 
-  // Checked against the embedded deck's groups and banned terms.
+  const bannedTerms = options?.allowBannedTerms ? [] : LORE_BANNED_TERMS
+  // Checked against the embedded deck's groups and (unless overridden) banned terms.
   const validation = validateDeckFile(
     { schemaVersion: 1, deck: 'card', settings, groups: EMBEDDED_LORE_DECK.groups, cards: [card] },
-    LORE_BANNED_TERMS,
+    bannedTerms,
   )
   if (!validation.ok) return validation.errors
 

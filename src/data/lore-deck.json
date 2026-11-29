@@ -69,6 +69,12 @@
       "name": "Kin of Stone",
       "description": "Fire the first time the party meets a creature from each family.",
       "defaultImageUrl": null
+    },
+    {
+      "id": "whisper",
+      "name": "Whispers and Visions",
+      "description": "Cards the DM sent during play.",
+      "defaultImageUrl": null
     }
   ],
   "cards": [
