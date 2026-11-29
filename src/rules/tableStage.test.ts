@@ -7,6 +7,7 @@ import {
   DEFAULT_STAGE,
   setCurtain,
   setGridLabels,
+  setNoTv,
   setTableLayout,
   showOnTable,
   stageOf,
@@ -29,7 +30,7 @@ const makeState = (tableStage?: RunState['run']['tableStage']): RunState => {
 
 function expectCompleteStage(stage: TableStage | null | undefined) {
   expect(stage).toBeTruthy()
-  expect(Object.keys(stage!).sort()).toEqual(['art', 'curtain', 'labels', 'layout'])
+  expect(Object.keys(stage!).sort()).toEqual(['art', 'curtain', 'labels', 'layout', 'noTv'])
   for (const val of Object.values(stage!)) {
     expect(val).not.toBeUndefined()
   }
@@ -58,7 +59,15 @@ describe('stageOf', () => {
       layout: 'balanced',
       labels: true,
       art: null,
+      noTv: false,
     })
+    expectCompleteStage(stage)
+  })
+
+  it('repairs a non-boolean noTv to false', () => {
+    const broken = { noTv: 'yes' } as unknown as TableStage
+    const stage = stageOf(makeState(broken).run)
+    expect(stage.noTv).toBe(false)
     expectCompleteStage(stage)
   })
 })
@@ -76,6 +85,7 @@ describe('tableStage setters', () => {
       layout: 'map',
       labels: true,
       art: { src: '/art/boss.png', title: 'Boss', subtitle: 'Floor 1' },
+      noTv: false,
     })
     expectCompleteStage(next.run.tableStage)
   })
@@ -91,6 +101,7 @@ describe('tableStage setters', () => {
       layout: 'map',
       labels: true,
       art: { src: '/art/map.png', title: 'Maze', subtitle: null },
+      noTv: false,
     })
     expectCompleteStage(next.run.tableStage)
     expect(() => setTableLayout(initial, 'split' as never)).toThrow('Unknown table layout.')
@@ -109,6 +120,7 @@ describe('tableStage setters', () => {
       layout: 'map',
       labels: true,
       art: { src: '/art/relic.png', title: 'Obsidian Key', subtitle: 'Found in vault' },
+      noTv: false,
     })
     expectCompleteStage(withDetails.run.tableStage)
 
@@ -122,6 +134,7 @@ describe('tableStage setters', () => {
       layout: 'map',
       labels: true,
       art: { src: '/art/mystery.png', title: 'Untitled', subtitle: null },
+      noTv: false,
     })
     expectCompleteStage(withDefaults.run.tableStage)
 
@@ -141,8 +154,40 @@ describe('tableStage setters', () => {
       layout: 'map',
       labels: true,
       art: null,
+      noTv: false,
     })
     expectCompleteStage(cleared.run.tableStage)
+  })
+
+  it('setNoTv turns noTv on while keeping other fields unchanged, and turns it back off', () => {
+    const initial = setGridLabels(
+      showOnTable(setCurtain(setTableLayout(makeState(), 'map'), true), {
+        src: '/art/boss.png',
+        title: 'Boss',
+        subtitle: 'Floor 1',
+      }),
+      false,
+    )
+
+    const on = setNoTv(initial, true)
+    expect(on.run.tableStage).toEqual({
+      curtain: true,
+      layout: 'map',
+      labels: false,
+      art: { src: '/art/boss.png', title: 'Boss', subtitle: 'Floor 1' },
+      noTv: true,
+    })
+    expectCompleteStage(on.run.tableStage)
+
+    const off = setNoTv(on, false)
+    expect(off.run.tableStage).toEqual({
+      curtain: true,
+      layout: 'map',
+      labels: false,
+      art: { src: '/art/boss.png', title: 'Boss', subtitle: 'Floor 1' },
+      noTv: false,
+    })
+    expectCompleteStage(off.run.tableStage)
   })
 
   it('does not mutate the input state', () => {
@@ -166,7 +211,7 @@ describe('grid labels', () => {
   it('default on, toggle off and on, and repair a missing value', () => {
     expect(stageOf(makeState().run).labels).toBe(true)
     const off = setGridLabels(makeState(), false)
-    expect(off.run.tableStage).toEqual({ curtain: false, layout: 'balanced', labels: false, art: null })
+    expect(off.run.tableStage).toEqual({ curtain: false, layout: 'balanced', labels: false, art: null, noTv: false })
     expect(setGridLabels(off, true).run.tableStage?.labels).toBe(true)
   })
 })
