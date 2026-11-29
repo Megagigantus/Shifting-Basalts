@@ -26,6 +26,20 @@ export interface PlacedTrick {
   revealed: boolean
 }
 
+/**
+ * A spell area template placed on the battle map (public).
+ * Coordinates are in squares (may be fractional, e.g. 3.5 is the middle of a square);
+ * angle is in degrees (0 = pointing east/right, increasing clockwise).
+ */
+export interface SpellTemplate {
+  id: string
+  shape: string
+  size: number
+  x: number
+  y: number
+  angle: number
+}
+
 /** A generated room, as the DM sees it. */
 export interface Room {
   floor: number
@@ -73,6 +87,8 @@ export interface Room {
   legendary?: { actionsUsed: number; resistancesUsed: number }
   /** Elemental Residue puddles in this room, by puddle id (counts above 0 only). Public. */
   puddles?: Record<string, number>
+  /** Spell area templates the DM placed (public). A list, not a map, because the run document is saved with merge. */
+  templates?: SpellTemplate[]
   /** DM-only reminder tags per HP tracker key (enemyConditions ids). Never in the player view. */
   marks?: Record<string, string[]>
 }
@@ -275,6 +291,8 @@ export interface RoomView {
   round?: number | null
   /** Elemental Residue puddles in this room (counts above 0). A list, not a map: the run document is saved with merge, which would keep removed map keys. */
   puddles?: { id: string; count: number }[]
+  /** Spell area templates the DM placed on the battle map. */
+  templates?: SpellTemplate[]
 }
 
 export function playerView(room: Room): RoomView {
@@ -305,5 +323,6 @@ export function playerView(room: Room): RoomView {
     puddles: Object.entries(room.puddles ?? {})
       .filter(([, count]) => count > 0)
       .map(([id, count]) => ({ id, count })),
+    templates: (room.templates ?? []).map((t) => ({ ...t })),
   }
 }
