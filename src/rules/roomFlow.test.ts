@@ -7,8 +7,10 @@ import {
   declineReprieve,
   enterRoom,
   hide,
+  legendaryLimits,
   nextRoomRound,
   previousRoomRound,
+  refreshLegendaryActions,
   rerollBoss,
   rerollEncounter,
   restoreHp,
@@ -17,11 +19,12 @@ import {
   roomRound,
   setBossBloodied,
   spendHiddenSight,
+  spendLegendary,
   startFloor,
 } from './roomFlow'
 import { conditionOf } from './rooms'
 import { clearRoom, defeatBoss, descend, markDead, newRunState } from './runFlow'
-import { bossesOnFloor, signatureHazards } from './bosses'
+import { bossesOnFloor, buildBoss, signatureHazards } from './bosses'
 import { hpTrackers } from './hp'
 import { nextRound, ringSettings, squaresAcross } from './closingRing'
 
@@ -43,6 +46,12 @@ const char = (id: string, upgrades: Record<string, number> = {}): Character => (
 })
 
 const start = (chars = [char('a'), char('b')], seed = 1) => startFloor(newRunState('r', 'X', chars, []), seeded(seed))
+
+const bossRoom = (chars = [char('a'), char('b')], pressures: string[] = []) => {
+  let state = startFloor(newRunState('r', 'X', chars, pressures), seeded(1))
+  for (let i = 0; i < 4; i++) state = enterRoom(clearRoom(state, 'combat'), seeded(70 + i))
+  return state
+}
 
 describe('entering rooms', () => {
   it('a new run plans floor 1 and enters room 1, with a player view', () => {
@@ -273,11 +282,6 @@ describe('the DM-only part of a run', () => {
 })
 
 describe('HP tracking', () => {
-  const bossRoom = (chars = [char('a'), char('b')]) => {
-    let state = start(chars)
-    for (let i = 0; i < 4; i++) state = enterRoom(clearRoom(state, 'combat'), seeded(70 + i))
-    return state
-  }
   const ctx = (s: RunState) => ({ partyLevel: s.run.partyLevel, pressures: s.run.pressures })
 
   it('tracks each creature separately, Bloodied at half HP, and players see only the count', () => {
@@ -563,5 +567,125 @@ describe('saved rooms', () => {
     state = enterRoom(state, seeded(6))
     expect(state.dm?.room?.kind).toBe('reprieve')
     expect(undefinedPaths(state.dm!.room)).toEqual([])
+  })
+})
+
+describe('legendary actions and resistances', () => {
+  const ophanielRoom = (pressures: string[] = []): RunState => {
+    const state = startFloor(newRunState('r', 'X', [char('a'), char('b')], pressures), seeded(1))
+    return enterRoom(
+      {
+        ...state,
+        run: { ...state.run, floor: 5, room: 1 },
+        dm: { floorPlan: [], room: null, bossId: 'ophaniel' },
+      },
+      seeded(1),
+    )
+  }
+
+  it('limits match buildBoss numbers, and phase 2 adds phase2ExtraLegendaryActions when Bloodied', () => {
+    const floor1 = bossRoom()
+    const floor1Boss = buildBoss(floor1.dm!.room!.boss!.id, floor1.run.partyLevel, floor1.dm!.room!.boss!.partySize, floor1.run.pressures)
+    expect(legendaryLimits(floor1)).toEqual({
+      actions: floor1Boss.legendaryActions,
+      resistances: floor1Boss.legendaryResistances,
+    })
+
+    const crowned = bossRoom([char('a'), char('b')], ['heavy-crown-2'])
+    const crownedBoss = buildBoss(crowned.dm!.room!.boss!.id, crowned.run.partyLevel, crowned.dm!.room!.boss!.partySize, crowned.run.pressures)
+    expect(legendaryLimits(crowned)).toEqual({
+      actions: crownedBoss.legendaryActions,
+      resistances: crownedBoss.legendaryResistances,
+    })
+
+    let state = ophanielRoom()
+    const boss = buildBoss('ophaniel', state.run.partyLevel, state.dm!.room!.boss!.partySize, state.run.pressures)
+    expect(boss.phase2ExtraLegendaryActions).toBeGreaterThan(0)
+    expect(legendaryLimits(state)).toEqual({
+      actions: boss.legendaryActions,
+      resistances: boss.legendaryResistances,
+    })
+
+    state = setBossBloodied(state, true)
+    expect(legendaryLimits(state)).toEqual({
+      actions: boss.legendaryActions + boss.phase2ExtraLegendaryActions,
+      resistances: boss.legendaryResistances,
+    })
+  })
+
+  it('spending and returning Legendary Actions and Resistances clamps at 0 and the limit', () => {
+    let state = ophanielRoom()
+    const limits = legendaryLimits(state)
+
+    state = spendLegendary(state, 'action', -1)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: 0, resistancesUsed: 0 })
+
+    for (let i = 0; i < limits.actions + 2; i++) state = spendLegendary(state, 'action', 1)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: limits.actions, resistancesUsed: 0 })
+
+    state = spendLegendary(state, 'action', -1)
+    expect(state.dm?.room?.legendary?.actionsUsed).toBe(limits.actions - 1)
+    for (let i = 0; i < limits.actions + 2; i++) state = spendLegendary(state, 'action', -1)
+    expect(state.dm?.room?.legendary?.actionsUsed).toBe(0)
+
+    state = spendLegendary(state, 'resistance', -1)
+    expect(state.dm?.room?.legendary?.resistancesUsed).toBe(0)
+
+    for (let i = 0; i < limits.resistances + 2; i++) state = spendLegendary(state, 'resistance', 1)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: 0, resistancesUsed: limits.resistances })
+
+    state = spendLegendary(state, 'resistance', -1)
+    expect(state.dm?.room?.legendary?.resistancesUsed).toBe(limits.resistances - 1)
+    for (let i = 0; i < limits.resistances + 2; i++) state = spendLegendary(state, 'resistance', -1)
+    expect(state.dm?.room?.legendary?.resistancesUsed).toBe(0)
+  })
+
+  it('refreshLegendaryActions resets actions only', () => {
+    let state = ophanielRoom()
+    state = spendLegendary(spendLegendary(state, 'action', 1), 'action', 1)
+    state = spendLegendary(state, 'resistance', 1)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: 2, resistancesUsed: 1 })
+
+    state = refreshLegendaryActions(state)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: 0, resistancesUsed: 1 })
+  })
+
+  it('nextRoomRound in a boss room resets actions and keeps resistances, and leaves non-boss rooms without legendary', () => {
+    let state = ophanielRoom()
+    state = spendLegendary(spendLegendary(state, 'action', 1), 'action', 1)
+    state = spendLegendary(state, 'resistance', 1)
+    state = nextRoomRound(state)
+    expect(roomRound(state.dm!.room!, state.run.pressures)).toBe(2)
+    expect(state.dm?.room?.legendary).toEqual({ actionsUsed: 0, resistancesUsed: 1 })
+
+    let ringed = ophanielRoom(['closing-ring'])
+    ringed = spendLegendary(spendLegendary(ringed, 'action', 1), 'resistance', 1)
+    ringed = nextRoomRound(ringed)
+    expect(ringed.dm?.room?.ring?.round).toBe(2)
+    expect(ringed.dm?.room?.legendary).toEqual({ actionsUsed: 0, resistancesUsed: 1 })
+
+    const combat = nextRoomRound(start())
+    expect('legendary' in combat.dm!.room!).toBe(false)
+  })
+
+  it('run.roomView never contains legendary usage', () => {
+    let state = ophanielRoom()
+    state = spendLegendary(spendLegendary(state, 'action', 1), 'resistance', 1)
+    const serialized = JSON.stringify(state.run.roomView)
+    expect(serialized).not.toContain('actionsUsed')
+    expect(serialized).not.toContain('resistancesUsed')
+    expect('legendary' in (state.run.roomView ?? {})).toBe(false)
+  })
+
+  it('throws in a non-boss room or when there is no room', () => {
+    const combat = start()
+    expect(() => legendaryLimits(combat)).toThrow("There's no boss in this room.")
+    expect(() => spendLegendary(combat, 'action', 1)).toThrow("There's no boss in this room.")
+    expect(() => refreshLegendaryActions(combat)).toThrow("There's no boss in this room.")
+
+    const noRoom = enterRoom(defeatBoss(bossRoom()), seeded(99))
+    expect(() => legendaryLimits(noRoom)).toThrow("There's no boss in this room.")
+    expect(() => spendLegendary(noRoom, 'resistance', 1)).toThrow("There's no boss in this room.")
+    expect(() => refreshLegendaryActions(noRoom)).toThrow("There's no boss in this room.")
   })
 })

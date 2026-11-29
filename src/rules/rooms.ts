@@ -69,6 +69,8 @@ export interface Room {
   round?: number
   /** Index into the boss's cycleFloors (DM only; missing = 0). */
   cycle?: number
+  /** Boss rooms: Legendary Actions and Resistances spent (DM only; missing = none). */
+  legendary?: { actionsUsed: number; resistancesUsed: number }
 }
 
 const roll =(sides: number, random: Random) => 1 + Math.floor(random() * sides)

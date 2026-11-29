@@ -8,7 +8,7 @@ import { conditionOf, generateRoom, planFloor, playerView, type Room } from './r
 import { floorInfo } from './run'
 import { isBossRoom } from './runFlow'
 import { generateEncounter } from './encounters'
-import { bossOf, pickBoss, restlessShiftActions } from './bosses'
+import { bossOf, buildBoss, pickBoss, restlessShiftActions } from './bosses'
 import { applyHp, bossBloodied, emptyHp, hpShown, hpTrackers } from './hp'
 import { addObject, mapPhase, movePiece, placeArena, placeMap, removeObject, shiftEffectOf, swapForm, type BattleMap } from './battleMap'
 import { planShift } from './shiftEffects'
@@ -96,6 +96,7 @@ export function rerollBoss(state: RunState, random: Random): RunState {
       boss: { id: bossId, partySize: room.boss?.partySize ?? 0 },
       shifts: [{ bossId, revealed: false }],
       hp: emptyHp(),
+      ...(room.legendary ? { legendary: { actionsUsed: 0, resistancesUsed: 0 } } : {}),
     }
     return withRoom(next, { ...bossRoom, map: placeArena(bossRoom) })
   }
@@ -243,6 +244,45 @@ export function cycleShift(state: RunState, delta: 1 | -1): RunState {
   return withRoom(state, { ...room, cycle: next })
 }
 
+/** Current Legendary Action and Resistance limits for the boss room (Phase 2 adds phase2ExtraLegendaryActions). */
+export function legendaryLimits(state: RunState): { actions: number; resistances: number } {
+  const room = state.dm?.room
+  if (!room?.boss) throw new Error('There\'s no boss in this room.')
+  const { run } = state
+  const ctx = { partyLevel: run.partyLevel, pressures: run.pressures }
+  const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, run.pressures)
+  return {
+    actions: boss.legendaryActions + (bossBloodied(room, ctx) ? boss.phase2ExtraLegendaryActions : 0),
+    resistances: boss.legendaryResistances,
+  }
+}
+
+/** Spend (delta +1) or return (delta -1) a Legendary Action or Resistance in the boss room, clamped to 0..limit. */
+export function spendLegendary(state: RunState, kind: 'action' | 'resistance', delta: 1 | -1): RunState {
+  const limits = legendaryLimits(state)
+  const room = state.dm!.room!
+  const current = {
+    actionsUsed: room.legendary?.actionsUsed ?? 0,
+    resistancesUsed: room.legendary?.resistancesUsed ?? 0,
+  }
+  const clamp = (n: number, max: number) => Math.max(0, Math.min(max, n))
+  const legendary =
+    kind === 'action'
+      ? { actionsUsed: clamp(current.actionsUsed + delta, limits.actions), resistancesUsed: current.resistancesUsed }
+      : { actionsUsed: current.actionsUsed, resistancesUsed: clamp(current.resistancesUsed + delta, limits.resistances) }
+  return withRoom(state, { ...room, legendary })
+}
+
+/** Refill spent Legendary Actions for the current boss room, keeping Legendary Resistances spent. */
+export function refreshLegendaryActions(state: RunState): RunState {
+  const room = state.dm?.room
+  if (!room?.boss) throw new Error('There\'s no boss in this room.')
+  return withRoom(state, {
+    ...room,
+    legendary: { actionsUsed: 0, resistancesUsed: room.legendary?.resistancesUsed ?? 0 },
+  })
+}
+
 /** Current combat round for a fight room (synced with Closing Ring when active). */
 export function roomRound(room: Room, pressures: string[]): number {
   return ringOf(room, pressures)?.round ?? room.round ?? 1
@@ -252,12 +292,15 @@ export function roomRound(room: Room, pressures: string[]): number {
 export function nextRoomRound(state: RunState): RunState {
   const room = state.dm?.room
   if (!room || !hasRing(room)) throw new Error("There's no fight to count rounds in.")
+  const legendaryPatch = room.boss
+    ? { legendary: { actionsUsed: 0, resistancesUsed: room.legendary?.resistancesUsed ?? 0 } }
+    : {}
   const ring = ringOf(room, state.run.pressures)
   if (ring) {
     const next = nextRound(ring, ringSettings(state.run.pressures)!, squaresAcross(room))
-    return withRoom(state, { ...room, ring: next, round: next.round })
+    return withRoom(state, { ...room, ...legendaryPatch, ring: next, round: next.round })
   }
-  return withRoom(state, { ...room, round: roomRound(room, state.run.pressures) + 1 })
+  return withRoom(state, { ...room, ...legendaryPatch, round: roomRound(room, state.run.pressures) + 1 })
 }
 
 /** Step the current fight room's round back by 1 (minimum 1), keeping Closing Ring width unchanged. */

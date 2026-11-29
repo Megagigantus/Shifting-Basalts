@@ -2,7 +2,7 @@
 // roster CR, reskin source, twist and echo boons) or a boss's full stat block
 // built from the benchmarks. Players never receive any of this.
 import { useEffect, useState, type ReactNode } from 'react'
-import { Crown, Skull, Swords, Undo2, Zap } from 'lucide-react'
+import { Crown, RotateCcw, Skull, Swords, Undo2, Zap } from 'lucide-react'
 import type { RunState } from '../model/run'
 import type { Room } from '../rules/rooms'
 import { crLabel, creatureOf, creatureStats, creatureXp, familyOf, pushedStats, type Encounter } from '../rules/encounters'
@@ -12,7 +12,7 @@ import { bossOf, buildBoss, floorBossDc, signatureHazards, type AbilityProfile, 
 import { ABILITIES, type Ability } from '../rules/encounters'
 import { boon } from '../rules/boons'
 import { currentForm } from '../rules/battleMap'
-import { changeHp, cycleShift, rerollEncounter, hide, restoreHp, reveal, setBossBloodied, swapBossForm } from '../rules/roomFlow'
+import { changeHp, cycleShift, legendaryLimits, refreshLegendaryActions, rerollEncounter, hide, restoreHp, reveal, setBossBloodied, spendLegendary, swapBossForm } from '../rules/roomFlow'
 import { artUrl, partArtId, phase2ArtId, type ArtKind } from '../art'
 import { RevealControl } from './RevealControl'
 import { useShiftMap } from './useShiftMap'
@@ -202,6 +202,80 @@ interface ShiftCycle {
   onBack: () => void
 }
 
+/** Clickable Legendary Action / Resistance usage for a boss block (DM's live fight only). */
+interface BossLegendary {
+  actions: number
+  resistances: number
+  actionsUsed: number
+  resistancesUsed: number
+  onUse: (kind: 'action' | 'resistance', delta: 1 | -1) => void
+  onRefresh: () => void
+}
+
+const PIP_TONES = {
+  amber: {
+    filled: 'border-amber-400 bg-amber-400 hover:bg-amber-300',
+    hollow: 'border-amber-500/50 bg-transparent hover:border-amber-400 hover:bg-amber-500/15',
+  },
+  rose: {
+    filled: 'border-rose-400 bg-rose-400 hover:bg-rose-300',
+    hollow: 'border-rose-500/50 bg-transparent hover:border-rose-400 hover:bg-rose-500/15',
+  },
+} as const
+
+/** One row of clickable Legendary pips (filled = available, hollow = spent). */
+function LegendaryRow({
+  label,
+  singular,
+  emptyText,
+  limit,
+  used,
+  tone,
+  busy,
+  onToggle,
+  after,
+}: {
+  label: string
+  singular: string
+  emptyText: string
+  limit: number
+  used: number
+  tone: keyof typeof PIP_TONES
+  busy: boolean
+  onToggle: (delta: 1 | -1) => void
+  after?: ReactNode
+}) {
+  if (limit <= 0) return <div className="text-stone-400">{emptyText}</div>
+  const clampedUsed = Math.max(0, Math.min(limit, used))
+  const available = limit - clampedUsed
+  const classes = PIP_TONES[tone]
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="font-semibold text-stone-200">{label}</span>
+      <span className="inline-flex items-center gap-1.5">
+        {Array.from({ length: limit }, (_, i) => {
+          const isAvailable = i < available
+          return (
+            <button
+              key={i}
+              type="button"
+              disabled={busy}
+              aria-label={`${singular} ${i + 1} of ${limit}, ${isAvailable ? 'available' : 'spent'}`}
+              title={isAvailable ? 'Spend' : 'Restore'}
+              onClick={() => onToggle(isAvailable ? 1 : -1)}
+              className={cx(
+                'h-4 w-4 shrink-0 cursor-pointer rounded-full border p-0 transition-colors disabled:cursor-default disabled:opacity-50',
+                isAvailable ? classes.filled : classes.hollow,
+              )}
+            />
+          )
+        })}
+      </span>
+      {after}
+    </div>
+  )
+}
+
 const scoresOf = (p: AbilityProfile) => Object.fromEntries(ABILITIES.map((a) => [a, p[a].score])) as Record<Ability, number>
 const savesOf = (p: AbilityProfile) => Object.fromEntries(ABILITIES.map((a) => [a, p[a].save])) as Record<Ability, number>
 
@@ -223,6 +297,7 @@ export function BossBlock({
   hp,
   cycle,
   form,
+  legendary,
 }: {
   boss: BossStats
   revealed: boolean
@@ -231,6 +306,7 @@ export function BossBlock({
   hp?: BossHp
   cycle?: ShiftCycle
   form?: { current: string; onSwap: () => void }
+  legendary?: BossLegendary
 }) {
   const showArt = useLightbox()
   const mainArt = artUrl('bosses', boss.bossId)
@@ -380,19 +456,68 @@ export function BossBlock({
       )}
 
       <Fact label="Legendary">
-        {boss.legendaryActions > 0 ? (
-          <>
-            {boss.legendaryActions} Legendary Action{boss.legendaryActions === 1 ? '' : 's'}
-            {boss.phase2ExtraLegendaryActions > 0 && ` (+${boss.phase2ExtraLegendaryActions} in phase 2)`}:{' '}
-            {boss.legendaryOptions.map((o) => `${o.name} (${o.text})`).join('; ')}. {boss.legendaryRefresh}
-          </>
+        {legendary ? (
+          <div className="flex flex-col gap-1.5">
+            <LegendaryRow
+              label="Legendary Actions"
+              singular="Legendary Action"
+              emptyText="No Legendary Actions"
+              limit={legendary.actions}
+              used={legendary.actionsUsed}
+              tone="amber"
+              busy={busy}
+              onToggle={(delta) => legendary.onUse('action', delta)}
+              after={
+                <>
+                  {!bloodied && boss.phase2ExtraLegendaryActions > 0 && (
+                    <span className="text-stone-400">(+{boss.phase2ExtraLegendaryActions} in phase 2)</span>
+                  )}
+                  <button
+                    type="button"
+                    className={SMALL_BUTTON}
+                    disabled={busy || legendary.actionsUsed <= 0}
+                    onClick={legendary.onRefresh}
+                  >
+                    <RotateCcw size={12} />
+                    Refresh
+                  </button>
+                </>
+              }
+            />
+            {legendary.actions > 0 && (
+              <p className="m-0 text-stone-300">
+                {boss.legendaryOptions.length > 0 && `${boss.legendaryOptions.map((o) => `${o.name} (${o.text})`).join('; ')}. `}
+                {boss.legendaryRefresh}
+              </p>
+            )}
+            <LegendaryRow
+              label="Legendary Resistances"
+              singular="Legendary Resistance"
+              emptyText="no Legendary Resistances"
+              limit={legendary.resistances}
+              used={legendary.resistancesUsed}
+              tone="rose"
+              busy={busy}
+              onToggle={(delta) => legendary.onUse('resistance', delta)}
+            />
+          </div>
         ) : (
-          'No Legendary Actions'
+          <>
+            {boss.legendaryActions > 0 ? (
+              <>
+                {boss.legendaryActions} Legendary Action{boss.legendaryActions === 1 ? '' : 's'}
+                {boss.phase2ExtraLegendaryActions > 0 && ` (+${boss.phase2ExtraLegendaryActions} in phase 2)`}:{' '}
+                {boss.legendaryOptions.map((o) => `${o.name} (${o.text})`).join('; ')}. {boss.legendaryRefresh}
+              </>
+            ) : (
+              'No Legendary Actions'
+            )}
+            {' · '}
+            {boss.legendaryResistances > 0
+              ? `${boss.legendaryResistances} Legendary Resistance${boss.legendaryResistances === 1 ? '' : 's'}`
+              : 'no Legendary Resistances'}
+          </>
         )}
-        {' · '}
-        {boss.legendaryResistances > 0
-          ? `${boss.legendaryResistances} Legendary Resistance${boss.legendaryResistances === 1 ? '' : 's'}`
-          : 'no Legendary Resistances'}
       </Fact>
 
       <div className="flex flex-col gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5">
@@ -500,6 +625,13 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
     const roomShift = room.shifts?.find((s) => s.bossId === room.boss!.id)
     const hazards = signatureHazards(room.boss.id, room.cycle ?? 0, state.dm?.bossesBeaten)
     const activeForm = currentForm(room.map)
+    const bloodied = bossBloodied(room, ctx)
+    const limits = state.dm?.room?.boss
+      ? legendaryLimits(state)
+      : {
+          actions: boss.legendaryActions + (bloodied ? boss.phase2ExtraLegendaryActions : 0),
+          resistances: boss.legendaryResistances,
+        }
     return (
       <>
         <BossBlock
@@ -520,11 +652,18 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
           }
           hp={{
             trackers,
-            bloodied: bossBloodied(room, ctx),
+            bloodied,
             override: room.hp?.bossBloodied ?? null,
             onChange,
             onSetBloodied: (value) => act((s) => setBossBloodied(s, value)),
             undo,
+          }}
+          legendary={{
+            ...limits,
+            actionsUsed: room.legendary?.actionsUsed ?? 0,
+            resistancesUsed: room.legendary?.resistancesUsed ?? 0,
+            onUse: (kind, delta) => act((s) => spendLegendary(s, kind, delta)),
+            onRefresh: () => act((s) => refreshLegendaryActions(s)),
           }}
         />
         {shift?.picker}
