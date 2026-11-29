@@ -13,6 +13,7 @@ import { WELL } from '../ui/styles'
 import { cx, initials } from '../ui/tone'
 import { ClosingRingNote } from './ClosingRing'
 import { PlayerBattleMap } from './PlayerBattleMap'
+import { stageOf } from '../rules/tableStage'
 import { PlayerRoom } from './PlayerRoom'
 import { PuddleBar } from './PuddleBar'
 
@@ -40,7 +41,7 @@ export function TableRoom({ state, layout = 'balanced' }: Props) {
     return (
       <div className="flex flex-1 min-h-0 items-center justify-center">
         <div className="w-full">
-          <PlayerBattleMap state={state} myIds={[]} readOnly showNote={false} boardMaxWidth="min(calc(100vh - 7rem), 100%)" />
+          <PlayerBattleMap state={state} myIds={[]} readOnly showNote={false} labels={stageOf(state.run).labels} boardMaxWidth="min(calc(100vh - 7rem), 100%)" />
         </div>
       </div>
     )
@@ -56,7 +57,7 @@ export function TableRoom({ state, layout = 'balanced' }: Props) {
     <div className="grid grid-cols-1 gap-4 lg:h-full lg:min-h-0 lg:grid-cols-12">
       <div className="flex items-center justify-center lg:col-span-8 lg:min-h-0">
         <div className="w-full">
-          <PlayerBattleMap state={state} myIds={[]} readOnly showNote={false} boardMaxWidth="min(calc(100vh - 11rem), 100%)" />
+          <PlayerBattleMap state={state} myIds={[]} readOnly showNote={false} labels={stageOf(state.run).labels} boardMaxWidth="min(calc(100vh - 11rem), 100%)" />
         </div>
       </div>
 

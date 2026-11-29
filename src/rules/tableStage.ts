@@ -6,6 +6,7 @@ import type { Run, RunState, TableArt, TableStage } from '../model/run'
 export const DEFAULT_STAGE: TableStage = {
   curtain: false,
   layout: 'balanced',
+  labels: true,
   art: null,
 }
 
@@ -25,6 +26,7 @@ export function stageOf(run: Run): TableStage {
   return {
     curtain: typeof s.curtain === 'boolean' ? s.curtain : DEFAULT_STAGE.curtain,
     layout: s.layout === 'balanced' || s.layout === 'map' ? s.layout : DEFAULT_STAGE.layout,
+    labels: typeof s.labels === 'boolean' ? s.labels : DEFAULT_STAGE.labels,
     art: validArt(s.art),
   }
 }
@@ -76,4 +78,9 @@ export function showOnTable(
 /** Clears pushed art from the Table display while keeping curtain and layout. */
 export function clearTable(state: RunState): RunState {
   return withStage(state, { art: null })
+}
+
+/** Shows or hides grid coordinate labels on the TV map. */
+export function setGridLabels(state: RunState, on: boolean): RunState {
+  return withStage(state, { labels: Boolean(on) })
 }

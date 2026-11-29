@@ -61,6 +61,8 @@ export interface TableArt {
 export interface TableStage {
   curtain: boolean
   layout: 'balanced' | 'map'
+  /** Grid coordinate labels on the TV map. */
+  labels: boolean
   art: TableArt | null
 }
 

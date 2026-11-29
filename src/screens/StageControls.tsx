@@ -2,7 +2,7 @@
 // clearing pushed art. Changes are saved to run.tableStage via act().
 import { EyeOff, Monitor, X } from 'lucide-react'
 import type { RunState } from '../model/run'
-import { clearTable, setCurtain, setTableLayout, stageOf } from '../rules/tableStage'
+import { clearTable, setCurtain, setGridLabels, setTableLayout, stageOf } from '../rules/tableStage'
 import { SMALL_BUTTON } from '../ui/styles'
 import { cx } from '../ui/tone'
 
@@ -75,6 +75,17 @@ export function StageControls({
           )
         })}
       </div>
+
+      <button
+        type="button"
+        aria-pressed={stage.labels}
+        disabled={busy}
+        onClick={() => act((s) => setGridLabels(s, !stage.labels))}
+        title="Show the A–N / 1–14 grid labels on the TV map"
+        className={cx(SMALL_BUTTON, stage.labels && 'border-sky-500/40 bg-sky-500/15 text-sky-200')}
+      >
+        Grid labels
+      </button>
 
       {stage.art && (
         <div className="flex min-w-0 items-center gap-2">
