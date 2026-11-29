@@ -10,6 +10,7 @@ import { useSoundCues } from '../moments/useSoundCues'
 import { LoreRevealLayer } from './LoreRevealOverlay'
 import { SMALL_BUTTON } from '../ui/styles'
 import { cx } from '../ui/tone'
+import { TableParty } from './TableParty'
 import { TableRoom } from './TableRoom'
 
 function supportsFullscreen(): boolean {
@@ -68,24 +69,7 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-800/90 bg-stone-900/85 px-4 py-2.5 backdrop-blur">
         <div className="text-sm font-semibold tracking-wide text-stone-200">{locationLabel}</div>
 
-        {isActive && safe.players.length > 0 && (
-          <div className="flex flex-wrap items-center justify-center gap-1.5" aria-label="Party">
-            {safe.players.map((p) => (
-              <span
-                key={p.characterId}
-                className={cx(
-                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium',
-                  p.alive
-                    ? 'border-stone-700 bg-stone-950/80 text-stone-100'
-                    : 'border-stone-800 bg-stone-950/50 text-stone-400 opacity-55',
-                )}
-              >
-                <span>{p.name}</span>
-                {!p.alive && <span className="text-[0.6875rem] text-stone-500">fallen</span>}
-              </span>
-            ))}
-          </div>
-        )}
+        {isActive && safe.players.length > 0 && <TableParty players={safe.players} />}
 
         <div className="flex flex-wrap items-center gap-2">
           <SoundSettingsButton />
