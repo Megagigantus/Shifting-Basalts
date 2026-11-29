@@ -7,6 +7,7 @@ import { stageOf } from '../rules/tableStage'
 import { FxLayer } from '../moments/FxLayer'
 import { MomentLayer } from '../moments/MomentLayer'
 import { SoundPrompt, SoundSettingsButton } from '../moments/SoundControls'
+import { useRunEndCue } from '../moments/useRunEndCue'
 import { useSoundCues } from '../moments/useSoundCues'
 import { LoreRevealLayer } from './LoreRevealOverlay'
 import { SMALL_BUTTON } from '../ui/styles'
@@ -33,6 +34,7 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
   const rootRef = useRef<HTMLDivElement>(null)
 
   useSoundCues(isActive ? safe : null, { kind: 'table' })
+  useRunEndCue(isActive ? safe.run.id : null)
 
   const [isFullscreen, setIsFullscreen] = useState(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
