@@ -28,6 +28,7 @@ import { PostBossScene } from './Scene'
 import { ShrinePanel } from './ShrinePanel'
 import { ThilsShrinePanel } from './ThilsShrinePanel'
 import { useLooks } from './mapPieces'
+import { ArchiveQuestionLine } from './ArchiveQuestionLine'
 import { Panel } from '../ui/Panel'
 import { Pill } from '../ui/Pill'
 import { cx } from '../ui/tone'
@@ -106,6 +107,7 @@ export function PlayerRun({ state, myCharacterIds, readOnly = false }: Props) {
             {canExtract(state) ? `${lootKeptIfExtracting(state)}%` : 'opens after a boss'}
           </span>
         </p>
+        <ArchiveQuestionLine runId={run.id} />
       </Panel>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
