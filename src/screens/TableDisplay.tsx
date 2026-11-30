@@ -69,7 +69,8 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
       {/* Full-screen overlays sit outside the shaking element: a transform on an
           ancestor would pin their fixed positioning to it while it shakes. */}
       {isActive && <MomentLayer runId={safe.run.id} viewer={{ kind: 'table' }} />}
-      {isActive && <FxLayer quality="full" shakeTargetRef={rootRef} />}
+      {/* Stays mounted after the run ends so the run-end effect can play. */}
+      <FxLayer quality="full" shakeTargetRef={rootRef} />
       {isActive && <LoreRevealLayer runId={safe.run.id} characterIds={['_table']} />}
       {isActive && <SoundPrompt />}
       {isActive && stage && <TableStageOverlay stage={stage} onExit={onExit} />}
