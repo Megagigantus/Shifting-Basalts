@@ -1597,8 +1597,8 @@ A card holds everything the DM needs at that moment, and players only ever recei
 | Title | A short name | DM; players once revealed |
 | Trigger | What fires it and how often | DM |
 | Tier | Open, Guarded or Deep | DM |
-| Read aloud | Two or three sentences, with optional fill-ins like {item} | DM only; the DM reads it out, and it is never sent to players |
-| If they push | One follow-up line or dispatch | DM; players only if the DM reveals it |
+| Read aloud | Two or three sentences, with optional fill-ins like {item} | DM during the reveal; the DM reads it out, and it never appears on live reveals. Players can read it in their Library once the card is revealed |
+| If they push | One follow-up line or dispatch | DM; on live reveals only if the DM reveals it. Players can read it in their Library once the card is revealed |
 | DM truth | One line that is never read aloud | DM only, never sent |
 | Image | The scene shown on players' screens | Players once revealed |
 | Source | Archive In Between canon, or an entry from Loremaster Mega Gigantus | DM |
@@ -1609,17 +1609,17 @@ A card holds everything the DM needs at that moment, and players only ever recei
 1. **Card ready:** when a trigger fires, a lore prompt slides into the DM view with the whole card. Nothing reaches players yet.
 2. **Reveal:** the DM taps Reveal. Every player's screen dims and the card's image fills it, with a slow zoom and the title. No text yet, so the table looks up and listens.
 3. **Read:** the DM reads aloud while players look at the image. Show more adds the If they push line to their screens.
-4. **Close:** the DM taps Done. The card files itself in each player's Archive Notes, a list of every revealed card they can reopen any time.
+4. **Close:** the DM taps Done. The card files itself in each player's Archive Notes, a list of every revealed card they can reopen any time, with its full read-aloud text and If they push line.
 
 - **Targeted reveals:** the DM can reveal to chosen players only, like the one who drafted the boon or passed a check. Only they see it, and it's theirs to share.
 - **Images:** generated locally in ComfyUI as wide 16:9 scenes, unlike map art, which stays top-down, and boss art, which stays front-facing. Until a card has its own art, it shows its group's default image. Boss and enemy-family cards use the boss's or family's card art instead; that art is square, so it shows whole, centered on a blurred copy of itself, never cropped, with glowing Thils-colored maze paths tracing out from its edges across the blur. *(proposed)* The maze scales by floor: deeper floors glow brighter and draw more, denser mazework than the first floors. Boss cards use the boss's floor; family cards use the floor where the family is most common (ties go deeper). The color stays Thils violet on every floor.
-- **Content safety:** an exception to Content safety under Build clarifications. The deck ships embedded in the app as a data file and is delivered only through the DM view; the DM accepts that a curious player could read it in the app's files or the repo. Players are shown only the title, image and any revealed If they push line, at the moment of reveal. Read-aloud text and DM truths are never shown to players, and no card names Thilsavrass or Sonder.
+- **Content safety:** an exception to Content safety under Build clarifications. The deck ships embedded in the app as a data file and is delivered only through the DM view; the DM accepts that a curious player could read it in the app's files or the repo. At the moment of reveal, players are shown only the title, image and any revealed If they push line. Once a card is revealed, its read-aloud text and If they push line are readable in that player's Library. DM truths are never shown to players, and no card names Thilsavrass or Sonder.
 
 ### App decisions *(proposed)*
 
 - **Card images:** ship with the app like the rest of its art, one file per card and a default per group. A player who digs through the app's files can find them, and the DM accepts that.
 - **Who receives a reveal:** the player, through the character they brought to the run. Revealed cards are collected per account, like Basalt Echoes.
-- **The Library:** the hub's library becomes each account's lore collection, with unrevealed cards shown as "???" and every revealed card reopenable there (Archive Notes). The Library is titled "Knowledge provided to The Archive" and calls cards **Archival Indexes**. Its sections use spoiler-free names: First Echoes (arrivals), Basalt Depths (strider echoes), Archival Dispatches, Lost Things, The Local God (Thils), Party Echoes (death), The Strongest Echoes (bosses), Honed Echoes (boon milestones) and Kin of Stone (enemy families). Boon tracking moves to its own hub location, the **Field of Echoes**.
+- **The Library:** the hub's library becomes each account's lore collection, with unrevealed cards shown as "???" and every revealed card reopenable there (Archive Notes) with its full read-aloud text and If they push line, never the DM truth. The Library is titled "Knowledge provided to The Archive" and calls cards **Archival Indexes**. Its sections use spoiler-free names: First Echoes (arrivals), Basalt Depths (strider echoes), Archival Dispatches, Lost Things, The Local God (Thils), Party Echoes (death), The Strongest Echoes (bosses), Honed Echoes (boon milestones) and Kin of Stone (enemy families). Boon tracking moves to its own hub location, the **Field of Echoes**.
 - **Full lore collection:** a player who has been shown every card in the deck (DM-written dispatch answers aside) wears a glowing blue laurel on their portrait. Cards added later count, so the laurel can lapse until they catch up.
 - **Table display:** shows lore reveals in the same stages as players' screens, never the read-aloud or the DM truth.
 - **Deck limit:** starts at Deep. The DM confirms every reveal, and the one-Deep-card-per-run limit still applies.
