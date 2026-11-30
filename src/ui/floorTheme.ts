@@ -3,8 +3,16 @@ import type { Run } from '../model/run'
 
 export type BackdropScene = 'boss' | 'reprieve' | 'postBoss' | 'vault' | null
 
-const floorWashes: Record<string, { wash: string } | undefined> = themes.floors
-const sceneWashes: Record<Exclude<BackdropScene, null>, { wash: string }> = themes.scenes
+type ThemeEntry = { wash: string; accent?: string }
+
+const floorThemes: Record<string, ThemeEntry | undefined> = themes.floors
+const sceneThemes: Record<Exclude<BackdropScene, null>, ThemeEntry> = themes.scenes
+
+function entryFor(floor: number | null, scene: BackdropScene): ThemeEntry | undefined {
+  if (scene) return sceneThemes[scene]
+  if (floor === null) return undefined
+  return floorThemes[String(floor)]
+}
 
 /** Which special scene (if any) overrides the floor's backdrop wash. */
 export function sceneOf(run: Pick<Run, 'awaitingChoice' | 'vaultOpen' | 'roomView'>): BackdropScene {
@@ -17,7 +25,10 @@ export function sceneOf(run: Pick<Run, 'awaitingChoice' | 'vaultOpen' | 'roomVie
 
 /** CSS background wash for the active scene or floor, or null when none applies. */
 export function washFor(floor: number | null, scene: BackdropScene): string | null {
-  if (scene) return sceneWashes[scene]?.wash ?? null
-  if (floor === null) return null
-  return floorWashes[String(floor)]?.wash ?? null
+  return entryFor(floor, scene)?.wash ?? null
+}
+
+/** CSS rgb() accent color for the active scene or floor, or null when neither has an accent. */
+export function accentFor(floor: number | null, scene: BackdropScene): string | null {
+  return entryFor(floor, scene)?.accent ?? null
 }
