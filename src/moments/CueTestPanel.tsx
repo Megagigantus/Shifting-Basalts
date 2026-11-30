@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { artUrl } from '../art'
+import soundCuesData from '../data/sound-cues.json'
 import { BOSSES } from '../rules/bosses'
 import { CONDITIONS } from '../rules/rooms'
 import { RELICS } from '../rules/vault'
@@ -18,6 +19,8 @@ interface EffectCue {
   atTarget?: boolean
   options?: () => FxOptions
 }
+
+const LABELS = soundCuesData.labels
 
 const LOOT_RARITIES: { rarity: FxRarity; sound: SynthKey }[] = [
   { rarity: 'common', sound: 'lootCommon' },
@@ -79,6 +82,55 @@ const EFFECT_CUES: EffectCue[] = [
     sound: 'relicWake',
     options: () => ({ text: 'Awoken' }),
   },
+  {
+    id: 'bossPhase2',
+    label: 'Boss phase 2 (no art)',
+    fx: 'bossPhase2',
+    sound: 'bossPhase2',
+    options: () => ({ text: BOSSES[0].name, subtitle: LABELS.bossPhase2Subtitle }),
+  },
+  {
+    id: 'bossDefeated',
+    label: 'Boss defeated',
+    fx: 'bossDefeated',
+    sound: 'bossDefeated',
+    options: () => ({ text: BOSSES[0].name, subtitle: LABELS.bossDefeatedSubtitle }),
+  },
+  { id: 'conditionMet', label: 'Mystery chime', fx: 'conditionMet', sound: 'conditionMet' },
+  { id: 'reprieve', label: 'Reprieve', fx: 'reprieve', sound: 'reprieve', options: () => ({ text: LABELS.reprieve }) },
+  { id: 'ringAdvance', label: 'Ring tightens', fx: 'ringAdvance', sound: 'ringAdvance' },
+  {
+    id: 'playerDown',
+    label: 'Player down',
+    fx: 'playerDown',
+    sound: 'playerDown',
+    options: () => ({ text: LABELS.playerDown.replace('{name}', 'Test Hero') }),
+  },
+  {
+    id: 'playerVanished',
+    label: 'Player vanished',
+    fx: 'playerVanished',
+    sound: 'playerVanished',
+    options: () => ({ text: LABELS.playerVanished.replace('{name}', 'Test Hero') }),
+  },
+  { id: 'fortuneDie', label: 'Fortune Die', fx: 'fortuneDie', sound: 'fortuneDie', atTarget: true },
+  { id: 'fusionDone', label: 'Fusion lands', fx: 'fusionDone', sound: 'fusionDone' },
+  { id: 'evolutionDone', label: 'Evolution lands', fx: 'evolutionDone', sound: 'evolutionDone' },
+  {
+    id: 'extractSuccess',
+    label: 'Extraction',
+    fx: 'extractSuccess',
+    sound: 'extractSuccess',
+    options: () => ({ text: LABELS.extractSuccess }),
+  },
+  {
+    id: 'fullClear',
+    label: 'Full clear',
+    fx: 'fullClear',
+    sound: 'fullClear',
+    options: () => ({ text: LABELS.fullClear, subtitle: LABELS.fullClearSubtitle }),
+  },
+  { id: 'partyWipe', label: 'Party wipe', fx: 'partyWipe', sound: 'partyWipe', options: () => ({ text: LABELS.partyWipe }) },
 ]
 
 const SOURCE_BADGE_CLASS = {

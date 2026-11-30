@@ -47,7 +47,16 @@
   "labels": {
     "vaultOpen": "Thils's Vault opens",
     "bossSubtitleFallback": "Floor {floor} Guardian",
-    "relicWake": "Awoken"
+    "relicWake": "Awoken",
+    "reprieve": "Reprieve",
+    "bossDefeatedSubtitle": "Defeated",
+    "bossPhase2Subtitle": "Bloodied",
+    "playerDown": "{name} is down",
+    "playerVanished": "{name} has vanished",
+    "extractSuccess": "Escaped",
+    "fullClear": "Full Clear",
+    "fullClearSubtitle": "The Basalts are conquered",
+    "partyWipe": "The party has fallen"
   },
   "dmCues": [
     { "key": "shift", "label": "Stone Shift" },

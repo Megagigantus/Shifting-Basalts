@@ -10,12 +10,16 @@
 //   initFx({ quality: 'lite' })                        // player phones
 //   playFx('loot', { at: cardEl, text: '+120 gp', rarity: 'rare' })
 //
-// Fusion, Evolution and lore keep their existing GSAP visuals; this file only
-// covers moments that had none.
+// The GSAP reveal covers the Fusion / Evolution card flip (and lore keeps its
+// GSAP visual); fusionDone and evolutionDone here mark the boon landing in its
+// slot, alongside the other dungeon moments.
 
 export const FX_NAMES = [
-  'roomOpen', 'shift', 'bossReveal', 'trap', 'condition', 'loot',
-  'spendBasalts', 'spendDevotions', 'vaultOpen', 'relicClaimed', 'relicWake',
+  'roomOpen', 'shift', 'bossReveal', 'bossPhase2', 'bossDefeated', 'trap',
+  'condition', 'conditionMet', 'loot', 'spendBasalts', 'spendDevotions',
+  'vaultOpen', 'relicClaimed', 'relicWake', 'reprieve', 'ringAdvance',
+  'playerDown', 'playerVanished', 'fortuneDie', 'fusionDone', 'evolutionDone',
+  'extractSuccess', 'fullClear', 'partyWipe',
 ] as const
 
 export type FxName = (typeof FX_NAMES)[number]
@@ -129,6 +133,10 @@ const P = {
   stone: [168, 162, 158] as RGB,
   hot: [255, 244, 226] as RGB,
   storm: [175, 165, 255] as RGB,
+  teal: [94, 234, 212] as RGB,
+  crimson: [185, 28, 28] as RGB,
+  blue: [96, 165, 250] as RGB,
+  purple: [168, 85, 247] as RGB,
   glitchA: 'rgba(255,40,120,0.85)',
   glitchB: 'rgba(40,255,170,0.85)',
   titleFont: '"Cinzel", "Trajan Pro", Georgia, "Times New Roman", serif',
@@ -165,7 +173,8 @@ const failed = new Set<string>()
 
 interface Sprites {
   gold: Canvas; ember: Canvas; crystal: Canvas; indigo: Canvas; thils: Canvas; stone: Canvas; hot: Canvas
-  flare: Canvas; ice: Canvas; thilsFlare: Canvas
+  teal: Canvas; crimson: Canvas; blue: Canvas; purple: Canvas
+  flare: Canvas; ice: Canvas; thilsFlare: Canvas; blueFlare: Canvas; purpleFlare: Canvas
   rarity: Record<FxRarity, Canvas>; rarityFlare: Record<FxRarity, Canvas>
   hues: Canvas[]; hueFlares: Canvas[]
 }
@@ -364,8 +373,10 @@ function buildSprites(): void {
   SPR = {
     gold: glowSprite(P.gold), ember: glowSprite(P.ember), crystal: glowSprite(P.crystal),
     indigo: glowSprite(P.indigo), thils: glowSprite(P.thils), stone: glowSprite(P.stone, 64, 1.6),
-    hot: glowSprite(P.hot, 128, 1.3),
+    hot: glowSprite(P.hot, 128, 1.3), teal: glowSprite(P.teal),
+    crimson: glowSprite(P.crimson), blue: glowSprite(P.blue), purple: glowSprite(P.purple),
     flare: flareSprite(P.gold), ice: flareSprite(P.crystal), thilsFlare: flareSprite(P.thils),
+    blueFlare: flareSprite(P.blue), purpleFlare: flareSprite(P.purple),
     rarity, rarityFlare, hues, hueFlares,
   }
   RUNE_GOLD = runeAtlas(P.gold)
@@ -491,6 +502,17 @@ function dim(c: C2D, a: number): void {
   over(c)
   c.globalAlpha = sat(a); c.fillStyle = '#000'; c.fillRect(0, 0, W, H)
   if (VIG) { c.globalAlpha = sat(a * 1.4); c.drawImage(VIG, 0, 0, W, H) }
+}
+
+/** Radial screen-edge vignette or glow from a transparent centre. */
+function edgeGlow(c: C2D, a: number, rgb: RGB, midStop = 0.55, midFactor = 0.35, additive = false): void {
+  if (a < 0.004) return
+  if (additive) add(c); else over(c)
+  const g = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.16, W / 2, H / 2, Math.hypot(W, H) * 0.55)
+  g.addColorStop(0, css(rgb, 0))
+  g.addColorStop(midStop, css(rgb, a * midFactor))
+  g.addColorStop(1, css(rgb, a))
+  c.globalAlpha = 1; c.fillStyle = g; c.fillRect(0, 0, W, H)
 }
 
 function glowRing(c: C2D, x: number, y: number, r: number, w: number, a: number, rgb: RGB, a0 = 0, a1 = TAU, ccw = false): void {
@@ -707,6 +729,40 @@ function artCard(c: C2D, img: HTMLImageElement, cx: number, cy: number, maxW: nu
   return { w, h }
 }
 
+interface TitleOpts {
+  t0: number; t1: number; t2: number; t3: number
+  maxPx: number; fill: string; glow?: RGB; spread?: number; subGlow?: RGB; subFill?: string
+}
+
+/** Centered title and optional subtitle for full-screen dungeon moments. */
+function centerTitle(c: C2D, a: number, e: FxEvent, o: TitleOpts): void {
+  const cx = W / 2, cy = H / 2
+  if (e.text) {
+    const ta = win(a, o.t0, o.t1, o.t2, o.t3)
+    const px = fitPx(c, e.text, Math.max(26, Math.min(W * 0.06, o.maxPx)), P.titleFont, W * 0.86)
+    const sp = reduced || !o.spread ? 1 : 1 + o.spread * (1 - eOut((a - o.t0) / 1.3))
+    c.save(); c.translate(cx, cy - (e.sub ? px * 0.25 : 0)); c.scale(sp, 1)
+    label(c, e.text, 0, 0, px, ta, o.fill, P.titleFont, o.glow)
+    c.restore()
+    if (e.sub) {
+      const subA = win(a, o.t0 + 0.2, o.t1 + 0.2, o.t2, o.t3) * 0.95
+      label(c, e.sub, cx, cy + px * 0.72, px * 0.42, subA, o.subFill ?? 'rgba(231,226,214,1)', P.titleFont, o.subGlow)
+    }
+  } else if (e.sub) {
+    const px = fitPx(c, e.sub, Math.max(20, Math.min(W * 0.04, 40)), P.titleFont, W * 0.86)
+    label(c, e.sub, cx, cy, px, win(a, o.t0 + 0.05, o.t1 + 0.05, o.t2, o.t3), o.subFill ?? 'rgba(231,226,214,1)', P.titleFont, o.glow)
+  }
+}
+
+/** Label floating cleanly above a slot/origin. */
+function slotLabel(c: C2D, e: FxEvent, fade: number, riseT: number, rgb: RGB): void {
+  if (!e.text) return
+  const u = U()
+  const ty = Math.max(24, (e.rect ? e.rect.y : e.oy - 36 * u) - 24 * u - (reduced ? 0 : 18 * u * eOut(Math.max(0, riseT) / 1.2)))
+  const px = fitPx(c, e.text, Math.max(18, Math.min(W * 0.036, 34)), P.titleFont, W * 0.84)
+  label(c, e.text, e.ox, ty, px, fade, css(mix(rgb, WHITE, 0.45)), P.titleFont, rgb)
+}
+
 /* ------------------------------------------------------------------ */
 /* The effects (a = seconds since start, e = origin, text, seed)      */
 /* ------------------------------------------------------------------ */
@@ -819,6 +875,131 @@ const EFFECTS: Record<FxName, FxDef> = {
     },
   },
 
+  // Boss turns Bloodied: dark dim, jagged crimson crack from centre, shard burst, crimson swell and title
+  bossPhase2: {
+    dur: 3.4,
+    shake: [[0.15, 11, 2.6]],
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      const cx = W / 2, cy = H / 2
+      dim(c, 0.54 * win(a, 0, 0.14, 2.35, 3.35))
+      const ca = a - 0.15
+      if (ca >= 0) {
+        flash(c, 0.46 * pulse(ca, 0, 6.5), P.crimson)
+        add(c)
+        spr(c, S.hot, cx, cy, 180 * u + 36, pulse(ca, 0, 4.5) * 0.9)
+        spr(c, S.crimson, cx, cy, 340 * u + 60, pulse(ca, 0, 2.0) * 0.85)
+        spr(c, S.ember, cx, cy, 220 * u + 40, pulse(ca, 0, 3.2) * 0.6)
+
+        const grow = eOut(ca / 0.28)
+        const crackA = win(ca, 0, 0.04, 0.85, 2.0)
+        if (crackA > 0.004) {
+          const branches = 6 + Math.floor(R(e.seed, 0, 10) * 4)
+          const baseRot = R(e.seed, 0, 11) * TAU
+          const segs = 5
+          for (let b = 0; b < branches; b++) {
+            const maxR = Math.min(W, H) * lerp(0.32, 0.48, R(e.seed, b, 12))
+            let ang = baseRot + (b / branches) * TAU + (R(e.seed, b, 13) - 0.5) * (TAU / branches * 0.6)
+            let px = cx, py = cy
+            for (let s = 0; s < segs; s++) {
+              const f0 = s / segs, f1 = (s + 1) / segs
+              if (grow <= f0) break
+              const tSeg = sat((grow - f0) / (f1 - f0))
+              ang += (R(e.seed, b * 17 + s, 14) - 0.5) * 0.95
+              const stepLen = (maxR / segs) * lerp(0.8, 1.25, R(e.seed, b * 17 + s, 15))
+              const nx = px + Math.cos(ang) * stepLen
+              const ny = py + Math.sin(ang) * stepLen
+              const ex = lerp(px, nx, tSeg), ey = lerp(py, ny, tSeg)
+              const col = mix(P.crimson, P.hot, Math.pow(1 - s / segs, 1.4) * 0.8)
+              glowLine(c, px, py, ex, ey, (2.6 - s * 0.38) * u + 0.6, crackA * (1 - s * 0.08), col)
+              if (s === 1 && tSeg >= 1 && R(e.seed, b, 16) > 0.42) {
+                let fang = ang + (R(e.seed, b, 17) > 0.5 ? 0.58 : -0.58)
+                let fx = nx, fy = ny
+                for (let fs = 0; fs < 2; fs++) {
+                  fang += (R(e.seed, b * 19 + fs, 18) - 0.5) * 0.6
+                  const flen = (maxR / segs) * lerp(0.55, 0.9, R(e.seed, b * 19 + fs, 19))
+                  const fnx = fx + Math.cos(fang) * flen, fny = fy + Math.sin(fang) * flen
+                  glowLine(c, fx, fy, fnx, fny, (1.4 - fs * 0.3) * u + 0.4, crackA * 0.72, P.crimson)
+                  fx = fnx; fy = fny
+                }
+              }
+              px = nx; py = ny
+            }
+          }
+        }
+
+        burst(c, e, ca, { n: 46, life: [0.6, 1.45], speed: [170, 520], drag: 2.6, grav: 90, size: [10, 22], sprites: [S.crimson, S.ember, S.hot], alpha: 0.9 })
+        const shards = Math.round(18 * density)
+        add(c)
+        for (let i = 0; i < shards; i++) {
+          const life = lerp(0.55, 1.15, R(e.seed, i, 21))
+          if (ca > life) continue
+          const ang = R(e.seed, i, 22) * TAU
+          const sp = lerp(220, 620, R(e.seed, i, 23)) * u
+          const d = (1 - Math.exp(-ca * 2.8)) / 2.8
+          const x = cx + Math.cos(ang) * sp * d
+          const y = cy + Math.sin(ang) * sp * d + 0.5 * 180 * u * ca * ca
+          const sz = lerp(6, 15, R(e.seed, i, 24)) * u + 2
+          const rot = ang + (reduced ? 0 : ca * (R(e.seed, i, 25) - 0.5) * 8)
+          const k = 1 - ca / life
+          c.save()
+          c.translate(x, y); c.rotate(rot)
+          c.globalAlpha = sat(k * 0.9)
+          c.fillStyle = css(mix(P.crimson, P.hot, k * 0.45))
+          c.beginPath()
+          c.moveTo(sz, 0); c.lineTo(-sz * 0.6, sz * 0.42); c.lineTo(-sz * 0.35, -sz * 0.48)
+          c.closePath(); c.fill()
+          c.restore()
+        }
+      }
+      const swell = win(a, 0.2, 1.35, 2.0, 3.35)
+      edgeGlow(c, swell * (reduced ? 0.3 : 0.52), P.crimson, 0.52, 0.32, false)
+      centerTitle(c, a, e, {
+        t0: 0.3, t1: 0.7, t2: 2.55, t3: 3.3,
+        maxPx: 64, fill: css(mix(P.crimson, WHITE, 0.55)), glow: P.crimson, spread: 0.05, subGlow: P.crimson,
+      })
+    },
+  },
+
+  // A boss beaten: gold burst at centre, rising motes, then boss name and subtitle
+  bossDefeated: {
+    dur: 3.6,
+    shake: [[0, 9, 3.2]],
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      const cx = W / 2, cy = H / 2
+      dim(c, 0.38 * win(a, 0, 0.15, 2.8, 3.6))
+      flash(c, 0.42 * pulse(a, 0, 7), P.hot)
+      add(c)
+      spr(c, S.hot, cx, cy, 300 * u + 50, pulse(a, 0, 2.2))
+      spr(c, S.gold, cx, cy, 420 * u + 80, pulse(a, 0, 1.4) * 0.75)
+      spr(c, S.flare, cx, cy, (260 * u + 50) * eBack(a / 0.22), pulse(a, 0, 1.6))
+      const len = Math.min(W, H) * (reduced ? 0.32 : 0.44) * eOut(a / 0.45)
+      const rot = (reduced ? 0 : a * 0.16) + R(e.seed, 0, 9) * TAU
+      starburst(c, cx, cy, len, 16, rot, 0.9 * (1 - sstep(0.9, 2.2, a)), e.seed, P.gold)
+      glowRing(c, cx, cy, 24 + Math.min(W, H) * 0.42 * eOut(a / 0.9), 2.6 * u + 0.8, 1 - a / 1.3, P.gold)
+      if (a > 0.14) {
+        glowRing(c, cx, cy, 18 + Math.min(W, H) * 0.3 * eOut((a - 0.14) / 0.95), 1.5 * u + 0.5, (1 - (a - 0.14) / 1.2) * 0.75, P.ember)
+      }
+      burst(c, e, a, { n: 44, life: [0.7, 1.5], speed: [160, 480], drag: 2.6, grav: 40, size: [10, 20], sprites: [S.gold, S.hot, S.ember] })
+      stream(c, e, a, { n: 56, s0: 0.1, s1: 2.4, life: 1.4, from: 'bottom', rise: [80, 200], size: [10, 20], sprites: [S.gold, S.hot], alpha: 0.75 })
+      if (e.text) {
+        const ta = win(a, 0.35, 0.75, 2.7, 3.45)
+        const px = fitPx(c, e.text, Math.max(28, Math.min(W * 0.06, 64)), P.titleFont, W * 0.86)
+        const spread = reduced ? 1 : 1 + 0.05 * (1 - eOut((a - 0.35) / 1.2))
+        c.save(); c.translate(cx, cy - (e.sub ? px * 0.25 : 0)); c.scale(spread, 1)
+        label(c, e.text, 0, 0, px, ta, css(mix(P.gold, WHITE, 0.35)), P.titleFont, P.gold)
+        c.restore()
+        if (e.sub) {
+          label(c, e.sub, cx, cy + px * 0.72, px * 0.42, win(a, 0.55, 0.95, 2.7, 3.45) * 0.95, 'rgba(231,226,214,1)', P.titleFont, P.ember)
+        }
+      } else if (e.sub) {
+        const px = fitPx(c, e.sub, Math.max(20, Math.min(W * 0.04, 40)), P.titleFont, W * 0.86)
+        label(c, e.sub, cx, cy, px, win(a, 0.4, 0.8, 2.7, 3.45), 'rgba(231,226,214,1)', P.titleFont, P.gold)
+      }
+    },
+  },
+
   // Sharp click and snap, a mechanism releasing
   trap: {
     dur: 0.9,
@@ -874,6 +1055,31 @@ const EFFECTS: Record<FxName, FxDef> = {
       else runeRing(c, RUNE_INDIGO!, e.seed, e.ox, e.oy, r * 0.94, rot, sstep(0.45, 1.5, a), fade, 14 * u + 6)
       spr(c, S.hot, e.ox, e.oy, r * 0.5, pulse(a, 1.5, 3) * 0.8)
       spr(c, S.indigo, e.ox, e.oy, r * 1.2, pulse(a, 1.5, 2) * 0.6)
+    },
+  },
+
+  // Mystery chime: calm indigo rune at origin, soft chime ring pulse and rising indigo motes
+  conditionMet: {
+    dur: 1.7,
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      const fade = win(a, 0, 0.25, 1.1, 1.7)
+      add(c)
+      spr(c, S.indigo, e.ox, e.oy, 140 * u + 28, 0.36 * fade)
+      if (RUNE_INDIGO) {
+        rune(c, RUNE_INDIGO, e.seed, e.ox, e.oy, 46 * u + 16, fade * 0.78)
+      }
+      const ca = a - 0.35
+      if (ca >= 0) {
+        spr(c, S.hot, e.ox, e.oy, 70 * u + 14, pulse(ca, 0, 4.5) * 0.45)
+        spr(c, S.indigo, e.ox, e.oy, 160 * u + 28, pulse(ca, 0, 2.8) * 0.45)
+        glowRing(c, e.ox, e.oy, (18 + (reduced ? 55 : 95) * eOut(ca / 0.95)) * u + 6, 1.5 * u + 0.5, (1 - ca / 1.1) * 0.85, P.indigo)
+      }
+      stream(c, e, a, { n: 14, s0: 0.05, s1: 0.85, life: 0.95, from: 'origin', radius: 36 * u + 8, rise: [32, 72], size: [8, 14], sprites: [S.indigo, S.thils], alpha: 0.7 })
+      if (e.text) {
+        const px = fitPx(c, e.text, Math.max(20, Math.min(W * 0.04, 42)), P.titleFont, W * 0.84)
+        label(c, e.text, e.ox, e.oy, px, win(a, 0.2, 0.45, 1.15, 1.65), css(mix(P.indigo, WHITE, 0.45)), P.titleFont, P.indigo)
+      }
     },
   },
 
@@ -1055,6 +1261,419 @@ const EFFECTS: Record<FxName, FxDef> = {
       glowRing(c, e.ox, e.oy, (20 + 130 * eOut((h - 0.15) / 0.8)) * u + 6, 1.2 * u + 0.4, (1 - (h - 0.15) / 1.0) * 0.7, P.gold)
       stream(c, e, h, { n: 34, s0: 0, s1: 1.0, life: 1.1, from: 'origin', radius: 60 * u + 14, swirl: 1.6, rise: [50, 120], size: [10, 18], sprites: [S.gold, S.hot], alpha: 0.85 })
       if (e.text) label(c, e.text, e.ox, (e.rect ? e.rect.y : e.oy - 80 * u) - 30 * u - 30 * u * eOut(h / 1.2), Math.max(18, Math.min(W * 0.035, 34)), win(h, 0.1, 0.3, 1.3, 1.8), css(mix(P.gold, WHITE, 0.35)), P.titleFont, P.gold)
+    },
+  },
+
+  // Safe room entered: soft teal light breathing from the edges, calm centre ring and rising motes
+  reprieve: {
+    dur: 2.6,
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      const breathEnv = win(a, 0, 0.7, 1.35, 2.6)
+      edgeGlow(c, breathEnv * (reduced ? 0.25 : 0.38), P.teal, 0.55, 0.3, true)
+      add(c)
+      spr(c, S.teal, e.ox, e.oy, 220 * u + 40, breathEnv * 0.42)
+      const r = (reduced ? 50 + 40 * eOut(a / 2.2) : 28 + 115 * eOut(a / 2.2)) * u + 8
+      glowRing(c, e.ox, e.oy, r, 1.6 * u + 0.5, win(a, 0.08, 0.45, 1.5, 2.5) * 0.7, P.teal)
+      if (a > 0.25) {
+        const r2 = (reduced ? 36 + 30 * eOut((a - 0.25) / 2.0) : 20 + 85 * eOut((a - 0.25) / 2.0)) * u + 6
+        glowRing(c, e.ox, e.oy, r2, 1.1 * u + 0.4, win(a, 0.25, 0.55, 1.5, 2.4) * 0.45, mix(P.teal, WHITE, 0.25))
+      }
+      stream(c, e, a, { n: 28, s0: 0.05, s1: 1.5, life: 1.3, from: 'bottom', rise: [35, 85], size: [8, 16], sprites: [S.teal, S.hot], alpha: 0.55 })
+      if (e.text) {
+        const px = fitPx(c, e.text, Math.max(22, Math.min(W * 0.045, 48)), P.titleFont, W * 0.84)
+        label(c, e.text, e.ox, e.oy, px, win(a, 0.25, 0.7, 1.7, 2.45), css(mix(P.teal, WHITE, 0.45)), P.titleFont, P.teal)
+      }
+    },
+  },
+
+  // Closing Ring tightens: dark stone borders close inward, lock with a thud and falling grit
+  ringAdvance: {
+    dur: 1.7,
+    shake: [[1.05, 6, 5]],
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      const reach = reduced ? 1 : sstep(0, 1.02, a)
+      const bx = Math.max(24, W * 0.1) * (0.2 + 0.8 * reach)
+      const by = Math.max(24, H * 0.1) * (0.2 + 0.8 * reach)
+      const fade = win(a, 0, 0.15, 1.15, 1.7)
+      over(c)
+      c.globalAlpha = 1
+      const band = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number) => {
+        const g = c.createLinearGradient(x0, y0, x1, y1)
+        g.addColorStop(0, `rgba(14,12,11,${(fade * 0.78).toFixed(3)})`)
+        g.addColorStop(0.55, `rgba(28,25,23,${(fade * 0.36).toFixed(3)})`)
+        g.addColorStop(1, 'rgba(14,12,11,0)')
+        c.fillStyle = g; c.fillRect(rx, ry, rw, rh)
+      }
+      band(0, 0, 0, by * 1.7, 0, 0, W, by * 1.7)
+      band(0, H, 0, H - by * 1.7, 0, H - by * 1.7, W, by * 1.7)
+      band(0, 0, bx * 1.7, 0, 0, 0, bx * 1.7, H)
+      band(W, 0, W - bx * 1.7, 0, W - bx * 1.7, 0, bx * 1.7, H)
+
+      const lock = pulse(a, 1.05, 7)
+      const rimA = win(a, 0.05, 0.2, 1.2, 1.68) * 0.45 + lock * 0.7
+      const rimRgb = mix(P.stone, P.ember, lock * 0.35)
+      const lw = 1.6 * u + 0.5
+      glowLine(c, bx, by, W - bx, by, lw, rimA, rimRgb)
+      glowLine(c, bx, H - by, W - bx, H - by, lw, rimA, rimRgb)
+      glowLine(c, bx, by, bx, H - by, lw, rimA, rimRgb)
+      glowLine(c, W - bx, by, W - bx, H - by, lw, rimA, rimRgb)
+
+      const ca = a - 1.05
+      if (ca >= 0) {
+        if (VIG) { over(c); c.globalAlpha = sat(pulse(ca, 0, 4) * 0.5); c.drawImage(VIG, 0, 0, W, H) }
+        add(c)
+        const n = Math.round(42 * density)
+        const grav = (reduced ? 140 : 420) * u
+        for (let i = 0; i < n; i++) {
+          const age = ca - R(e.seed, i, 1) * 0.14
+          const life = lerp(0.35, 0.62, R(e.seed, i, 2))
+          if (age < 0 || age > life) continue
+          const edge = i % 4, pos = R(e.seed, i, 3)
+          let x0: number, y0: number, vx: number, vy: number
+          if (edge === 0) {
+            x0 = lerp(bx, W - bx, pos); y0 = by
+            vx = (R(e.seed, i, 4) - 0.5) * 40 * u; vy = lerp(20, 90, R(e.seed, i, 5)) * u
+          } else if (edge === 1) {
+            x0 = bx; y0 = lerp(by, H - by, pos)
+            vx = lerp(15, 70, R(e.seed, i, 4)) * u; vy = lerp(10, 60, R(e.seed, i, 5)) * u
+          } else if (edge === 2) {
+            x0 = W - bx; y0 = lerp(by, H - by, pos)
+            vx = -lerp(15, 70, R(e.seed, i, 4)) * u; vy = lerp(10, 60, R(e.seed, i, 5)) * u
+          } else {
+            x0 = lerp(bx, W - bx, pos); y0 = H - by
+            vx = (R(e.seed, i, 4) - 0.5) * 40 * u; vy = -lerp(30, 80, R(e.seed, i, 5)) * u
+          }
+          const px = x0 + vx * age
+          const py = y0 + vy * age + 0.5 * grav * age * age
+          spr(c, S.stone, px, py, lerp(8, 16, R(e.seed, i, 6)) * u + 2, (1 - age / life) * 0.75)
+        }
+      }
+    },
+  },
+
+  // Character drops: dark red vignette pulsing twice like a heavy bell toll, with falling ash
+  playerDown: {
+    dur: 3.0,
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      const p1 = sstep(0, 0.22, a) * Math.exp(-Math.max(0, a - 0.22) * 1.4) * (1 - sstep(1.3, 1.65, a))
+      const p2 = a > 1.05 ? sstep(1.05, 1.28, a) * Math.exp(-Math.max(0, a - 1.28) * 1.3) * (1 - sstep(2.5, 2.98, a)) : 0
+      const vigA = Math.max(p1 * 0.65, p2 * 0.6)
+      if (VIG && vigA > 0.004) {
+        over(c); c.globalAlpha = sat(vigA * 0.55); c.drawImage(VIG, 0, 0, W, H)
+      }
+      edgeGlow(c, vigA * (reduced ? 0.45 : 0.72), P.crimson, 0.5, 0.28, false)
+      over(c)
+      const n = Math.round(28 * density)
+      for (let i = 0; i < n; i++) {
+        const age = a - R(e.seed, i, 1) * 1.4, life = 1.5
+        if (age < 0 || age > life) continue
+        const x = R(e.seed, i, 2) * W + Math.sin(age * 1.3 + i) * 10 * u
+        const y = R(e.seed, i, 3) * H * 0.75 + age * lerp(22, 55, R(e.seed, i, 4)) * u
+        spr(c, S.stone, x, y, lerp(8, 16, R(e.seed, i, 5)) * u + 3, Math.sin(age / life * Math.PI) * 0.38)
+      }
+      if (e.text) {
+        const px = fitPx(c, e.text, Math.max(22, Math.min(W * 0.045, 48)), P.titleFont, W * 0.84)
+        label(c, e.text, e.ox, e.oy, px, win(a, 0.15, 0.45, 2.2, 2.9), 'rgba(235,220,218,1)', P.titleFont, P.crimson)
+      }
+    },
+  },
+
+  // Character vanishes: an indigo spiral winding outward then inward with a faint maze rune glow
+  playerVanished: {
+    dur: 2.5,
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      const fade = win(a, 0, 0.25, 1.6, 2.45)
+      const baseR = Math.min(W, H) * 0.18
+      add(c)
+      spr(c, S.indigo, e.ox, e.oy, baseR * 2.4, 0.28 * fade)
+      spr(c, S.thils, e.ox, e.oy, baseR * 1.3, 0.22 * fade * (0.7 + 0.3 * Math.sin(a * 4)))
+      if (RUNE_INDIGO) {
+        rune(c, RUNE_INDIGO, e.seed, e.ox, e.oy, 44 * u + 14, fade * 0.55, reduced ? 0 : a * 0.25)
+      }
+      const rMaze = 52 * u + 16
+      const rot0 = (reduced ? 0 : a * 0.5) - HALF_PI
+      glowRing(c, e.ox, e.oy, rMaze, 1.2 * u + 0.4, fade * 0.45, P.indigo, rot0, rot0 + Math.PI * 1.35)
+      glowRing(c, e.ox, e.oy, rMaze * 0.68, u + 0.3, fade * 0.35, P.thils, -rot0, -rot0 - Math.PI * 1.2, true)
+
+      const n = Math.round(42 * density)
+      for (let i = 0; i < n; i++) {
+        const phase = R(e.seed, i, 1)
+        const lt = sat((a - phase * 0.45) / 1.95)
+        if (lt <= 0 || lt >= 1) continue
+        const rad = (lerp(90, 210, R(e.seed, i, 2)) * u + 20) * Math.sin(Math.pow(lt, 0.8) * Math.PI)
+        const ang = (i % 3) * (TAU / 3) + phase * TAU * 0.8 + (reduced ? 0.6 : 3.2) * lt + (R(e.seed, i, 3) - 0.5) * 0.4
+        const x = e.ox + Math.cos(ang) * rad
+        const y = e.oy + Math.sin(ang) * rad
+        const al = Math.sin(lt * Math.PI) * (1 - lt * 0.35) * 0.8
+        spr(c, i % 3 === 0 ? S.thils : S.indigo, x, y, lerp(8, 16, R(e.seed, i, 4)) * u + 3, al)
+      }
+      if (e.text) {
+        const px = fitPx(c, e.text, Math.max(20, Math.min(W * 0.04, 42)), P.titleFont, W * 0.84)
+        label(c, e.text, e.ox, e.oy, px, win(a, 0.15, 0.45, 1.7, 2.4), css(mix(P.indigo, WHITE, 0.4)), P.titleFont, P.thils)
+      }
+    },
+  },
+
+  // Fortune Die spent: a small die bounces to rest, then sparks crystal bright
+  fortuneDie: {
+    dur: 1.3,
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      if (a < 1.12) {
+        const dieFade = win(a, 0, 0.06, 0.82, 1.12)
+        const sz = 14 * u + 8
+        const settleT = sat(a / 0.8)
+        const dx = lerp(e.ox + (R(e.seed, 0, 1) - 0.5) * 26 * u, e.ox, settleT)
+        let hopY = 0
+        if (!reduced && a < 0.8) {
+          let t0 = 0, t1 = 0.28, h = 34 * u + 10
+          if (a >= 0.67) { t0 = 0.67; t1 = 0.8; h = 5 * u + 2 }
+          else if (a >= 0.5) { t0 = 0.5; t1 = 0.67; h = 11 * u + 3 }
+          else if (a >= 0.28) { t0 = 0.28; t1 = 0.5; h = 20 * u + 6 }
+          const k = (a - t0) / (t1 - t0)
+          hopY = 4 * k * (1 - k) * h
+        }
+        const dy = e.oy - hopY
+        const rot = reduced ? 0 : (1 - settleT) * (R(e.seed, 0, 2) > 0.5 ? 1 : -1) * 3.8
+        add(c)
+        spr(c, S.crystal, dx, dy, sz * 3.2, dieFade * 0.45)
+        for (const bt of [0.28, 0.5, 0.67]) {
+          spr(c, S.crystal, dx, e.oy, 28 * u + 8, pulse(a, bt, 16) * 0.35)
+        }
+        c.save()
+        c.translate(dx, dy)
+        c.rotate(rot)
+        c.globalAlpha = 1
+        c.beginPath(); c.roundRect(-sz / 2, -sz / 2, sz, sz, sz * 0.22)
+        c.fillStyle = css(P.crystal, dieFade * 0.25); c.fill()
+        c.strokeStyle = css(P.crystal, dieFade * 0.35); c.lineWidth = 4 * u + 1.5; c.stroke()
+        c.strokeStyle = css(mix(P.crystal, WHITE, 0.65), dieFade * 0.95); c.lineWidth = 1.4 * u + 0.6; c.stroke()
+        spr(c, S.hot, 0, 0, sz * 0.55, dieFade * 0.8)
+        c.restore()
+      }
+      const sa = a - 0.8
+      if (sa >= 0) {
+        add(c)
+        spr(c, S.ice, e.ox, e.oy, (72 * u + 18) * eBack(sa / 0.14), pulse(sa, 0, 4.5))
+        spr(c, S.crystal, e.ox, e.oy, 76 * u + 16, pulse(sa, 0, 4) * 0.75)
+        glowRing(c, e.ox, e.oy, (10 + 42 * eOut(sa / 0.4)) * u + 4, 1.2 * u + 0.4, (1 - sa / 0.45) * 0.8, P.crystal)
+        burst(c, e, sa, { n: 10, life: [0.25, 0.45], speed: [60, 150], drag: 5, size: [6, 11], sprites: [S.crystal, S.hot], alpha: 0.85 })
+      }
+    },
+  },
+
+  // Fusion boon lands in its slot: twin blue orbs converge, bloom, and pulse in harmony
+  fusionDone: {
+    dur: 2.4,
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      add(c)
+      if (a < 0.96) {
+        const spread = e.rect ? Math.max(e.rect.w * 0.6, 85 * u + 20) : 130 * u + 30
+        const travel = reduced ? 0.25 * (1 - sstep(0, 0.9, a)) : 1 - eIn(a / 0.9)
+        const dx = spread * travel
+        const orbA = win(a, 0, 0.14, 0.86, 0.96)
+        const orbSz = (64 + 28 * eIn(a / 0.9)) * u + 16
+        for (const sx of [e.ox - dx, e.ox + dx]) {
+          spr(c, S.blue, sx, e.oy, orbSz, orbA * 0.85)
+          spr(c, S.hot, sx, e.oy, orbSz * 0.42, orbA * 0.9)
+        }
+        if (a > 0.4 && dx > 4) {
+          glowLine(c, e.ox - dx, e.oy, e.ox + dx, e.oy, 1.4 * u + 0.4, win(a, 0.4, 0.7, 0.86, 0.95) * 0.65, P.blue)
+        }
+      }
+      const h = a - 0.9
+      if (h >= 0) {
+        add(c)
+        spr(c, S.blueFlare, e.ox, e.oy, (190 * u + 36) * eBack(h / 0.2), pulse(h, 0, 2.2))
+        spr(c, S.hot, e.ox, e.oy, 160 * u + 30, pulse(h, 0, 2.8))
+        spr(c, S.blue, e.ox, e.oy, 240 * u + 40, pulse(h, 0, 1.8) * 0.85)
+        glowRing(c, e.ox, e.oy, (18 + 130 * eOut(h / 0.75)) * u + 6, 2 * u + 0.5, (1 - h / 1.0) * 0.9, P.blue)
+        if (h > 0.12) {
+          glowRing(c, e.ox, e.oy, (14 + 85 * eOut((h - 0.12) / 0.8)) * u + 4, 1.3 * u + 0.4, (1 - (h - 0.12) / 1.0) * 0.65, P.crystal)
+        }
+        burst(c, e, h, { n: 24, life: [0.45, 0.95], speed: [90, 240], drag: 3.4, size: [8, 16], sprites: [S.blue, S.hot], alpha: 0.9 })
+        const beat = reduced ? 0.6 : 0.55 + 0.45 * Math.sin(h * 18)
+        const beatEnv = win(h, 0.04, 0.18, 0.85, 1.45)
+        spr(c, S.blue, e.ox, e.oy, (140 + (reduced ? 0 : 28 * Math.sin(h * 18))) * u + 24, beat * beatEnv * 0.55)
+      }
+      slotLabel(c, e, win(a, 0.85, 1.05, 1.85, 2.35), h, P.blue)
+    },
+  },
+
+  // Evolution boon lands in its slot: purple motes gather with crackles, then bloom with starburst and arcs
+  evolutionDone: {
+    dur: 2.8,
+    shake: [[1.1, 4.5, 5.5]],
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      add(c)
+      if (a < 1.15) {
+        const n = Math.round(38 * density)
+        for (let i = 0; i < n; i++) {
+          const s = R(e.seed, i, 1) * 0.65, k = (a - s) / 0.48
+          if (k < 0 || k > 1) continue
+          const ang = R(e.seed, i, 2) * TAU
+          const rad = lerp(95, 230, R(e.seed, i, 3)) * u * (reduced ? 0.35 * (1 - k) : 1 - eIn(k))
+          spr(c, i % 4 === 0 ? S.hot : S.purple, e.ox + Math.cos(ang) * rad, e.oy + Math.sin(ang) * rad, 10 * u + 4, 0.25 + 0.65 * k)
+        }
+        const build = eIn(a / 1.1), flick = reduced ? 0.8 : 0.55 + 0.45 * Math.max(0, noise1(a * 20, 7))
+        spr(c, S.purple, e.ox, e.oy, (40 + 135 * build) * u + 16, (0.15 + 0.65 * build) * flick)
+        if (a > 0.25) {
+          const gStep = reduced ? 0 : Math.floor(a * 14)
+          for (let i = 0; i < 3; i++) {
+            if (R(e.seed, gStep * 5 + i, 85) < 0.35) continue
+            const ang = R(e.seed, gStep * 5 + i, 86) * TAU
+            const r0 = (16 + R(e.seed, i, 87) * 28) * u, r1 = r0 + (16 + R(e.seed, i, 88) * 18) * u
+            const a1 = ang + (R(e.seed, gStep + i, 89) - 0.5) * 0.7
+            glowLine(c, e.ox + Math.cos(ang) * r0, e.oy + Math.sin(ang) * r0, e.ox + Math.cos(a1) * r1, e.oy + Math.sin(a1) * r1, u + 0.3, build * 0.65, P.purple)
+          }
+        }
+      }
+      const h = a - 1.1
+      if (h >= 0) {
+        add(c)
+        spr(c, S.hot, e.ox, e.oy, 230 * u + 36, pulse(h, 0, 2.6))
+        spr(c, S.purple, e.ox, e.oy, 290 * u + 48, pulse(h, 0, 1.8) * 0.8)
+        spr(c, S.purpleFlare, e.ox, e.oy, (200 * u + 36) * eBack(h / 0.2), pulse(h, 0, 1.9))
+        starburst(c, e.ox, e.oy, Math.min(W, H) * (reduced ? 0.22 : 0.3) * eOut(h / 0.42), 12, (reduced ? 0 : h * 0.28) + R(e.seed, 0, 9) * TAU, 1 - sstep(0.75, 1.6, h), e.seed, P.purple)
+        glowRing(c, e.ox, e.oy, (24 + 175 * eOut(h / 0.78)) * u + 8, 2.1 * u + 0.6, 1 - h / 1.1, P.purple)
+        if (h > 0.12) {
+          glowRing(c, e.ox, e.oy, (16 + 115 * eOut((h - 0.12) / 0.8)) * u + 5, 1.1 * u + 0.4, (1 - (h - 0.12) / 1.0) * 0.6, mix(P.purple, WHITE, 0.3))
+        }
+        const crackleA = (1 - h / 0.78) * (reduced ? 0.65 : 0.9)
+        if (crackleA > 0.01) {
+          const step = reduced ? 0 : Math.floor(h * 16)
+          const bolts = reduced ? 4 : 6
+          for (let b = 0; b < bolts; b++) {
+            let ang = b * TAU / bolts + R(e.seed, b + step * 7, 91) * 0.7
+            let px = e.ox + Math.cos(ang) * (16 * u + 4)
+            let py = e.oy + Math.sin(ang) * (16 * u + 4)
+            for (let seg = 0; seg < 3; seg++) {
+              ang += (R(e.seed, b * 11 + seg + step * 13, 92) - 0.5) * 1.1
+              const stepLen = lerp(18, 34, R(e.seed, b * 11 + seg, 93)) * u + 4
+              const nx = px + Math.cos(ang) * stepLen
+              const ny = py + Math.sin(ang) * stepLen
+              glowLine(c, px, py, nx, ny, (1.4 - seg * 0.25) * u + 0.4, crackleA * (1 - seg * 0.18), P.purple)
+              px = nx; py = ny
+            }
+          }
+        }
+        burst(c, e, h, { n: 26, life: [0.5, 1.1], speed: [100, 290], drag: 3, size: [8, 16], sprites: [S.purple, S.hot], alpha: 0.85 })
+      }
+      slotLabel(c, e, win(h, 0.05, 0.25, 1.15, 1.65), h, P.purple)
+    },
+  },
+
+  // Party escapes with loot: warm golden light rising from the bottom, coin glints, and centre title
+  extractSuccess: {
+    dur: 3.2,
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      const cx = W / 2, cy = H / 2
+      const glowEnv = win(a, 0, 0.45, 2.0, 3.2)
+      edgeGlow(c, glowEnv * (reduced ? 0.14 : 0.22), P.gold, 0.65, 0.25, true)
+      if (glowEnv > 0.004) {
+        add(c)
+        const g = c.createLinearGradient(0, H, 0, H * 0.35)
+        g.addColorStop(0, css(P.gold, glowEnv * (reduced ? 0.24 : 0.38)))
+        g.addColorStop(0.45, css(P.ember, glowEnv * 0.14))
+        g.addColorStop(1, css(P.gold, 0))
+        c.globalAlpha = 1; c.fillStyle = g; c.fillRect(0, H * 0.35, W, H * 0.65)
+      }
+      add(c)
+      spr(c, S.gold, cx, cy, 340 * u + 60, win(a, 0.25, 0.7, 2.1, 3.0) * 0.32)
+      stream(c, e, a, { n: 56, s0: 0.05, s1: 2.1, life: 1.4, from: 'bottom', rise: [85, 200], size: [10, 22], sprites: [S.gold, S.hot, S.ember], alpha: 0.78 })
+      const glints = Math.round(12 * density)
+      add(c)
+      for (let i = 0; i < glints; i++) {
+        const s = 0.25 + R(e.seed, i, 11) * 1.4, age = a - s, life = 1.25
+        if (age < 0 || age > life) continue
+        const x = lerp(W * 0.12, W * 0.88, R(e.seed, i, 12)) + Math.sin(age * 2 + i) * 8 * u
+        const y = lerp(H * 0.92, H * 0.48, R(e.seed, i, 13)) - age * lerp(45, 95, R(e.seed, i, 14)) * u
+        const k = Math.sin(age / life * Math.PI)
+        const shimmer = reduced ? 0.7 : 0.45 + 0.55 * Math.abs(Math.sin(age * 11 + i * 1.7))
+        spr(c, S.gold, x, y, (14 + 8 * R(e.seed, i, 15)) * u + 4, k * shimmer * 0.85)
+        spr(c, S.flare, x, y, (34 + 14 * R(e.seed, i, 15)) * u + 8, k * shimmer * 0.75)
+      }
+      centerTitle(c, a, e, {
+        t0: 0.3, t1: 0.75, t2: 2.3, t3: 3.1,
+        maxPx: 64, fill: css(mix(P.gold, WHITE, 0.35)), glow: P.gold, spread: 0.05, subGlow: P.ember,
+      })
+    },
+  },
+
+  // Final boss cleared and extracted: grand gold celebration with starburst, rings, two bursts, and title
+  fullClear: {
+    dur: 5.0,
+    shake: [[0, 8, 2.8]],
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      const cx = W / 2, cy = H / 2
+      dim(c, 0.42 * win(a, 0, 0.2, 4.1, 5.0))
+      flash(c, 0.48 * pulse(a, 0, 5.5), P.gold)
+      flash(c, 0.28 * pulse(a, 0, 9), P.hot)
+      add(c)
+      spr(c, S.hot, cx, cy, 360 * u + 60, pulse(a, 0, 1.8))
+      spr(c, S.gold, cx, cy, Math.max(W, H) * 0.85, 0.45 * win(a, 0, 0.15, 3.2, 4.8))
+      spr(c, S.flare, cx, cy, (320 * u + 60) * eBack(a / 0.25), pulse(a, 0, 1.2))
+      const len = Math.hypot(W, H) * (reduced ? 0.35 : 0.52) * eOut(a / 0.5)
+      starburst(c, cx, cy, len, 20, (reduced ? 0 : a * 0.14) + R(e.seed, 0, 9) * TAU, 0.9 * (1 - sstep(2.4, 4.4, a)), e.seed, P.gold)
+      for (const [d, scale, w, rgb] of [[0, 0.5, 3, P.gold], [0.22, 0.42, 2.2, P.hot], [0.48, 0.34, 1.6, P.ember]] as const) {
+        const ra = a - d
+        if (ra >= 0) {
+          glowRing(c, cx, cy, 24 + Math.min(W, H) * scale * eOut(ra / 1.15), w * u + 0.6, (1 - ra / 1.6) * 0.9, rgb)
+        }
+      }
+      burst(c, e, a, { n: 54, life: [0.9, 1.8], speed: [180, 560], drag: 2.3, grav: 45, size: [10, 22], sprites: [S.gold, S.hot, S.ember] })
+      stream(c, e, a, { n: 85, s0: 0.08, s1: 3.6, life: 1.5, from: 'bottom', rise: [90, 240], size: [10, 22], sprites: [S.gold, S.hot], alpha: 0.85 })
+      const b2 = a - 1.6
+      if (b2 >= 0) {
+        flash(c, 0.22 * pulse(b2, 0, 7), P.gold)
+        add(c)
+        spr(c, S.hot, cx, cy, 260 * u + 40, pulse(b2, 0, 2.4) * 0.85)
+        spr(c, S.flare, cx, cy, (240 * u + 40) * eBack(b2 / 0.22), pulse(b2, 0, 1.8) * 0.85)
+        glowRing(c, cx, cy, 20 + Math.min(W, H) * 0.44 * eOut(b2 / 0.95), 2.4 * u + 0.6, (1 - b2 / 1.4) * 0.85, P.gold)
+        burst(c, e, b2, { n: 48, life: [0.8, 1.6], speed: [160, 480], drag: 2.5, grav: 40, size: [10, 20], sprites: [S.gold, S.hot, S.ember] })
+      }
+      centerTitle(c, a, e, {
+        t0: 0.35, t1: 0.85, t2: 3.9, t3: 4.85,
+        maxPx: 68, fill: css(mix(P.gold, WHITE, 0.38)), glow: P.gold, spread: 0.06, subGlow: P.ember,
+      })
+    },
+  },
+
+  // Everyone is down: slow dark fade, falling stone dust, faint crimson edge glow, and late stone title
+  partyWipe: {
+    dur: 4.6,
+    shake: [[0, 4.5, 0.9]],
+    draw(c, a, e) {
+      const u = U(), S = SPR!
+      dim(c, 0.75 * win(a, 0, 1.5, 3.4, 4.6))
+      edgeGlow(c, win(a, 0.1, 1.1, 3.2, 4.5) * (reduced ? 0.22 : 0.34), P.crimson, 0.5, 0.28, false)
+      over(c)
+      const n = Math.round(48 * density)
+      const grav = (reduced ? 60 : 180) * u
+      const fadeOut = 1 - sstep(3.5, 4.6, a)
+      for (let i = 0; i < n; i++) {
+        const s = R(e.seed, i, 1) * 2.4, age = a - s
+        const life = lerp(1.6, 2.6, R(e.seed, i, 2))
+        if (age < 0 || age > life) continue
+        const x = R(e.seed, i, 3) * W + Math.sin(age * 1.1 + i) * 7 * u
+        const vy0 = lerp(20, 75, R(e.seed, i, 4)) * u
+        const y = -12 + vy0 * age + 0.5 * grav * age * age
+        if (y > H + 20) continue
+        const al = Math.sin(age / life * Math.PI) * 0.45 * fadeOut
+        spr(c, S.stone, x, y, lerp(8, 18, R(e.seed, i, 5)) * u + 3, al)
+      }
+      centerTitle(c, a, e, {
+        t0: 1.2, t1: 2.1, t2: 3.5, t3: 4.55,
+        maxPx: 58, fill: css(mix(P.stone, WHITE, 0.22)), subFill: css(P.stone),
+      })
     },
   },
 }

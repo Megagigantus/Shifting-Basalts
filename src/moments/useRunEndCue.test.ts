@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import soundCuesData from '../data/sound-cues.json'
 import { LAST_FLOOR } from '../rules/run'
-import { endCueFor } from './useRunEndCue'
+import { endCueFor, endFxFor } from './useRunEndCue'
 
 describe('endCueFor', () => {
   it('returns partyWipe on active -> wiped', () => {
@@ -32,5 +33,29 @@ describe('endCueFor', () => {
   it('returns null while the run stays active (active -> active or null -> active)', () => {
     expect(endCueFor('active', { status: 'active', lastBossFloor: 3 })).toBeNull()
     expect(endCueFor(null, { status: 'active', lastBossFloor: 0 })).toBeNull()
+  })
+})
+
+describe('endFxFor', () => {
+  it('returns extractSuccess fx with label from sound-cues.json', () => {
+    expect(endFxFor('extractSuccess')).toEqual({
+      name: 'extractSuccess',
+      text: soundCuesData.labels.extractSuccess,
+    })
+  })
+
+  it('returns fullClear fx with title and subtitle from sound-cues.json', () => {
+    expect(endFxFor('fullClear')).toEqual({
+      name: 'fullClear',
+      text: soundCuesData.labels.fullClear,
+      subtitle: soundCuesData.labels.fullClearSubtitle,
+    })
+  })
+
+  it('returns partyWipe fx with label from sound-cues.json', () => {
+    expect(endFxFor('partyWipe')).toEqual({
+      name: 'partyWipe',
+      text: soundCuesData.labels.partyWipe,
+    })
   })
 })

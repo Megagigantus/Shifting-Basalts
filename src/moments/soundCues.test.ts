@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { artUrl } from '../art'
+import { artUrl, phase2ArtId } from '../art'
 import soundCuesData from '../data/sound-cues.json'
 import { emptyDungeonLayer, emptyProfile, type Character } from '../model/character'
 import type { RunState } from '../model/run'
@@ -9,6 +9,7 @@ import { relicOf, type LootItem, type LootPick } from '../rules/loot'
 import { conditionOf, type RoomView } from '../rules/rooms'
 import { newRunState } from '../rules/runFlow'
 import {
+  bossPhase2Fx,
   checkSoundCues,
   cuePlaysOn,
   cuesFromChange,
@@ -358,8 +359,8 @@ describe('cuesFromChange', () => {
     }
 
     expect(cuesFromChange(prev, nextWithNewPlayer)).toEqual([
-      { key: 'evolutionDone', characterId: 'a' },
-      { key: 'fusionDone', characterId: 'a' },
+      { key: 'evolutionDone', characterId: 'a', fx: { name: 'evolutionDone' } },
+      { key: 'fusionDone', characterId: 'a', fx: { name: 'fusionDone' } },
     ])
   })
 
@@ -384,8 +385,8 @@ describe('cuesFromChange', () => {
     expect(cuesFromChange(prev, withLootAndSlots)).toEqual([
       { key: 'lootCommon', characterId: null, fx: { name: 'loot', rarity: 'common' } },
       { key: 'lootCommon', characterId: 'a', fx: { name: 'loot', rarity: 'common' } },
-      { key: 'evolutionDone', characterId: 'a' },
-      { key: 'fusionDone', characterId: 'a' },
+      { key: 'evolutionDone', characterId: 'a', fx: { name: 'evolutionDone' } },
+      { key: 'fusionDone', characterId: 'a', fx: { name: 'fusionDone' } },
     ])
   })
 
@@ -408,7 +409,7 @@ describe('cuesFromChange', () => {
       { key: 'shift', characterId: null, fx: { name: 'shift' } },
       { key: 'trap', characterId: null, fx: { name: 'trap' } },
       { key: 'lootCommon', characterId: null, fx: { name: 'loot', rarity: 'common' } },
-      { key: 'evolutionDone', characterId: 'a' },
+      { key: 'evolutionDone', characterId: 'a', fx: { name: 'evolutionDone' } },
     ])
   })
 
@@ -438,7 +439,7 @@ describe('cuesFromChange', () => {
     expect(cuesFromChange(prev, next)).toEqual([
       { key: 'roomOpen', characterId: null, fx: { name: 'roomOpen' } },
       { key: 'lootCommon', characterId: null, fx: { name: 'loot', rarity: 'common' } },
-      { key: 'fusionDone', characterId: 'a' },
+      { key: 'fusionDone', characterId: 'a', fx: { name: 'fusionDone' } },
     ])
   })
 
@@ -633,6 +634,166 @@ describe('cuesFromChange', () => {
       { key: 'trap', characterId: null, fx: { name: 'trap' } },
     ])
   })
+
+  it('attaches fx to reprieve and ringAdvance', () => {
+    const prev: RunState = {
+      ...makeState(),
+      run: { ...makeState().run, roomView: makeRoomView({ room: 1, ring: { round: 1, width: 1 } }) },
+    }
+    const nextReprieve: RunState = {
+      ...prev,
+      run: { ...prev.run, roomView: makeRoomView({ room: 2, kind: 'reprieve' }) },
+    }
+    expect(cuesFromChange(prev, nextReprieve)).toEqual([
+      { key: 'reprieve', characterId: null, fx: { name: 'reprieve', text: soundCuesData.labels.reprieve } },
+    ])
+
+    const nextRing: RunState = {
+      ...prev,
+      run: { ...prev.run, roomView: makeRoomView({ room: 1, ring: { round: 2, width: 2 } }) },
+    }
+    expect(cuesFromChange(prev, nextRing)).toEqual([
+      { key: 'ringAdvance', characterId: null, fx: { name: 'ringAdvance' } },
+    ])
+  })
+
+  it('attaches bossDefeated fx with boss name from BOSSES and subtitle, falling back when no boss is found', () => {
+    const boss = BOSSES[0]!
+    const prevWithBoss: RunState = {
+      ...makeState(),
+      run: {
+        ...makeState().run,
+        lastBossFloor: 0,
+        roomView: makeRoomView({ floor: 1, room: 5, kind: 'boss', bossId: boss.id }),
+      },
+    }
+    const defeatedInRoom: RunState = {
+      ...prevWithBoss,
+      run: { ...prevWithBoss.run, lastBossFloor: 1 },
+    }
+    expect(cuesFromChange(prevWithBoss, defeatedInRoom)).toEqual([
+      {
+        key: 'bossDefeated',
+        characterId: null,
+        fx: {
+          name: 'bossDefeated',
+          text: boss.name,
+          subtitle: soundCuesData.labels.bossDefeatedSubtitle,
+        },
+      },
+    ])
+
+    const defeatedRoomCleared: RunState = {
+      ...prevWithBoss,
+      run: { ...prevWithBoss.run, lastBossFloor: 1, roomView: null },
+    }
+    expect(cuesFromChange(prevWithBoss, defeatedRoomCleared)).toEqual([
+      {
+        key: 'bossDefeated',
+        characterId: null,
+        fx: {
+          name: 'bossDefeated',
+          text: boss.name,
+          subtitle: soundCuesData.labels.bossDefeatedSubtitle,
+        },
+      },
+    ])
+
+    const prevNoBoss = makeState()
+    const defeatedNoBoss: RunState = {
+      ...prevNoBoss,
+      run: { ...prevNoBoss.run, lastBossFloor: 1, roomView: null },
+    }
+    expect(cuesFromChange(prevNoBoss, defeatedNoBoss)).toEqual([
+      {
+        key: 'bossDefeated',
+        characterId: null,
+        fx: {
+          name: 'bossDefeated',
+          subtitle: soundCuesData.labels.bossDefeatedSubtitle,
+        },
+      },
+    ])
+
+    const prevUnknownBoss: RunState = {
+      ...prevNoBoss,
+      run: {
+        ...prevNoBoss.run,
+        roomView: makeRoomView({ floor: 1, room: 5, kind: 'boss', bossId: 'no-such-boss' }),
+      },
+    }
+    const defeatedUnknownBoss: RunState = {
+      ...prevUnknownBoss,
+      run: { ...prevUnknownBoss.run, lastBossFloor: 1 },
+    }
+    expect(cuesFromChange(prevUnknownBoss, defeatedUnknownBoss)).toEqual([
+      {
+        key: 'bossDefeated',
+        characterId: null,
+        fx: {
+          name: 'bossDefeated',
+          subtitle: soundCuesData.labels.bossDefeatedSubtitle,
+        },
+      },
+    ])
+  })
+
+  it('attaches playerDown, playerVanished, fortuneDie, fusionDone, and evolutionDone fx', () => {
+    const base = makeState()
+    const downState: RunState = {
+      ...base,
+      players: base.players.map((p, i) => (i === 0 ? { ...p, alive: false } : p)),
+    }
+    expect(cuesFromChange(base, downState)).toEqual([
+      {
+        key: 'playerDown',
+        characterId: null,
+        fx: {
+          name: 'playerDown',
+          text: soundCuesData.labels.playerDown.replace('{name}', base.players[0]!.name),
+        },
+      },
+    ])
+
+    const vanishedState: RunState = {
+      ...base,
+      players: base.players.map((p, i) => (i === 1 ? { ...p, vanished: 'nextRoom' } : p)),
+    }
+    expect(cuesFromChange(base, vanishedState)).toEqual([
+      {
+        key: 'playerVanished',
+        characterId: null,
+        fx: {
+          name: 'playerVanished',
+          text: soundCuesData.labels.playerVanished.replace('{name}', base.players[1]!.name),
+        },
+      },
+    ])
+
+    const withDice: RunState = {
+      ...base,
+      players: base.players.map((p) => ({ ...p, fortuneDice: 2 })),
+    }
+    const spentDice: RunState = {
+      ...withDice,
+      players: withDice.players.map((p, i) => (i === 0 ? { ...p, fortuneDice: 1 } : p)),
+    }
+    expect(cuesFromChange(withDice, spentDice)).toEqual([
+      { key: 'fortuneDie', characterId: 'a', fx: { name: 'fortuneDie' } },
+    ])
+
+    const withSlots = withPlayerSlots(base, 'a', [
+      { kind: 'combination', combinationId: 'super-normal' },
+      { kind: 'evolution', evolutionId: 'ball-of-yarn' },
+    ])
+    const slotCues = cuesFromChange(base, withSlots)
+    expect(slotCues).toEqual([
+      { key: 'fusionDone', characterId: 'a', fx: { name: 'fusionDone' } },
+      { key: 'evolutionDone', characterId: 'a', fx: { name: 'evolutionDone' } },
+    ])
+    expect(slotCues[0]!.fx?.text).toBeUndefined()
+    expect(slotCues[1]!.fx?.text).toBeUndefined()
+  })
 })
 
 describe('cuePlaysOn', () => {
@@ -756,6 +917,58 @@ describe('boss phase 2 cue', () => {
     expect(cuesFromChange(withView(bossView(true)), withView(bossView(false)))).toEqual([])
     expect(SOUND_CUES.bossPhase2).toBe('table')
   })
+
+  it('attaches bossPhase2Fx to the bossPhase2 event when the boss has no phase-2 art, and omits fx when it does', () => {
+    const withArt = BOSSES.find((b) => artUrl('bosses', phase2ArtId(b.id)) !== null)
+    const withoutArt = BOSSES.find((b) => artUrl('bosses', phase2ArtId(b.id)) === null)
+    if (withArt) {
+      const before = withView(makeRoomView({ kind: 'boss', bossId: withArt.id, bossBloodied: false }))
+      const after = withView(makeRoomView({ kind: 'boss', bossId: withArt.id, bossBloodied: true }))
+      expect(cuesFromChange(before, after)).toEqual([{ key: 'bossPhase2', characterId: null }])
+    }
+    expect(withoutArt).toBeDefined()
+    if (withoutArt) {
+      const before = withView(makeRoomView({ kind: 'boss', bossId: withoutArt.id, bossBloodied: false }))
+      const after = withView(makeRoomView({ kind: 'boss', bossId: withoutArt.id, bossBloodied: true }))
+      expect(cuesFromChange(before, after)).toEqual([
+        {
+          key: 'bossPhase2',
+          characterId: null,
+          fx: {
+            name: 'bossPhase2',
+            text: withoutArt.name,
+            subtitle: soundCuesData.labels.bossPhase2Subtitle,
+          },
+        },
+      ])
+    }
+  })
+})
+
+describe('bossPhase2Fx', () => {
+  it('returns undefined when the boss has phase-2 art, and a bloodied effect with the boss name otherwise', () => {
+    const withArt = BOSSES.find((b) => artUrl('bosses', phase2ArtId(b.id)) !== null)
+    const withoutArt = BOSSES.find((b) => artUrl('bosses', phase2ArtId(b.id)) === null)
+    if (withArt) {
+      expect(bossPhase2Fx(withArt.id)).toBeUndefined()
+    }
+    expect(withoutArt).toBeDefined()
+    if (withoutArt) {
+      expect(bossPhase2Fx(withoutArt.id)).toEqual({
+        name: 'bossPhase2',
+        text: withoutArt.name,
+        subtitle: soundCuesData.labels.bossPhase2Subtitle,
+      })
+    }
+    expect(bossPhase2Fx(null)).toEqual({
+      name: 'bossPhase2',
+      subtitle: soundCuesData.labels.bossPhase2Subtitle,
+    })
+    expect(bossPhase2Fx('no-such-boss')).toEqual({
+      name: 'bossPhase2',
+      subtitle: soundCuesData.labels.bossPhase2Subtitle,
+    })
+  })
 })
 
 describe('Phase 5 dungeon and party cues', () => {
@@ -799,7 +1012,9 @@ describe('Phase 5 dungeon and party cues', () => {
   it('a Fortune Die spent plays for that player (Table and their own phone)', () => {
     const base = withPlayers(makeState(), (p) => ({ ...p, fortuneDice: 2 }))
     const spent = withPlayers(base, (p, i) => (i === 0 ? { ...p, fortuneDice: 1 } : p))
-    expect(cuesFromChange(base, spent)).toEqual([{ key: 'fortuneDie', characterId: base.players[0].characterId }])
+    expect(cuesFromChange(base, spent)).toEqual([
+      { key: 'fortuneDie', characterId: base.players[0].characterId, fx: { name: 'fortuneDie' } },
+    ])
     expect(SOUND_CUES.fortuneDie).toBe('tableAndOwn')
   })
 
