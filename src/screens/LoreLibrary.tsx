@@ -22,7 +22,8 @@ function resolveNoteText(note: LoreNote): { readAloud?: string; push?: string } 
   return {
     readAloud:
       nonBlank(note.readAloud) ?? (card ? nonBlank(readableText(card.readAloud, {})) : undefined),
-    push: nonBlank(note.push) ?? nonBlank(card?.push),
+    // The push line shows only if the party pushed successfully in that run (stored on the note).
+    push: nonBlank(note.push),
   }
 }
 

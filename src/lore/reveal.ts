@@ -110,14 +110,15 @@ export function buildRevealDoc(
 
 /**
  * Build a player's Library note for a finished reveal.
- * Carries the full player lore (`readAloud` with fill-ins applied and `push`), never `dmTruth` or other DM-only card fields.
+ * Carries the full read-aloud text (fill-ins applied), plus `push` only if the DM showed it during the reveal
+ * (the party pushed successfully). Never `dmTruth` or other DM-only card fields.
  */
 export function buildNote(
   card: LoreCard,
   revealId: string,
   imageUrl: string | null,
   fills: Record<string, string>,
-  _shown: ShownFlags,
+  shown: ShownFlags,
 ): LoreNote {
   const note: LoreNote = {
     cardId: card.id,
@@ -131,7 +132,7 @@ export function buildNote(
   if (readAloud.length > 0) {
     note.readAloud = readAloud
   }
-  if (card.push.trim().length > 0) {
+  if (shown.more && card.push.trim().length > 0) {
     note.push = card.push
   }
   return note

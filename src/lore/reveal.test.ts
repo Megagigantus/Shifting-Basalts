@@ -221,7 +221,7 @@ describe('buildNote', () => {
   const fills = { item: 'an obsidian token', place: 'the eastern pier' }
   const card = makeCard()
 
-  it('includes filled readAloud and push regardless of shown.more, and omits empty readAloud or push', () => {
+  it('includes filled readAloud always, push only when shown.more (the party pushed), and omits empty readAloud or push', () => {
     const expectedReadAloud =
       'Beside the cracked basin rests an obsidian token, still pointing toward the eastern pier. Even an obsidian token hums in the dark.'
 
@@ -232,15 +232,14 @@ describe('buildNote', () => {
       title: card.title,
       imageUrl: card.imageUrl,
       readAloud: expectedReadAloud,
-      push: card.push,
       revealId: 'rev-1',
       counted: true,
     })
     expect(withoutMore.readAloud).toContain('an obsidian token')
-    expect(withoutMore.push).toBe(card.push)
+    expect('push' in withoutMore).toBe(false)
 
     const withMore = buildNote(card, 'rev-1', card.imageUrl, fills, { more: true })
-    expect(withMore).toEqual(withoutMore)
+    expect(withMore).toEqual({ ...withoutMore, push: card.push })
 
     const noPushNote = buildNote(makeCard({ push: '' }), 'rev-1', null, fills, {
       more: true,
@@ -254,7 +253,7 @@ describe('buildNote', () => {
     expect('push' in blankPushNote).toBe(false)
 
     const noReadAloudNote = buildNote(makeCard({ readAloud: '' }), 'rev-1', null, fills, {
-      more: false,
+      more: true,
     })
     expect('readAloud' in noReadAloudNote).toBe(false)
     expect(noReadAloudNote.push).toBe(card.push)
