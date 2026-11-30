@@ -1073,3 +1073,21 @@
     }
   }
 }
+
+/* Floor glow: the main run panel takes the current floor's (or scene's) accent
+   from floor-themes.json, set as --floor-accent by Backdrop during a run.
+   Unlayered so it wins over the panel's own border utilities. */
+.floor-glow {
+  border-color: color-mix(in srgb, var(--floor-accent, rgb(68 64 60)) 70%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--floor-accent, rgb(68 64 60)) 30%, transparent),
+    0 0 28px 2px color-mix(in srgb, var(--floor-accent, transparent) 40%, transparent),
+    0 25px 50px -12px rgb(0 0 0 / 0.4);
+  transition: border-color 700ms ease, box-shadow 700ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floor-glow {
+    transition: none;
+  }
+}

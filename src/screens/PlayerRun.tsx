@@ -87,7 +87,7 @@ export function PlayerRun({ state, myCharacterIds, readOnly = false }: Props) {
           who={aliveMine.length > 1 ? p.name : undefined}
         />
       ))}
-      <Panel hero tone="amber">
+      <Panel hero tone="amber" className="floor-glow">
         <div className="flex flex-wrap items-center gap-1.5">
           <Pill tone="amber">
             Floor {run.floor} of {LAST_FLOOR}
