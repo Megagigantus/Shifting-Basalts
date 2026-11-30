@@ -36,7 +36,7 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
 
   useSoundCues(isActive ? safe : null, { kind: 'table' })
   useRunEndCue(isActive ? safe.run.id : null)
-  useTableCue(isActive ? safe.run.tableCue : null, isActive ? safe.run.id : null)
+  useTableCue(isActive ? safe.run.tableCue : null, isActive ? safe.run.id : null, isActive ? safe.run.roomView : null)
 
   const [isFullscreen, setIsFullscreen] = useState(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),

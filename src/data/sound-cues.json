@@ -50,6 +50,7 @@
     "relicWake": "Awoken",
     "reprieve": "Reprieve",
     "bossDefeatedSubtitle": "Defeated",
+    "bossPhase2Subtitle": "Bloodied",
     "playerDown": "{name} is down",
     "playerVanished": "{name} has vanished",
     "extractSuccess": "Escaped",
