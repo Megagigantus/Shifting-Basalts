@@ -118,11 +118,11 @@ function SignedIn({ email, role }: { email: string; role: 'dm' | 'player' }) {
 
   const showArtOnTable = useMemo<ShowOnTable | null>(() => {
     if (!isDm || playerView || tableView || !state || state.run.status !== 'active') return null
-    const handler: ShowOnTable = async (art) => {
+    const push: ShowOnTable = async (art) => {
       await saveRunState(showOnTable(state, art), state, [])
     }
-    handler.toPlayers = stageOf(state.run).noTv
-    return handler
+    // With No TV tonight on, the viewer's button says the picture goes to players.
+    return Object.assign(push, { toPlayers: stageOf(state.run).noTv })
   }, [isDm, playerView, tableView, state])
 
   useShowOnTableHandler(showArtOnTable)
