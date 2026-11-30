@@ -65,6 +65,15 @@ function safeRelicName(id: string): string | null {
   }
 }
 
+function safeBossName(id: string): string | null {
+  try {
+    const boss: ReturnType<typeof bossOf> | undefined = bossOf(id)
+    return boss?.name ?? null
+  } catch {
+    return null
+  }
+}
+
 function roomCues(
   prevRoom: RoomView | null | undefined,
   nextRoom: RoomView | null | undefined,
@@ -90,7 +99,7 @@ function roomCues(
           : { name: 'bossReveal' }
       emit('bossReveal', null, fx)
     } else if (nextRoom.kind === 'reprieve') {
-      emit('reprieve', null)
+      emit('reprieve', null, { name: 'reprieve', text: LABELS.reprieve })
     } else {
       emit('roomOpen', null, { name: 'roomOpen' })
     }
@@ -99,7 +108,7 @@ function roomCues(
 
   // The Closing Ring grows inward.
   if ((nextRoom.ring?.width ?? 0) > (prevRoom.ring?.width ?? 0)) {
-    emit('ringAdvance', null)
+    emit('ringAdvance', null, { name: 'ringAdvance' })
   }
 
   // The boss turns Bloodied (its phase 2). The picture is PhaseReveal; this is the sound.
@@ -165,9 +174,9 @@ function slotCues(prevPlayers: RunPlayer[], nextPlayers: RunPlayer[], emit: Emit
 
     for (const slot of player.slots ?? []) {
       if (slot?.kind === 'combination' && !prevCombinations.has(slot.combinationId)) {
-        emit('fusionDone', player.characterId)
+        emit('fusionDone', player.characterId, { name: 'fusionDone' })
       } else if (slot?.kind === 'evolution' && !prevEvolutions.has(slot.evolutionId)) {
-        emit('evolutionDone', player.characterId)
+        emit('evolutionDone', player.characterId, { name: 'evolutionDone' })
       }
     }
   }
@@ -203,16 +212,38 @@ function vaultCues(
  * end-of-run listener plays that instead (the run leaves the active list).
  */
 function partyCues(prev: RunState, next: RunState, emit: EmitCue): void {
-  if (next.run.lastBossFloor > prev.run.lastBossFloor) emit('bossDefeated', null)
+  if (next.run.lastBossFloor > prev.run.lastBossFloor) {
+    const bossId = next.run.roomView?.bossId ?? prev.run.roomView?.bossId
+    const bossName = bossId ? safeBossName(bossId) : null
+    emit(
+      'bossDefeated',
+      null,
+      bossName
+        ? { name: 'bossDefeated', text: bossName, subtitle: LABELS.bossDefeatedSubtitle }
+        : { name: 'bossDefeated', subtitle: LABELS.bossDefeatedSubtitle },
+    )
+  }
 
   const prevById = new Map(prev.players.map((p) => [p.characterId, p]))
   const anyoneStanding = next.players.some((p) => p.alive)
   for (const player of next.players) {
     const before = prevById.get(player.characterId)
     if (!before) continue
-    if (before.alive && !player.alive && anyoneStanding) emit('playerDown', null)
-    if (player.alive && !before.vanished && player.vanished) emit('playerVanished', null)
-    if ((player.fortuneDice ?? 0) < (before.fortuneDice ?? 0)) emit('fortuneDie', player.characterId)
+    if (before.alive && !player.alive && anyoneStanding) {
+      emit('playerDown', null, {
+        name: 'playerDown',
+        text: LABELS.playerDown.replace('{name}', player.name),
+      })
+    }
+    if (player.alive && !before.vanished && player.vanished) {
+      emit('playerVanished', null, {
+        name: 'playerVanished',
+        text: LABELS.playerVanished.replace('{name}', player.name),
+      })
+    }
+    if ((player.fortuneDice ?? 0) < (before.fortuneDice ?? 0)) {
+      emit('fortuneDie', player.characterId, { name: 'fortuneDie' })
+    }
   }
 }
 
