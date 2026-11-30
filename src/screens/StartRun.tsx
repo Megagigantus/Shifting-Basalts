@@ -2,10 +2,10 @@
 import { portraitHonors } from '../rules/portraitHonors'
 import { Portrait } from '../ui/Portrait'
 import { useState } from 'react'
-import { DoorOpen, Lock, Swords } from 'lucide-react'
+import { DoorOpen, Lock, MonitorOff, Swords } from 'lucide-react'
 import { Panel, SectionLabel } from '../ui/Panel'
 import { StatStrip } from '../ui/StatStrip'
-import { PRIMARY_BUTTON, WELL } from '../ui/styles'
+import { PRIMARY_BUTTON, SMALL_BUTTON, WELL } from '../ui/styles'
 import { cx } from '../ui/tone'
 import { buildOf, type Character } from '../model/character'
 import { buildSummary } from '../rules/build'
@@ -23,11 +23,30 @@ import {
 import { makeJoinCode, newRunState } from '../rules/runFlow'
 import { openStartingBoons } from '../rules/draftFlow'
 import { startFloor } from '../rules/roomFlow'
+import { setNoTv } from '../rules/tableStage'
 import { deepPocketsPercent, extraPressuresBonusPercent } from '../rules/upgrades'
 import { newRunId, saveRunState } from '../runStore'
 import { usePressureWishes, wishTally } from '../pressureWishes'
 
 const EXTRA_PRESSURES = 'extra-pressures'
+// The DM's last No TV tonight choice on this device, so the next run starts the same way.
+const NO_TV_KEY = 'sb.noTvTonight'
+
+function savedNoTv(): boolean {
+  try {
+    return localStorage.getItem(NO_TV_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function saveNoTv(on: boolean) {
+  try {
+    localStorage.setItem(NO_TV_KEY, on ? '1' : '0')
+  } catch {
+    // Storage blocked (private window): the toggle still works for this run.
+  }
+}
 
 
 interface Props {
@@ -39,6 +58,7 @@ export function StartRun({ characters }: Props) {
   const [pressures, setPressures] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
+  const [noTv, setNoTvChoice] = useState(savedNoTv)
 
   const party = characters.filter((c) => picked.includes(c.id))
   const level = partyLevel(party.map((c) => c.level))
@@ -61,9 +81,12 @@ export function StartRun({ characters }: Props) {
     setStarting(true)
     try {
       const owners = party.filter((c) => (c.upgrades['starting-boon'] ?? 0) > 0).map((c) => c.id)
-      const state = startFloor(
-        openStartingBoons(newRunState(newRunId(), makeJoinCode(), party, activePressures), owners, Math.random),
-        Math.random,
+      const state = setNoTv(
+        startFloor(
+          openStartingBoons(newRunState(newRunId(), makeJoinCode(), party, activePressures), owners, Math.random),
+          Math.random,
+        ),
+        noTv,
       )
       await saveRunState(state, null, characters)
       // The live listener picks up the new run and replaces this screen with
@@ -85,15 +108,30 @@ export function StartRun({ characters }: Props) {
       title="Prepare next run"
       subtitle="Pick who's entering and which Pressures. Party level sets the entry tier, encounters and DCs."
       actions={
-        <button
-          type="button"
-          onClick={start}
-          disabled={starting || party.length === 0}
-          className={PRIMARY_BUTTON}
-        >
-          <Swords size={15} />
-          {starting ? 'Starting…' : party.length > 0 ? `Enter the Basalts (${party.length})` : 'Enter the Basalts'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={noTv}
+            disabled={starting}
+            onClick={() => {
+              setNoTvChoice(!noTv)
+              saveNoTv(!noTv)
+            }}
+            title="Play TV-only sounds, effects and pushed art on players' devices instead"
+            className={cx(SMALL_BUTTON, noTv && 'border-violet-500/40 bg-violet-500/20 text-violet-200')}
+          >
+            <MonitorOff size={12} aria-hidden="true" /> No TV tonight
+          </button>
+          <button
+            type="button"
+            onClick={start}
+            disabled={starting || party.length === 0}
+            className={PRIMARY_BUTTON}
+          >
+            <Swords size={15} />
+            {starting ? 'Starting…' : party.length > 0 ? `Enter the Basalts (${party.length})` : 'Enter the Basalts'}
+          </button>
+        </div>
       }
     >
       <SectionLabel>Who's entering?</SectionLabel>

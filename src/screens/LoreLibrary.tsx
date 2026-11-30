@@ -2,13 +2,29 @@
 // placeholders for unseen cards, and read-only overlay playback when reopening a note.
 import { useState } from 'react'
 import { Lock } from 'lucide-react'
+import { EMBEDDED_LORE_DECK } from '../lore/deck'
 import { loreImageUrlForCard } from '../lore/loreArt'
-import type { LoreNote } from '../lore/reveal'
+import { readableText, type LoreNote } from '../lore/reveal'
 import { useLoreNotes, useLoreSummary } from '../lore/useLoreLibrary'
 import { LoreArt } from './LoreArt'
 import { LoreRevealOverlay } from './LoreRevealOverlay'
 
 type ArchiveNote = LoreNote & { revealedAtMs: number }
+
+const DECK_CARDS_BY_ID = new Map(EMBEDDED_LORE_DECK.cards.map((card) => [card.id, card]))
+
+function nonBlank(value: string | undefined): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined
+}
+
+function resolveNoteText(note: LoreNote): { readAloud?: string; push?: string } {
+  const card = DECK_CARDS_BY_ID.get(note.cardId)
+  return {
+    readAloud:
+      nonBlank(note.readAloud) ?? (card ? nonBlank(readableText(card.readAloud, {})) : undefined),
+    push: nonBlank(note.push) ?? nonBlank(card?.push),
+  }
+}
 
 /** Player's lore archive for `email`, showing revealed notes by group and "???" for remaining cards. */
 export function LoreLibrary({ email }: { email: string }) {
@@ -67,6 +83,8 @@ export function LoreLibrary({ email }: { email: string }) {
     )
   }
 
+  const selectedLore = selected ? resolveNoteText(selected) : null
+
   return (
     <div className="flex flex-col gap-4">
       <p className="m-0 text-xs text-stone-300">
@@ -112,16 +130,17 @@ export function LoreLibrary({ email }: { email: string }) {
         </section>
       )}
 
-      {selected && (
+      {selected && selectedLore && (
         <LoreRevealOverlay
           key={selected.revealId}
           readOnly
+          readAloud={selectedLore.readAloud}
           reveal={{
             revealId: selected.revealId,
             stage: 'more',
             title: selected.title,
             imageUrl: loreImageUrlForCard(selected.cardId, selected.imageUrl),
-            push: selected.push,
+            push: selectedLore.push,
           }}
           onClose={() => setSelected(null)}
         />

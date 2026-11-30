@@ -267,7 +267,7 @@ export function RunTracker({ state, characters, onEnded }: Props) {
   return (
     <div className="flex flex-col gap-4">
       {/* Run banner: where the party is, the rules in force, and the room buttons. */}
-      <Panel hero tone="amber">
+      <Panel hero tone="amber" className="floor-glow">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-1.5">

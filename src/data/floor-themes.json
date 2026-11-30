@@ -1,16 +1,16 @@
 {
-  "_note": "Background color washes. floors: by floor number. scenes override the floor (vault > postBoss > reprieve > boss). wash is a CSS background drawn over the backdrop picture and its dark fade, so it shows around the panels: a glow from the top plus a softer one rising from the bottom edge. Lower the alpha numbers to make a wash fainter.",
+  "_note": "Background color washes and panel accents. floors: by floor number. scenes override the floor (vault > postBoss > reprieve > boss). wash is a CSS background drawn over the backdrop picture and its dark fade, so it shows around the panels: a glow from the top plus a softer one rising from the bottom edge. Lower the alpha numbers to make a wash fainter. accent is the glow color around the main run panel (an rgb(r g b) color without alpha).",
   "floors": {
-    "1": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(120 150 180 / 0.30), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(120 150 180 / 0.20), transparent 55%)" },
-    "2": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(170 150 110 / 0.30), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(170 150 110 / 0.20), transparent 55%)" },
-    "3": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(220 160 60 / 0.32), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(220 160 60 / 0.22), transparent 55%)" },
-    "4": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(180 40 60 / 0.34), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(180 40 60 / 0.24), transparent 55%)" },
-    "5": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(130 50 170 / 0.36), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(130 50 170 / 0.26), transparent 55%)" }
+    "1": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(120 150 180 / 0.30), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(120 150 180 / 0.20), transparent 55%)", "accent": "rgb(120 160 200)" },
+    "2": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(170 150 110 / 0.30), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(170 150 110 / 0.20), transparent 55%)", "accent": "rgb(190 165 120)" },
+    "3": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(220 160 60 / 0.32), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(220 160 60 / 0.22), transparent 55%)", "accent": "rgb(230 170 60)" },
+    "4": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(180 40 60 / 0.34), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(180 40 60 / 0.24), transparent 55%)", "accent": "rgb(200 50 70)" },
+    "5": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(130 50 170 / 0.36), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(130 50 170 / 0.26), transparent 55%)", "accent": "rgb(150 70 200)" }
   },
   "scenes": {
-    "boss": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(200 30 40 / 0.36), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(200 30 40 / 0.26), transparent 55%)" },
-    "reprieve": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(40 180 120 / 0.32), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(40 180 120 / 0.22), transparent 55%)" },
-    "postBoss": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(220 180 90 / 0.30), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(220 180 90 / 0.20), transparent 55%)" },
-    "vault": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(250 180 50 / 0.40), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(250 180 50 / 0.28), transparent 55%)" }
+    "boss": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(200 30 40 / 0.36), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(200 30 40 / 0.26), transparent 55%)", "accent": "rgb(220 40 50)" },
+    "reprieve": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(40 180 120 / 0.32), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(40 180 120 / 0.22), transparent 55%)", "accent": "rgb(50 190 130)" },
+    "postBoss": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(220 180 90 / 0.30), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(220 180 90 / 0.20), transparent 55%)", "accent": "rgb(225 185 95)" },
+    "vault": { "wash": "radial-gradient(ellipse at 50% 0%, rgb(250 180 50 / 0.40), transparent 60%), radial-gradient(ellipse at 50% 100%, rgb(250 180 50 / 0.28), transparent 55%)", "accent": "rgb(250 185 60)" }
   }
 }

@@ -2,7 +2,7 @@
 // the interior during one. Purely decorative.
 import { useEffect, useState } from 'react'
 import { artUrl } from '../art'
-import { washFor, type BackdropScene } from '../ui/floorTheme'
+import { accentFor, washFor, type BackdropScene } from '../ui/floorTheme'
 import { cx } from '../ui/tone'
 
 interface Props {
@@ -33,6 +33,20 @@ function WashLayer({ background }: { background: string }) {
 export function Backdrop({ inRun, floor = null, scene = null }: Props) {
   const url = artUrl('rooms', inRun ? 'basalts-int' : 'basalt-entrance')
   const wash = inRun ? washFor(floor, scene) : null
+  const accent = inRun ? accentFor(floor, scene) : null
+
+  useEffect(() => {
+    const style = document.documentElement.style
+    if (accent !== null) {
+      style.setProperty('--floor-accent', accent)
+    } else {
+      style.removeProperty('--floor-accent')
+    }
+    return () => {
+      style.removeProperty('--floor-accent')
+    }
+  }, [accent])
+
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 bg-stone-950">
       {url && <img src={url} alt="" className="h-full w-full object-cover opacity-60" />}
