@@ -1,4 +1,4 @@
-import { artUrl } from '../art'
+import { artUrl, phase2ArtId } from '../art'
 import soundCuesData from '../data/sound-cues.json'
 import type { RunPlayer, RunState } from '../model/run'
 import type { SlotContent } from '../rules/boons'
@@ -65,13 +65,46 @@ function safeRelicName(id: string): string | null {
   }
 }
 
-function safeBossName(id: string): string | null {
+function safeBoss(id: string | null | undefined): ReturnType<typeof bossOf> | null {
+  if (!id) return null
   try {
     const boss: ReturnType<typeof bossOf> | undefined = bossOf(id)
-    return boss?.name ?? null
+    return boss ?? null
   } catch {
     return null
   }
+}
+
+/** Look up a boss's display name safely, returning null when unknown. */
+export function safeBossName(id: string | null | undefined): string | null {
+  return safeBoss(id)?.name ?? null
+}
+
+/** Build the visual effect for a boss reveal card, falling back when no boss is found. */
+export function bossRevealFx(bossId: string | null | undefined, floor: number): CueFx {
+  const boss = safeBoss(bossId)
+  if (!boss || !bossId) return { name: 'bossReveal' }
+  return {
+    name: 'bossReveal',
+    text: boss.name,
+    subtitle:
+      typeof boss.subtitle === 'string' && boss.subtitle.length > 0
+        ? boss.subtitle
+        : LABELS.bossSubtitleFallback.replace('{floor}', String(floor)),
+    image: artUrl('bosses', bossId),
+  }
+}
+
+/**
+ * Build the canvas effect for a boss turning Bloodied, or undefined when phase-2
+ * art covers it via PhaseReveal.
+ */
+export function bossPhase2Fx(bossId: string | null | undefined): CueFx | undefined {
+  if (bossId && artUrl('bosses', phase2ArtId(bossId)) !== null) return undefined
+  const name = safeBossName(bossId)
+  return name
+    ? { name: 'bossPhase2', text: name, subtitle: LABELS.bossPhase2Subtitle }
+    : { name: 'bossPhase2', subtitle: LABELS.bossPhase2Subtitle }
 }
 
 function roomCues(
@@ -83,21 +116,7 @@ function roomCues(
 
   if (!prevRoom || prevRoom.floor !== nextRoom.floor || prevRoom.room !== nextRoom.room) {
     if (nextRoom.kind === 'boss') {
-      const bossId = nextRoom.bossId
-      const boss: ReturnType<typeof bossOf> | undefined = bossId ? bossOf(bossId) : undefined
-      const fx: CueFx =
-        boss && bossId
-          ? {
-              name: 'bossReveal',
-              text: boss.name,
-              subtitle:
-                typeof boss.subtitle === 'string' && boss.subtitle.length > 0
-                  ? boss.subtitle
-                  : LABELS.bossSubtitleFallback.replace('{floor}', String(nextRoom.floor)),
-              image: artUrl('bosses', bossId),
-            }
-          : { name: 'bossReveal' }
-      emit('bossReveal', null, fx)
+      emit('bossReveal', null, bossRevealFx(nextRoom.bossId, nextRoom.floor))
     } else if (nextRoom.kind === 'reprieve') {
       emit('reprieve', null, { name: 'reprieve', text: LABELS.reprieve })
     } else {
@@ -111,9 +130,9 @@ function roomCues(
     emit('ringAdvance', null, { name: 'ringAdvance' })
   }
 
-  // The boss turns Bloodied (its phase 2). The picture is PhaseReveal; this is the sound.
+  // The boss turns Bloodied (its phase 2). PhaseReveal covers bosses with phase-2 art; others get a canvas effect.
   if (nextRoom.bossId && !prevRoom.bossBloodied && nextRoom.bossBloodied) {
-    emit('bossPhase2', null)
+    emit('bossPhase2', null, bossPhase2Fx(nextRoom.bossId))
   }
 
   if ((nextRoom.shifts ?? []).length > (prevRoom.shifts ?? []).length) {

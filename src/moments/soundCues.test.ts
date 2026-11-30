@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { artUrl } from '../art'
+import { artUrl, phase2ArtId } from '../art'
 import soundCuesData from '../data/sound-cues.json'
 import { emptyDungeonLayer, emptyProfile, type Character } from '../model/character'
 import type { RunState } from '../model/run'
@@ -9,6 +9,7 @@ import { relicOf, type LootItem, type LootPick } from '../rules/loot'
 import { conditionOf, type RoomView } from '../rules/rooms'
 import { newRunState } from '../rules/runFlow'
 import {
+  bossPhase2Fx,
   checkSoundCues,
   cuePlaysOn,
   cuesFromChange,
@@ -915,6 +916,58 @@ describe('boss phase 2 cue', () => {
   it('stays quiet when the boss stops being Bloodied, and routes to the table', () => {
     expect(cuesFromChange(withView(bossView(true)), withView(bossView(false)))).toEqual([])
     expect(SOUND_CUES.bossPhase2).toBe('table')
+  })
+
+  it('attaches bossPhase2Fx to the bossPhase2 event when the boss has no phase-2 art, and omits fx when it does', () => {
+    const withArt = BOSSES.find((b) => artUrl('bosses', phase2ArtId(b.id)) !== null)
+    const withoutArt = BOSSES.find((b) => artUrl('bosses', phase2ArtId(b.id)) === null)
+    if (withArt) {
+      const before = withView(makeRoomView({ kind: 'boss', bossId: withArt.id, bossBloodied: false }))
+      const after = withView(makeRoomView({ kind: 'boss', bossId: withArt.id, bossBloodied: true }))
+      expect(cuesFromChange(before, after)).toEqual([{ key: 'bossPhase2', characterId: null }])
+    }
+    expect(withoutArt).toBeDefined()
+    if (withoutArt) {
+      const before = withView(makeRoomView({ kind: 'boss', bossId: withoutArt.id, bossBloodied: false }))
+      const after = withView(makeRoomView({ kind: 'boss', bossId: withoutArt.id, bossBloodied: true }))
+      expect(cuesFromChange(before, after)).toEqual([
+        {
+          key: 'bossPhase2',
+          characterId: null,
+          fx: {
+            name: 'bossPhase2',
+            text: withoutArt.name,
+            subtitle: soundCuesData.labels.bossPhase2Subtitle,
+          },
+        },
+      ])
+    }
+  })
+})
+
+describe('bossPhase2Fx', () => {
+  it('returns undefined when the boss has phase-2 art, and a bloodied effect with the boss name otherwise', () => {
+    const withArt = BOSSES.find((b) => artUrl('bosses', phase2ArtId(b.id)) !== null)
+    const withoutArt = BOSSES.find((b) => artUrl('bosses', phase2ArtId(b.id)) === null)
+    if (withArt) {
+      expect(bossPhase2Fx(withArt.id)).toBeUndefined()
+    }
+    expect(withoutArt).toBeDefined()
+    if (withoutArt) {
+      expect(bossPhase2Fx(withoutArt.id)).toEqual({
+        name: 'bossPhase2',
+        text: withoutArt.name,
+        subtitle: soundCuesData.labels.bossPhase2Subtitle,
+      })
+    }
+    expect(bossPhase2Fx(null)).toEqual({
+      name: 'bossPhase2',
+      subtitle: soundCuesData.labels.bossPhase2Subtitle,
+    })
+    expect(bossPhase2Fx('no-such-boss')).toEqual({
+      name: 'bossPhase2',
+      subtitle: soundCuesData.labels.bossPhase2Subtitle,
+    })
   })
 })
 
