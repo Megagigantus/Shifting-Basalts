@@ -44,8 +44,9 @@ export function useTelemetryRecorder(
     if (entries === null) return
 
     const prev = prevRef.current
-    const prevKey = prev ? roomKey(prev.floor, prev.room) : null
-    const nextKey = current ? roomKey(current.floor, current.room) : null
+    // The room type counts too: declining a Reprieve turns the same room into a fight.
+    const prevKey = prev ? `${roomKey(prev.floor, prev.room)}:${prev.kind}` : null
+    const nextKey = current ? `${roomKey(current.floor, current.room)}:${current.kind}` : null
 
     if (prevKey === nextKey) {
       if (prev && current) {

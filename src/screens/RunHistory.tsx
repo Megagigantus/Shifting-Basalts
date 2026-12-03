@@ -3,7 +3,9 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, ClockArrowLeft } from 'lucide-react'
 import { PRESSURES } from '../rules/run'
-import { deleteRunHistory, fetchHistoryNotes, useRunHistory, type RunHistoryEntry } from '../runStore'
+import { deleteRunHistory, fetchHistoryNotes, fetchHistoryTelemetry, useRunHistory, type RunHistoryEntry } from '../runStore'
+import type { TelemetryEntry } from '../rules/telemetry'
+import { TelemetryTable } from './TelemetryPanel'
 import { ConfirmButton } from '../ui/ConfirmButton'
 import { LootNames } from '../ui/LootNames'
 import { Panel } from '../ui/Panel'
@@ -80,6 +82,7 @@ function HistoryDetails({
   onDelete?: () => void
 }) {
   const [notes, setNotes] = useState<{ entryId: string; text: string | null } | null>(null)
+  const [telemetry, setTelemetry] = useState<{ entryId: string; entries: TelemetryEntry[] | null } | null>(null)
 
   useEffect(() => {
     if (!showDmNotes) return
@@ -87,12 +90,16 @@ function HistoryDetails({
     fetchHistoryNotes(e.id).then((text) => {
       if (!cancelled) setNotes({ entryId: e.id, text })
     })
+    fetchHistoryTelemetry(e.id).then((entries) => {
+      if (!cancelled) setTelemetry({ entryId: e.id, entries })
+    })
     return () => {
       cancelled = true
     }
   }, [e.id, showDmNotes])
 
   const dmNotes = showDmNotes && notes?.entryId === e.id ? notes.text : null
+  const dmTelemetry = showDmNotes && telemetry?.entryId === e.id ? telemetry.entries : null
 
   return (
     <div className="flex flex-col gap-2 border-t border-stone-800 p-2.5">
@@ -143,6 +150,15 @@ function HistoryDetails({
             <Pill>DM only</Pill>
           </div>
           <p className="m-0 whitespace-pre-wrap text-xs text-stone-300">{dmNotes}</p>
+        </div>
+      )}
+      {dmTelemetry && dmTelemetry.length > 0 && (
+        <div className="flex flex-col gap-1 rounded-lg border border-stone-800 bg-stone-900/50 p-2">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[0.6875rem] font-semibold uppercase tracking-wide text-stone-400">Balance telemetry</span>
+            <Pill>DM only</Pill>
+          </div>
+          <TelemetryTable entries={dmTelemetry} />
         </div>
       )}
       {onDelete && (

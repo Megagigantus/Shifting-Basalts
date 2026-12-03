@@ -376,3 +376,13 @@ describe('onTarget', () => {
     ).toEqual({ rounds: null, hpLost: null })
   })
 })
+
+describe('a Reprieve declined into a fight', () => {
+  it('starts an entry when the same room turns from a Reprieve into a combat room', () => {
+    const reprieve = { floor: 1, room: 2, kind: 'reprieve' as const, round: null }
+    const fight = { floor: 1, room: 2, kind: 'combat' as const, round: 1 }
+    const after = recordRoomChange([], reprieve, fight, { avgBoonLevel: 2, partyHp: 75 })
+    expect(after).toHaveLength(1)
+    expect(after[0]).toMatchObject({ key: '1-2', kind: 'combat', hpIn: 75, hpOut: null })
+  })
+})

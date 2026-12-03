@@ -35,6 +35,7 @@ import { StageCueBar } from './StageCueBar'
 import { CustomLoreCard } from './CustomLoreCard'
 import { DmScratchpad } from './DmScratchpad'
 import { useTelemetryRecorder } from './useTelemetryRecorder'
+import { TelemetryPanel } from './TelemetryPanel'
 import { applyChoice } from '../rules/draftChoice'
 import { classHiddenBoon } from '../rules/draft'
 import { applyChoiceDoc, cancelRun, saveRunState, useChoices, type ChoiceDoc } from '../runStore'
@@ -106,7 +107,6 @@ export function RunTracker({ state, characters, onEnded }: Props) {
     players.map((p) => p.characterId),
   )
   const telemetry = useTelemetryRecorder(state, characters, playerHp)
-  void telemetry
   const floor = floorInfo(run.floor)
   const bossRoom = isBossRoom(state)
   const waiting = waitingOn(state)
@@ -492,6 +492,8 @@ export function RunTracker({ state, characters, onEnded }: Props) {
           <DmLootPanel state={state} busy={busy} act={act} requests={requests} />
 
           {roomsClearedPanel}
+
+          <TelemetryPanel runId={run.id} entries={telemetry} />
         </>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -517,6 +519,8 @@ export function RunTracker({ state, characters, onEnded }: Props) {
             <DmLootPanel state={state} busy={busy} act={act} requests={requests} />
 
             {roomsClearedPanel}
+
+            <TelemetryPanel runId={run.id} entries={telemetry} />
           </div>
 
           {/* Sidebar: one card per player. */}
