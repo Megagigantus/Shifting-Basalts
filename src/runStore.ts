@@ -31,6 +31,7 @@ import { spendHiddenSight } from './rules/roomFlow'
 import { runResults } from './rules/runFlow'
 import { applyChoice, draftKey, isDraftChoice, type DraftChoice } from './rules/draftChoice'
 import type { HpStatus } from './rules/playerHp'
+import type { TelemetryEntry } from './rules/telemetry'
 import type { ExitVote, ExitVoteDoc } from './rules/votes'
 import { reclaim, type Pledge } from './rules/shrine'
 import { wakeRelic } from './rules/vault'
@@ -208,6 +209,15 @@ export async function saveRunState(
         }
       } catch {
         // DM notes are optional: never block ending the run.
+      }
+      try {
+        const telemetrySnap = await getDoc(doc(db, 'runs', id, 'dmOnly', 'telemetry'))
+        const entries = telemetrySnap.exists() ? telemetrySnap.data().entries : null
+        if (Array.isArray(entries) && entries.length > 0) {
+          batch.set(doc(db, 'runHistory', id, 'dmNotes', 'telemetry'), { entries, savedAt: serverTimestamp() })
+        }
+      } catch {
+        // Balance telemetry is optional: never block ending the run.
       }
     }
   }
@@ -429,6 +439,7 @@ export async function cancelRun(state: RunState): Promise<void> {
   }
   batch.delete(doc(db, 'runs', state.run.id, 'dmOnly', 'room'))
   batch.delete(doc(db, 'runs', state.run.id, 'dmOnly', 'notes'))
+  batch.delete(doc(db, 'runs', state.run.id, 'dmOnly', 'telemetry'))
   batch.delete(doc(db, 'runs', state.run.id))
   await batch.commit()
 }
@@ -467,6 +478,51 @@ export async function saveDmNotes(runId: string, text: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Balance telemetry: runs/{runId}/dmOnly/telemetry holds DM-only per-room
+// balance numbers (rounds, average boon level, party HP % in and out).
+
+/** Live balance telemetry entries for a run (null while loading, [] if none yet). */
+export function useTelemetry(runId: string | null): TelemetryEntry[] | null {
+  const [loaded, setLoaded] = useState<{ runId: string; entries: TelemetryEntry[] | null } | null>(null)
+  useEffect(() => {
+    if (!db || !runId) return
+    return onSnapshot(
+      doc(db, 'runs', runId, 'dmOnly', 'telemetry'),
+      (snap) => {
+        const raw = snap.exists() ? snap.data().entries : []
+        setLoaded({ runId, entries: Array.isArray(raw) ? (raw as TelemetryEntry[]) : [] })
+      },
+      () =>
+        setLoaded((prev) => ({
+          runId,
+          entries: prev && prev.runId === runId ? prev.entries : null,
+        })),
+    )
+  }, [runId])
+  if (!runId || !loaded || loaded.runId !== runId) return null
+  return loaded.entries
+}
+
+/** Save the DM's balance telemetry entries for a run. */
+export async function saveTelemetry(runId: string, entries: TelemetryEntry[]): Promise<void> {
+  if (!db) throw new Error('Firebase is not set up.')
+  await setDoc(doc(db, 'runs', runId, 'dmOnly', 'telemetry'), { entries, updatedAt: serverTimestamp() })
+}
+
+/** DM only: load the balance telemetry entries for an ended run, or null if none. */
+export async function fetchHistoryTelemetry(runId: string): Promise<TelemetryEntry[] | null> {
+  if (!db) return null
+  try {
+    const snap = await getDoc(doc(db, 'runHistory', runId, 'dmNotes', 'telemetry'))
+    if (!snap.exists()) return null
+    const entries = snap.data().entries
+    return Array.isArray(entries) ? (entries as TelemetryEntry[]) : null
+  } catch {
+    return null
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Run history: runHistory/{runId}, written when a run ends (saveRunState).
 
 export interface RunHistoryEntry {
@@ -494,6 +550,7 @@ export async function deleteRunHistory(runId: string): Promise<void> {
   const batch = writeBatch(db)
   batch.delete(doc(db, 'runHistory', runId))
   batch.delete(doc(db, 'runHistory', runId, 'dmNotes', 'main'))
+  batch.delete(doc(db, 'runHistory', runId, 'dmNotes', 'telemetry'))
   await batch.commit()
 }
 
