@@ -9,7 +9,8 @@ import { conditionOf, generateRoom, planFloor, playerView, type Room } from './r
 import { floorInfo } from './run'
 import { isBossRoom } from './runFlow'
 import { generateEncounter } from './encounters'
-import { bossOf, buildBoss, pickBoss, restlessShiftActions } from './bosses'
+import { averageBoonLevel, bossBoonFactor, roomBoonFactor } from './boonLevel'
+import { bossOf, bossPressures, buildBoss, pickBoss, restlessShiftActions, veteranCrownApplies } from './bosses'
 import { applyHp, bossBloodied, emptyHp, hpShown, hpTrackers } from './hp'
 import { addObject, mapPhase, movePiece, placeArena, placeMap, removeObject, shiftEffectOf, swapForm, type BattleMap } from './battleMap'
 import { planShift } from './shiftEffects'
@@ -47,14 +48,28 @@ function populate(state: RunState, room: Room, random: Random): Room {
     const bossRoom: Room = {
       ...room,
       encounter: null,
-      boss: { id, partySize: living.length },
+      // Boon scaling: boss HP is set when the party enters the boss room.
+      boss: {
+        id,
+        partySize: living.length,
+        boonFactor: bossBoonFactor(averageBoonLevel(state.players)),
+        ...(veteranCrownApplies(run.floor, run.veteranParty, run.pressures) ? { veteranCrown: true } : {}),
+      },
       shifts: [{ bossId: id, revealed: false }],
     }
     const map = placeArena(bossRoom)
     return { ...bossRoom, map, ring: startRing({ ...bossRoom, map }, run.pressures), round: 1 }
   }
   const levels = living.map((p) => p.level ?? run.partyLevel)
-  const encounter = generateEncounter(run.floor, room.kind === 'elite', levels, run.partyLevel, random)
+  const encounter = generateEncounter(
+    run.floor,
+    room.kind === 'elite',
+    levels,
+    run.partyLevel,
+    random,
+    // Boon scaling: worked out now, so drafts from earlier rooms on the floor count.
+    roomBoonFactor(averageBoonLevel(state.players)),
+  )
   const shifts = restlessShiftActions(run.floor, state.dm?.bossId ?? null, restlessCount(run.pressures), random)
   const next: Room = { ...room, encounter, boss: null, shifts: shifts.map((bossId) => ({ bossId, revealed: false })) }
   // Rerolling only the encounter keeps the layout and re-places the enemies.
@@ -96,7 +111,8 @@ export function rerollBoss(state: RunState, random: Random): RunState {
   if (room?.kind === 'boss') {
     const bossRoom: Room = {
       ...room,
-      boss: { id: bossId, partySize: room.boss?.partySize ?? 0 },
+      // The new boss keeps the scaling set when the party entered the room (boons, veteran crown).
+      boss: { ...room.boss, id: bossId, partySize: room.boss?.partySize ?? 0 },
       shifts: [{ bossId, revealed: false }],
       hp: emptyHp(),
       ...(room.legendary ? { legendary: { actionsUsed: 0, resistancesUsed: 0 } } : {}),
@@ -254,7 +270,7 @@ export function legendaryLimits(state: RunState): { actions: number; resistances
   if (!room?.boss) throw new Error('There\'s no boss in this room.')
   const { run } = state
   const ctx = { partyLevel: run.partyLevel, pressures: run.pressures }
-  const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, run.pressures)
+  const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, bossPressures(run.pressures, room.boss), room.boss.boonFactor)
   return {
     actions: boss.legendaryActions + (bossBloodied(room, ctx) ? boss.phase2ExtraLegendaryActions : 0),
     resistances: boss.legendaryResistances,

@@ -50,6 +50,8 @@ export interface Boon {
   kind: BoonKind
   /** Rules text for Level 1, Level 2 and Level 3, in that order. */
   levels: [string, string, string]
+  /** Max HP added per character level at Level 1, 2 and 3 (e.g. Hardy). */
+  maxHpPerCharacterLevel?: [number, number, number]
   /** Evolution id, if this boon evolves. */
   evolvesTo?: string
   /** Combination ids this boon can be part of. */

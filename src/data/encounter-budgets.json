@@ -2,8 +2,8 @@
   "_source": "docs/design-bible.md: Difficulty by floor, Encounter budgets, Encounter and boss defaults. Budgets are per character at (own level + floor offset); creatureXp is keyed by CR.",
   "status": "proposed",
   "floors": [
-    { "floor": 1, "offset": -2, "budget": "moderate" },
-    { "floor": 2, "offset": -1, "budget": "high" },
+    { "floor": 1, "offset": 0, "budget": "low" },
+    { "floor": 2, "offset": 0, "budget": "moderate" },
     { "floor": 3, "offset": 0, "budget": "high" },
     { "floor": 4, "offset": 2, "budget": "high" }
   ],
@@ -28,9 +28,10 @@
     { "level": 18, "low": 5000, "moderate": 8700, "high": 14200 },
     { "level": 19, "low": 5500, "moderate": 10700, "high": 17200 },
     { "level": 20, "low": 6400, "moderate": 13200, "high": 22000 },
-    { "level": 21, "low": 8000, "moderate": 16500, "high": 27500 },
-    { "level": 22, "low": 9600, "moderate": 19800, "high": 33000 }
+    { "level": 21, "low": 7360, "moderate": 15180, "high": 25300 },
+    { "level": 22, "low": 8464, "moderate": 17457, "high": 29095 }
   ],
+  "estimatedAboveLevel": 20,
   "creatureXp": {
     "0.5": 100, "1": 200, "2": 450, "3": 700, "4": 1100, "5": 1800, "6": 2300, "7": 2900, "8": 3900, "9": 5000,
     "10": 5900, "11": 7200, "12": 8400, "13": 10000, "14": 11500, "15": 13000, "16": 15000, "17": 18000,

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Maximize2, Minimize2 } from 'lucide-react'
 import type { RunState } from '../model/run'
 import { stageOf } from '../rules/tableStage'
+import { useHpStatuses } from '../runStore'
 import { FxLayer } from '../moments/FxLayer'
 import { MomentLayer } from '../moments/MomentLayer'
 import { SoundPrompt, SoundSettingsButton } from '../moments/SoundControls'
@@ -37,6 +38,7 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
   useSoundCues(isActive ? safe : null, { kind: 'table' })
   useRunEndCue(isActive ? safe.run.id : null)
   useTableCue(isActive ? safe.run.tableCue : null, isActive ? safe.run.id : null, isActive ? safe.run.roomView : null)
+  const hpStatuses = useHpStatuses(safe?.run.id ?? null)
 
   const [isFullscreen, setIsFullscreen] = useState(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
@@ -79,7 +81,7 @@ export function TableDisplay({ state, onExit }: { state: RunState | null; onExit
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-800/90 bg-stone-900/85 px-4 py-2.5 backdrop-blur">
         <div className="text-sm font-semibold tracking-wide text-stone-200">{locationLabel}</div>
 
-        {isActive && safe.players.length > 0 && <TableParty players={safe.players} />}
+        {isActive && safe.players.length > 0 && <TableParty players={safe.players} statuses={hpStatuses} />}
 
         <div className="flex flex-wrap items-center gap-2">
           <SoundSettingsButton />

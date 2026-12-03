@@ -210,7 +210,7 @@ describe('encounters and bosses', () => {
     const bossId = state.dm!.bossId
     state = markDead(state, 'c', () => 1)
     for (let i = 0; i < 4; i++) state = enterRoom(clearRoom(state, 'combat'), seeded(70 + i))
-    expect(state.dm?.room?.boss).toEqual({ id: bossId, partySize: 2 })
+    expect(state.dm?.room?.boss).toEqual({ id: bossId, partySize: 2, boonFactor: 1 })
     expect(state.dm?.room?.encounter).toBeNull()
     expect(state.run.roomView?.bossId).toBe(bossId)
     expect(state.run.roomView?.shifts).toEqual([])
@@ -889,5 +889,43 @@ describe('enemy condition marks', () => {
     expect(ENEMY_CONDITIONS).toHaveLength(16)
     const ids = ENEMY_CONDITIONS.map((c) => c.id)
     expect(new Set(ids).size).toBe(ids.length)
+  })
+})
+
+describe('boon scaling in generated rooms', () => {
+  it("multiplies a combat room's budget by the party's average boon level when the room is generated", () => {
+    const plain = enterRoom(start(), seeded(7))
+    const base = plain.dm!.room!.encounter!
+    expect(base.boonFactor).toBe(1)
+    // Both players hold three Level 3 boons and one Level 1 boon: boon level 10, factor 1.15.
+    const slots = [3, 3, 3, 1].map((level, i) => ({ kind: 'boon' as const, boonId: `b${i}`, level }))
+    const strong = start()
+    const boosted = enterRoom({ ...strong, players: strong.players.map((p) => ({ ...p, slots })) }, seeded(7))
+    const e = boosted.dm!.room!.encounter!
+    expect(e.boonFactor).toBeCloseTo(1.15)
+    expect(e.budget).toBe(Math.floor(base.budget * 1.15 + 1e-9))
+  })
+})
+
+describe('boon scaling in boss rooms', () => {
+  const slots = [3, 3, 3, 1].map((level, i) => ({ kind: 'boon' as const, boonId: `b${i}`, level }))
+  it("sets boss HP from the party's average boon level on entering the boss room, and keeps it through a boss reroll", () => {
+    const plain = bossRoom()
+    const base = plain.dm!.room!
+    expect(base.boss!.boonFactor).toBe(1)
+    let state = bossRoom()
+    // Rebuild the boss room with a boon-heavy party: boon level 10, factor 1.5.
+    state = enterRoom({ ...state, players: state.players.map((p) => ({ ...p, slots })) }, seeded(1))
+    const room = state.dm!.room!
+    expect(room.boss!.boonFactor).toBeCloseTo(1.5)
+    const plainBoss = buildBoss(base.boss!.id, state.run.partyLevel, base.boss!.partySize, [], 1)
+    const boonBoss = buildBoss(room.boss!.id, state.run.partyLevel, room.boss!.partySize, [], room.boss!.boonFactor)
+    expect(boonBoss.hp).toBeGreaterThan(plainBoss.hp)
+    // The HP trackers the DM fights with use the boon-scaled boss too.
+    expect(room.boss!.id).toBe(base.boss!.id)
+    const tracked = (r: typeof room) => hpTrackers(r, ctx(state)).reduce((s, t) => s + t.max, 0)
+    expect(tracked(room)).toBeGreaterThan(tracked(base))
+    const rerolled = rerollBoss(state, seeded(5))
+    expect(rerolled.dm!.room!.boss!.boonFactor).toBeCloseTo(1.5)
   })
 })

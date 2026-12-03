@@ -7,8 +7,10 @@ import { Portrait } from '../ui/Portrait'
 import { useState } from 'react'
 import { Compass, Skull } from 'lucide-react'
 import { vanishNote } from '../rules/lostAndFound'
+import type { Character } from '../model/character'
 import type { RunPlayer, RunState } from '../model/run'
 import { boonSummary } from '../rules/boons'
+import { maxHpParts, type HpStatus } from '../rules/playerHp'
 import { floorInfo, LAST_FLOOR, PRESSURES } from '../rules/run'
 import { canExtract, isBossRoom, lootKeptIfExtracting } from '../rules/runFlow'
 import { BoonList } from './BoonList'
@@ -16,7 +18,18 @@ import { PlayerDraft, PlayerForge } from './PlayerDraft'
 import { PlayerRoom } from './PlayerRoom'
 import { LootCallPopup } from './LootCallPopup'
 import { RoomClearedPopup } from './RoomClearedPopup'
-import { submitChoice, useChoices, useExitVotes, useLootDone, useLootRequests, type ChoiceDoc } from '../runStore'
+import {
+  submitChoice,
+  useChoices,
+  useExitVotes,
+  useHpStatuses,
+  useLootDone,
+  useLootRequests,
+  usePlayerHp,
+  type ChoiceDoc,
+} from '../runStore'
+import { useCharacters } from '../useCharacters'
+import { PlayerHpCard } from './PlayerHpCard'
 import { ExitVoteButtons, ExitVoteTally } from './ExitVote'
 import { useExitVote } from './useExitVote'
 import { PlayerLoot } from './LootScreens'
@@ -46,6 +59,9 @@ export function PlayerRun({ state, myCharacterIds, readOnly = false }: Props) {
   const requests = useLootRequests(run.id)
   const lootDone = useLootDone(run.id)
   const votes = useExitVotes(run.id)
+  const { characters } = useCharacters()
+  const myHp = usePlayerHp(run.id, myCharacterIds)
+  const hpStatuses = useHpStatuses(run.id)
   const looks = useLooks()
   const [open, setOpen] = useState<string | null>(myCharacterIds[0] ?? null)
   const floor = floorInfo(run.floor)
@@ -170,21 +186,28 @@ export function PlayerRun({ state, myCharacterIds, readOnly = false }: Props) {
 
         {/* On phones this comes right after the banner, so your own card is near the top. */}
         <aside className="order-first flex min-w-0 flex-col gap-3 lg:order-none lg:col-span-4" aria-label="Party">
-          {party.map((p) => (
-            <PartyCard
-              key={p.characterId}
-              player={p}
-              portrait={looks[p.characterId]?.portrait}
-              honors={portraitHonors(looks[p.characterId])}
-              isMine={myCharacterIds.includes(p.characterId)}
-              open={open === p.characterId}
-              onToggle={() => setOpen(open === p.characterId ? null : p.characterId)}
-              sent={choices[p.characterId]}
-              readOnly={readOnly}
-              onSpend={(choice) => submitChoice(run.id, p.characterId, choice, null)}
-              onUseFortune={() => submitChoice(run.id, p.characterId, { action: 'fortuneUse' }, null)}
-            />
-          ))}
+          {party.map((p) => {
+            const isMine = myCharacterIds.includes(p.characterId)
+            return (
+              <PartyCard
+                key={p.characterId}
+                runId={run.id}
+                player={p}
+                character={characters?.find((c) => c.id === p.characterId)}
+                storedHp={isMine ? myHp[p.characterId] : undefined}
+                hpStatus={hpStatuses[p.characterId]}
+                portrait={looks[p.characterId]?.portrait}
+                honors={portraitHonors(looks[p.characterId])}
+                isMine={isMine}
+                open={open === p.characterId}
+                onToggle={() => setOpen(open === p.characterId ? null : p.characterId)}
+                sent={choices[p.characterId]}
+                readOnly={readOnly}
+                onSpend={(choice) => submitChoice(run.id, p.characterId, choice, null)}
+                onUseFortune={() => submitChoice(run.id, p.characterId, { action: 'fortuneUse' }, null)}
+              />
+            )
+          })}
         </aside>
       </div>
     </div>
@@ -192,7 +215,11 @@ export function PlayerRun({ state, myCharacterIds, readOnly = false }: Props) {
 }
 
 interface CardProps {
+  runId: string
   player: RunPlayer
+  character: Character | undefined
+  storedHp: number | undefined
+  hpStatus: HpStatus | undefined
   portrait: string | undefined
   /** Full-clear glow, diamonds and full-collection badge for the portrait. */
   honors: PortraitHonors
@@ -206,7 +233,22 @@ interface CardProps {
 }
 
 /** One party member: rewards so far, boons (tap to open), counters, and your own slot recovery. */
-function PartyCard({ player: p, portrait, honors, isMine, open, onToggle, sent, readOnly, onSpend, onUseFortune }: CardProps) {
+function PartyCard({
+  runId,
+  player: p,
+  character,
+  storedHp,
+  hpStatus,
+  portrait,
+  honors,
+  isMine,
+  open,
+  onToggle,
+  sent,
+  readOnly,
+  onSpend,
+  onUseFortune,
+}: CardProps) {
   const summary = boonSummary(p.slots, p.hiddenBoonId)
   return (
     <section
@@ -215,7 +257,7 @@ function PartyCard({ player: p, portrait, honors, isMine, open, onToggle, sent, 
         !p.alive ? 'border-rose-500/30 opacity-75' : isMine ? 'border-sky-500/40' : 'border-stone-800',
       )}
     >
-      <header className="flex items-center gap-3">
+      <header className="flex flex-wrap items-center gap-2">
         <Portrait portrait={portrait} name={p.name} size="h-11 w-11" honors={honors} />
         <h3 className="m-0 min-w-0 flex-1 truncate text-sm font-bold">{p.name}</h3>
         {isMine && <Pill tone="sky">You</Pill>}
@@ -224,6 +266,8 @@ function PartyCard({ player: p, portrait, honors, isMine, open, onToggle, sent, 
             Fallen
           </Pill>
         )}
+        {p.alive && !isMine && hpStatus === 'bloodied' && <Pill tone="amber">Bloodied</Pill>}
+        {p.alive && !isMine && hpStatus === 'down' && <Pill tone="rose">Down</Pill>}
         {p.vanished && (
           <Pill tone="amber" icon={<Compass size={11} />}>
             In the maze
@@ -247,6 +291,15 @@ function PartyCard({ player: p, portrait, honors, isMine, open, onToggle, sent, 
           onUse={isMine && !readOnly ? onUseFortune : undefined}
         />
       </div>
+      {p.alive && isMine && character && (
+        <PlayerHpCard
+          runId={runId}
+          characterId={p.characterId}
+          parts={maxHpParts(character, p)}
+          stored={storedHp}
+          canEdit={!readOnly}
+        />
+      )}
       {summary && !open && <p className="m-0 text-[0.6875rem] text-stone-300">{summary}</p>}
       <CounterList player={p} />
       {(p.reprieves?.length ?? 0) > 0 && (

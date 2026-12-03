@@ -2,6 +2,7 @@
 // Boss templates, Encounter and boss defaults). Boss stats are original,
 // built from the benchmarks; the content lives in data/bosses.json.
 import bossData from '../data/bosses.json'
+import balanceData from '../data/balance.json'
 import type { Random } from './draft'
 import { ABILITIES, benchmark, type Ability } from './encounters'
 
@@ -129,6 +130,7 @@ export interface BossStats {
   attack: number
   dc: number
   dpr: number
+  boonFactor: number
   sharedHp: boolean
   parts: BossPart[]
   traits: string[]
@@ -147,6 +149,31 @@ export interface BossStats {
   /** How to read the profiles, e.g. Kaelen and Vyr's active form. */
   profileNote: string | null
   shiftAction: { name: string; text: string }
+}
+
+/** Veteran Heavy Crown: half or more of the party's characters have a full clear on record. */
+export function isVeteranParty(party: { fullClears?: number }[]): boolean {
+  return party.length > 0 && party.filter((c) => (c.fullClears ?? 0) > 0).length * 2 >= party.length
+}
+
+/**
+ * Veteran Heavy Crown (optional rule, balance.json veteranHeavyCrown): a veteran party's
+ * floor 5 boss always has Heavy Crown's extra Legendary Action. A party that already
+ * picked Heavy Crown (or Heavy Crown II) gets no second one. Rewards still read the
+ * Pressures the party picked, so the payout is unchanged.
+ */
+export function veteranCrownApplies(floor: number, veteranParty: boolean | undefined, pressures: string[]): boolean {
+  return (
+    balanceData.veteranHeavyCrown &&
+    floor === 5 &&
+    Boolean(veteranParty) &&
+    !pressures.some((id) => (balanceData.veteranCrownSkippedBy as string[]).includes(id))
+  )
+}
+
+/** The Pressures a boss is built with: the party's, plus Heavy Crown for a veteran crown. */
+export function bossPressures(pressures: string[], boss: { veteranCrown?: boolean } | null | undefined): string[] {
+  return boss?.veteranCrown ? [...pressures, balanceData.veteranCrownPressure] : pressures
 }
 
 /** Target CR for a floor's boss: party level + the floor's offset, at least 1. */
@@ -184,14 +211,16 @@ export function signatureHazards(
   }
 }
 
-/** Build a boss's stat block for this party. `partySize`: living players. */
-export function buildBoss(bossId: string, partyLevel: number, partySize: number, pressures: string[]): BossStats {
+/** Build a boss's stat block for this party. `partySize`: living players; `boonFactor`: HP multiplier from party boons. */
+export function buildBoss(bossId: string, partyLevel: number, partySize: number, pressures: string[], boonFactor = 1): BossStats {
   const t = bossOf(bossId)
   const floorRow = SCALING.floors.find((f) => f.floor === t.floor)!
   const cr = bossCr(t.floor, partyLevel)
   const b = benchmark(cr)
   const sizeFactor = Math.max(1, partySize) / SCALING.basePartySize
-  const totalHp = Math.round(b.hp * t.hpMultiplier * sizeFactor)
+  const damageSize = balanceData.bossDamageScalesWithParty ? sizeFactor : 1
+  const dpr = b.dpr * damageSize
+  const totalHp = Math.round(b.hp * t.hpMultiplier * sizeFactor * boonFactor)
 
   const parts: BossPart[] = (t.parts ?? []).map((p) => ({
     name: p.name,
@@ -200,7 +229,7 @@ export function buildBoss(bossId: string, partyLevel: number, partySize: number,
     hp: t.sharedHp
       ? null
       : p.hpMultiplier !== undefined
-        ? Math.round(b.hp * p.hpMultiplier * sizeFactor)
+        ? Math.round(b.hp * p.hpMultiplier * sizeFactor * boonFactor)
         : Math.round(totalHp * (p.hpShare ?? 1)),
   }))
   const hp = parts.length && !t.sharedHp ? parts.reduce((s, p) => s + (p.hp ?? 0) * p.count, 0) : totalHp
@@ -222,7 +251,7 @@ export function buildBoss(bossId: string, partyLevel: number, partySize: number,
       if (kind === 'dc') return String(b.dc)
       if (kind === 'bpb') return String(value * b.pb)
       if (kind === 'hp') return String(Math.round((hp * value) / 100))
-      const d = damageDice((b.dpr * value) / 100, die ?? 'd6')
+      const d = damageDice((dpr * value) / 100, die ?? 'd6')
       return `${d.average} (${d.expression})`
     })
 
@@ -237,7 +266,8 @@ export function buildBoss(bossId: string, partyLevel: number, partySize: number,
     hp,
     attack: b.attack,
     dc: b.dc,
-    dpr: b.dpr,
+    dpr,
+    boonFactor,
     sharedHp: Boolean(t.sharedHp),
     parts,
     traits: t.traits ?? [],
@@ -248,7 +278,7 @@ export function buildBoss(bossId: string, partyLevel: number, partySize: number,
       kind: a.kind,
       save: (a as { save?: string }).save,
       type: a.type,
-      damage: damageDice((b.dpr * a.percent) / 100, (a as { die?: string }).die),
+      damage: damageDice((dpr * a.percent) / 100, (a as { die?: string }).die),
       text: fillText(a.text),
     })),
     specials: (t.specials ?? []).map((s) => ({ name: s.name, text: fillText(s.text) })),

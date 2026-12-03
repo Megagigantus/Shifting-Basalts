@@ -62,19 +62,40 @@ A run is a stack of floors, each a set of rooms ending in a boss. After every bo
 
 ### Difficulty by floor *(proposed)*
 
-Floors are keyed to the party's level: the first sits below it, and the legendary boss sits well beyond it. A fresh party can't beat floor 5; it takes several runs of Devotions, upgrades and practice. Every run still accomplishes something, and there's always a reason to go back.
+Floors are keyed to the party's level: the first two sit at it with lighter budgets, and the legendary boss sits well beyond it. A fresh party can't beat floor 5; it takes several runs of Devotions, upgrades and practice. Every run still accomplishes something, and there's always a reason to go back.
 
 | Floor | Encounter level | Budget |
 | --- | --- | --- |
-| 1 | Party level −2 | Moderate |
-| 2 | Party level −1 | High |
+| 1 | Party level | Low |
+| 2 | Party level | Moderate |
 | 3 | Party level | High |
 | 4 | Party level +2 | High |
 | 5 (legendary) | Boss only: CR party level +7 | See Boss stat scaling |
 
+- **Small low-level parties:** if the party has 4 or fewer players and its level is 5 or 6, floor 1 uses party level −2 at Moderate instead.
+- **Boons raise the budget:** every room's budget is multiplied by the boon factor (see Boon scaling), so a strong build meets a matching fight.
 - **Leveling up doesn't trivialize it:** the whole ladder moves with the party's level, so permanent power inside the Basalts comes from Devotions and upgrades, not character levels.
 - **Playtest targets:** a fresh party should reach floor 2 or 3, most parties should reach floor 4 by their third to fifth run, and a first legendary clear should take around six to eight runs, usually after the 4th boon slot, the Forge and a few stat track ranks.
 - **Tuning dial:** if parties hit the legendary boss too early or too late, adjust the floor 5 offset first, since it's the wall the whole progression builds toward.
+
+### Boon scaling *(proposed)*
+
+Drafted boons make a party far stronger than its level, so room budgets and boss HP grow with the party's average boon level.
+
+- **Boon level:** a player's boon level adds up their boon slots: a boon counts its level (1 to 3), an Evolution counts 5 (the Level 3 boon it came from, plus 2), and a Combination counts 6 (its two Level 3 boons). Suppressed boons still count. The hidden boon never levels, so it doesn't count. A full 5-slot build lands around 15 to 25.
+- **Average boon level:** averaged across the living players still in the run. Expelled players don't count.
+- **Rooms:** a room's XP budget is multiplied by 1 + 0.015 × average boon level, worked out when the room is generated, so drafts from earlier rooms on the floor count. The generator then fills that budget as usual, and elite rooms add their push or next-floor creature on top.
+- **Bosses:** boss HP is multiplied by 1 + 0.05 × average boon level, worked out when the party enters the boss room. Boss damage is not boon-scaled.
+- **DM view:** the run screen shows the average boon level, and boss HP shows its boon multiplier, for example "HP 413 (×1.60 boons)".
+- **Tuning dial:** the 5% and 1.5% values assume mid-strength boons. If bosses still die in 2 rounds at the table, raise the boss value first. Every value lives in one config file.
+
+### Optional balance rules *(proposed)*
+
+Both are off by default and untested in simulation.
+
+- **Trick damage by floor:** room trick damage becomes PB d6 / d8 / d10 / d12 on floors 1 / 2 / 3 / 4, instead of PB d6 on floors 1 and 2 and PB d8 on floors 3 and 4. Save DCs don't change.
+- **Veteran Heavy Crown:** once half or more of the party's characters have a full clear on record (checked at run start), the floor 5 boss always gets Heavy Crown's extra Legendary Action, whether or not they own or picked it. A party that picked Heavy Crown or Heavy Crown II already has that Legendary Action and gets no second one. Its +20% reward stays as it is until Brian decides whether it still pays.
+- **Trick counts:** unchanged. Trick counts are no longer the difficulty dial, but the d6 count table stays as is.
 
 ### Run math *(proposed)*
 
@@ -1172,7 +1193,9 @@ Boss stats are built at the table from four inputs: party level, party size, flo
 | 4 | Party level +4 | 2 | 2 |
 | 5 (legendary) | Party level +7 | 3 | 3 |
 
-- **Party size:** multiply boss HP by party size ÷ 4. For 6 or more players, add 1 Legendary Action.
+- **Party size:** multiply boss HP and damage per round by party size ÷ 4. For 6 or more players, add 1 Legendary Action.
+- **Boons:** multiply boss HP (not damage) by 1 + 0.05 × the party's average boon level (see Boon scaling).
+- **Order of operations:** target CR by floor, then benchmark HP and DPR at that CR, then party size (HP and DPR), then boons (HP only), then template adjustments. Round HP to the nearest whole number and each attack to the nearest dice expression.
 - **Pressures:** Heavy Crown adds 1 Legendary Action on every floor, including floors 1 and 2.
 - **DPR:** each template splits the benchmark damage per round across its attacks as percentages. Round each attack to the nearest dice expression.
 - **Shift Actions:** use the boss's save DC.
@@ -1327,7 +1350,7 @@ Dice averages: d6 = 3.5, d8 = 4.5, d10 = 5.5, d12 = 6.5.
 
 ## Room tricks
 
-Room tricks scale from level 5 to 20: save DCs are 10 + PB + the floor number, and damage is PB d6 on floors 1 and 2 and PB d8 on floors 3 and 4. Characters with Thils's Favor have advantage to detect and disarm them and can turn them on enemies.
+Room tricks scale from level 5 to 20: save DCs are 10 + PB + the floor number, and damage is PB d6 on floors 1 and 2 and PB d8 on floors 3 and 4 (or PB d6 / d8 / d10 / d12 by floor with the optional Trick damage by floor rule, under Optional balance rules). Characters with Thils's Favor have advantage to detect and disarm them and can turn them on enemies.
 
 | Floor | Trick | Trigger | Effect | Counterplay |
 | --- | --- | --- | --- | --- |
@@ -1732,11 +1755,20 @@ The DM hosts the run; players join on their own devices with a lighter view.
 - **DM view:** everything above, plus the generator controls. Roll floors and rooms, see full enemy and boss stats built from the benchmarks, roll loot and pull up any table, trigger room tricks and Shift Actions, see the room's hidden condition, and see every player's boons, tracks, upgrades and profile.
 - **Player view:** the room as the party sees it, with no enemy stats, hidden condition or unsprung tricks; their own boons, drafts, stat tracks and upgrades, including buying upgrades; the loot assigned to them; their Quantum Basalts; and where the party is in the dungeon.
 
+### Balance telemetry *(proposed)*
+
+DM-only numbers logged per run, so real play can confirm or retune the Boon scaling dials.
+
+- **Rounds per boss fight:** the DM taps a round counter during boss fights, or enters the count when the boss falls. Target: 3 to 4 rounds.
+- **Party HP lost per room:** the party's HP % entering the room minus its HP % leaving it, from player HP. Target late in the dungeon: about 5% to 15% per room on floors 3 and 4.
+- **What's stored:** per room, the floor, room type, average boon level at the time, rounds (bosses) and party HP % in and out. The DM view shows a simple per-run table; no charts yet.
+
 ### Characters
 
 - **Lean profile, not a full sheet:** characters level up through story between runs, so a saved full sheet would go stale. The app keeps only what it needs to run the dungeon, and each player confirms it at run setup: name, class and subclass (plus a second class and subclass for a multiclass), level (total level sets PB), caster type (none, half, full or Pact Magic), whether they have a summon or companion, their main attack style (melee, ranged or spells), and their weapon and armor training and Weapon Mastery picks (see Character setup).
 - **Why those fields:** they set boon offer eligibility, class hidden boon triggers, and every PB-based boon number.
-- **Modifiers, not totals:** the app shows what the dungeon adds, like +10 max HP or +20 ft speed, and players apply it to their own sheets. It never tries to track their full stats.
+- **Modifiers, not totals:** the app shows what the dungeon adds, like +10 max HP or +20 ft speed, and players apply it to their own sheets. It never tries to track their full stats, with one exception: HP.
+- **Player HP *(proposed)*:** each character saves a base max HP, which its player updates when they level up. The card's max HP is that base plus the max HP the dungeon adds: the Max HP stat track and Hardy (a suppressed Hardy adds nothing until it returns). Current HP starts full each run, and the player updates damage and healing on their own device; the DM can edit any card. The player and the DM see the numbers; other players see only Bloodied or Down.
 - **The dungeon layer:** boon slots, boon levels, evolutions and combinations; the hidden boon and any suppressed boons; stat track ranks and banked Devotions; upgrades and ranks; Quantum Basalts (banked, earned this run and passed); loot assigned to them; lockout timer; deepest floor reached; and run history.
 - **Several characters per player:** a player can create and own several characters, but brings only one into a run. Each character keeps its own dungeon layer (Devotions, upgrades, Quantum Basalts, loot, lockout). Basalt Echoes are the exception: they belong to the player and count across all their characters (see Full collection). A locked-out character stays sealed, but its player can bring a different character. Players create their own characters with an empty dungeon layer; only the DM deletes characters.
 
@@ -1886,7 +1918,7 @@ Every draft is built in three steps.
 
 ### Encounter budgets
 
-Non-boss rooms use the 2024 Dungeon Master's Guide XP budget per character, looked up at each player's own level plus the floor's offset, then added together. There's no multiplier for groups of monsters in 2024.
+Non-boss rooms use the 2024 Dungeon Master's Guide XP budget per character, looked up at each player's own level plus the floor's offset, then added together and multiplied by the boon factor (see Boon scaling). There's no multiplier for groups of monsters in 2024.
 
 | Level | Low | Moderate | High |
 | --- | --- | --- | --- |
@@ -1910,10 +1942,10 @@ Non-boss rooms use the 2024 Dungeon Master's Guide XP budget per character, look
 | 18 | 5,000 | 8,700 | 14,200 |
 | 19 | 5,500 | 10,700 | 17,200 |
 | 20 | 6,400 | 13,200 | 22,000 |
-| 21 *(proposed)* | 8,000 | 16,500 | 27,500 |
-| 22 *(proposed)* | 9,600 | 19,800 | 33,000 |
+| 21 *(proposed)* | 7,360 | 15,180 | 25,300 |
+| 22 *(proposed)* | 8,464 | 17,457 | 29,095 |
 
-- **Above level 20:** floor 4 can push a level 19 or 20 party's encounter level to 21 or 22. Those rows extend level 20 by 25% per level.
+- **Above level 20:** floor 4 can push a level 19 or 20 party's encounter level to 21 or 22. Those rows extend level 20 by 15% per level, and the DM view marks those budgets as estimated.
 - **Creature XP by CR:** 1/2 = 100, 1 = 200, 2 = 450, 3 = 700, 4 = 1,100, 5 = 1,800, 6 = 2,300, 7 = 2,900, 8 = 3,900, 9 = 5,000, 10 = 5,900, 11 = 7,200, 12 = 8,400, 13 = 10,000, 14 = 11,500, 15 = 13,000, 16 = 15,000, 17 = 18,000, 18 = 20,000, 19 = 22,000, 20 = 25,000.
 - **Bosses:** use Boss stat scaling, never these budgets.
 
@@ -1946,7 +1978,7 @@ Everything rolled for a room is DM-only until revealed, and the DM gets a reveal
 - **Pushing CR:** if budget is left over, push creatures' CR up with the benchmarks, lowest CR first, so the push spreads evenly.
 - **Splash:** 1 room in 4 swaps one creature for one from a second family allowed on that floor, inside the budget.
 - **Elite rooms:** a coin flip between adding one creature from the next floor's families and pushing one creature 2 CR higher, on top of the budget. Floor 4 always pushes.
-- **Who counts:** XP budgets and boss HP use the living players when the room is generated. Encounter levels and boss CRs never go below 1.
+- **Who counts:** XP budgets, boss HP and the average boon level use the living players still in the run when the room is generated. Expelled players don't count. Encounter levels and boss CRs never go below 1.
 - **Absorbed Echoes:** each echo carries a random Level 1 or 2 boon from the boon pool, never a Payoff.
 - **Picking the boss:** one of the floor's three is chosen when the floor starts. The DM sees it and can reroll it; players see its name once its room starts.
 - **Damage dice:** see Damage dice under Bosses. A secondary hit the table doesn't list, Kaelen's Cleave splash, uses d6.

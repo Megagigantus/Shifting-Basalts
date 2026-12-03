@@ -3,9 +3,9 @@
 // loot, and the Basalt Shrine (stat tracks), Basalt Markets (upgrades),
 // The Library (lore collection) and Field of Echoes (boon collection) as art
 // banners that open when visited.
-import { useState, type ReactNode } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { Landmark, Library, LogOut, Minus, Plus, Sparkles, Store } from 'lucide-react'
-import { changeFullClears } from '../characterStore'
+import { changeFullClears, setBaseMaxHp } from '../characterStore'
 import { buildOf, CASTER_TYPES, type Character } from '../model/character'
 import { buildSummary } from '../rules/build'
 import { echoCounts, visibleEchoCounts } from '../rules/echoes'
@@ -189,6 +189,8 @@ export function CharacterHub({ character: c, mode, actions }: Props) {
           )}
         </div>
 
+        <BaseMaxHpRow key={`${c.id}:${c.baseMaxHp ?? ''}`} character={c} canEdit={canEdit} />
+
         <BuildPanel character={c} mode={mode} />
         <DraftPreferences character={c} canEdit={canEdit} />
         <CharacterLoot loot={c.loot} />
@@ -346,5 +348,74 @@ function Location({ artId, tone, icon, title, onLeave, children }: { artId: stri
         {children}
       </div>
     </section>
+  )
+}
+
+/** Base max HP row in the character profile: shows the saved value and lets owners/DM update it. */
+function BaseMaxHpRow({ character: c, canEdit }: { character: Character; canEdit: boolean }) {
+  const [draft, setDraft] = useState(c.baseMaxHp != null ? String(c.baseMaxHp) : '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const trimmed = draft.trim()
+  const parsed = trimmed === '' ? NaN : Number(trimmed)
+  const unchanged = c.baseMaxHp != null && Number.isFinite(parsed) && Math.floor(parsed) === c.baseMaxHp
+
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    setError(null)
+    if (trimmed === '' || !Number.isFinite(parsed)) {
+      setError('Base max HP must be between 1 and 2000.')
+      return
+    }
+    setSaving(true)
+    try {
+      await setBaseMaxHp(c.id, parsed)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save base max HP.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5 rounded-lg border border-stone-800 bg-stone-950/60 p-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <SectionLabel>Base max HP</SectionLabel>
+          {c.baseMaxHp != null ? (
+            <span className="font-mono text-xs font-bold text-stone-100">{c.baseMaxHp}</span>
+          ) : (
+            <span className="text-[0.6875rem] text-stone-500">not set</span>
+          )}
+        </div>
+        {canEdit && (
+          <form onSubmit={save} className="flex items-center gap-1.5">
+            <input
+              type="number"
+              min={1}
+              max={2000}
+              step={1}
+              inputMode="numeric"
+              value={draft}
+              disabled={saving}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="e.g. 84"
+              aria-label="Base max HP"
+              className="box-border w-20 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 font-mono text-xs text-stone-100 placeholder:text-stone-600 focus:border-amber-500/60 focus:outline-none"
+            />
+            <button type="submit" disabled={saving || trimmed === '' || unchanged} className={SMALL_BUTTON}>
+              Save
+            </button>
+          </form>
+        )}
+      </div>
+      {canEdit && (
+        <p className="m-0 text-[0.6875rem] text-stone-500">
+          Update this when you level up; the app adds the dungeon's max HP bonuses on top.
+        </p>
+      )}
+      {error && <p className="m-0 text-[0.6875rem] text-rose-300">{error}</p>}
+    </div>
   )
 }

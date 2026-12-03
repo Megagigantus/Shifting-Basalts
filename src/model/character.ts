@@ -17,6 +17,8 @@ export interface CharacterProfile {
   subclass: string
   /** Total character level (both classes); sets PB and counts toward party level. */
   level: number
+  /** Base max HP before dungeon bonuses, updated by the player on level up. Missing if not set yet. */
+  baseMaxHp?: number
   /** Build (design bible: Character setup). Levels in the primary class. */
   classLevel: number
   /** Optional second class for a multiclass ("" for none), its levels and subclass. */

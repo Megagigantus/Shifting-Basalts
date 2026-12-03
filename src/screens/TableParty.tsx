@@ -1,13 +1,14 @@
 // Compact party strip for the Table display header: each character's
 // portrait (with honor glow), name, and Fallen / Vanished status pill.
 import type { RunPlayer } from '../model/run'
+import type { HpStatus } from '../rules/playerHp'
 import { portraitHonors } from '../rules/portraitHonors'
 import { Pill } from '../ui/Pill'
 import { Portrait } from '../ui/Portrait'
 import { cx } from '../ui/tone'
 import { useLooks } from './mapPieces'
 
-export function TableParty({ players }: { players: RunPlayer[] }) {
+export function TableParty({ players, statuses }: { players: RunPlayer[]; statuses: Record<string, HpStatus> }) {
   const looks = useLooks()
 
   return (
@@ -16,6 +17,7 @@ export function TableParty({ players }: { players: RunPlayer[] }) {
         const look = looks[p.characterId]
         const fallen = !p.alive
         const vanished = p.alive && p.vanished != null
+        const status = p.alive ? statuses[p.characterId] : undefined
 
         return (
           <div
@@ -42,6 +44,8 @@ export function TableParty({ players }: { players: RunPlayer[] }) {
             </span>
             {fallen && <Pill tone="stone">Fallen</Pill>}
             {vanished && <Pill tone="violet">Vanished</Pill>}
+            {status === 'bloodied' && <Pill tone="amber">Bloodied</Pill>}
+            {status === 'down' && <Pill tone="rose">Down</Pill>}
           </div>
         )
       })}

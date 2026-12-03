@@ -263,13 +263,22 @@ service cloud.firestore {
         && request.resource.data.get('summonArt', '').matches('[a-z0-9-]{0,40}');
     }
 
+    // A player updates their character's saved base max HP (on level up, or
+    // during a run if they hadn't set it yet).
+    function isHpBaseEdit() {
+      let hp = request.resource.data.baseMaxHp;
+      return changedFields().hasOnly(['baseMaxHp', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && hp is int && hp >= 1 && hp <= 2000;
+    }
+
     // An invited player creates a new character for themselves, starting with
     // a valid profile, empty favoredTags, and an empty dungeon layer.
     function isNewOwnCharacter() {
       let d = request.resource.data;
       return isInvited()
         && d.keys().hasOnly([
-          'name', 'playerEmail', 'classId', 'subclass', 'level', 'classLevel',
+          'name', 'playerEmail', 'classId', 'subclass', 'level', 'baseMaxHp', 'classLevel',
           'secondClassId', 'secondClassLevel', 'secondSubclass', 'classOrders',
           'extraWeapons', 'extraArmor', 'masteries', 'homebrewTags', 'casterType',
           'hasSummon', 'attackStyle', 'favoredTags', 'portrait', 'summonArt',
@@ -301,6 +310,7 @@ service cloud.firestore {
         && d.loot == []
         && d.echoes == {'boons': [], 'evolutions': [], 'combinations': [], 'hidden': []}
         && d.name is string && d.name.size() >= 1 && d.name.size() <= 60
+        && (!('baseMaxHp' in d) || (d.baseMaxHp is int && d.baseMaxHp >= 1 && d.baseMaxHp <= 2000))
         && validBuild(d)
         && d.casterType in ['none', 'half', 'full', 'pact']
         && d.attackStyle in ['melee', 'ranged', 'spells']
@@ -315,14 +325,14 @@ service cloud.firestore {
     // Saved characters. The DM can change or delete anything; an invited player
     // can create their own character with an empty dungeon layer, and the owning
     // player can only spend their own Devotions and Quantum Basalts, edit their
-    // Banish list, Attunement tag and build between runs, and pick their
-    // portrait and summon art, as checked above.
+    // Banish list, Attunement tag and build between runs, update their base max
+    // HP, and pick their portrait and summon art, as checked above.
     match /characters/{characterId} {
       allow read: if isInvited();
       allow create: if isDM() || isNewOwnCharacter();
       allow update: if isDM()
         || (ownsCharacter()
-          && (isDevotionSpend() || isUpgradePurchase() || isBanishEdit() || isAttunementEdit() || isLookEdit() || isBuildEdit()));
+          && (isDevotionSpend() || isUpgradePurchase() || isBanishEdit() || isAttunementEdit() || isLookEdit() || isHpBaseEdit() || isBuildEdit()));
       allow delete: if isDM();
     }
 
@@ -444,6 +454,31 @@ service cloud.firestore {
       match /private/{characterId} {
         allow read: if isDM() || ownsRunCharacter(runId, characterId);
         allow write: if isDM();
+      }
+
+      // A player's private current HP for this run: only that player and the DM
+      // can read the number; the player updates their own card and the DM can
+      // edit any card.
+      match /hp/{characterId} {
+        allow read: if isDM() || ownsRunCharacter(runId, characterId);
+        allow write: if isDM();
+        allow create, update: if ownsRunCharacter(runId, characterId)
+          && request.resource.data.keys().hasOnly(['current', 'updatedAt'])
+          && request.resource.data.current is int
+          && request.resource.data.current >= 0
+          && request.resource.data.current <= 5000
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      // A player's public HP status (ok, bloodied, or down) for this run.
+      // Everyone invited can read it; the owning player and the DM write it.
+      match /hpStatus/{characterId} {
+        allow read: if isInvited();
+        allow write: if isDM();
+        allow create, update: if ownsRunCharacter(runId, characterId)
+          && request.resource.data.keys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.status in ['ok', 'bloodied', 'down']
+          && request.resource.data.updatedAt == request.time;
       }
 
       // Moments: cinematic reveals the DM triggers and every screen plays

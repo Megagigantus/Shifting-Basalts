@@ -1,0 +1,45 @@
+{
+  "_source": "docs/design-bible.md: Boon scaling, Optional balance rules, Difficulty by floor, Boss stat scaling. Every tunable balance dial lives here.",
+  "status": "proposed",
+  "bossHpPerBoonLevel": 0.05,
+  "roomXpPerBoonLevel": 0.015,
+  "evolutionBoonLevels": 2,
+  "evolvedFromLevel": 3,
+  "combinationBoonLevels": 6,
+  "suppressedBoonsCount": true,
+  "bossDamageScalesWithParty": true,
+  "trickDamageStepByFloor": false,
+  "trickDiceByFloor": {
+    "1": "d6",
+    "2": "d8",
+    "3": "d10",
+    "4": "d12"
+  },
+  "veteranHeavyCrown": false,
+  "veteranCrownPressure": "heavy-crown",
+  "veteranCrownSkippedBy": [
+    "heavy-crown",
+    "heavy-crown-2"
+  ],
+  "legacyFloor1ForSmallLowParties": true,
+  "legacyFloor1": {
+    "maxPartySize": 4,
+    "maxPartyLevel": 6,
+    "offset": -2,
+    "budget": "moderate"
+  },
+  "telemetryTargets": {
+    "bossRounds": {
+      "min": 3,
+      "max": 4
+    },
+    "hpLostPerRoom": {
+      "min": 5,
+      "max": 15,
+      "floors": [
+        3,
+        4
+      ]
+    }
+  }
+}

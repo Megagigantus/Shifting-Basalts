@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import boonData from '../data/boons.json'
+import { roomBoonFactor } from './boonLevel'
 import {
   benchmark,
   creatureOf,
@@ -10,6 +11,7 @@ import {
   encounterView,
   familyWeights,
   generateEncounter,
+  isEstimatedLevel,
   pushedStats,
 } from './encounters'
 
@@ -30,13 +32,25 @@ const count = (e: ReturnType<typeof generateEncounter>) => e.groups.reduce((s, g
 describe('encounter budgets', () => {
   it('add up each player\'s own budget at their level plus the floor offset', () => {
     expect(encounterBudget([10, 10, 10, 10], 3)).toBe(4 * 3100) // level 10, High
-    expect(encounterBudget([5, 5, 5, 5], 1)).toBe(4 * 225) // level 3, Moderate
-    expect(encounterBudget([5, 9], 2)).toBe(500 + 2100) // levels 4 and 8, High
+    expect(encounterBudget([5, 5, 5, 5], 1)).toBe(4 * 500) // level 5, Low
+    expect(encounterBudget([5, 9], 2)).toBe(750 + 2000) // levels 5 and 9, Moderate
+    expect(encounterBudget([11, 11, 11, 11], 2, 11)).toBe(11600) // level 11, Moderate (2,900 x 4)
   })
 
-  it('never go below level 1 or above level 22', () => {
+  it('uses the legacy floor 1 key only for small low-level parties', () => {
+    expect(encounterBudget([5, 5, 5, 5], 1, 5)).toBe(900) // level 3 Moderate 225 x 4
+    expect(encounterBudget([5, 5, 5, 5, 5], 1, 5)).toBe(2500) // 5 players: level 5 Low 500 x 5
+    expect(encounterBudget([7, 7, 7, 7], 1, 7)).toBe(3000) // level 7: level 7 Low 750 x 4
+  })
+
+  it('never go below level 1 or above level 22, and extend past 20 at +15% per level', () => {
     expect(encounterLevel(1, 1)).toBe(1)
     expect(encounterLevel(20, 4)).toBe(22)
+    expect(encounterBudget([19], 4)).toBe(25300) // level 21 High
+    expect(encounterBudget([20], 4)).toBe(29095) // level 22 High
+    expect(isEstimatedLevel(20)).toBe(false)
+    expect(isEstimatedLevel(21)).toBe(true)
+    expect(isEstimatedLevel(22)).toBe(true)
   })
 })
 
@@ -154,6 +168,26 @@ describe('generating encounters', () => {
     }
     expect(splashes).toBeGreaterThan(60)
     expect(splashes).toBeLessThan(140)
+  })
+
+  it('marks budgets as estimated when any player reaches a row past level 20', () => {
+    expect(generateEncounter(4, false, [20, 20, 20, 20], 20, seeded(1)).budgetEstimated).toBe(true)
+    expect(generateEncounter(4, false, [10, 10, 10, 10], 10, seeded(1)).budgetEstimated).toBe(false)
+  })
+
+  it('scales the room budget by the boon factor without exceeding it', () => {
+    // Spec case "Room, level 11": 2,900 x 4 x 1.18 = 13,688
+    const scaled = generateEncounter(2, false, [11, 11, 11, 11], 11, seeded(1), roomBoonFactor(12))
+    expect(scaled.budget).toBe(13688)
+    expect(scaled.boonFactor).toBeCloseTo(1.18)
+
+    const unscaled = generateEncounter(2, false, [11, 11, 11, 11], 11, seeded(1))
+    expect(unscaled.budget).toBe(11600)
+
+    for (let seed = 1; seed <= 50; seed++) {
+      const e = generateEncounter(2, false, [11, 11, 11, 11], 11, seeded(seed), 1.3)
+      expect(e.xp).toBeLessThanOrEqual(e.budget)
+    }
   })
 })
 

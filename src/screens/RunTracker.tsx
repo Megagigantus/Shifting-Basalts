@@ -26,12 +26,16 @@ import { RecoveryEditor, RecoveryPanel } from './RecoveryPanel'
 import { RECOVERY_TRACKS, refreshRecovery, trackRank } from '../rules/recovery'
 import { describeReprieve } from '../rules/reprieve'
 import { CounterList, CountersEditor } from './CountersPanel'
-import { clearLootDone, useExitVotes, useLootDone, useLootRequests } from '../runStore'
+import { clearLootDone, useExitVotes, useLootDone, useLootRequests, usePlayerHp } from '../runStore'
+import { maxHpParts } from '../rules/playerHp'
+import { PlayerHpCard } from './PlayerHpCard'
 import { ExitVoteTally } from './ExitVote'
 import { StageControls } from './StageControls'
 import { StageCueBar } from './StageCueBar'
 import { CustomLoreCard } from './CustomLoreCard'
 import { DmScratchpad } from './DmScratchpad'
+import { useTelemetryRecorder } from './useTelemetryRecorder'
+import { TelemetryPanel } from './TelemetryPanel'
 import { applyChoice } from '../rules/draftChoice'
 import { classHiddenBoon } from '../rules/draft'
 import { applyChoiceDoc, cancelRun, saveRunState, useChoices, type ChoiceDoc } from '../runStore'
@@ -47,6 +51,7 @@ import { Panel } from '../ui/Panel'
 import { Pill } from '../ui/Pill'
 import { QUIET_BUTTON } from '../ui/styles'
 import { cx, toneClasses } from '../ui/tone'
+import { averageBoonLevel } from '../rules/boonLevel'
 
 const ROOM_LABELS = { combat: 'Combat', elite: 'Elite', reprieve: 'Reprieve', boss: 'Boss' }
 
@@ -97,6 +102,11 @@ export function RunTracker({ state, characters, onEnded }: Props) {
   const requests = useLootRequests(run.id)
   const lootDone = useLootDone(run.id)
   const votes = useExitVotes(run.id)
+  const playerHp = usePlayerHp(
+    run.id,
+    players.map((p) => p.characterId),
+  )
+  const telemetry = useTelemetryRecorder(state, characters, playerHp)
   const floor = floorInfo(run.floor)
   const bossRoom = isBossRoom(state)
   const waiting = waitingOn(state)
@@ -240,8 +250,10 @@ export function RunTracker({ state, characters, onEnded }: Props) {
   const partyCards = players.map((p) => (
     <PlayerCard
       key={p.characterId}
+      runId={run.id}
       player={p}
       character={characters.find((c) => c.id === p.characterId)}
+      storedHp={playerHp[p.characterId]}
       sent={choices[p.characterId]}
       open={open?.id === p.characterId ? open.kind : null}
       floor={run.floor}
@@ -284,7 +296,7 @@ export function RunTracker({ state, characters, onEnded }: Props) {
             </div>
             <h2 className="m-0 text-base font-bold text-stone-50">{where}</h2>
             <p className="m-0 text-[0.6875rem] text-stone-400">
-              Party level {run.partyLevel} · rewards ×{run.entryMultiplier}
+              Party level {run.partyLevel} · avg boon level {+averageBoonLevel(state.players).toFixed(1)} · rewards ×{run.entryMultiplier}
               {run.pressureBonusPercent > 0 && ` · Pressures +${run.pressureBonusPercent}%`}
               {(run.extraPressuresBonusPercent ?? 0) > 0 && ` · Extra Pressures +${run.extraPressuresBonusPercent}%`}
               {(run.deepPocketsPercent ?? 0) > 0 && ` · Deep Pockets +${run.deepPocketsPercent}% loot kept`}
@@ -480,6 +492,8 @@ export function RunTracker({ state, characters, onEnded }: Props) {
           <DmLootPanel state={state} busy={busy} act={act} requests={requests} />
 
           {roomsClearedPanel}
+
+          <TelemetryPanel runId={run.id} entries={telemetry} />
         </>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -505,6 +519,8 @@ export function RunTracker({ state, characters, onEnded }: Props) {
             <DmLootPanel state={state} busy={busy} act={act} requests={requests} />
 
             {roomsClearedPanel}
+
+            <TelemetryPanel runId={run.id} entries={telemetry} />
           </div>
 
           {/* Sidebar: one card per player. */}
@@ -520,8 +536,10 @@ export function RunTracker({ state, characters, onEnded }: Props) {
 type Act = (step: (s: RunState) => RunState) => Promise<void>
 
 interface CardProps {
+  runId: string
   player: RunPlayer
   character: Character | undefined
+  storedHp: number | undefined
   sent: ChoiceDoc | undefined
   open: 'boons' | 'draft' | null
   floor: number
@@ -533,7 +551,7 @@ interface CardProps {
 }
 
 /** A player's card in the sidebar: rewards so far, boons, counters, slot recovery and the DM's buttons. */
-function PlayerCard({ player: p, character, sent, open, floor, canTrigger, busy, act, onToggle }: CardProps) {
+function PlayerCard({ runId, player: p, character, storedHp, sent, open, floor, canTrigger, busy, act, onToggle }: CardProps) {
   const vanishing = p.alive && !p.vanished ? vanishTiming(p) : null
   const classBoonId = p.draftProfile ? classHiddenBoon(p.draftProfile.classId) : null
   const classBoon = classBoonId ? hiddenBoon(classBoonId) : null
@@ -591,6 +609,16 @@ function PlayerCard({ player: p, character, sent, open, floor, canTrigger, busy,
           onSet={(n) => act((s) => setFortuneDice(s, p.characterId, n))}
         />
       </div>
+
+      {p.alive && character && (
+        <PlayerHpCard
+          runId={runId}
+          characterId={p.characterId}
+          parts={maxHpParts(character, p)}
+          stored={storedHp}
+          canEdit
+        />
+      )}
 
       {summary && <p className="m-0 text-[0.6875rem] text-stone-300">{summary}</p>}
       {sent?.error && <p className="m-0 text-[0.6875rem] text-amber-300">Their last choice failed: {sent.error}</p>}

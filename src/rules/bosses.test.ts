@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BOSSES, bossesOnFloor, buildBoss, damageDice, floorBossDc, pickBoss, restlessShiftActions } from './bosses'
+import { BOSSES, bossesOnFloor, bossPressures, buildBoss, damageDice, floorBossDc, isVeteranParty, pickBoss, restlessShiftActions, veteranCrownApplies } from './bosses'
 
 const seq = (...values: number[]) => {
   let i = 0
@@ -78,6 +78,46 @@ describe('boss scaling', () => {
     expect(chorus.parts[0]).toEqual({ name: 'Member', count: 3, ac: 18, hp: null })
   })
 
+  it('scales boss HP by boonFactor and DPR by party size', () => {
+    // Spec case "Boss, 4 players": stride-core at level 11 (CR 13, 258 HP, 84 DPR)
+    expect(buildBoss('stride-core', 11, 4, [], 1.6)).toMatchObject({
+      cr: 13,
+      hp: 413,
+      dpr: 84,
+      boonFactor: 1.6,
+    })
+    // Spec case "Boss, 5 players"
+    expect(buildBoss('stride-core', 11, 5, [], 1.6)).toMatchObject({
+      hp: 516,
+      dpr: 105,
+    })
+    // Spec case "Boss, no boons"
+    expect(buildBoss('stride-core', 11, 4, [])).toMatchObject({
+      hp: 258,
+      dpr: 84,
+      boonFactor: 1,
+    })
+  })
+
+  it('scales attack damage dice with party size, not with boons', () => {
+    const four = buildBoss('stride-core', 11, 4, [])
+    const eight = buildBoss('stride-core', 11, 8, [])
+    const booned = buildBoss('stride-core', 11, 4, [], 2)
+    expect(eight.attacks[0].damage.average).toBeGreaterThan(four.attacks[0].damage.average)
+    expect(booned.attacks[0].damage).toEqual(four.attacks[0].damage)
+  })
+
+  it('scales multi-part boss HP with boonFactor', () => {
+    const herdBase = buildBoss('gilded-excavation-herd', 10, 4, [])
+    const herdBooned = buildBoss('gilded-excavation-herd', 10, 4, [], 1.5)
+    expect(herdBooned.parts[0].hp!).toBeGreaterThan(herdBase.parts[0].hp!)
+    expect(herdBooned.parts[1].hp!).toBeGreaterThan(herdBase.parts[1].hp!)
+
+    const choirBase = buildBoss('choir-hollow-column', 10, 4, [])
+    const choirBooned = buildBoss('choir-hollow-column', 10, 4, [], 1.5)
+    expect(choirBooned.parts[0].hp!).toBeGreaterThan(choirBase.parts[0].hp!)
+  })
+
   it('fills every placeholder in every boss\'s text', () => {
     for (const b of BOSSES) {
       for (const level of [5, 12, 20]) {
@@ -143,5 +183,20 @@ describe('picking bosses', () => {
 
   it('Shift Actions use the floor\'s boss save DC', () => {
     expect(floorBossDc(3, 10)).toBe(17)
+  })
+})
+
+describe('Veteran Heavy Crown helpers (flag off by default)', () => {
+  it('counts a party as veteran when half or more of its characters have a full clear', () => {
+    expect(isVeteranParty([{ fullClears: 1 }, { fullClears: 0 }])).toBe(true)
+    expect(isVeteranParty([{ fullClears: 2 }, { fullClears: 0 }, {}])).toBe(false)
+    expect(isVeteranParty([{ fullClears: 1 }, { fullClears: 1 }, {}, { fullClears: 0 }])).toBe(true)
+    expect(isVeteranParty([])).toBe(false)
+  })
+
+  it('stays off while the balance.json flag is off', () => {
+    expect(veteranCrownApplies(5, true, [])).toBe(false)
+    expect(bossPressures(['restless-stone'], null)).toEqual(['restless-stone'])
+    expect(bossPressures([], { veteranCrown: true })).toEqual(['heavy-crown'])
   })
 })

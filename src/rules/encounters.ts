@@ -3,6 +3,7 @@
 // Pure functions with a controllable `random`, like the room generator.
 import enemyData from '../data/enemies.json'
 import budgetData from '../data/encounter-budgets.json'
+import balanceData from '../data/balance.json'
 import benchmarkData from '../data/cr-benchmarks.json'
 import boonData from '../data/boons.json'
 import type { Random } from './draft'
@@ -32,6 +33,10 @@ export interface Encounter {
   /** Elite rooms: which extra the coin flip chose. */
   elite: 'next-floor' | 'push' | null
   budget: number
+  /** Boon scaling multiplier applied to the budget. */
+  boonFactor?: number
+  /** True when any living player's encounter level is past the official table. */
+  budgetEstimated?: boolean
   /** XP of the encounter before the elite extra. */
   xp: number
   /** Highest CR allowed in the budget (the party's encounter level). */
@@ -51,19 +56,41 @@ export function creatureXp(cr: number): number {
   return xpTable[String(cr)] ?? 0
 }
 
-export function floorOffset(floor: number) {
-  return budgetData.floors.find((f) => f.floor === Math.min(Math.max(floor, 1), 4))!
+/** Floor offset and budget kind; small low-level parties on floor 1 can use the legacy row. */
+export function floorKey(
+  floor: number,
+  party?: { level: number; size: number },
+): { offset: number; budget: BudgetKind } {
+  const clamped = Math.min(Math.max(floor, 1), 4)
+  const legacy = balanceData.legacyFloor1
+  if (
+    party &&
+    balanceData.legacyFloor1ForSmallLowParties &&
+    clamped === 1 &&
+    party.size <= legacy.maxPartySize &&
+    party.level <= legacy.maxPartyLevel
+  ) {
+    return { offset: legacy.offset, budget: legacy.budget as BudgetKind }
+  }
+  const row = budgetData.floors.find((f) => f.floor === clamped)!
+  return { offset: row.offset, budget: row.budget as BudgetKind }
 }
 
 /** Encounter level for one character on a floor: own level + offset, from 1 to 22. */
-export function encounterLevel(level: number, floor: number): number {
-  return Math.min(budgetData.budgets.length, Math.max(1, level + floorOffset(floor).offset))
+export function encounterLevel(level: number, floor: number, party?: { level: number; size: number }): number {
+  return Math.min(budgetData.budgets.length, Math.max(1, level + floorKey(floor, party).offset))
+}
+
+/** Whether an encounter level is past the official 2024 DMG budget table. */
+export function isEstimatedLevel(level: number): boolean {
+  return level > budgetData.estimatedAboveLevel
 }
 
 /** The room's XP budget: each living player's own budget, added together. */
-export function encounterBudget(levels: number[], floor: number): number {
-  const kind = floorOffset(floor).budget as BudgetKind
-  return levels.reduce((sum, level) => sum + budgetData.budgets[encounterLevel(level, floor) - 1][kind], 0)
+export function encounterBudget(levels: number[], floor: number, partyLevel?: number): number {
+  const party = partyLevel !== undefined ? { level: partyLevel, size: levels.length } : undefined
+  const kind = floorKey(floor, party).budget
+  return levels.reduce((sum, level) => sum + budgetData.budgets[encounterLevel(level, floor, party) - 1][kind], 0)
 }
 
 /** Benchmark numbers for a CR (pushed creatures and bosses). CR 1/2 has its own row. */
@@ -220,9 +247,12 @@ export function generateEncounter(
   levels: number[],
   partyLevel: number,
   random: Random,
+  boonFactor = 1,
 ): Encounter {
-  const budget = encounterBudget(levels, floor)
-  const maxCr = encounterLevel(partyLevel, floor)
+  const party = { level: partyLevel, size: levels.length }
+  const budget = Math.floor(encounterBudget(levels, floor, partyLevel) * boonFactor + 1e-9)
+  const maxCr = encounterLevel(partyLevel, floor, party)
+  const budgetEstimated = levels.some((level) => isEstimatedLevel(encounterLevel(level, floor, party)))
   const maxCount = Math.max(1, levels.length * budgetData.maxCreaturesPerPlayer)
   const family = pickFamily(floor, random)!
   const groups = fill(family, budget, maxCr, maxCount, random)
@@ -236,7 +266,7 @@ export function generateEncounter(
       g.boons = Array.from({ length: g.count }, () => echoBoon(random))
     }
   }
-  return { family, splashFamily, elite: eliteKind, budget, xp, maxCr, groups }
+  return { family, splashFamily, elite: eliteKind, budget, boonFactor, budgetEstimated, xp, maxCr, groups }
 }
 
 /** Benchmark numbers to use for a group pushed above its roster CR (null if not pushed). */

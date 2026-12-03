@@ -8,7 +8,7 @@ import type { Room } from '../rules/rooms'
 import { crLabel, creatureOf, creatureStats, creatureXp, familyOf, pushedStats, type Encounter } from '../rules/encounters'
 import { bossBloodied, hpTrackers, type Tracker } from '../rules/hp'
 import { BloodiedControl, HpList, StatLine, type HpMarks } from './HpTracker'
-import { bossOf, buildBoss, floorBossDc, signatureHazards, type AbilityProfile, type BossStats } from '../rules/bosses'
+import { bossOf, bossPressures, buildBoss, floorBossDc, signatureHazards, type AbilityProfile, type BossStats } from '../rules/bosses'
 import { ABILITIES, type Ability } from '../rules/encounters'
 import { boon } from '../rules/boons'
 import { currentForm } from '../rules/battleMap'
@@ -100,7 +100,8 @@ export function EncounterPanel({
       title={`DM encounter: ${family.name}${encounter.splashFamily ? ` + ${familyOf(encounter.splashFamily).name}` : ''}`}
       subtitle={
         <>
-          Budget {encounter.budget.toLocaleString()} XP · used {encounter.xp.toLocaleString()} XP
+          Budget {encounter.budget.toLocaleString()} XP{encounter.budgetEstimated && ' (estimated)'}
+          {(encounter.boonFactor ?? 1) > 1 && ` (×${(encounter.boonFactor ?? 1).toFixed(2)} boons)`} · used {encounter.xp.toLocaleString()} XP
           {encounter.elite &&
             ` · elite extra (${encounter.elite === 'push' ? 'one creature +2 CR' : "a next floor's creature"}): ${total.toLocaleString()} XP in all`}{' '}
           · CR cap {encounter.maxCr}
@@ -363,6 +364,7 @@ export function BossBlock({
           )}
           <Fact label="Defense">
             AC {boss.ac} · {boss.hp} HP{boss.sharedHp && ' (shared)'}
+            {boss.boonFactor > 1 && ` (×${boss.boonFactor.toFixed(2)} boons)`}
             {form && (
               <div className="mt-1.5">
                 <button type="button" className={SMALL_BUTTON} disabled={busy} onClick={form.onSwap}>
@@ -629,7 +631,7 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
     onToggle: (key, id) => act((s) => toggleMark(s, key, id)),
   }
   if (room.boss) {
-    const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, run.pressures)
+    const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, bossPressures(run.pressures, room.boss), room.boss.boonFactor)
     const roomShift = room.shifts?.find((s) => s.bossId === room.boss!.id)
     const hazards = signatureHazards(room.boss.id, room.cycle ?? 0, state.dm?.bossesBeaten)
     const activeForm = currentForm(room.map)
