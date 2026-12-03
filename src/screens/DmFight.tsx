@@ -100,7 +100,7 @@ export function EncounterPanel({
       title={`DM encounter: ${family.name}${encounter.splashFamily ? ` + ${familyOf(encounter.splashFamily).name}` : ''}`}
       subtitle={
         <>
-          Budget {encounter.budget.toLocaleString()} XP · used {encounter.xp.toLocaleString()} XP
+          Budget {encounter.budget.toLocaleString()} XP{encounter.budgetEstimated && ' (estimated)'} · used {encounter.xp.toLocaleString()} XP
           {encounter.elite &&
             ` · elite extra (${encounter.elite === 'push' ? 'one creature +2 CR' : "a next floor's creature"}): ${total.toLocaleString()} XP in all`}{' '}
           · CR cap {encounter.maxCr}
