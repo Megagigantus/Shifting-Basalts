@@ -14,7 +14,7 @@ The full design lives in `docs/design-bible.md`. Read its "App requirements" sec
 - I'm learning Claude Code and Git. Before each change, explain in plain language what you're about to do and why. Keep changes small enough for me to review.
 - Game content (boons, combinations, pressures, upgrades, loot tables, enemies, room tables) lives in data files, not hard-coded logic, so new content can be added without code changes.
 - Items marked *(proposed)* in the bible are the current plan but may change. Build them so they're easy to edit.
-- The app tracks modifiers the dungeon adds (like +10 max HP). It never tracks a character's full stats.
+- The app tracks modifiers the dungeon adds (like +10 max HP). It never tracks a character's full stats. The one exception is HP: a saved base max HP and current HP per run (see "Player HP" in the bible's App requirements).
 - Prefer simple, well-known tools over clever ones. Ask before adding a dependency or paid service.
 
 ## Git rules
