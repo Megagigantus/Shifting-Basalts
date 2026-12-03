@@ -65,7 +65,7 @@ export interface Room {
   /** Combat and elite rooms: the generated fight. */
   encounter?: Encounter | null
   /** Boss rooms: which boss, and the living party size it was built for. */
-  boss?: { id: string; partySize: number } | null
+  boss?: { id: string; partySize: number; boonFactor?: number } | null
   /**
    * Shift Actions in play, by the boss they belong to: the boss's own in a boss
    * room, or Restless Stone's in other rooms. Hidden until triggered.

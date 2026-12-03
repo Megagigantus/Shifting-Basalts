@@ -55,7 +55,7 @@ function tracker(key: string, label: string, max: number, hp: HpState | undefine
 export function hpTrackers(room: Room, ctx: FightContext): Tracker[] {
   const hp = room.hp
   if (room.boss) {
-    const boss = buildBoss(room.boss.id, ctx.partyLevel, room.boss.partySize, ctx.pressures)
+    const boss = buildBoss(room.boss.id, ctx.partyLevel, room.boss.partySize, ctx.pressures, room.boss.boonFactor)
     if (boss.parts.length && !boss.sharedHp) {
       return boss.parts.flatMap((p) =>
         Array.from({ length: p.count }, (_, n) =>

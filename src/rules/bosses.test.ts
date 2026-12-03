@@ -78,6 +78,46 @@ describe('boss scaling', () => {
     expect(chorus.parts[0]).toEqual({ name: 'Member', count: 3, ac: 18, hp: null })
   })
 
+  it('scales boss HP by boonFactor and DPR by party size', () => {
+    // Spec case "Boss, 4 players": stride-core at level 11 (CR 13, 258 HP, 84 DPR)
+    expect(buildBoss('stride-core', 11, 4, [], 1.6)).toMatchObject({
+      cr: 13,
+      hp: 413,
+      dpr: 84,
+      boonFactor: 1.6,
+    })
+    // Spec case "Boss, 5 players"
+    expect(buildBoss('stride-core', 11, 5, [], 1.6)).toMatchObject({
+      hp: 516,
+      dpr: 105,
+    })
+    // Spec case "Boss, no boons"
+    expect(buildBoss('stride-core', 11, 4, [])).toMatchObject({
+      hp: 258,
+      dpr: 84,
+      boonFactor: 1,
+    })
+  })
+
+  it('scales attack damage dice with party size, not with boons', () => {
+    const four = buildBoss('stride-core', 11, 4, [])
+    const eight = buildBoss('stride-core', 11, 8, [])
+    const booned = buildBoss('stride-core', 11, 4, [], 2)
+    expect(eight.attacks[0].damage.average).toBeGreaterThan(four.attacks[0].damage.average)
+    expect(booned.attacks[0].damage).toEqual(four.attacks[0].damage)
+  })
+
+  it('scales multi-part boss HP with boonFactor', () => {
+    const herdBase = buildBoss('gilded-excavation-herd', 10, 4, [])
+    const herdBooned = buildBoss('gilded-excavation-herd', 10, 4, [], 1.5)
+    expect(herdBooned.parts[0].hp!).toBeGreaterThan(herdBase.parts[0].hp!)
+    expect(herdBooned.parts[1].hp!).toBeGreaterThan(herdBase.parts[1].hp!)
+
+    const choirBase = buildBoss('choir-hollow-column', 10, 4, [])
+    const choirBooned = buildBoss('choir-hollow-column', 10, 4, [], 1.5)
+    expect(choirBooned.parts[0].hp!).toBeGreaterThan(choirBase.parts[0].hp!)
+  })
+
   it('fills every placeholder in every boss\'s text', () => {
     for (const b of BOSSES) {
       for (const level of [5, 12, 20]) {

@@ -364,6 +364,7 @@ export function BossBlock({
           )}
           <Fact label="Defense">
             AC {boss.ac} · {boss.hp} HP{boss.sharedHp && ' (shared)'}
+            {boss.boonFactor > 1 && ` (×${boss.boonFactor.toFixed(2)} boons)`}
             {form && (
               <div className="mt-1.5">
                 <button type="button" className={SMALL_BUTTON} disabled={busy} onClick={form.onSwap}>
@@ -630,7 +631,7 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
     onToggle: (key, id) => act((s) => toggleMark(s, key, id)),
   }
   if (room.boss) {
-    const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, run.pressures)
+    const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, run.pressures, room.boss.boonFactor)
     const roomShift = room.shifts?.find((s) => s.bossId === room.boss!.id)
     const hazards = signatureHazards(room.boss.id, room.cycle ?? 0, state.dm?.bossesBeaten)
     const activeForm = currentForm(room.map)
