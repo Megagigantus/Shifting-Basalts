@@ -1071,3 +1071,105 @@ describe('run history DM notes', () => {
     await assertFails(deleteDoc(ref))
   })
 })
+
+describe('player HP', () => {
+  beforeEach(async () => {
+    await seedCharacters()
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, 'runs', 'live'), { status: 'active', characterIds: [OWNED, OTHERS] })
+      await setDoc(doc(db, 'runs', 'over'), { status: 'extracted', characterIds: [OWNED] })
+      await setDoc(doc(db, 'runs', 'live', 'hp', OTHERS), { current: 30, updatedAt: new Date() })
+      await setDoc(doc(db, 'runs', 'live', 'hpStatus', OTHERS), { status: 'bloodied', updatedAt: new Date() })
+    })
+  })
+
+  it('a player can set baseMaxHp on their own character (in a run or not), with valid bounds; the DM can set any', async () => {
+    const owned = () => doc(as(PLAYER), 'characters', OWNED)
+    await assertSucceeds(updateDoc(owned(), { baseMaxHp: 45, updatedAt: now() }))
+    await seedCharacters({ activeRunId: 'live' })
+    await assertSucceeds(updateDoc(owned(), { baseMaxHp: 52, updatedAt: now() }))
+    await assertFails(updateDoc(owned(), { baseMaxHp: 0, updatedAt: now() }))
+    await assertFails(updateDoc(owned(), { baseMaxHp: 2001, updatedAt: now() }))
+    await assertFails(updateDoc(owned(), { baseMaxHp: '45', updatedAt: now() }))
+    await assertFails(updateDoc(owned(), { baseMaxHp: 45, level: 20, updatedAt: now() }))
+    await assertFails(updateDoc(doc(as(PLAYER), 'characters', OTHERS), { baseMaxHp: 45, updatedAt: now() }))
+    await assertSucceeds(updateDoc(doc(as(DM), 'characters', OWNED), { baseMaxHp: 60, updatedAt: now() }))
+    await assertSucceeds(updateDoc(doc(as(DM), 'characters', OTHERS), { baseMaxHp: 70, updatedAt: now() }))
+  })
+
+  it('a player can create and update their own hp doc in a live run, and nothing invalid or elsewhere', async () => {
+    const ref = doc(as(PLAYER), 'runs', 'live', 'hp', OWNED)
+    await assertSucceeds(setDoc(ref, { current: 40, updatedAt: now() }))
+    await assertSucceeds(setDoc(ref, { current: 25, updatedAt: now() }))
+    await assertFails(setDoc(ref, { current: -1, updatedAt: now() }))
+    await assertFails(setDoc(ref, { current: '25', updatedAt: now() }))
+    await assertFails(setDoc(ref, { current: 25, extra: true, updatedAt: now() }))
+    await assertFails(setDoc(doc(as(PLAYER), 'runs', 'live', 'hp', OTHERS), { current: 10, updatedAt: now() }))
+    await assertFails(setDoc(doc(as(PLAYER), 'runs', 'over', 'hp', OWNED), { current: 10, updatedAt: now() }))
+  })
+
+  it('a player can read their own hp doc but not another character\'s; the DM can read and write any', async () => {
+    await assertSucceeds(setDoc(doc(as(DM), 'runs', 'live', 'hp', OWNED), { current: 40, updatedAt: now() }))
+    await assertSucceeds(getDoc(doc(as(PLAYER), 'runs', 'live', 'hp', OWNED)))
+    await assertFails(getDoc(doc(as(PLAYER), 'runs', 'live', 'hp', OTHERS)))
+    await assertSucceeds(getDoc(doc(as(DM), 'runs', 'live', 'hp', OWNED)))
+    await assertSucceeds(getDoc(doc(as(DM), 'runs', 'live', 'hp', OTHERS)))
+    await assertSucceeds(setDoc(doc(as(DM), 'runs', 'live', 'hp', OTHERS), { current: 15, updatedAt: now() }))
+  })
+
+  it('a player can write their own hpStatus; any invited player can read every hpStatus doc', async () => {
+    const ref = doc(as(PLAYER), 'runs', 'live', 'hpStatus', OWNED)
+    await assertSucceeds(setDoc(ref, { status: 'bloodied', updatedAt: now() }))
+    await assertFails(setDoc(ref, { status: 'dying', updatedAt: now() }))
+    await assertFails(setDoc(doc(as(PLAYER), 'runs', 'live', 'hpStatus', OTHERS), { status: 'down', updatedAt: now() }))
+    await assertSucceeds(getDoc(doc(as(PLAYER), 'runs', 'live', 'hpStatus', OWNED)))
+    await assertSucceeds(getDoc(doc(as(PLAYER), 'runs', 'live', 'hpStatus', OTHERS)))
+    await assertSucceeds(getDoc(doc(as(OTHER_PLAYER), 'runs', 'live', 'hpStatus', OWNED)))
+    await assertSucceeds(getDoc(doc(as(DM), 'runs', 'live', 'hpStatus', OWNED)))
+    await assertFails(getDoc(doc(as(STRANGER), 'runs', 'live', 'hpStatus', OWNED)))
+  })
+
+  it('a new own character may include baseMaxHp', async () => {
+    await assertSucceeds(
+      setDoc(doc(as(PLAYER), 'characters', 'new-with-hp'), {
+        name: 'New Hero',
+        playerEmail: PLAYER,
+        classId: 'fighter',
+        subclass: '',
+        level: 5,
+        baseMaxHp: 42,
+        classLevel: 5,
+        secondClassId: '',
+        secondClassLevel: 0,
+        secondSubclass: '',
+        classOrders: {},
+        extraWeapons: [],
+        extraArmor: [],
+        masteries: [],
+        homebrewTags: { primary: [], secondary: [] },
+        casterType: 'none',
+        hasSummon: false,
+        attackStyle: 'melee',
+        favoredTags: [],
+        portrait: '',
+        summonArt: '',
+        bankedQuantumBasalts: 0,
+        bankedDevotions: 0,
+        trackDevotions: {},
+        deepestFloor: 0,
+        fullClears: 0,
+        lockoutDays: 0,
+        upgrades: {},
+        banished: [],
+        banishHistory: [],
+        attuneTag: null,
+        activeRunId: null,
+        loot: [],
+        echoes: { boons: [], evolutions: [], combinations: [], hidden: [] },
+        createdAt: now(),
+        updatedAt: now(),
+      }),
+    )
+  })
+})

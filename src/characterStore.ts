@@ -117,6 +117,16 @@ export async function setCharacterLook(characterId: string, look: { portrait: st
   await updateDoc(doc(db, 'characters', characterId), { ...look, updatedAt: serverTimestamp() })
 }
 
+/** Save a character's base max HP (any time; the owning player or DM may do this). */
+export async function setBaseMaxHp(characterId: string, baseMaxHp: number): Promise<void> {
+  const value = Math.floor(baseMaxHp)
+  if (!Number.isFinite(value) || value < 1 || value > 2000) {
+    throw new Error('Base max HP must be between 1 and 2000.')
+  }
+  if (!db) throw new Error('Firebase is not set up.')
+  await updateDoc(doc(db, 'characters', characterId), { baseMaxHp: value, updatedAt: serverTimestamp() })
+}
+
 /** Save (or clear) a character's Attunement tag (between runs only). */
 export async function setAttuneTag(characterId: string, attuneTag: string | null): Promise<void> {
   if (!db) throw new Error('Firebase is not set up.')

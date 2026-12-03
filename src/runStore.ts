@@ -30,6 +30,7 @@ import { recordEchoes } from './rules/echoes'
 import { spendHiddenSight } from './rules/roomFlow'
 import { runResults } from './rules/runFlow'
 import { applyChoice, draftKey, isDraftChoice, type DraftChoice } from './rules/draftChoice'
+import type { HpStatus } from './rules/playerHp'
 import type { ExitVote, ExitVoteDoc } from './rules/votes'
 import { reclaim, type Pledge } from './rules/shrine'
 import { wakeRelic } from './rules/vault'
@@ -422,6 +423,8 @@ export async function cancelRun(state: RunState): Promise<void> {
     batch.delete(doc(db, 'runs', state.run.id, 'votes', player.characterId))
     batch.delete(doc(db, 'runs', state.run.id, 'pledges', player.characterId))
     batch.delete(doc(db, 'runs', state.run.id, 'private', player.characterId))
+    batch.delete(doc(db, 'runs', state.run.id, 'hp', player.characterId))
+    batch.delete(doc(db, 'runs', state.run.id, 'hpStatus', player.characterId))
     batch.update(doc(db, 'characters', player.characterId), { activeRunId: null, updatedAt: serverTimestamp() })
   }
   batch.delete(doc(db, 'runs', state.run.id, 'dmOnly', 'room'))
@@ -793,4 +796,80 @@ export async function wakeRelicAtShrine(
     }
     throw err
   }
+}
+
+// ---------------------------------------------------------------------------
+// Player HP: runs/{runId}/hp/{characterId} holds a character's private current
+// HP (readable only by the owner and DM), and runs/{runId}/hpStatus/{characterId}
+// holds the public ok/bloodied/down status everyone invited can read.
+
+/** Save a character's current HP (private) and public status (ok/bloodied/down) in one batch. */
+export async function setPlayerHp(
+  runId: string,
+  characterId: string,
+  current: number,
+  status: HpStatus,
+): Promise<void> {
+  if (!db) throw new Error('Firebase is not set up.')
+  const value = Math.max(0, Math.min(5000, Math.floor(current)))
+  const batch = writeBatch(db)
+  batch.set(doc(db, 'runs', runId, 'hp', characterId), { current: value, updatedAt: serverTimestamp() })
+  batch.set(doc(db, 'runs', runId, 'hpStatus', characterId), { status, updatedAt: serverTimestamp() })
+  await batch.commit()
+}
+
+/**
+ * Live map of characterId -> private current HP for a run. Pass only the ids
+ * this viewer is allowed to read (a player passes their own id; the DM passes
+ * everyone's). Missing docs are left out (meaning full HP).
+ */
+export function usePlayerHp(runId: string | null, characterIds: string[]): Record<string, number> {
+  const [loaded, setLoaded] = useState<{ key: string; hp: Record<string, number> } | null>(null)
+  const idsKey = [...new Set(characterIds.filter(Boolean))].join('\0')
+  const stateKey = `${runId ?? ''}|${idsKey}`
+
+  useEffect(() => {
+    if (!db || !runId || !idsKey) return
+    const firestore = db
+    const ids = idsKey.split('\0')
+    const unsubs = ids.map((characterId) =>
+      onSnapshot(
+        doc(firestore, 'runs', runId, 'hp', characterId),
+        (snap) => {
+          const raw = snap.exists() ? snap.data().current : undefined
+          setLoaded((prev) => {
+            const base = prev && prev.key === stateKey ? { ...prev.hp } : {}
+            if (typeof raw === 'number') base[characterId] = raw
+            else delete base[characterId]
+            return { key: stateKey, hp: base }
+          })
+        },
+        (err) => {
+          console.warn(`Could not read HP for ${characterId}:`, err)
+        },
+      ),
+    )
+    return () => {
+      for (const unsub of unsubs) unsub()
+    }
+  }, [runId, idsKey, stateKey])
+
+  return loaded && loaded.key === stateKey ? loaded.hp : {}
+}
+
+/** Live map of characterId -> public HP status (ok/bloodied/down) for a run. */
+export function useHpStatuses(runId: string | null): Record<string, HpStatus> {
+  const [loaded, setLoaded] = useState<{ runId: string; statuses: Record<string, HpStatus> } | null>(null)
+  useEffect(() => {
+    if (!db || !runId) return
+    return onSnapshot(collection(db, 'runs', runId, 'hpStatus'), (snapshot) => {
+      const statuses: Record<string, HpStatus> = {}
+      for (const d of snapshot.docs) {
+        const status = d.data().status
+        if (status === 'ok' || status === 'bloodied' || status === 'down') statuses[d.id] = status
+      }
+      setLoaded({ runId, statuses })
+    })
+  }, [runId])
+  return loaded && loaded.runId === runId ? loaded.statuses : {}
 }
