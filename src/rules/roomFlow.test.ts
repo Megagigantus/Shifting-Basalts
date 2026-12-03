@@ -891,3 +891,18 @@ describe('enemy condition marks', () => {
     expect(new Set(ids).size).toBe(ids.length)
   })
 })
+
+describe('boon scaling in generated rooms', () => {
+  it("multiplies a combat room's budget by the party's average boon level when the room is generated", () => {
+    const plain = enterRoom(start(), seeded(7))
+    const base = plain.dm!.room!.encounter!
+    expect(base.boonFactor).toBe(1)
+    // Both players hold three Level 3 boons and one Level 1 boon: boon level 10, factor 1.15.
+    const slots = [3, 3, 3, 1].map((level, i) => ({ kind: 'boon' as const, boonId: `b${i}`, level }))
+    const strong = start()
+    const boosted = enterRoom({ ...strong, players: strong.players.map((p) => ({ ...p, slots })) }, seeded(7))
+    const e = boosted.dm!.room!.encounter!
+    expect(e.boonFactor).toBeCloseTo(1.15)
+    expect(e.budget).toBe(Math.floor(base.budget * 1.15 + 1e-9))
+  })
+})

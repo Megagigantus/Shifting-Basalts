@@ -33,6 +33,8 @@ export interface Encounter {
   /** Elite rooms: which extra the coin flip chose. */
   elite: 'next-floor' | 'push' | null
   budget: number
+  /** Boon scaling multiplier applied to the budget. */
+  boonFactor?: number
   /** True when any living player's encounter level is past the official table. */
   budgetEstimated?: boolean
   /** XP of the encounter before the elite extra. */
@@ -245,9 +247,10 @@ export function generateEncounter(
   levels: number[],
   partyLevel: number,
   random: Random,
+  boonFactor = 1,
 ): Encounter {
   const party = { level: partyLevel, size: levels.length }
-  const budget = encounterBudget(levels, floor, partyLevel)
+  const budget = Math.floor(encounterBudget(levels, floor, partyLevel) * boonFactor + 1e-9)
   const maxCr = encounterLevel(partyLevel, floor, party)
   const budgetEstimated = levels.some((level) => isEstimatedLevel(encounterLevel(level, floor, party)))
   const maxCount = Math.max(1, levels.length * budgetData.maxCreaturesPerPlayer)
@@ -263,7 +266,7 @@ export function generateEncounter(
       g.boons = Array.from({ length: g.count }, () => echoBoon(random))
     }
   }
-  return { family, splashFamily, elite: eliteKind, budget, budgetEstimated, xp, maxCr, groups }
+  return { family, splashFamily, elite: eliteKind, budget, boonFactor, budgetEstimated, xp, maxCr, groups }
 }
 
 /** Benchmark numbers to use for a group pushed above its roster CR (null if not pushed). */

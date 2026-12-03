@@ -9,6 +9,7 @@ import { conditionOf, generateRoom, planFloor, playerView, type Room } from './r
 import { floorInfo } from './run'
 import { isBossRoom } from './runFlow'
 import { generateEncounter } from './encounters'
+import { averageBoonLevel, roomBoonFactor } from './boonLevel'
 import { bossOf, buildBoss, pickBoss, restlessShiftActions } from './bosses'
 import { applyHp, bossBloodied, emptyHp, hpShown, hpTrackers } from './hp'
 import { addObject, mapPhase, movePiece, placeArena, placeMap, removeObject, shiftEffectOf, swapForm, type BattleMap } from './battleMap'
@@ -54,7 +55,15 @@ function populate(state: RunState, room: Room, random: Random): Room {
     return { ...bossRoom, map, ring: startRing({ ...bossRoom, map }, run.pressures), round: 1 }
   }
   const levels = living.map((p) => p.level ?? run.partyLevel)
-  const encounter = generateEncounter(run.floor, room.kind === 'elite', levels, run.partyLevel, random)
+  const encounter = generateEncounter(
+    run.floor,
+    room.kind === 'elite',
+    levels,
+    run.partyLevel,
+    random,
+    // Boon scaling: worked out now, so drafts from earlier rooms on the floor count.
+    roomBoonFactor(averageBoonLevel(state.players)),
+  )
   const shifts = restlessShiftActions(run.floor, state.dm?.bossId ?? null, restlessCount(run.pressures), random)
   const next: Room = { ...room, encounter, boss: null, shifts: shifts.map((bossId) => ({ bossId, revealed: false })) }
   // Rerolling only the encounter keeps the layout and re-places the enemies.

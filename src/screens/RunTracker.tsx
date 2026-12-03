@@ -47,6 +47,7 @@ import { Panel } from '../ui/Panel'
 import { Pill } from '../ui/Pill'
 import { QUIET_BUTTON } from '../ui/styles'
 import { cx, toneClasses } from '../ui/tone'
+import { averageBoonLevel } from '../rules/boonLevel'
 
 const ROOM_LABELS = { combat: 'Combat', elite: 'Elite', reprieve: 'Reprieve', boss: 'Boss' }
 
@@ -284,7 +285,7 @@ export function RunTracker({ state, characters, onEnded }: Props) {
             </div>
             <h2 className="m-0 text-base font-bold text-stone-50">{where}</h2>
             <p className="m-0 text-[0.6875rem] text-stone-400">
-              Party level {run.partyLevel} · rewards ×{run.entryMultiplier}
+              Party level {run.partyLevel} · avg boon level {+averageBoonLevel(state.players).toFixed(1)} · rewards ×{run.entryMultiplier}
               {run.pressureBonusPercent > 0 && ` · Pressures +${run.pressureBonusPercent}%`}
               {(run.extraPressuresBonusPercent ?? 0) > 0 && ` · Extra Pressures +${run.extraPressuresBonusPercent}%`}
               {(run.deepPocketsPercent ?? 0) > 0 && ` · Deep Pockets +${run.deepPocketsPercent}% loot kept`}

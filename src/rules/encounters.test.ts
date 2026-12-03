@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import boonData from '../data/boons.json'
+import { roomBoonFactor } from './boonLevel'
 import {
   benchmark,
   creatureOf,
@@ -172,6 +173,21 @@ describe('generating encounters', () => {
   it('marks budgets as estimated when any player reaches a row past level 20', () => {
     expect(generateEncounter(4, false, [20, 20, 20, 20], 20, seeded(1)).budgetEstimated).toBe(true)
     expect(generateEncounter(4, false, [10, 10, 10, 10], 10, seeded(1)).budgetEstimated).toBe(false)
+  })
+
+  it('scales the room budget by the boon factor without exceeding it', () => {
+    // Spec case "Room, level 11": 2,900 x 4 x 1.18 = 13,688
+    const scaled = generateEncounter(2, false, [11, 11, 11, 11], 11, seeded(1), roomBoonFactor(12))
+    expect(scaled.budget).toBe(13688)
+    expect(scaled.boonFactor).toBeCloseTo(1.18)
+
+    const unscaled = generateEncounter(2, false, [11, 11, 11, 11], 11, seeded(1))
+    expect(unscaled.budget).toBe(11600)
+
+    for (let seed = 1; seed <= 50; seed++) {
+      const e = generateEncounter(2, false, [11, 11, 11, 11], 11, seeded(seed), 1.3)
+      expect(e.xp).toBeLessThanOrEqual(e.budget)
+    }
   })
 })
 
