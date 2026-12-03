@@ -1,5 +1,5 @@
 // Automatically records DM-only balance telemetry as the party moves between rooms.
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { Character } from '../model/character'
 import type { RunState } from '../model/run'
 import { averageBoonLevel } from '../rules/boonLevel'
@@ -26,14 +26,15 @@ export function useTelemetryRecorder(
   const dmRoom = state.run.status === 'active' ? (state.dm?.room ?? null) : null
   const isFight =
     dmRoom !== null && (dmRoom.kind === 'combat' || dmRoom.kind === 'elite' || dmRoom.kind === 'boss')
-  const current: RoomRef | null = dmRoom
-    ? {
-        floor: dmRoom.floor,
-        room: dmRoom.room,
-        kind: dmRoom.kind,
-        round: isFight ? roomRound(dmRoom, state.run.pressures) : null,
-      }
-    : null
+  const floor = dmRoom?.floor ?? null
+  const roomNumber = dmRoom?.room ?? null
+  const kind = dmRoom?.kind ?? null
+  const round = dmRoom && isFight ? roomRound(dmRoom, state.run.pressures) : null
+  // Rebuilt only when the room or its round actually changes, so the effect below runs only then.
+  const current: RoomRef | null = useMemo(
+    () => (floor !== null && roomNumber !== null && kind !== null ? { floor, room: roomNumber, kind, round } : null),
+    [floor, roomNumber, kind, round],
+  )
 
   useEffect(() => {
     if (runIdRef.current !== runId) {
