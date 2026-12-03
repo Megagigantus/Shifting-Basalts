@@ -82,7 +82,7 @@ Floors are keyed to the party's level: the first two sit at it with lighter budg
 
 Drafted boons make a party far stronger than its level, so room budgets and boss HP grow with the party's average boon level.
 
-- **Boon level:** a player's boon level is the sum of their held boons' levels (1 to 3 each), plus 2 for each Evolution. A full 5-slot build lands around 15 to 25.
+- **Boon level:** a player's boon level adds up their boon slots: a boon counts its level (1 to 3), an Evolution counts 5 (the Level 3 boon it came from, plus 2), and a Combination counts 6 (its two Level 3 boons). Suppressed boons still count. The hidden boon never levels, so it doesn't count. A full 5-slot build lands around 15 to 25.
 - **Average boon level:** averaged across the living players still in the run. Expelled players don't count.
 - **Rooms:** a room's XP budget is multiplied by 1 + 0.015 × average boon level, worked out when the room is generated, so drafts from earlier rooms on the floor count. The generator then fills that budget as usual, and elite rooms add their push or next-floor creature on top.
 - **Bosses:** boss HP is multiplied by 1 + 0.05 × average boon level, worked out when the party enters the boss room. Boss damage is not boon-scaled.
