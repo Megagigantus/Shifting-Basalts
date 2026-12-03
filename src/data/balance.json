@@ -27,5 +27,19 @@
     "maxPartyLevel": 6,
     "offset": -2,
     "budget": "moderate"
+  },
+  "telemetryTargets": {
+    "bossRounds": {
+      "min": 3,
+      "max": 4
+    },
+    "hpLostPerRoom": {
+      "min": 5,
+      "max": 15,
+      "floors": [
+        3,
+        4
+      ]
+    }
   }
 }
