@@ -94,7 +94,7 @@ Drafted boons make a party far stronger than its level, so room budgets and boss
 Both are off by default and untested in simulation.
 
 - **Trick damage by floor:** room trick damage becomes PB d6 / d8 / d10 / d12 on floors 1 / 2 / 3 / 4, instead of PB d6 on floors 1 and 2 and PB d8 on floors 3 and 4. Save DCs don't change.
-- **Veteran Heavy Crown:** once a party has a full clear on record, the floor 5 boss always gets Heavy Crown's extra Legendary Action, whether or not they own or picked it. Its +20% reward stays as it is until Brian decides whether it still pays.
+- **Veteran Heavy Crown:** once half or more of the party's characters have a full clear on record (checked at run start), the floor 5 boss always gets Heavy Crown's extra Legendary Action, whether or not they own or picked it. A party that picked Heavy Crown or Heavy Crown II already has that Legendary Action and gets no second one. Its +20% reward stays as it is until Brian decides whether it still pays.
 - **Trick counts:** unchanged. Trick counts are no longer the difficulty dial, but the d6 count table stays as is.
 
 ### Run math *(proposed)*

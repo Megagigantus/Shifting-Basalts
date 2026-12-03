@@ -18,6 +18,7 @@ import {
 } from './run'
 import { emptySlots, hiddenBoon, slotCount, type Slot } from './boons'
 import { echoesOf, mergeEchoes } from './echoes'
+import { isVeteranParty } from './bosses'
 import { keptPercent, partyRewardBonusPercent, planShare, type LootItem, type LootPick } from './loot'
 import { relicStateFor, vaultPending } from './vault'
 import { reprieveWaitingOn } from './reprieve'
@@ -55,6 +56,7 @@ export function newRunState(id: string, joinCode: string, party: Character[], pr
       entryMultiplier: entryMultiplier(level),
       pressures,
       pressureBonusPercent: pressureBonusPercent(pressures),
+      veteranParty: isVeteranParty(party),
       extraPressuresBonusPercent: extraPressuresBonusPercent(party),
       deepPocketsPercent: deepPocketsPercent(party),
       floor: 1,

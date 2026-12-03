@@ -151,6 +151,31 @@ export interface BossStats {
   shiftAction: { name: string; text: string }
 }
 
+/** Veteran Heavy Crown: half or more of the party's characters have a full clear on record. */
+export function isVeteranParty(party: { fullClears?: number }[]): boolean {
+  return party.length > 0 && party.filter((c) => (c.fullClears ?? 0) > 0).length * 2 >= party.length
+}
+
+/**
+ * Veteran Heavy Crown (optional rule, balance.json veteranHeavyCrown): a veteran party's
+ * floor 5 boss always has Heavy Crown's extra Legendary Action. A party that already
+ * picked Heavy Crown (or Heavy Crown II) gets no second one. Rewards still read the
+ * Pressures the party picked, so the payout is unchanged.
+ */
+export function veteranCrownApplies(floor: number, veteranParty: boolean | undefined, pressures: string[]): boolean {
+  return (
+    balanceData.veteranHeavyCrown &&
+    floor === 5 &&
+    Boolean(veteranParty) &&
+    !pressures.some((id) => (balanceData.veteranCrownSkippedBy as string[]).includes(id))
+  )
+}
+
+/** The Pressures a boss is built with: the party's, plus Heavy Crown for a veteran crown. */
+export function bossPressures(pressures: string[], boss: { veteranCrown?: boolean } | null | undefined): string[] {
+  return boss?.veteranCrown ? [...pressures, balanceData.veteranCrownPressure] : pressures
+}
+
 /** Target CR for a floor's boss: party level + the floor's offset, at least 1. */
 export function bossCr(floor: number, partyLevel: number): number {
   const row = SCALING.floors.find((f) => f.floor === floor)!

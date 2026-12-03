@@ -8,7 +8,7 @@ import type { Room } from '../rules/rooms'
 import { crLabel, creatureOf, creatureStats, creatureXp, familyOf, pushedStats, type Encounter } from '../rules/encounters'
 import { bossBloodied, hpTrackers, type Tracker } from '../rules/hp'
 import { BloodiedControl, HpList, StatLine, type HpMarks } from './HpTracker'
-import { bossOf, buildBoss, floorBossDc, signatureHazards, type AbilityProfile, type BossStats } from '../rules/bosses'
+import { bossOf, bossPressures, buildBoss, floorBossDc, signatureHazards, type AbilityProfile, type BossStats } from '../rules/bosses'
 import { ABILITIES, type Ability } from '../rules/encounters'
 import { boon } from '../rules/boons'
 import { currentForm } from '../rules/battleMap'
@@ -631,7 +631,7 @@ export function DmFight({ state, room, busy, act }: { state: RunState; room: Roo
     onToggle: (key, id) => act((s) => toggleMark(s, key, id)),
   }
   if (room.boss) {
-    const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, run.pressures, room.boss.boonFactor)
+    const boss = buildBoss(room.boss.id, run.partyLevel, room.boss.partySize, bossPressures(run.pressures, room.boss), room.boss.boonFactor)
     const roomShift = room.shifts?.find((s) => s.bossId === room.boss!.id)
     const hazards = signatureHazards(room.boss.id, room.cycle ?? 0, state.dm?.bossesBeaten)
     const activeForm = currentForm(room.map)

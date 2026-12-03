@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BOSSES, bossesOnFloor, buildBoss, damageDice, floorBossDc, pickBoss, restlessShiftActions } from './bosses'
+import { BOSSES, bossesOnFloor, bossPressures, buildBoss, damageDice, floorBossDc, isVeteranParty, pickBoss, restlessShiftActions, veteranCrownApplies } from './bosses'
 
 const seq = (...values: number[]) => {
   let i = 0
@@ -183,5 +183,20 @@ describe('picking bosses', () => {
 
   it('Shift Actions use the floor\'s boss save DC', () => {
     expect(floorBossDc(3, 10)).toBe(17)
+  })
+})
+
+describe('Veteran Heavy Crown helpers (flag off by default)', () => {
+  it('counts a party as veteran when half or more of its characters have a full clear', () => {
+    expect(isVeteranParty([{ fullClears: 1 }, { fullClears: 0 }])).toBe(true)
+    expect(isVeteranParty([{ fullClears: 2 }, { fullClears: 0 }, {}])).toBe(false)
+    expect(isVeteranParty([{ fullClears: 1 }, { fullClears: 1 }, {}, { fullClears: 0 }])).toBe(true)
+    expect(isVeteranParty([])).toBe(false)
+  })
+
+  it('stays off while the balance.json flag is off', () => {
+    expect(veteranCrownApplies(5, true, [])).toBe(false)
+    expect(bossPressures(['restless-stone'], null)).toEqual(['restless-stone'])
+    expect(bossPressures([], { veteranCrown: true })).toEqual(['heavy-crown'])
   })
 })

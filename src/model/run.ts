@@ -88,6 +88,8 @@ export interface Run {
   entryMultiplier: number
   pressures: string[]
   pressureBonusPercent: number
+  /** Half or more of the characters had a full clear at run start (Veteran Heavy Crown, optional rule). */
+  veteranParty?: boolean
   /** +5% per Extra Pressures owner in the party, captured at run start. */
   extraPressuresBonusPercent?: number
   /** Extra loot share kept from Deep Pockets (highest rank in the party). */

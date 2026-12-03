@@ -5,7 +5,7 @@
 // pool, or all its parts added together. The DM can override the boss's
 // Bloodied state by hand.
 import { creatureOf, creatureStats } from './encounters'
-import { buildBoss } from './bosses'
+import { bossPressures, buildBoss } from './bosses'
 import type { Room } from './rooms'
 
 export interface HpState {
@@ -55,7 +55,7 @@ function tracker(key: string, label: string, max: number, hp: HpState | undefine
 export function hpTrackers(room: Room, ctx: FightContext): Tracker[] {
   const hp = room.hp
   if (room.boss) {
-    const boss = buildBoss(room.boss.id, ctx.partyLevel, room.boss.partySize, ctx.pressures, room.boss.boonFactor)
+    const boss = buildBoss(room.boss.id, ctx.partyLevel, room.boss.partySize, bossPressures(ctx.pressures, room.boss), room.boss.boonFactor)
     if (boss.parts.length && !boss.sharedHp) {
       return boss.parts.flatMap((p) =>
         Array.from({ length: p.count }, (_, n) =>

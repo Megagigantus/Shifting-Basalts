@@ -4,6 +4,7 @@
 import layouts from '../data/room-layouts.json'
 import flavor from '../data/room-flavor.json'
 import trickData from '../data/room-tricks.json'
+import balanceData from '../data/balance.json'
 import conditionData from '../data/room-conditions.json'
 import rules from '../data/rules.json'
 import upgrades from '../data/upgrades.json'
@@ -65,7 +66,13 @@ export interface Room {
   /** Combat and elite rooms: the generated fight. */
   encounter?: Encounter | null
   /** Boss rooms: which boss, and the living party size it was built for. */
-  boss?: { id: string; partySize: number; boonFactor?: number } | null
+  boss?: {
+    id: string
+    partySize: number
+    boonFactor?: number
+    /** Veteran Heavy Crown (optional rule): this floor 5 boss gets Heavy Crown's extra Legendary Action. */
+    veteranCrown?: boolean
+  } | null
   /**
    * Shift Actions in play, by the boss they belong to: the boss's own in a boss
    * room, or Restless Stone's in other rooms. Hidden until triggered.
@@ -248,7 +255,9 @@ export function oddityText(index: number): string {
 /** Trick save DC and damage dice for a party level on a floor. */
 export function trickNumbers(floor: number, partyLevel: number): { dc: number; damage: string } {
   const pb = proficiencyBonus(partyLevel)
-  const die = (trickData.damageDie as Record<string, string>)[String(Math.min(floor, 4))]
+  // Optional rule (balance.json trickDamageStepByFloor): PB d6 / d8 / d10 / d12 on floors 1 to 4.
+  const dice = (balanceData.trickDamageStepByFloor ? balanceData.trickDiceByFloor : trickData.damageDie) as Record<string, string>
+  const die = dice[String(Math.min(floor, 4))]
   return { dc: 10 + pb + floor, damage: `${pb}${die}` }
 }
 
