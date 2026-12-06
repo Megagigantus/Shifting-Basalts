@@ -1,0 +1,122 @@
+{
+  "_note": "3D room layout parameters (proposed; easy to tune). Units: 1 = one 5 ft square (so a 10 ft tier is 2 and a 20 ft pit is 4 deep). Ranges are [min, max].",
+  "tierHeight": 2,
+  "stepLimit": 1.05,
+  "wallTop": [4.5, 6.5],
+  "pitDepth": 4,
+  "route": {
+    "floorCost": 1,
+    "jumpCost": 3,
+    "climbCost": 6,
+    "carveCost": 8,
+    "stepCost": 6
+  },
+  "shapes": {
+    "column-forest": {
+      "builder": "avoid-blocks",
+      "blockTop": [0.7, 3.1],
+      "skewed": true
+    },
+    "twisted-vault": {
+      "builder": "hanging-vault",
+      "blockTop": [3.5, 6.0],
+      "hangingPerSquare": 2,
+      "hangingMargin": 2,
+      "hangingBottom": [2.6, 5.0],
+      "hangingRadius": [0.25, 0.5]
+    },
+    "split-chamber": {
+      "builder": "chasm-bridge",
+      "voidDepth": 12,
+      "bridgeFeature": "bridge"
+    },
+    "ring": {
+      "builder": "ring-pit",
+      "voidDepth": 12,
+      "daisRadius": 0.8,
+      "daisTop": 0.35,
+      "daisFeature": "ring-dais",
+      "wallRadiusOffset": 0.15,
+      "wallTop": [3.5, 5.5]
+    },
+    "hex-hall": {
+      "builder": "hex-walls",
+      "radiusOffset": 0.6,
+      "flatRatio": 0.9,
+      "slopeRatio": 0.577,
+      "wallTop": [3.8, 5.8]
+    },
+    "switchback": {
+      "builder": "switchback-walls",
+      "minSquares": 6,
+      "twoWallMinSquares": 10,
+      "gapSquares": 2,
+      "blockTop": [2.6, 3.4]
+    },
+    "honeycomb": {
+      "builder": "honeycomb-ridges",
+      "largeMinSquares": 10,
+      "cellSpacingSmall": 2.6,
+      "cellSpacingLarge": 3.4,
+      "gridRange": 4,
+      "rowHeightRatio": 0.866,
+      "edgeThreshold": 0.45,
+      "gapRadius": 0.9,
+      "blockTop": [1.6, 2.5]
+    },
+    "tiered-stair": {
+      "builder": "stair-tiers",
+      "largeMinSquares": 10,
+      "tiersSmall": 3,
+      "tiersLarge": 4,
+      "stairHalfWidth": 1
+    }
+  },
+  "elevation": {
+    "2": {
+      "builder": "ledge",
+      "edgeFraction": 0.62,
+      "stairMargin": 2,
+      "stairWidth": 2,
+      "stepFractions": [0.33, 0.66]
+    },
+    "3": {
+      "builder": "stepped-patches",
+      "noiseScale": 0.45,
+      "threshold": 0.45,
+      "amplitude": 5,
+      "stepSize": 0.5
+    },
+    "4": {
+      "builder": "pit",
+      "largeMinSquares": 10,
+      "sizeSmall": 2,
+      "sizeLarge": 3,
+      "minEntryDist": 3,
+      "maxTries": 12
+    }
+  },
+  "features": {
+    "tall-columns": {
+      "effect": "climb-column",
+      "top": [3, 4.2],
+      "relativeToFloor": true,
+      "climbCost": 6
+    },
+    "tall-column": {
+      "effect": "climb-column",
+      "top": [4, 5.5],
+      "relativeToFloor": false,
+      "climbCost": 6
+    },
+    "fissure": {
+      "effect": "jump-line",
+      "runFeature": "fissure-run"
+    },
+    "narrow-catwalk": {
+      "effect": "catwalk",
+      "dropDepth": 4,
+      "dropFeature": "catwalk-drop"
+    }
+  }
+}

@@ -502,6 +502,80 @@ for (const p of arenaData.palette) {
   if (!(p.w >= 1 && p.h >= 1)) fail(`arenas.json palette "${p.name}": w and h must be at least 1`)
 }
 
+// 3D map planner parameters (map-3d.json).
+// Keep these builder/effect lists in sync with src/map3d/plan/layout.ts.
+const MAP3D_SHAPE_BUILDERS = [
+  'avoid-blocks',
+  'hanging-vault',
+  'chasm-bridge',
+  'ring-pit',
+  'hex-walls',
+  'switchback-walls',
+  'honeycomb-ridges',
+  'stair-tiers',
+]
+const MAP3D_ELEVATION_BUILDERS = ['ledge', 'stepped-patches', 'pit']
+const MAP3D_FEATURE_EFFECTS = ['climb-column', 'jump-line', 'catwalk']
+
+const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const checkRange = (where: string, r: unknown) => {
+  if (!Array.isArray(r) || r.length !== 2 || !isFiniteNum(r[0]) || !isFiniteNum(r[1]) || r[0] > r[1]) {
+    fail(`${where}: expected [min, max] with min <= max`)
+  }
+}
+
+const map3d = loadObject<{
+  tierHeight: unknown
+  stepLimit: unknown
+  wallTop: unknown
+  pitDepth: unknown
+  route: Record<string, unknown>
+  shapes: Record<string, Record<string, unknown>>
+  elevation: Record<string, Record<string, unknown>>
+  features: Record<string, Record<string, unknown>>
+}>('map-3d.json')
+
+if (!isFiniteNum(map3d.tierHeight) || map3d.tierHeight <= 0) fail('map-3d.json: tierHeight must be > 0')
+if (!isFiniteNum(map3d.stepLimit) || map3d.stepLimit <= 0) fail('map-3d.json: stepLimit must be > 0')
+if (!isFiniteNum(map3d.pitDepth) || map3d.pitDepth <= 0) fail('map-3d.json: pitDepth must be > 0')
+checkRange('map-3d.json wallTop', map3d.wallTop)
+for (const key of ['floorCost', 'jumpCost', 'climbCost', 'carveCost', 'stepCost']) {
+  const val = map3d.route?.[key]
+  if (!isFiniteNum(val) || val < 0) fail(`map-3d.json route.${key}: must be a number >= 0`)
+}
+
+for (const id of shapeIds) {
+  if (!map3d.shapes?.[id]) fail(`map-3d.json shapes: missing entry for room shape "${id}"`)
+}
+for (const [id, cfg] of Object.entries(map3d.shapes ?? {})) {
+  const where = `map-3d.json shapes "${id}"`
+  if (!shapeIds.has(id)) fail(`${where}: unknown room shape`)
+  if (typeof cfg.builder !== 'string' || !MAP3D_SHAPE_BUILDERS.includes(cfg.builder)) {
+    fail(`${where}: unknown builder "${String(cfg.builder)}"`)
+  }
+  for (const rangeKey of ['blockTop', 'wallTop', 'hangingBottom', 'hangingRadius']) {
+    if (rangeKey in cfg) checkRange(`${where}.${rangeKey}`, cfg[rangeKey])
+  }
+}
+
+for (const [roll, cfg] of Object.entries(map3d.elevation ?? {})) {
+  const where = `map-3d.json elevation "${roll}"`
+  if (typeof cfg.builder !== 'string' || !MAP3D_ELEVATION_BUILDERS.includes(cfg.builder)) {
+    fail(`${where}: unknown builder "${String(cfg.builder)}"`)
+  }
+}
+
+for (const [id, cfg] of Object.entries(map3d.features ?? {})) {
+  const where = `map-3d.json features "${id}"`
+  if (!terrainIds.has(id) && !artFiles.has(`objects:${id}`)) {
+    fail(`${where}: unknown terrain or object art id`)
+  }
+  if (typeof cfg.effect !== 'string' || !MAP3D_FEATURE_EFFECTS.includes(cfg.effect)) {
+    fail(`${where}: unknown effect "${String(cfg.effect)}"`)
+  }
+  if ('top' in cfg) checkRange(`${where}.top`, cfg.top)
+}
+
 // Loot (Phase 6).
 const lootRolls = loadObject<{
   rarities: { id: string }[]
