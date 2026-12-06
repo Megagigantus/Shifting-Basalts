@@ -1,0 +1,183 @@
+import { describe, expect, it } from 'vitest'
+import { arenaOf, mirrorMap, placeArena, placeMap, type PlayerMap } from './battleMap'
+import { generateEncounter } from './encounters'
+import { roomLook, roomSeed } from './map3dLook'
+import { generateRoom, playerView, TERRAIN, TRICKS, type Room, type RoomView } from './rooms'
+
+function seeded(seed: number) {
+  let s = seed >>> 0
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0
+    let t = s
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const hiddenTerrainIds = TERRAIN.filter((t) => t.hidden).map((t) => t.id)
+
+function buildCombatRoom(seed: number): Room {
+  const rng = seeded(seed)
+  const floor = 1 + (seed % 4)
+  const roomNumber = 1 + (seed % 4)
+  const base = generateRoom(floor, roomNumber, 'combat', rng)
+  const terrain = [...base.terrain]
+  for (const id of hiddenTerrainIds) {
+    if (!terrain.includes(id)) terrain.push(id)
+  }
+  const tricks = base.tricks.length > 0 ? base.tricks : [{ id: TRICKS[0].id, revealed: false }]
+  const withHidden: Room = {
+    ...base,
+    terrain,
+    tricks,
+    encounter: generateEncounter(floor, false, [5, 5, 5, 5], 5, rng),
+  }
+  return { ...withHidden, map: placeMap(withHidden, rng) }
+}
+
+describe('roomSeed', () => {
+  it('is stable for equal inputs and differs across at least 50 room numbers', () => {
+    const a = roomSeed('run-alpha', 2, 3)
+    const b = roomSeed('run-alpha', 2, 3)
+    expect(a).toBe(b)
+    expect(Number.isInteger(a)).toBe(true)
+    expect(a).toBeGreaterThanOrEqual(0)
+    expect(a).toBeLessThanOrEqual(0xffffffff)
+
+    const seeds = Array.from({ length: 60 }, (_, i) => roomSeed('run-alpha', 1, i + 1))
+    expect(new Set(seeds).size).toBe(60)
+    expect(roomSeed('run-alpha', 1, 1)).not.toBe(roomSeed('run-alpha', 2, 1))
+    expect(roomSeed('run-alpha', 1, 1)).not.toBe(roomSeed('run-beta', 1, 1))
+  })
+})
+
+describe('roomLook', () => {
+  it('returns null when the view has no map', () => {
+    const reprieve = generateRoom(1, 2, 'reprieve', seeded(1))
+    expect(roomLook(playerView(reprieve), 'run-1')).toBeNull()
+
+    const combat = buildCombatRoom(2)
+    const view = playerView(combat)
+    expect(roomLook({ ...view, map: null }, 'run-1')).toBeNull()
+    expect(roomLook({ ...view, map: undefined }, 'run-1')).toBeNull()
+  })
+
+  it('never carries trick ids, hidden terrain ids, enemy creature ids, or trueExit across 30+ combat rooms', () => {
+    expect(hiddenTerrainIds.length).toBeGreaterThan(0)
+    for (let seed = 1; seed <= 36; seed++) {
+      const room = buildCombatRoom(seed)
+      const look = roomLook(playerView(room), 'run-secret-check')
+      expect(look).not.toBeNull()
+      const json = JSON.stringify(look)
+
+      for (const trick of room.tricks) {
+        expect(json).not.toContain(trick.id)
+      }
+      for (const hiddenId of hiddenTerrainIds) {
+        expect(json).not.toContain(hiddenId)
+      }
+      for (const group of room.encounter!.groups) {
+        expect(json).not.toContain(group.creatureId)
+      }
+      expect('trueExit' in look!).toBe(false)
+      expect(json).not.toContain('trueExit')
+      expect(look!.exits).toHaveLength(room.exits)
+      expect(look!.exits.map((e) => e.exit)).toEqual(
+        [...look!.exits.map((e) => e.exit)].sort((a, b) => a - b),
+      )
+    }
+  })
+
+  it('produces the identical look before and after revealing tricks, false wall, true exit, and enemies', () => {
+    const room = buildCombatRoom(17)
+    const before = roomLook(playerView(room), 'run-stable')
+
+    const revealedRoom: Room = {
+      ...room,
+      tricks: room.tricks.map((t) => ({ ...t, revealed: true })),
+      revealed: {
+        ...room.revealed,
+        falseWall: true,
+        trueExit: true,
+      },
+      encounter: {
+        ...room.encounter!,
+        groups: room.encounter!.groups.map((g) => ({ ...g, revealed: true })),
+      },
+    }
+    const after = roomLook(playerView(revealedRoom), 'run-stable')
+
+    expect(after).toEqual(before)
+  })
+
+  it('keeps structure and exits deterministic regardless of piece input order and computes w/h fallback', () => {
+    const room = buildCombatRoom(9)
+    const view = playerView(room)
+    const lookA = roomLook(view, 'run-order')
+
+    const customMap: PlayerMap = {
+      ...view.map!,
+      pieces: [
+        ...view.map!.pieces.slice().reverse(),
+        { key: 'obj:rect', kind: 'object', id: 'wall', x: 1, y: 2, size: 1, w: 3, h: 1, state: null },
+        { key: 'obj:tiny', kind: 'object', id: 'shard', x: 4, y: 5, size: 0.5, state: null },
+        { key: 'obj:large', kind: 'object', id: 'pillar', x: 2, y: 3, size: 2, state: null },
+      ],
+    }
+    const lookB = roomLook({ ...view, map: customMap }, 'run-order')
+
+    const rect = lookB!.structure.find((s) => s.id === 'wall')
+    const tiny = lookB!.structure.find((s) => s.id === 'shard')
+    const large = lookB!.structure.find((s) => s.id === 'pillar')
+    expect(rect).toEqual({ kind: 'object', id: 'wall', x: 1, y: 2, w: 3, h: 1 })
+    expect(tiny).toEqual({ kind: 'object', id: 'shard', x: 4, y: 5, w: 1, h: 1 })
+    expect(large).toEqual({ kind: 'object', id: 'pillar', x: 2, y: 3, w: 2, h: 2 })
+
+    const lookReversed = roomLook(
+      { ...view, map: { ...customMap, pieces: [...customMap.pieces].reverse() } },
+      'run-order',
+    )
+    expect(lookReversed).toEqual(lookB)
+    expect(lookA!.exits).toEqual(lookB!.exits)
+  })
+
+  it('keeps arena, door, and non-secret areas without name or key, and drops secret areas', () => {
+    const base = generateRoom(4, 4, 'boss', seeded(101))
+
+    const herdRoom: Room = { ...base, boss: { id: 'gilded-excavation-herd', partySize: 4 } }
+    herdRoom.map = placeArena(herdRoom)
+    const herdLook = roomLook(playerView(herdRoom), 'run-boss')!
+    expect(herdLook.arena).toBe('gilded-excavation-herd')
+    expect(herdLook.door).toEqual(arenaOf('gilded-excavation-herd')!.entrance)
+    expect(herdLook.areas.length).toBeGreaterThan(0)
+    for (const area of herdLook.areas) {
+      expect('name' in area).toBe(false)
+      expect('key' in area).toBe(false)
+      expect('secret' in area).toBe(false)
+    }
+
+    const vaneRoom: Room = { ...base, boss: { id: 'general-vane', partySize: 4 } }
+    vaneRoom.map = placeArena(vaneRoom)
+    const vaneLook = roomLook(playerView(vaneRoom), 'run-boss')!
+    expect(vaneLook.arena).toBe('general-vane')
+    expect(vaneLook.door).toEqual(arenaOf('general-vane')!.entrance)
+    expect(vaneLook.areas).toEqual([])
+
+    const flippedVane: Room = { ...vaneRoom, map: mirrorMap(vaneRoom.map!) }
+    expect(roomLook(playerView(flippedVane), 'run-boss')!.flipped).toBe(true)
+
+    const viewWithSecretArea: RoomView = {
+      ...playerView(herdRoom),
+      map: {
+        ...playerView(herdRoom).map!,
+        areas: [
+          { key: 'area:0', kind: 'tracks', name: 'Hidden Name', x: 1, y: 2, w: 3, h: 4, phase: 2 },
+          { key: 'area:1', kind: 'columns', name: 'Secret Spot', x: 5, y: 6, w: 2, h: 2, secret: true },
+        ],
+      },
+    }
+    const filteredLook = roomLook(viewWithSecretArea, 'run-boss')!
+    expect(filteredLook.areas).toEqual([{ kind: 'tracks', x: 1, y: 2, w: 3, h: 4, phase: 2 }])
+  })
+})
