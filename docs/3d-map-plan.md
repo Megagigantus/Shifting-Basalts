@@ -18,6 +18,10 @@ Status: **plan, not built.** Two concepts exist (Concept 2 is in `concepts/3d-co
 | First creature in 3D | The Tessellated Warden (floor 1 boss) |
 | Paths | Every room has an entrance, 1 to 3 exits and a route between them. Obstacles come only from the app's own generator |
 | Detail | The concepts are basic. Production follows the painted art in much finer detail, and the audio is just as detailed and exciting |
+| Planning | P0 is planned task by task now; each later phase is planned in detail when it starts |
+| Switch before P1 | Until P1 passes review, the 2D/3D switch shows only in local dev or with a `?map3d=1` URL flag. Default stays 2D |
+| Room seed | Derived from run id + floor + room number. No new synced field |
+| Sprung tricks (P3) | A separate DM-written `sprung` flag: "Spring" plays the animation and sound and leaves the result; "Show" just makes the trick appear |
 
 ## The quality bar
 
