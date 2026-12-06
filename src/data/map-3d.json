@@ -118,5 +118,20 @@
       "dropDepth": 4,
       "dropFeature": "catwalk-drop"
     }
+  },
+  "lattice": {
+    "_note": "Basalt column Voronoi lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square.",
+    "minAcross": 0.3,
+    "maxAcross": 1.0,
+    "skew": 0.45,
+    "noiseScale": 0.72,
+    "noiseRange": [0.18, 0.82],
+    "spacingFactor": 0.81,
+    "margin": 5,
+    "outsideStart": 0.6,
+    "outsideGrowRate": 0.4,
+    "outsideMaxScale": 2.4,
+    "relaxIterations": 1,
+    "samplerAttempts": 30
   }
 }

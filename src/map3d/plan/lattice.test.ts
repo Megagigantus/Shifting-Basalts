@@ -1,0 +1,143 @@
+import latticeText from './lattice.ts?raw'
+import { describe, expect, it } from 'vitest'
+import { makeCells, type Cell } from './lattice'
+
+const SEEDS = [1, 2, 3, 4, 5, 6, 7]
+
+function inGrid(cells: Cell[]): Cell[] {
+  return cells.filter((c) => c.sx >= 0)
+}
+
+describe('makeCells', () => {
+  it('is deterministic for identical inputs and varies with seed', () => {
+    const a = makeCells(10, 42)
+    const b = makeCells(10, 42)
+    const c = makeCells(10, 43)
+    expect(a).toEqual(b)
+    expect(a).not.toEqual(c)
+
+    const lim = (x: number, z: number) => (x + z > 0 ? 0.35 : 0.9)
+    expect(makeCells(10, 42, { limit: lim })).toEqual(makeCells(10, 42, { limit: lim }))
+  })
+
+  it('produces varied column sizes in the expected range across room sizes and seeds', () => {
+    for (const n of [6, 10, 14]) {
+      for (const seed of SEEDS) {
+        const inside = inGrid(makeCells(n, seed))
+        expect(inside.length).toBeGreaterThan(0)
+
+        let inRange = 0
+        let under045 = 0
+        let over065 = 0
+        for (const c of inside) {
+          if (c.across >= 0.27 && c.across <= 1.1) inRange++
+          if (c.across < 0.45) under045++
+          if (c.across > 0.65) over065++
+        }
+
+        expect(inRange / inside.length, `n=${n} seed=${seed} inRange`).toBeGreaterThanOrEqual(0.9)
+        expect(under045 / inside.length, `n=${n} seed=${seed} under045`).toBeGreaterThanOrEqual(0.2)
+        expect(over065 / inside.length, `n=${n} seed=${seed} over065`).toBeGreaterThanOrEqual(0.08)
+      }
+    }
+  })
+
+  it('mixes small and large columns in every quadrant of a 10x10 room', () => {
+    for (const seed of SEEDS.slice(0, 5)) {
+      const inside = inGrid(makeCells(10, seed))
+      const quadrants = [
+        inside.filter((c) => c.sx < 5 && c.sy < 5),
+        inside.filter((c) => c.sx >= 5 && c.sy < 5),
+        inside.filter((c) => c.sx < 5 && c.sy >= 5),
+        inside.filter((c) => c.sx >= 5 && c.sy >= 5),
+      ]
+      for (const [qi, q] of quadrants.entries()) {
+        expect(q.some((c) => c.across < 0.45), `seed=${seed} quadrant=${qi} small`).toBe(true)
+        expect(q.some((c) => c.across > 0.6), `seed=${seed} quadrant=${qi} large`).toBe(true)
+      }
+    }
+  })
+
+  it('produces mostly six-sided interior columns alongside five- and seven-sided ones', () => {
+    for (const n of [6, 10, 14]) {
+      const halfN = n / 2
+      const interior = inGrid(makeCells(n, 1)).filter((c) =>
+        c.poly.every(([px, pz]) => Math.abs(px) < halfN && Math.abs(pz) < halfN),
+      )
+      expect(interior.length).toBeGreaterThan(0)
+
+      let fives = 0
+      let sixes = 0
+      let sevens = 0
+      for (const c of interior) {
+        if (c.poly.length === 5) fives++
+        else if (c.poly.length === 6) sixes++
+        else if (c.poly.length === 7) sevens++
+      }
+
+      expect(sixes / interior.length, `n=${n} six-sided`).toBeGreaterThanOrEqual(0.45)
+      expect(fives, `n=${n} five-sided`).toBeGreaterThanOrEqual(1)
+      expect(sevens, `n=${n} seven-sided`).toBeGreaterThanOrEqual(1)
+    }
+  })
+
+  it('respects opts.limit', () => {
+    const inside = inGrid(makeCells(10, 1, { limit: () => 0.35 }))
+    expect(inside.length).toBeGreaterThan(0)
+    const underLimit = inside.filter((c) => c.across <= 0.45).length
+    expect(underLimit / inside.length).toBeGreaterThanOrEqual(0.95)
+  })
+
+  it('assigns valid, mutual neighbor indexes and consistent grid coordinates', () => {
+    const n = 10
+    const halfN = n / 2
+    const cells = makeCells(n, 7)
+    let totalPairs = 0
+    let mutualPairs = 0
+
+    for (let idx = 0; idx < cells.length; idx++) {
+      const c = cells[idx]
+      expect(c.i).toBe(idx)
+      expect(c.poly.length).toBeGreaterThanOrEqual(3)
+
+      if (c.sx >= 0) {
+        expect(c.sx).toBeLessThan(n)
+        expect(c.sy).toBeGreaterThanOrEqual(0)
+        expect(c.sy).toBeLessThan(n)
+        expect(c.x).toBeGreaterThanOrEqual(c.sx - halfN)
+        expect(c.x).toBeLessThan(c.sx - halfN + 1)
+        expect(c.z).toBeGreaterThanOrEqual(c.sy - halfN)
+        expect(c.z).toBeLessThan(c.sy - halfN + 1)
+      } else {
+        expect(c.sx).toBe(-1)
+        expect(c.sy).toBe(-1)
+      }
+
+      for (const j of c.nb) {
+        expect(Number.isInteger(j)).toBe(true)
+        expect(j).toBeGreaterThanOrEqual(0)
+        expect(j).toBeLessThan(cells.length)
+        expect(j).not.toBe(c.i)
+        totalPairs++
+        if (cells[j].nb.includes(c.i)) mutualPairs++
+      }
+    }
+
+    expect(totalPairs).toBeGreaterThan(0)
+    expect(mutualPairs / totalPairs).toBeGreaterThanOrEqual(0.99)
+  })
+
+  it('contains no banned Math calls or rendering imports', () => {
+    const bannedMath = /\bMath\.(random|sin|cos|tan|pow|exp|log|hypot)\b/
+    expect(latticeText).not.toMatch(bannedMath)
+    expect(latticeText).not.toMatch(/concepts\/|['"]three['"]|['"]react['"]|['"]react-dom['"]/)
+  })
+
+  it('builds the largest room (n = 14) well within 1500 ms', () => {
+    const t0 = performance.now()
+    const cells = makeCells(14, 1)
+    const elapsed = performance.now() - t0
+    expect(cells.length).toBeGreaterThan(0)
+    expect(elapsed).toBeLessThan(1500)
+  })
+})
