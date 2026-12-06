@@ -140,4 +140,36 @@ describe('makeCells', () => {
     expect(cells.length).toBeGreaterThan(0)
     expect(elapsed).toBeLessThan(1500)
   })
+
+  it('prevents columns from crossing a seam and stays deterministic with seams', () => {
+    const seams = [{ x0: 0, z0: -3, x1: 0, z1: 3 }]
+    const cellsA = makeCells(10, 42, { seams })
+    const cellsB = makeCells(10, 42, { seams })
+    expect(cellsA).toEqual(cellsB)
+    expect(cellsA.length).toBeGreaterThan(0)
+
+    for (let idx = 0; idx < cellsA.length; idx++) {
+      const c = cellsA[idx]
+      expect(c.i).toBe(idx)
+      expect(c.poly.length).toBeGreaterThanOrEqual(3)
+
+      let hasLeft = false
+      let hasRight = false
+      for (const [vx, vz] of c.poly) {
+        const px = vx + (c.x - vx) * 0.02
+        const pz = vz + (c.z - vz) * 0.02
+        if (pz < -3 || pz > 3) continue
+        if (px < 0) hasLeft = true
+        if (px > 0) hasRight = true
+      }
+      expect(hasLeft && hasRight, `cell ${c.i} at (${c.x}, ${c.z}) crosses x=0 seam`).toBe(false)
+
+      for (const j of c.nb) {
+        expect(j).toBeGreaterThanOrEqual(0)
+        expect(j).toBeLessThan(cellsA.length)
+        expect(j).not.toBe(c.i)
+        expect(cellsA[j].nb).toContain(c.i)
+      }
+    }
+  })
 })
