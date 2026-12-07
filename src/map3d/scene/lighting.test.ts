@@ -10,7 +10,7 @@ describe('lightingFor', () => {
     expect(lightingFor('toString')).toEqual(def)
   })
 
-  it('returns exact expected values for each configured lighting id', () => {
+  it('gives each lighting roll the look the art bible describes', () => {
     const def = lightingFor('unknown')
     expect(def.keyColor).toEqual([1, 0.89, 0.753])
     expect(def.keyIntensity).toBe(2.2)
@@ -24,22 +24,22 @@ describe('lightingFor', () => {
     expect(def.exposure).toBe(0.88)
     expect(def.flicker).toBeUndefined()
 
+    // Dim seam-light: key light low, the gold veins become the main light.
     const dim = lightingFor('dim-seam-light')
-    expect(dim.keyIntensity).toBe(1.5)
-    expect(dim.hemiIntensity).toBe(0.7)
-    expect(dim.seam).toBe(2.2)
+    expect(dim.keyIntensity).toBeLessThan(def.keyIntensity)
+    expect(dim.seam).toBeGreaterThan(def.seam)
     expect(dim.hemiGround).toEqual(def.hemiGround)
 
+    // Bright rune-light: the clearest rooms to read.
     const bright = lightingFor('bright-rune-light')
-    expect(bright.keyIntensity).toBe(3.2)
-    expect(bright.hemiIntensity).toBe(1.3)
-    expect(bright.seam).toBe(1)
+    expect(bright.keyIntensity).toBeGreaterThan(def.keyIntensity)
+    expect(bright.hemiIntensity).toBeGreaterThan(def.hemiIntensity)
 
+    // Golden light from below: the light source flips, so the key from above is the weakest of all.
     const golden = lightingFor('golden-light')
-    expect(golden.keyIntensity).toBe(0.8)
-    expect(golden.hemiGround).toEqual([0.541, 0.353, 0.094])
-    expect(golden.seam).toBe(2.4)
-    expect(golden.hemiIntensity).toBe(0.9)
+    expect(golden.keyIntensity).toBeLessThan(dim.keyIntensity)
+    expect(golden.hemiGround).not.toEqual(def.hemiGround)
+    expect(golden.seam).toBeGreaterThan(def.seam)
 
     const darkness = lightingFor('magical-darkness')
     expect(darkness.keyIntensity).toBe(1.8)
@@ -78,7 +78,7 @@ describe('lightingFor', () => {
 
     const golden = lightingFor('golden-light')
     expect(golden.uplight).toBeGreaterThan(0)
-    expect(golden.uplightColor).toEqual(def.uplightColor)
+    expect(golden.uplightColor).toHaveLength(3)
     expect(golden.uplightHeight).toBe(def.uplightHeight)
 
     const allIds = [

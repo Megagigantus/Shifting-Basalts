@@ -277,7 +277,7 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v9-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v10-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
@@ -447,8 +447,10 @@ float topChordDist(vec2 tp, float s) {
   col *= 1.0 - uContactStrength * foot * (1.0 - voidFadeF) * isSide;
   // Golden uplight rising from the cracks on side faces, plus faint grout glow on tops.
   float rise = clamp(1.0 - smoothstep(0.0, max(uUplightHeight, 1e-4), vWp.y - vC.x), 0.0, 1.0);
-  col *= mix(vec3(1.0), uUplightColor + vec3(0.5), rise * clamp(uUplight, 0.0, 1.0) * 0.25 * isSide * (1.0 - outFade) * (1.0 - voidFadeF));
-  veinEmF += col * uUplightColor * uUplight * rise * rise * 1.2 * (1.0 - voidFadeF) * isSide;
+  // Only cracks near the room floor glow, so tall walls do not stack bands up their faces.
+  rise *= 1.0 - smoothstep(uUplightHeight, uUplightHeight * 3.0, vWp.y - uVoidLine);
+  col *= mix(vec3(1.0), uUplightColor * 0.5 + vec3(0.6), rise * clamp(uUplight, 0.0, 1.0) * 0.25 * isSide * (1.0 - outFade) * (1.0 - voidFadeF));
+  veinEmF += col * uUplightColor * uUplight * rise * rise * 0.7 * (1.0 - voidFadeF) * isSide;
   veinEmF += uUplightColor * uUplight * 0.04 * groutF * (isTop + isCham) * (1.0 - wallF);
   float rimD = length(vWp.xz - vCtr);
 #ifdef DETAIL_GOLD

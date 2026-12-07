@@ -50,22 +50,42 @@ function isWalkableKind(kind: Plan['sq'][number]['kind']): boolean {
   return kind === 'floor' || kind === 'entry' || kind === 'door'
 }
 
+/** True when all eight neighbours of a square are walkable at about the same height. */
+function openAround(plan: Plan, gx: number, gy: number): boolean {
+  const { n, sq } = plan
+  const h = sq[gy * n + gx].h
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const x = gx + dx
+      const y = gy + dy
+      if (x < 0 || y < 0 || x >= n || y >= n) return false
+      const s = sq[y * n + x]
+      if (!s || !isWalkableKind(s.kind) || Math.abs(s.h - h) > 1.05) return false
+    }
+  }
+  return true
+}
+
 /** Deterministically pick up to min(count, maxShafts) spaced walkable squares for overhead shafts. */
 export function shaftLayout(plan: Plan, seed: number, count: number): ShaftPlacement[] {
   const target = Math.min(Math.max(0, Math.floor(count)), SHAFTS.maxShafts)
   if (target <= 0) return []
 
   const { n, sq } = plan
-  const candidates: { gx: number; gy: number; h: number }[] = []
+  const candidates: { gx: number; gy: number; h: number; open: boolean }[] = []
   for (let gy = 0; gy < n; gy++) {
     for (let gx = 0; gx < n; gx++) {
       const s = sq[gy * n + gx]
       if (s && isWalkableKind(s.kind)) {
-        candidates.push({ gx, gy, h: s.h })
+        candidates.push({ gx, gy, h: s.h, open: openAround(plan, gx, gy) })
       }
     }
   }
   if (candidates.length === 0) return []
+  // Prefer squares with open floor all around, so beams fall through air instead of washing a wall face.
+  if (candidates.some((c) => c.open)) {
+    for (let i = candidates.length - 1; i >= 0; i--) if (!candidates[i].open) candidates.splice(i, 1)
+  }
 
   const rand = seeded((seed ^ SHAFT_LAYOUT_SALT) >>> 0)
   for (let i = candidates.length - 1; i > 0; i--) {
