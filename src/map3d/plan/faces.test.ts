@@ -54,10 +54,11 @@ describe('columnFaces', () => {
       const isW = walk(c)
       if (isW) walkableCount++
 
-      expect(f.chamfer).toBeGreaterThanOrEqual(FACES.chamfer[0])
-      expect(f.chamfer).toBeLessThanOrEqual(FACES.chamfer[1])
-      expect(f.drop).toBeGreaterThanOrEqual(FACES.chamferDrop[0])
-      expect(f.drop).toBeLessThanOrEqual(FACES.chamferDrop[1])
+      const s = Math.max(0.5, Math.min(1.3, c.across / 0.6))
+      expect(f.chamfer).toBeGreaterThanOrEqual(FACES.chamfer[0] * s - 1e-9)
+      expect(f.chamfer).toBeLessThanOrEqual(FACES.chamfer[1] * s + 1e-9)
+      expect(f.drop).toBeGreaterThanOrEqual(FACES.chamferDrop[0] * s - 1e-9)
+      expect(f.drop).toBeLessThanOrEqual(FACES.chamferDrop[1] * s + 1e-9)
 
       const tiltSlope = Math.sqrt(f.tilt[0] * f.tilt[0] + f.tilt[1] * f.tilt[1])
       expect(tiltSlope).toBeLessThanOrEqual((isW ? FACES.floorTilt : FACES.topTilt) + 1e-9)
@@ -94,11 +95,12 @@ describe('columnFaces', () => {
     const withChips = columnFaces(stone.cells, walk, FACES, true)
     const segs = Math.max(1, Math.floor(FACES.ringSegments))
 
+    const rimVar = FACES.rimVariation ?? 0.1
     for (let i = 0; i < stone.cells.length; i++) {
       const f = noChips[i]
       for (const v of f.ring) {
-        expect(v.drop).toBeLessThanOrEqual(f.drop * 1.25 + 1e-9)
-        expect(v.drop).toBeGreaterThanOrEqual(f.drop * 0.75 - 1e-9)
+        expect(v.drop).toBeLessThanOrEqual(f.drop * (1 + rimVar) + 1e-9)
+        expect(v.drop).toBeGreaterThanOrEqual(f.drop * (1 - rimVar) - 1e-9)
       }
     }
 
@@ -124,7 +126,7 @@ describe('columnFaces', () => {
     expect(rate).toBeLessThanOrEqual(FACES.chipChance + 0.06)
   })
 
-  it('keeps every inner ring vertex at least 35% of the outer radius from the column centre', () => {
+  it('caps every ring vertex inset at 22% of its distance from the column centre', () => {
     const faces = columnFaces(stone.cells, walk, FACES, true)
     for (let i = 0; i < stone.cells.length; i++) {
       const c = stone.cells[i]
@@ -134,7 +136,7 @@ describe('columnFaces', () => {
         const dz = v.z - c.z
         const r = Math.sqrt(dx * dx + dz * dz)
         expect(v.inset).toBeGreaterThanOrEqual(0)
-        expect(r - v.inset).toBeGreaterThanOrEqual(r * 0.35 - 1e-9)
+        expect(v.inset).toBeLessThanOrEqual(r * 0.22 + 1e-9)
       }
     }
   })

@@ -9,6 +9,7 @@ export interface FacesConfig {
   chamfer: [number, number]
   chamferDrop: [number, number]
   ringSegments: number
+  rimVariation: number
   topTilt: number
   floorTilt: number
   lean: number
@@ -47,10 +48,13 @@ export interface ColumnFace {
 export const FACES: FacesConfig = map3dData.faces as unknown as FacesConfig
 
 const GAP = 0.011
-const RIM_VARIATION = 0.25
-const MIN_INNER_RADIUS_FRAC = 0.35
+const MAX_INSET_FRAC = 0.22
 const TONE_CANDIDATES = 8
 const GOLDEN = 0.6180339887498949
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v
+}
 
 function hashU(a: number, b: number): number {
   let h = (Math.imul(a | 0, 0x9e3779b1) ^ Math.imul(b | 0, 0x85ebca77)) | 0
@@ -129,6 +133,7 @@ export function columnFaces(
   chips = true,
 ): ColumnFace[] {
   const segs = Math.max(1, Math.floor(cfg.ringSegments))
+  const rimVar = cfg.rimVariation ?? 0.1
   const tonesById = new Map<number, number>()
   const out: ColumnFace[] = new Array(cells.length)
 
@@ -136,9 +141,10 @@ export function columnFaces(
     const c = cells[idx]
     const salt = cellSalt(c)
     const isWalk = walkable(c)
+    const sizeScale = clamp(c.across / 0.6, 0.5, 1.3)
 
-    const chamfer = lerp(cfg.chamfer[0], cfg.chamfer[1], hashU(salt, 1))
-    const drop = lerp(cfg.chamferDrop[0], cfg.chamferDrop[1], hashU(salt, 2))
+    const chamfer = lerp(cfg.chamfer[0], cfg.chamfer[1], hashU(salt, 1)) * sizeScale
+    const drop = lerp(cfg.chamferDrop[0], cfg.chamferDrop[1], hashU(salt, 2)) * sizeScale
 
     const [tx, tz] = unitDir(salt, 10)
     const tiltMag = (isWalk ? cfg.floorTilt : cfg.topTilt) * hashU(salt, 3)
@@ -161,14 +167,22 @@ export function columnFaces(
     if (m >= 3) {
       const side = shrinkPoly(c.poly, c.x, c.z, GAP)
       const ringLen = m * segs
+      const rawInset: number[] = new Array(ringLen)
+      const rawDrop: number[] = new Array(ringLen)
+      for (let ri = 0; ri < ringLen; ri++) {
+        rawInset[ri] = hashU(salt, 200 + ri * 2) * 2 - 1
+        rawDrop[ri] = hashU(salt, 200 + ri * 2 + 1) * 2 - 1
+      }
       for (let k = 0; k < m; k++) {
         const [ax, az] = side[k]
         const [bx, bz] = side[(k + 1) % m]
         for (let s = 0; s < segs; s++) {
           const t = s / segs
           const ri = k * segs + s
-          const insetVar = 1 + (hashU(salt, 200 + ri * 2) * 2 - 1) * RIM_VARIATION
-          const dropVar = 1 + (hashU(salt, 200 + ri * 2 + 1) * 2 - 1) * RIM_VARIATION
+          const prev = (ri - 1 + ringLen) % ringLen
+          const next = (ri + 1) % ringLen
+          const insetVar = 1 + ((rawInset[prev] + rawInset[ri] + rawInset[next]) / 3) * rimVar
+          const dropVar = 1 + ((rawDrop[prev] + rawDrop[ri] + rawDrop[next]) / 3) * rimVar
           ring.push({
             x: ax + (bx - ax) * t,
             z: az + (bz - az) * t,
@@ -182,8 +196,8 @@ export function columnFaces(
         const chance = isWalk ? cfg.floorChipChance : cfg.chipChance
         for (let k = 0; k < m; k++) {
           if (hashU(salt, 400 + k * 3) >= chance) continue
-          const extraDrop = lerp(cfg.chipDrop[0], cfg.chipDrop[1], hashU(salt, 400 + k * 3 + 1))
-          const extraInset = lerp(cfg.chipInset[0], cfg.chipInset[1], hashU(salt, 400 + k * 3 + 2))
+          const extraDrop = lerp(cfg.chipDrop[0], cfg.chipDrop[1], hashU(salt, 400 + k * 3 + 1)) * sizeScale
+          const extraInset = lerp(cfg.chipInset[0], cfg.chipInset[1], hashU(salt, 400 + k * 3 + 2)) * sizeScale
           const ci = k * segs
           const prev = (ci - 1 + ringLen) % ringLen
           const next = (ci + 1) % ringLen
@@ -196,13 +210,12 @@ export function columnFaces(
         }
       }
 
-      const maxFrac = 1 - MIN_INNER_RADIUS_FRAC
       for (let ri = 0; ri < ringLen; ri++) {
         const v = ring[ri]
         const dx = v.x - c.x
         const dz = v.z - c.z
         const r = Math.sqrt(dx * dx + dz * dz)
-        const maxInset = r * maxFrac
+        const maxInset = r * MAX_INSET_FRAC
         if (v.inset > maxInset) v.inset = maxInset
         if (v.inset < 0) v.inset = 0
       }

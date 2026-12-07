@@ -254,7 +254,7 @@ function makeMaterial(
   if (detail.chips) defines.DETAIL_CHIPS = 1
   if (detail.grout) defines.DETAIL_GROUT = 1
   if (detail.gold) defines.DETAIL_GOLD = 1
-  ;(mat as THREE.MeshStandardMaterial & { defines?: Record<string, number> }).defines = defines
+  mat.defines = { ...(mat.defines ?? {}), ...defines }
 
   const cacheKey = `basalt-field-v2-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
@@ -299,6 +299,7 @@ float triNoise(vec3 p, vec3 w) {
   // Sides: faint vertical banding (stretched along y).
   float band = triNoise((vWp + colOff) * vec3(4.5, 0.55, 4.5), tw);
   col *= mix(1.0, 1.0 + band * uBanding, isSide);
+  col += sideC * band * uBanding * 0.5 * isSide;
   // Tops: soft two-octave blotchy mottling.
   vec3 mp = vWp + colOff * 0.15;
   float mott = snoise(vec3(mp.xz * 1.4, seed * 3.0)) * 0.6 + snoise(vec3(mp.xz * 3.6, seed * 7.0 + 4.1)) * 0.3;
@@ -314,7 +315,7 @@ float triNoise(vec3 p, vec3 w) {
   float fDist = abs(fn);
   float fw = max(fwidth(fn), 1e-4);
   float fFade = 1.0 - smoothstep(0.08, 0.28, fw);
-  float fMask = smoothstep(0.42, 0.68, triNoise((vWp + colOff * 0.23) * 0.55 + 11.3, tw));
+  float fMask = smoothstep(0.1, 0.45, triNoise((vWp + colOff * 0.23) * 0.55 + 11.3, tw));
   float outerLine = (1.0 - smoothstep(0.015, 0.015 + fw * 1.4 + 0.018, fDist)) * fMask * fFade;
   float coreLine = (1.0 - smoothstep(0.0, fw * 0.9 + 0.008, fDist)) * fMask * fFade;
   float paleEdge = max(0.0, outerLine - coreLine);
