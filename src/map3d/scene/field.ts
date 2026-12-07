@@ -2,11 +2,11 @@
 // state stored in two float DataTextures read via texelFetch in custom shaders.
 import * as THREE from 'three'
 import type { Stone } from '../plan/build'
+import { columnFaces, FACES, type ColumnFace } from '../plan/faces'
 import type { Cell } from '../plan/lattice'
 import type { QualitySettings } from './quality'
 
 export const CHAMFER = 0.045
-const GAP = 0.011
 const TEXW = 1024
 const BOTTOM = 9
 
@@ -32,9 +32,9 @@ vec4 m=max(.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.);m=m*m;return
 `
 
 const VERT_HEAD = /* glsl */ `
-uniform sampler2D uCellA; uniform sampler2D uCellB; uniform float uCh; uniform float uTime; uniform vec2 uCam; uniform float uCut; uniform float uHalfN;
-attribute float aK; attribute float aCell; attribute vec2 aCtr;
-varying vec4 vA; varying vec4 vB; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed;
+uniform sampler2D uCellA; uniform sampler2D uCellB; uniform float uTime; uniform vec2 uCam; uniform float uCut; uniform float uHalfN;
+attribute float aK; attribute float aCell; attribute vec2 aCtr; attribute float aDy; attribute vec2 aLean; attribute float aTone; attribute vec2 aWear;
+varying vec4 vA; varying vec4 vB; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec2 vWear;
 `
 
 const VERT_BODY = /* glsl */ `
@@ -42,96 +42,177 @@ const VERT_BODY = /* glsl */ `
   ivec2 tc = ivec2(ci % ${TEXW}, ci / ${TEXW});
   vec4 A = texelFetch(uCellA, tc, 0);
   vec4 B = texelFetch(uCellB, tc, 0);
-  float off = aK < 0.5 ? 0.0 : (aK < 1.5 ? -uCh : -A.y);
+  float off = aK < 0.5 ? aDy : (aK < 1.5 ? aDy : -A.y);
   // Cutaway: walls between the camera and the room drop to knee height.
   float isWall = step(1.5, B.w);
   float along = dot(aCtr, uCam);
   float cut = isWall * uCut * smoothstep(uHalfN - 1.6, uHalfN - 0.6, along);
   float topY = mix(A.x, min(A.x, 0.55 + fract(sin(aCell * 12.9898) * 43758.5) * 0.35), cut);
   transformed.y = topY + off;
+  transformed.xz += aLean * (topY - transformed.y);
   if (A.z > 0.5) transformed.xz += vec2(sin(uTime * 61.0 + aCell), cos(uTime * 53.0 + aCell * 1.7)) * 0.025;
-  vA = A; vB = B; vDepth = -off; vCtr = aCtr; vCut = cut; vSeed = fract(sin(aCell * 0.1731 + 1.3) * 43758.5453);
+  vA = A; vB = B; vDepth = max(0.0, -off); vCtr = aCtr; vCut = cut; vSeed = fract(sin(aCell * 0.1731 + 1.3) * 43758.5453);
+  vTone = aTone; vWear = aWear;
   vWp = transformed; vNo = normal;
 `
 
-function shrink(poly: [number, number][], c: [number, number], d: number): [number, number][] {
-  return poly.map(([x, z]) => {
-    const dx = x - c[0]
-    const dz = z - c[1]
-    const len = Math.hypot(dx, dz) || 1
-    const f = Math.max(0.05, (len - d) / len)
-    return [c[0] + dx * f, c[1] + dz * f]
-  })
+interface VertexSpec {
+  x: number
+  z: number
+  k: number
+  dy: number
+  rim: number
+  chip: number
 }
 
-function buildGeometry(cells: Cell[]): THREE.BufferGeometry {
+function isPlayableCell(c: Cell, plan: Stone['plan']): boolean {
+  const { n, sq } = plan
+  const s = c.sx >= 0 && c.sy >= 0 ? sq[c.sy * n + c.sx] : null
+  return (
+    s !== null &&
+    s.kind !== 'wall' &&
+    s.kind !== 'void' &&
+    !(s.kind === 'block' && s.top - s.h > 1.2) &&
+    c.sx > 0 &&
+    c.sy > 0 &&
+    c.sx < n - 1 &&
+    c.sy < n - 1
+  )
+}
+
+function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry {
   const pos: number[] = []
   const nor: number[] = []
   const kind: number[] = []
   const cid: number[] = []
   const ctr: number[] = []
-  const yOf = (k: number) => (k === 0 ? 0 : k === 1 ? -CHAMFER : -1)
+  const dyAttr: number[] = []
+  const leanAttr: number[] = []
+  const toneAttr: number[] = []
+  const wearAttr: number[] = []
 
-  // Ensure front-facing winding along the face normal regardless of polygon winding.
-  const tri = (pts: [[number, number], number][], nx: number, ny: number, nz: number, c: Cell) => {
-    const [a, b, d] = pts.map(([p, k]) => [p[0], yOf(k), p[1]])
+  // Compute face normal from real local positions and ensure front-facing winding along the hint normal.
+  const tri = (
+    v0: VertexSpec,
+    v1: VertexSpec,
+    v2: VertexSpec,
+    hx: number,
+    hy: number,
+    hz: number,
+    c: Cell,
+    face: ColumnFace,
+  ) => {
+    const lx = face.lean[0]
+    const lz = face.lean[1]
+    const pts = [v0, v1, v2]
+    const local = pts.map((v) => {
+      const off = v.k < 2 ? v.dy : -1
+      return [v.x - lx * off, off, v.z - lz * off] as const
+    })
+    const [a, b, d] = local
     const ux = b[0] - a[0]
     const uy = b[1] - a[1]
     const uz = b[2] - a[2]
     const vx = d[0] - a[0]
     const vy = d[1] - a[1]
     const vz = d[2] - a[2]
-    const cx = uy * vz - uz * vy
-    const cy = uz * vx - ux * vz
-    const cz = ux * vy - uy * vx
-    const order = cx * nx + cy * ny + cz * nz < 0 ? [0, 2, 1] : [0, 1, 2]
+    let nx = uy * vz - uz * vy
+    let ny = uz * vx - ux * vz
+    let nz = ux * vy - uy * vx
+    const flip = nx * hx + ny * hy + nz * hz < 0
+    if (flip) {
+      nx = -nx
+      ny = -ny
+      nz = -nz
+    }
+    const nLen = Math.sqrt(nx * nx + ny * ny + nz * nz)
+    if (nLen > 1e-8) {
+      nx /= nLen
+      ny /= nLen
+      nz /= nLen
+    } else {
+      const hLen = Math.sqrt(hx * hx + hy * hy + hz * hz) || 1
+      nx = hx / hLen
+      ny = hy / hLen
+      nz = hz / hLen
+    }
+    const order = flip ? [0, 2, 1] : [0, 1, 2]
     for (const o of order) {
-      const [p, k] = pts[o]
-      pos.push(p[0], 0, p[1])
+      const v = pts[o]
+      pos.push(v.x, 0, v.z)
       nor.push(nx, ny, nz)
-      kind.push(k)
+      kind.push(v.k)
       cid.push(c.i)
       ctr.push(c.x, c.z)
+      dyAttr.push(v.dy)
+      leanAttr.push(lx, lz)
+      toneAttr.push(face.tone)
+      wearAttr.push(v.rim, v.chip)
     }
   }
 
-  for (const c of cells) {
-    const poly = c.poly
-    const m = poly.length
+  for (let idx = 0; idx < cells.length; idx++) {
+    const c = cells[idx]
+    const face = faces[idx]
+    const ring = face.ring
+    const m = ring.length
     if (m < 3) continue
-    const cc: [number, number] = [c.x, c.z]
-    const side = shrink(poly, cc, GAP)
-    const topP = shrink(poly, cc, GAP + CHAMFER)
 
-    for (let i = 1; i < m - 1; i++) {
-      tri([[topP[0], 0], [topP[i], 0], [topP[i + 1], 0]], 0, 1, 0, c)
+    const tx = face.tilt[0]
+    const tz = face.tilt[1]
+    const plainDropLimit = face.drop * 1.25
+    const inner: VertexSpec[] = new Array(m)
+    const outerTop: VertexSpec[] = new Array(m)
+    const outerBot: VertexSpec[] = new Array(m)
+    let rSum = 0
+
+    for (let i = 0; i < m; i++) {
+      const rv = ring[i]
+      const dx = rv.x - c.x
+      const dz = rv.z - c.z
+      const r = Math.sqrt(dx * dx + dz * dz) || 1
+      rSum += r
+      const f = Math.max(0.35, (r - rv.inset) / r)
+      const ix = c.x + dx * f
+      const iz = c.z + dz * f
+      const dyTop = tx * (ix - c.x) + tz * (iz - c.z)
+      const dyCham = tx * dx + tz * dz - rv.drop
+      const chip = Math.max(0, Math.min(1, (rv.drop - plainDropLimit) / 0.08))
+
+      inner[i] = { x: ix, z: iz, k: 0, dy: dyTop, rim: 0, chip: chip * 0.65 }
+      outerTop[i] = { x: rv.x, z: rv.z, k: 1, dy: dyCham, rim: 0, chip }
+      outerBot[i] = { x: rv.x, z: rv.z, k: 2, dy: 0, rim: 0, chip: 0 }
+    }
+
+    const rAvg = rSum / m
+    const centerV: VertexSpec = {
+      x: c.x,
+      z: c.z,
+      k: 0,
+      dy: 0,
+      rim: rAvg / Math.max(face.chamfer, 1e-4),
+      chip: 0,
     }
 
     for (let i = 0; i < m; i++) {
       const j = (i + 1) % m
-      const ex = side[j][0] - side[i][0]
-      const ez = side[j][1] - side[i][1]
-      const len = Math.hypot(ex, ez) || 1
+      tri(centerV, inner[i], inner[j], 0, 1, 0, c, face)
+
+      const ex = ring[j].x - ring[i].x
+      const ez = ring[j].z - ring[i].z
+      const len = Math.sqrt(ex * ex + ez * ez) || 1
       let ox = ez / len
       let oz = -ex / len
-      const mx = (side[i][0] + side[j][0]) / 2 - c.x
-      const mz = (side[i][1] + side[j][1]) / 2 - c.z
+      const mx = (ring[i].x + ring[j].x) * 0.5 - c.x
+      const mz = (ring[i].z + ring[j].z) * 0.5 - c.z
       if (ox * mx + oz * mz < 0) {
         ox = -ox
         oz = -oz
       }
-      const inv = 1 / Math.hypot(ox, 1, oz)
-      const cnx = ox * inv
-      const cny = inv
-      const cnz = oz * inv
-      const q0 = topP[i]
-      const q1 = topP[j]
-      const s0 = side[i]
-      const s1 = side[j]
-      tri([[q0, 0], [s0, 1], [s1, 1]], cnx, cny, cnz, c)
-      tri([[q0, 0], [s1, 1], [q1, 0]], cnx, cny, cnz, c)
-      tri([[s0, 1], [s0, 2], [s1, 2]], ox, 0, oz, c)
-      tri([[s0, 1], [s1, 2], [s1, 1]], ox, 0, oz, c)
+      tri(inner[i], outerTop[i], outerTop[j], ox, 1, oz, c, face)
+      tri(inner[i], outerTop[j], inner[j], ox, 1, oz, c, face)
+      tri(outerTop[i], outerBot[i], outerBot[j], ox, 0, oz, c, face)
+      tri(outerTop[i], outerBot[j], outerTop[j], ox, 0, oz, c, face)
     }
   }
 
@@ -141,6 +222,10 @@ function buildGeometry(cells: Cell[]): THREE.BufferGeometry {
   g.setAttribute('aK', new THREE.Float32BufferAttribute(kind, 1))
   g.setAttribute('aCell', new THREE.Float32BufferAttribute(cid, 1))
   g.setAttribute('aCtr', new THREE.Float32BufferAttribute(ctr, 2))
+  g.setAttribute('aDy', new THREE.Float32BufferAttribute(dyAttr, 1))
+  g.setAttribute('aLean', new THREE.Float32BufferAttribute(leanAttr, 2))
+  g.setAttribute('aTone', new THREE.Float32BufferAttribute(toneAttr, 1))
+  g.setAttribute('aWear', new THREE.Float32BufferAttribute(wearAttr, 2))
   return g
 }
 
@@ -171,34 +256,78 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   ;(mat as THREE.MeshStandardMaterial & { defines?: Record<string, number> }).defines = defines
 
-  const cacheKey = `basalt-field-v1-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v2-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
-uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN; uniform vec4 uDark[4];
-varying vec4 vA; varying vec4 vB; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed;
+uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uFracture, uEdgeWear; uniform vec4 uDark[4];
+varying vec4 vA; varying vec4 vB; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec2 vWear;
 float veinLineF; vec3 veinEmF;
+#ifdef DETAIL_SURFACE
 ${NOISE_GLSL}
+vec3 triWeights(vec3 n) {
+  vec3 w = abs(n);
+  w = max(w - 0.2, 0.0);
+  return w / max(w.x + w.y + w.z, 1e-4);
+}
+float triNoise(vec3 p, vec3 w) {
+  return snoise(vec3(p.yz, 0.0)) * w.x
+       + snoise(vec3(p.xz, 13.7)) * w.y
+       + snoise(vec3(p.xy, 27.3)) * w.z;
+}
+#endif
 ` +
       s.fragmentShader
         .replace(
           '#include <color_fragment>',
           /* glsl */ `#include <color_fragment>
+  veinLineF = 0.0;
+  veinEmF = vec3(0.0);
   float isTop = step(0.95, vNo.y);
-  float isCham = step(0.2, vNo.y) * (1.0 - isTop);
-  float seed = vSeed;
+  float isCham = step(0.08, vNo.y) * (1.0 - isTop);
   float isSide = 1.0 - isTop - isCham;
+  float seed = vSeed;
   float wallF = step(1.5, vB.w);
-  // Blue-teal slate tops, navy-charcoal sides; per column tone; darker lower down.
-  float tone = 0.84 + 0.32 * fract(seed * 7.13);
-  float band = snoise(vec3(atan(vWp.z - vCtr.y, vWp.x - vCtr.x) * 2.0 + seed * 30.0, vWp.y * 1.4, seed * 9.0));
+  // Blue-teal slate tops, navy-charcoal sides; per-column tone; darker lower down.
+  float tone = 1.0 + vTone;
   vec3 topC = vec3(0.205, 0.275, 0.305), sideC = vec3(0.15, 0.175, 0.215);
-  vec3 col = mix(sideC * (0.84 + 0.16 * band), topC, isTop + isCham) * tone;
-  col *= mix(clamp(1.0 - vDepth * 0.13, 0.3, 1.0), 1.0, isTop + isCham);
-  float mott = snoise(vec3(vWp.xz * 1.7, seed * 3.0)) * 0.5 + snoise(vec3(vWp.xz * 5.0, seed)) * 0.25;
-  col *= mix(1.0, 0.93 + 0.1 * mott, isTop);
+  vec3 col = mix(sideC, topC, isTop + isCham) * tone;
+  col *= mix(clamp(1.0 - vDepth * uLowerDarken, 0.3, 1.0), 1.0, isTop + isCham);
+#ifdef DETAIL_SURFACE
+  vec3 colOff = vec3(seed * 37.1, seed * 19.3, seed * 53.7);
+  vec3 tw = triWeights(vNo);
+  // Sides: faint vertical banding (stretched along y).
+  float band = triNoise((vWp + colOff) * vec3(4.5, 0.55, 4.5), tw);
+  col *= mix(1.0, 1.0 + band * uBanding, isSide);
+  // Tops: soft two-octave blotchy mottling.
+  vec3 mp = vWp + colOff * 0.15;
+  float mott = snoise(vec3(mp.xz * 1.4, seed * 3.0)) * 0.6 + snoise(vec3(mp.xz * 3.6, seed * 7.0 + 4.1)) * 0.3;
+  col *= mix(1.0, 0.95 + 0.1 * mott, isTop);
+  // All faces: fine soft grit faded out at distance with fwidth.
+  vec3 gp = (vWp + colOff) * 14.0;
+  float gFade = 1.0 - smoothstep(0.35, 1.2, length(fwidth(gp)));
+  float grit = triNoise(gp, tw) * gFade;
+  col *= 1.0 + grit * uGrit;
+  // All faces: sparse hairline fractures (ridged noise, fwidth anti-aliased and distance-faded).
+  vec3 fScale = mix(vec3(2.4, 0.55, 2.4), vec3(1.5, 1.5, 1.5), isTop + isCham);
+  float fn = triNoise((vWp + colOff * 0.37) * fScale, tw);
+  float fDist = abs(fn);
+  float fw = max(fwidth(fn), 1e-4);
+  float fFade = 1.0 - smoothstep(0.08, 0.28, fw);
+  float fMask = smoothstep(0.42, 0.68, triNoise((vWp + colOff * 0.23) * 0.55 + 11.3, tw));
+  float outerLine = (1.0 - smoothstep(0.015, 0.015 + fw * 1.4 + 0.018, fDist)) * fMask * fFade;
+  float coreLine = (1.0 - smoothstep(0.0, fw * 0.9 + 0.008, fDist)) * fMask * fFade;
+  float paleEdge = max(0.0, outerLine - coreLine);
+  col = mix(col, col * 1.32 + vec3(0.035, 0.04, 0.045), paleEdge * uFracture);
+  col = mix(col, col * 0.55, coreLine * uFracture * 0.9);
+#endif
   col = mix(col, col * vec3(0.9, 1.03, 1.05), vB.y * isTop);
-  col *= mix(1.0, 1.06, isCham);
+  // Edge wear (always on): pale worn chamfer and top outer rim, plus paler freshly broken chips.
+  float topRim = (1.0 - smoothstep(0.0, 1.0, vWear.x)) * isTop;
+  float rimWear = clamp(isCham + topRim * 0.75, 0.0, 1.0);
+  col = mix(col, col * (1.0 + uEdgeWear * 1.35) + vec3(0.04, 0.048, 0.052) * uEdgeWear, rimWear);
+  float chipFresh = clamp(vWear.y * (isCham + isSide * 0.5 + isTop * 0.3), 0.0, 1.0);
+  col = mix(col, col * 1.18 + vec3(0.02, 0.024, 0.028), chipFresh * 0.75);
   // Walls sit darker than the floor so the walkable stone reads first.
   col *= mix(1.0, 0.3, wallF * (isTop + isCham));
   // Beyond the room the stone falls away into darkness.
@@ -209,22 +338,6 @@ ${NOISE_GLSL}
   col *= mix(1.0, vB.x, isTop + isCham * 0.7);
   col *= mix(0.22, 1.0, smoothstep(-2.2, -0.2, vA.x));
   float rimD = length(vWp.xz - vCtr);
-  // Kintsugi seams: gold runs along the seams between columns in long winding paths.
-  float path = abs(snoise(vec3(vWp.xz * 0.28, 1.7)));
-  float pathMask = smoothstep(-0.1, 0.4, snoise(vec3(vWp.xz * 0.09, 4.2)));
-  float seam = (1.0 - smoothstep(0.018, 0.042, path)) * pathMask;
-  float seamF = seam * (isCham + isSide * (1.0 - smoothstep(0.05, 0.4, vDepth)));
-  // A few thin cracks across tops, and rare veins down the sides.
-  vec3 q = vec3(vWp.x, vWp.y * (1.0 - isTop) + seed * 40.0 * (1.0 - isTop), vWp.z);
-  float n1 = snoise(q * vec3(0.7, 0.45, 0.7) + vec3(3.1, 0.0, 7.7));
-  float w = fwidth(n1);
-  float crack = (1.0 - smoothstep(0.0, w * 1.1 + 0.008, abs(n1))) * smoothstep(0.35, 0.7, snoise(q * 0.15 + 11.0)) * mix(step(seed, 0.1) * 0.8, 1.0, isTop) * (1.0 - smoothstep(0.06, 0.25, w));
-  crack *= 1.0 - step(0.0, outD);
-  veinLineF = clamp(max(seamF, crack), 0.0, 1.0) * uVein;
-  vec3 gold = vec3(0.72, 0.54, 0.23);
-  col = mix(col, gold, veinLineF * 0.8);
-  float breathe = 0.55 + 0.25 * sin(uTime * 0.8 + vWp.x * 0.5 + vWp.z * 0.4);
-  veinEmF = gold * veinLineF * (breathe * uSeam * 0.4 + uPulse * 4.0) * max(0.0, 1.0 - max(outD, 0.0) * 0.6);
   // Magical darkness: inside a patch, light simply stops.
   float dark = 0.0;
   for (int k = 0; k < 4; k++) { vec4 d = uDark[k]; dark = max(dark, d.w * (1.0 - step(d.z, length(vWp.xz - d.xy)))); }
@@ -243,7 +356,7 @@ ${NOISE_GLSL}
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.2, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.35, veinLineF); roughnessFactor = mix(roughnessFactor, 1.0, dark);',
+          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.35, veinLineF); roughnessFactor = mix(roughnessFactor, 1.0, dark);',
         )
         .replace(
           '#include <metalnessmap_fragment>',
@@ -259,13 +372,13 @@ ${NOISE_GLSL}
 
 function makeDepthMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshDepthMaterial {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-  injectFieldVertex(m, 'basalt-field-depth-v1', uniforms)
+  injectFieldVertex(m, 'basalt-field-depth-v2', uniforms)
   return m
 }
 
 function makeNormalMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshNormalMaterial {
   const m = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
-  injectFieldVertex(m, 'basalt-field-normal-v1', uniforms)
+  injectFieldVertex(m, 'basalt-field-normal-v2', uniforms)
   return m
 }
 
@@ -316,9 +429,14 @@ export class ColumnField {
       ...uniforms,
       uCellA: { value: this.texA },
       uCellB: { value: this.texB },
-      uCh: { value: CHAMFER },
+      uLowerDarken: { value: FACES.lowerDarken },
+      uBanding: { value: FACES.banding },
+      uGrit: { value: FACES.grit },
+      uFracture: { value: FACES.fracture },
+      uEdgeWear: { value: FACES.edgeWear },
     }
-    this.geometry = buildGeometry(stone.cells)
+    const faces = columnFaces(stone.cells, (c) => isPlayableCell(c, stone.plan), FACES, this.detail.chips)
+    this.geometry = buildGeometry(stone.cells, faces)
     this.material = makeMaterial(fieldUniforms, this.detail)
     this.depthMaterial = makeDepthMaterial(fieldUniforms)
     this.normalMaterial = makeNormalMaterial(fieldUniforms)
@@ -362,15 +480,7 @@ export class ColumnField {
     const B = this.dataB
     for (const c of stone.cells) {
       const s = c.sx >= 0 && c.sy >= 0 ? sq[c.sy * n + c.sx] : null
-      const playable =
-        s !== null &&
-        s.kind !== 'wall' &&
-        s.kind !== 'void' &&
-        !(s.kind === 'block' && s.top - s.h > 1.2) &&
-        c.sx > 0 &&
-        c.sy > 0 &&
-        c.sx < n - 1 &&
-        c.sy < n - 1
+      const playable = isPlayableCell(c, stone.plan)
       const wallish = !s || s.kind === 'wall' || (s.kind === 'block' && Boolean(s.wallish))
       // B.w: 2 = wall/outside (cutaway + darker top, no grid), 1 = in-room floor/door/entry (grid), 0 = void/tall obstacle.
       const grid = wallish ? 2 : s && (playable || s.kind === 'door' || s.kind === 'entry') ? 1 : 0

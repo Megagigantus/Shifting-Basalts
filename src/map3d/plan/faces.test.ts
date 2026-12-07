@@ -1,0 +1,148 @@
+import fieldText from '../scene/field.ts?raw'
+import { describe, expect, it } from 'vitest'
+import { placeMap } from '../../rules/battleMap'
+import { generateEncounter } from '../../rules/encounters'
+import { roomLook } from '../../rules/map3dLook'
+import { generateRoom, playerView, type Room } from '../../rules/rooms'
+import { buildStone, type Stone } from './build'
+import { columnFaces, FACES } from './faces'
+import facesText from './faces.ts?raw'
+import type { Cell } from './lattice'
+import { seeded } from './seeded'
+
+function look(seed: number) {
+  const r = seeded(seed)
+  const base = generateRoom(2, seed, 'combat', r)
+  const room: Room = { ...base, encounter: generateEncounter(2, false, [6, 6, 6, 6], 6, r) }
+  room.map = placeMap(room, r)
+  return roomLook(playerView(room), 'run-faces')!
+}
+
+function isWalkable(c: Cell, plan: Stone['plan']): boolean {
+  const { n, sq } = plan
+  const s = c.sx >= 0 && c.sy >= 0 ? sq[c.sy * n + c.sx] : null
+  return (
+    s !== null &&
+    s.kind !== 'wall' &&
+    s.kind !== 'void' &&
+    !(s.kind === 'block' && s.top - s.h > 1.2) &&
+    c.sx > 0 &&
+    c.sy > 0 &&
+    c.sx < n - 1 &&
+    c.sy < n - 1
+  )
+}
+
+describe('columnFaces', () => {
+  const stone = buildStone(look(5))
+  const walk = (c: Cell) => isWalkable(c, stone.plan)
+
+  it('produces identical output twice for the same cells', () => {
+    const a = columnFaces(stone.cells, walk)
+    const b = columnFaces(stone.cells, walk)
+    expect(a).toEqual(b)
+  })
+
+  it('keeps chamfer, drop, tilt slope, lean, and tone inside the faces config ranges', () => {
+    const faces = columnFaces(stone.cells, walk)
+    expect(faces.length).toBe(stone.cells.length)
+
+    let walkableCount = 0
+    for (let i = 0; i < stone.cells.length; i++) {
+      const c = stone.cells[i]
+      const f = faces[i]
+      const isW = walk(c)
+      if (isW) walkableCount++
+
+      expect(f.chamfer).toBeGreaterThanOrEqual(FACES.chamfer[0])
+      expect(f.chamfer).toBeLessThanOrEqual(FACES.chamfer[1])
+      expect(f.drop).toBeGreaterThanOrEqual(FACES.chamferDrop[0])
+      expect(f.drop).toBeLessThanOrEqual(FACES.chamferDrop[1])
+
+      const tiltSlope = Math.sqrt(f.tilt[0] * f.tilt[0] + f.tilt[1] * f.tilt[1])
+      expect(tiltSlope).toBeLessThanOrEqual((isW ? FACES.floorTilt : FACES.topTilt) + 1e-9)
+
+      const leanMag = Math.sqrt(f.lean[0] * f.lean[0] + f.lean[1] * f.lean[1])
+      expect(leanMag).toBeLessThanOrEqual(FACES.lean + 1e-9)
+
+      expect(Math.abs(f.tone)).toBeLessThanOrEqual(FACES.toneRange + 1e-9)
+    }
+    expect(walkableCount).toBeGreaterThan(0)
+  })
+
+  it('separates neighbouring column tones by toneMinStep for at least 95% of pairs with no exact ties', () => {
+    const faces = columnFaces(stone.cells, walk)
+    let totalPairs = 0
+    let separatedPairs = 0
+
+    for (const c of stone.cells) {
+      for (const j of c.nb) {
+        if (j <= c.i) continue
+        totalPairs++
+        const diff = Math.abs(faces[c.i].tone - faces[j].tone)
+        expect(diff).toBeGreaterThan(0)
+        if (diff >= FACES.toneMinStep - 1e-9) separatedPairs++
+      }
+    }
+
+    expect(totalPairs).toBeGreaterThan(0)
+    expect(separatedPairs / totalPairs).toBeGreaterThanOrEqual(0.95)
+  })
+
+  it('omits chips when chips=false and chips roughly chipChance of non-walkable corners when chips=true', () => {
+    const noChips = columnFaces(stone.cells, walk, FACES, false)
+    const withChips = columnFaces(stone.cells, walk, FACES, true)
+    const segs = Math.max(1, Math.floor(FACES.ringSegments))
+
+    for (let i = 0; i < stone.cells.length; i++) {
+      const f = noChips[i]
+      for (const v of f.ring) {
+        expect(v.drop).toBeLessThanOrEqual(f.drop * 1.25 + 1e-9)
+        expect(v.drop).toBeGreaterThanOrEqual(f.drop * 0.75 - 1e-9)
+      }
+    }
+
+    let nonWalkCorners = 0
+    let chippedNonWalkCorners = 0
+    for (let i = 0; i < stone.cells.length; i++) {
+      const c = stone.cells[i]
+      if (walk(c) || c.poly.length < 3) continue
+      const m = c.poly.length
+      for (let k = 0; k < m; k++) {
+        nonWalkCorners++
+        const ri = k * segs
+        if (withChips[i].ring[ri].drop > noChips[i].ring[ri].drop + 1e-6) {
+          chippedNonWalkCorners++
+        }
+      }
+    }
+
+    expect(nonWalkCorners).toBeGreaterThan(0)
+    expect(chippedNonWalkCorners).toBeGreaterThan(0)
+    const rate = chippedNonWalkCorners / nonWalkCorners
+    expect(rate).toBeGreaterThanOrEqual(FACES.chipChance - 0.06)
+    expect(rate).toBeLessThanOrEqual(FACES.chipChance + 0.06)
+  })
+
+  it('keeps every inner ring vertex at least 35% of the outer radius from the column centre', () => {
+    const faces = columnFaces(stone.cells, walk, FACES, true)
+    for (let i = 0; i < stone.cells.length; i++) {
+      const c = stone.cells[i]
+      const f = faces[i]
+      for (const v of f.ring) {
+        const dx = v.x - c.x
+        const dz = v.z - c.z
+        const r = Math.sqrt(dx * dx + dz * dz)
+        expect(v.inset).toBeGreaterThanOrEqual(0)
+        expect(r - v.inset).toBeGreaterThanOrEqual(r * 0.35 - 1e-9)
+      }
+    }
+  })
+
+  it('contains no banned Math calls in faces.ts or field.ts and no rendering imports in faces.ts', () => {
+    const bannedMath = /\bMath\.(random|sin|cos|tan|pow|exp|log|hypot)\b/
+    expect(facesText).not.toMatch(bannedMath)
+    expect(fieldText).not.toMatch(bannedMath)
+    expect(facesText).not.toMatch(/concepts\/|['"]three['"]|['"]react['"]|['"]react-dom['"]/)
+  })
+})
