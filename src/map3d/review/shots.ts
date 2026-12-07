@@ -74,6 +74,8 @@ export const REVIEW_SHOTS: ReviewShot[] = [
       ],
     },
     camera: 'low',
+    // Frozen Dec 7, 2026: low across the floor toward the shrine and the north doorway, like basalts-int and thils-shrine.
+    pose: { pos: [1.6, 0.95, 1.4], target: [4.4, 0.35, -2.6], fov: 46 },
   },
 ]
 
