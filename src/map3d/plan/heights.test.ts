@@ -189,6 +189,18 @@ describe('heights', () => {
           plan.doors.some((d) => Math.abs(d.x - c.sx) + Math.abs(d.y - c.sy) === 1) ||
           plan.entry.some((q) => Math.abs(q.x - c.sx) + Math.abs(q.y - c.sy) === 1)
         if (besideOpening) continue
+        // Pilaster shafts come down over the stepped base (engaged columns), so they have no steps.
+        const onNS = c.sy === 0 || c.sy === plan.n - 1
+        const onWE = c.sx === 0 || c.sx === plan.n - 1
+        const along = onNS ? c.sx : c.sy
+        const half = plan.n / 2
+        const alongDist = onNS ? Math.abs(c.x - (c.sx - half + 0.5)) : Math.abs(c.z - (c.sy - half + 0.5))
+        const { pilasterSpacing, pilasterWidth } = map3dData.walls
+        const pilasterShaft =
+          onNS !== onWE &&
+          along % pilasterSpacing === Math.floor(pilasterSpacing / 2) &&
+          alongDist < pilasterWidth / 2
+        if (pilasterShaft) continue
 
         let maxFloorH = -Infinity
         for (const [dx, dy] of [

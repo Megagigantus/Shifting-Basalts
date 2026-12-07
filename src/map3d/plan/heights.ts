@@ -287,13 +287,15 @@ function wallHeight(c: Cell, s: Sq, lx: number, lz: number, plan: Plan): number 
   const base = isWall ? floorAround(plan, c.sx, c.sy) : s.h
   const d = wallFaceDepth(plan, c.x, c.z, c.sx, c.sy)
   const stepCount = WALLS.steps.length
-  if (d < stepCount * WALLS.stepWidth) {
+  const pilasterShaft = isWall && inPilasterShaft(c, lx, lz, n)
+  // A pilaster comes down over the stepped base, so it reads as an engaged column.
+  if (d < stepCount * WALLS.stepWidth && !pilasterShaft) {
     const stepIdx = Math.min(stepCount - 1, Math.floor(d / WALLS.stepWidth))
     const h = base + WALLS.steps[stepIdx] + (c.r1 - 0.5) * 0.06
     return Math.max(h, base + WALLS.steps[0] - 0.05)
   }
 
-  let h = base + s.top + (c.r1 - 0.5) * WALLS.bodyJitter
+  let h = base + s.top + (c.r1 - 0.5) * WALLS.bodyJitter * (pilasterShaft ? 0.3 : 1)
   if (isWall) {
     const doorNear =
       plan.doors.some((door) => Math.abs(door.x - c.sx) + Math.abs(door.y - c.sy) === 1) ||
@@ -305,19 +307,8 @@ function wallHeight(c: Cell, s: Sq, lx: number, lz: number, plan: Plan): number 
     if (doorNear) h += HEIGHTS.doorSideRaise
   }
 
-  const onNS = c.sy === 0 || c.sy === n - 1
-  const onWE = c.sx === 0 || c.sx === n - 1
-  let isPilasterSq = false
-  if (isWall && onNS !== onWE) {
-    const along = onNS ? c.sx : c.sy
-    if (along % WALLS.pilasterSpacing === Math.floor(WALLS.pilasterSpacing / 2)) {
-      isPilasterSq = true
-      const alongDist = onNS ? Math.abs(lx) : Math.abs(lz)
-      if (alongDist < WALLS.pilasterWidth / 2) {
-        h += WALLS.pilasterRaise
-      }
-    }
-  }
+  const isPilasterSq = isWall && isPilasterSquare(c, n)
+  if (pilasterShaft) h += WALLS.pilasterRaise
 
   if (!isPilasterSq && hash2(c.sx, c.sy, WALL_BREAK_SALT) < WALLS.brokenChance) {
     const t = hash2(c.sx, c.sy, WALL_BREAK_SALT + 1)
@@ -326,6 +317,22 @@ function wallHeight(c: Cell, s: Sq, lx: number, lz: number, plan: Plan): number 
   }
 
   return Math.max(h, base + (isWall ? 2.0 : 1.0))
+}
+
+/** A non-corner grid-border wall square on the regular pilaster rhythm. */
+function isPilasterSquare(c: Cell, n: number): boolean {
+  const onNS = c.sy === 0 || c.sy === n - 1
+  const onWE = c.sx === 0 || c.sx === n - 1
+  if (onNS === onWE) return false
+  const along = onNS ? c.sx : c.sy
+  return along % WALLS.pilasterSpacing === Math.floor(WALLS.pilasterSpacing / 2)
+}
+
+/** Within the pilaster band of a pilaster square (measured along the wall from the square centre). */
+function inPilasterShaft(c: Cell, lx: number, lz: number, n: number): boolean {
+  if (!isPilasterSquare(c, n)) return false
+  const onNS = c.sy === 0 || c.sy === n - 1
+  return (onNS ? Math.abs(lx) : Math.abs(lz)) < WALLS.pilasterWidth / 2
 }
 
 function floorAround(plan: Plan, x: number, y: number): number {
