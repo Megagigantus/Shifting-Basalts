@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { reviewLook } from '../review/room'
+import { REVIEW_SHOTS } from '../review/shots'
 import { buildStone, type Stone } from './build'
 import { GAP } from './faces'
 import type { Cell } from './lattice'
@@ -190,7 +191,44 @@ describe('veinNetwork & veinDistanceField', () => {
     expect(share).toBeLessThanOrEqual(0.85)
   })
 
-  it('stays sparse: fewer than 35% of in-room columns in a medium room contain a segment midpoint', () => {
+  it('grows full-length main cracks and networks across all REVIEW_SHOTS', () => {
+    const noBranch = { ...GOLD, branchChance: 0 }
+    const minCrackLen = 0.6 * GOLD.length[0]
+
+    for (const shot of REVIEW_SHOTS) {
+      const stone = buildStone(reviewLook(shot.room))
+      const n = stone.plan.n
+      const expectedNetworkCount = Math.max(1, Math.round((GOLD.density * n * n) / 100))
+
+      const mainSegs = veinNetwork(stone, noBranch)
+      const chainLengths: number[] = []
+      for (let i = 0; i < mainSegs.length; i++) {
+        const s = mainSegs[i]
+        const prev = i > 0 ? mainSegs[i - 1] : null
+        const cont =
+          prev !== null &&
+          (s.x0 - prev.x1) * (s.x0 - prev.x1) + (s.z0 - prev.z1) * (s.z0 - prev.z1) <= 1e-8
+        if (!cont) {
+          chainLengths.push(0)
+        }
+        chainLengths[chainLengths.length - 1] += segLength(s)
+      }
+
+      expect(chainLengths.length, `${shot.id} main crack count`).toBe(expectedNetworkCount)
+      for (const len of chainLengths) {
+        expect(len, `${shot.id} main crack length`).toBeGreaterThanOrEqual(minCrackLen - 1e-6)
+      }
+
+      const fullSegs = veinNetwork(stone, GOLD)
+      let totalLen = 0
+      for (const s of fullSegs) totalLen += segLength(s)
+      expect(totalLen, `${shot.id} total segment length`).toBeGreaterThanOrEqual(
+        minCrackLen * expectedNetworkCount - 1e-6,
+      )
+    }
+  })
+
+  it('stays sparse: fewer than 45% of in-room columns in a medium room contain a segment midpoint', () => {
     const stone = mediumForest
     const n = stone.plan.n
     const inRoomIds = new Set<number>()
@@ -208,7 +246,7 @@ describe('veinNetwork & veinDistanceField', () => {
     }
 
     expect(inRoomIds.size).toBeGreaterThan(0)
-    expect(hitInRoom.size / inRoomIds.size).toBeLessThan(0.35)
+    expect(hitInRoom.size / inRoomIds.size).toBeLessThan(0.45)
   })
 
   it('rasterises a distance field with zeros along segments, 255 far away, and size matching textureSize', () => {

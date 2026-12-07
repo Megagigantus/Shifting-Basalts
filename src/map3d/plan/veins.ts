@@ -40,13 +40,27 @@ export const GOLD: GoldConfig = map3dData.gold as unknown as GoldConfig
 const VERTEX_EPS = 1e-3
 const VERTEX_EPS2 = VERTEX_EPS * VERTEX_EPS
 const DEG_TO_HALF_RAD = Math.PI / 360
+const TURN_ANGLES = [45, -45, 90, -90, 135, -135] as const
+const MAX_MAIN_TRIES = 6
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t
 }
 
-/** Rotate a unit 2D direction by `deg` degrees (|deg| <= 90) without trig functions. */
+/** Rotate a unit 2D direction by `deg` degrees without trig functions. */
 function rotateDir(dx: number, dz: number, deg: number): [number, number] {
+  while (deg > 90) {
+    const nx = -dz
+    dz = dx
+    dx = nx
+    deg -= 90
+  }
+  while (deg < -90) {
+    const nx = dz
+    dz = -dx
+    dx = nx
+    deg += 90
+  }
   const u = deg * DEG_TO_HALF_RAD
   const u2 = u * u
   // Polynomial approximation of tan(u) = u + u^3/3 + 2u^5/15, accurate for |deg| <= 90.
@@ -209,13 +223,14 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
     baseWidth: number,
     taper: boolean,
     allowBranch: boolean,
-  ): void => {
+  ): number => {
     let px = startX
     let pz = startZ
     let curCell = startCell
     let hx = startHx
     let hz = startHz
     let traveled = 0
+    let seamStalls = 0
     const maxSteps = Math.max(4, Math.ceil(targetLen / Math.max(cfg.step * 0.25, 0.02)) + 8)
 
     const widthAt = (dist: number): number => {
@@ -225,11 +240,11 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
     }
 
     /** Emit a segment from (px, pz) to (tx, tz), subdividing long edges to ~cfg.step. */
-    const advanceTo = (tx: number, tz: number, subdivide: boolean): boolean => {
+    const advanceTo = (tx: number, tz: number, subdivide: boolean): 'ok' | 'done' | 'blocked' => {
       const dx = tx - px
       const dz = tz - pz
       const totalD = Math.sqrt(dx * dx + dz * dz)
-      if (totalD < 1e-5) return true
+      if (totalD < 1e-5) return 'ok'
 
       const pieces = subdivide ? Math.max(1, Math.round(totalD / Math.max(cfg.step, 0.05))) : 1
       for (let p = 1; p <= pieces; p++) {
@@ -251,7 +266,7 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
         const mx = (px + nx) * 0.5
         const mz = (pz + nz) * 0.5
         if (!isValidPoint(nx, nz) || !isValidPoint(mx, mz)) {
-          return false
+          return 'blocked'
         }
 
         const actualLen = Math.sqrt((nx - px) * (nx - px) + (nz - pz) * (nz - pz))
@@ -266,10 +281,10 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
         pz = nz
         traveled += actualLen
         if (hitTarget || traveled >= targetLen - 1e-4) {
-          return false
+          return 'done'
         }
       }
-      return true
+      return 'ok'
     }
 
     for (let step = 0; step < maxSteps && traveled < targetLen - 1e-4; step++) {
@@ -278,10 +293,12 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
       hx = nhx
       hz = nhz
 
-      let ok = true
+      let status: 'ok' | 'done' | 'blocked' = 'ok'
       let didSeam = false
 
       if (rnd() < cfg.seamShare) {
+        const startStepX = px
+        const startStepZ = pz
         const vi = nearVertexIndex(px, pz, curCell.poly)
         if (vi !== -1) {
           // At a polygon vertex: pick the most forward-aligned outgoing edge across curCell and neighbours.
@@ -322,8 +339,10 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
 
           if (best.cell) {
             didSeam = true
-            ok = advanceTo(best.tx, best.tz, true)
-            curCell = best.cell
+            status = advanceTo(best.tx, best.tz, true)
+            if (status !== 'blocked') {
+              curCell = best.cell
+            }
           }
         } else {
           // Inside a cell: raycast forward to the grout boundary, then follow that edge to its forward vertex.
@@ -331,9 +350,9 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
           if (hit) {
             didSeam = true
             if (hit.t > VERTEX_EPS) {
-              ok = advanceTo(hit.x, hit.z, false)
+              status = advanceTo(hit.x, hit.z, false)
             }
-            if (ok && traveled < targetLen - 1e-4) {
+            if (status === 'ok' && traveled < targetLen - 1e-4) {
               const adx = hit.ax - px
               const adz = hit.az - pz
               const aLen = Math.sqrt(adx * adx + adz * adz)
@@ -343,42 +362,89 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
               const aDot = aLen > 1e-4 ? (adx * hx + adz * hz) / aLen : -2
               const bDot = bLen > 1e-4 ? (bdx * hx + bdz * hz) / bLen : -2
               if (aDot >= bDot && aLen > 1e-4) {
-                ok = advanceTo(hit.ax, hit.az, true)
+                status = advanceTo(hit.ax, hit.az, true)
               } else if (bLen > 1e-4) {
-                ok = advanceTo(hit.bx, hit.bz, true)
+                status = advanceTo(hit.bx, hit.bz, true)
               }
             }
           }
         }
+
+        if (didSeam && status === 'ok') {
+          const moved = Math.sqrt((px - startStepX) * (px - startStepX) + (pz - startStepZ) * (pz - startStepZ))
+          if (moved < 1e-3) {
+            seamStalls++
+            if (seamStalls >= 2) {
+              didSeam = false
+              seamStalls = 0
+            }
+          } else {
+            seamStalls = 0
+          }
+        } else {
+          seamStalls = 0
+        }
+      } else {
+        seamStalls = 0
       }
 
       if (!didSeam) {
         const stepLen = Math.min(cfg.step * (0.85 + rnd() * 0.3), Math.max(targetLen - traveled, cfg.step * 0.25))
         const tx = px + hx * stepLen
         const tz = pz + hz * stepLen
-        ok = advanceTo(tx, tz, false)
-        if (ok) {
+        status = advanceTo(tx, tz, false)
+        if (status !== 'blocked') {
           curCell = findCell(px, pz, curCell, cells)
         }
       }
 
-      if (!ok) break
+      if (status === 'blocked') {
+        let recovered = false
+        for (let ti = 0; ti < TURN_ANGLES.length; ti++) {
+          const [thx, thz] = rotateDir(hx, hz, TURN_ANGLES[ti])
+          const tx = px + thx * cfg.step
+          const tz = pz + thz * cfg.step
+          const retryStatus = advanceTo(tx, tz, false)
+          if (retryStatus !== 'blocked') {
+            hx = thx
+            hz = thz
+            curCell = findCell(px, pz, curCell, cells)
+            status = retryStatus
+            recovered = true
+            break
+          }
+        }
+        if (!recovered) break
+      }
+
+      if (status === 'done') break
 
       if (allowBranch && traveled < targetLen - 1e-4 && rnd() < cfg.branchChance) {
         const side = rnd() < 0.5 ? 1 : -1
         const bAngle = side * lerp(cfg.branchAngleDeg[0], cfg.branchAngleDeg[1], rnd())
         const [bhx, bhz] = rotateDir(hx, hz, bAngle)
         const bLen = lerp(cfg.branchLength[0], cfg.branchLength[1], rnd())
-        growCrack(px, pz, curCell, bhx, bhz, bLen, cfg.branchWidth, false, false)
+        const bMark = segments.length
+        const bTraveled = growCrack(px, pz, curCell, bhx, bhz, bLen, cfg.branchWidth, false, false)
+        if (bTraveled < bLen * 0.5) {
+          segments.length = bMark
+        }
       }
     }
+
+    return traveled
   }
 
   for (let ni = 0; ni < netCount; ni++) {
-    const startCell = inRoom[Math.floor(rnd() * inRoom.length)]
-    const [hx, hz] = randomDir(rnd)
-    const len = lerp(cfg.length[0], cfg.length[1], rnd())
-    growCrack(startCell.x, startCell.z, startCell, hx, hz, len, cfg.width, true, true)
+    for (let attempt = 0; attempt < MAX_MAIN_TRIES; attempt++) {
+      const mark = segments.length
+      const startCell = inRoom[Math.floor(rnd() * inRoom.length)]
+      const [hx, hz] = randomDir(rnd)
+      const len = lerp(cfg.length[0], cfg.length[1], rnd())
+      const traveled = growCrack(startCell.x, startCell.z, startCell, hx, hz, len, cfg.width, true, true)
+      if (traveled >= len * 0.6) break
+      segments.length = mark
+    }
   }
 
   return segments
