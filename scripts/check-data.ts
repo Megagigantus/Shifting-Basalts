@@ -973,8 +973,8 @@ if (!quality || typeof quality !== 'object') {
 }
 
 // 3D per-room lighting (map-3d.json lighting). Keep in sync with src/map3d/scene/stage.ts.
-const LIGHTING_COLOR_KEYS = ['keyColor', 'hemiSky', 'hemiGround', 'rimColor'] as const
-const LIGHTING_NONNEG_KEYS = ['keyIntensity', 'hemiIntensity', 'rimIntensity', 'seam', 'exposure'] as const
+const LIGHTING_COLOR_KEYS = ['keyColor', 'hemiSky', 'hemiGround', 'rimColor', 'uplightColor'] as const
+const LIGHTING_NONNEG_KEYS = ['keyIntensity', 'hemiIntensity', 'rimIntensity', 'seam', 'exposure', 'uplight', 'uplightHeight'] as const
 const LIGHTING_ALLOWED_KEYS = new Set<string>([
   ...LIGHTING_COLOR_KEYS,
   ...LIGHTING_NONNEG_KEYS,

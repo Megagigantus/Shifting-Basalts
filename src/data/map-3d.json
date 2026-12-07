@@ -435,7 +435,10 @@
       "rimColor": [0.498, 0.576, 0.722],
       "rimIntensity": 0.35,
       "seam": 1,
-      "exposure": 0.88
+      "exposure": 0.88,
+      "uplight": 0,
+      "uplightColor": [1, 0.72, 0.3],
+      "uplightHeight": 1.4
     },
     "rooms": {
       "dim-seam-light": {
@@ -460,7 +463,8 @@
       "golden-light": {
         "keyIntensity": 0.8,
         "hemiGround": [0.541, 0.353, 0.094],
-        "seam": 2.4
+        "seam": 2.4,
+        "uplight": 1.6
       }
     }
   }
