@@ -591,7 +591,7 @@ describe('heights', () => {
     }
   })
 
-  it('adds broken rim ledges along split-chamber void edges while keeping most void columns at voidDepth', () => {
+  it('follows void.rim.voidLedges on split-chamber void edges (clean sheer chasm when off)', () => {
     const look = reviewLook({
       seed: 120,
       floor: 1,
@@ -633,8 +633,14 @@ describe('heights', () => {
       }
     }
 
-    expect(ledges).toBeGreaterThan(0)
-    expect(atVoidDepth).toBeGreaterThan(ledges)
+    if (map3dData.void.rim.voidLedges) {
+      expect(ledges).toBeGreaterThan(0)
+      expect(atVoidDepth).toBeGreaterThan(ledges)
+    } else {
+      // A clean chasm: every void column drops sheer to voidDepth, with no floating ledges.
+      expect(ledges).toBe(0)
+      expect(atVoidDepth).toBeGreaterThan(0)
+    }
   })
 
   it('gives a pit hole broken ledge columns near its edge and keeps holeDepth in the middle', () => {

@@ -226,7 +226,8 @@
     "contactHeight": 0.5,
     "contactStrength": 0.45,
     "rim": {
-      "_note": "Broken stepped ledges just inside chasm and pit edges (proposed). Width in squares from the walkable edge; drops measured down from the neighbouring floor.",
+      "_note": "Broken stepped ledges just inside chasm and pit edges (proposed). Width in squares from the walkable edge; drops measured down from the neighbouring floor. voidLedges: whether void squares (the chasm, the ring pit) get ledges too; false keeps chasms one clean sheer trench, while trap pit holes always get them.",
+      "voidLedges": false,
       "width": 0.5,
       "drops": [[0.45, 0.9], [1.1, 1.9]],
       "gapChance": 0.25

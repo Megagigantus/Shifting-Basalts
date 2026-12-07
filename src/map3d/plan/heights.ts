@@ -85,7 +85,7 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
       break
     }
     case 'void':
-      h = rimLedge(c, plan, ctx.holes) ?? HEIGHTS.voidDepth
+      h = (RIM.voidLedges ? rimLedge(c, plan, ctx.holes) : null) ?? HEIGHTS.voidDepth
       break
     case 'drop':
       h = s.h + j(HEIGHTS.dropJitter)
