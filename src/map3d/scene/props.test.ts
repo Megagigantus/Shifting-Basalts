@@ -408,7 +408,7 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
   })
 
   it('produces no specs for other terrain ids without props data', () => {
-    const { look, plan } = makePropsRoom(150, ['gate-glass-shards', 'transit-rune-pair', 'inverted-overgrowth'])
+    const { look, plan } = makePropsRoom(150, ['tall-columns', 'hex-dais', 'dead-end-alcoves'])
     expect(look.structure.length).toBeGreaterThan(0)
     expect(propLayout(plan, look, look.seed)).toEqual([])
   })
@@ -458,6 +458,274 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
           expect(mat.emissive.g).toBeLessThan(0.6)
           expect(mat.emissive.b).toBeLessThan(0.6)
         }
+      }
+    }
+
+    props.dispose()
+    expect(props.group.children).toHaveLength(0)
+  })
+})
+
+const FOUR_NEW_TERRAIN = [
+  'transit-rune-pair',
+  'gate-glass-shards',
+  'pool-of-raw-stride-energy',
+  'inverted-overgrowth',
+]
+
+function coneRotatedBounds(spec: PropSpec): { hx: number; hz: number; minY: number; maxY: number } {
+  const m = new THREE.Matrix4().makeRotationFromEuler(
+    new THREE.Euler(spec.rotation[0], spec.rotation[1], spec.rotation[2]),
+  )
+  const e = m.elements
+  const r = spec.size[0] * 0.5
+  const h = spec.size[1]
+  const hx = 0.5 * h * Math.abs(e[4]) + r * Math.hypot(e[0], e[8])
+  const hz = 0.5 * h * Math.abs(e[6]) + r * Math.hypot(e[2], e[10])
+  const tipY = 0.5 * h * e[5]
+  const baseMidY = -0.5 * h * e[5]
+  const baseRadY = r * Math.hypot(e[1], e[9])
+  return {
+    hx,
+    hz,
+    minY: Math.min(tipY, baseMidY - baseRadY),
+    maxY: Math.max(tipY, baseMidY + baseRadY),
+  }
+}
+
+describe('propLayout and TerrainProps for transit runes, gate glass, stride pool, and inverted overgrowth', () => {
+  it('is deterministic for all four new features', () => {
+    for (let seed = 201; seed <= 206; seed++) {
+      const { look, plan } = makePropsRoom(seed, FOUR_NEW_TERRAIN)
+      const a = propLayout(plan, look, look.seed)
+      const b = propLayout(plan, look, look.seed)
+      expect(a).toEqual(b)
+      expect(a.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('keeps every piece and every tube point inside its own square horizontally', () => {
+    const shapes = ['hex-hall', 'column-forest', 'split-chamber']
+    for (let i = 0; i < shapes.length; i++) {
+      const { look, plan } = makePropsRoom(210 + i, FOUR_NEW_TERRAIN, { shape: shapes[i] })
+      const specs = propLayout(plan, look, look.seed)
+      const half = plan.n / 2
+
+      expect(specs.length).toBeGreaterThan(0)
+      for (const spec of specs) {
+        const [gx, gy] = spec.square
+        const cx = gx - half + 0.5
+        const cz = gy - half + 0.5
+
+        if (spec.shape === 'tube') {
+          const pts = spec.points ?? []
+          const r = spec.tubeRadius ?? 0
+          expect(pts.length).toBeGreaterThanOrEqual(2)
+          for (const [px, , pz] of pts) {
+            expect(Math.abs(px - cx) + r).toBeLessThanOrEqual(0.5 + 1e-6)
+            expect(Math.abs(pz - cz) + r).toBeLessThanOrEqual(0.5 + 1e-6)
+          }
+        } else if (spec.shape === 'cone') {
+          const { hx, hz } = coneRotatedBounds(spec)
+          expect(Math.abs(spec.centre[0] - cx) + hx).toBeLessThanOrEqual(0.5 + 1e-6)
+          expect(Math.abs(spec.centre[2] - cz) + hz).toBeLessThanOrEqual(0.5 + 1e-6)
+        } else {
+          const [hx, hz] = specHorizontalHalfSizes(spec)
+          expect(Math.abs(spec.centre[0] - cx) + hx).toBeLessThanOrEqual(0.5 + 1e-6)
+          expect(Math.abs(spec.centre[2] - cz) + hz).toBeLessThanOrEqual(0.5 + 1e-6)
+        }
+      }
+    }
+  })
+
+  it('gives transit-rune-pair two identical runes, one per piece, each with exactly glyphs glyph parts', () => {
+    const cfg = map3dData.props['transit-rune-pair']
+    for (let seed = 220; seed <= 223; seed++) {
+      const { look, plan } = makePropsRoom(seed, ['transit-rune-pair'])
+      const specs = propLayout(plan, look, look.seed)
+      const squares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'transit-rune-pair')
+      expect(squares).toHaveLength(2)
+
+      const half = plan.n / 2
+      const normalizedBySq = squares.map((sqPiece) => {
+        const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+        const cx = sqPiece.x - half + 0.5
+        const cz = sqPiece.y - half + 0.5
+        const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
+        const rings = sqSpecs.filter((s) => s.shape === 'ring')
+        const glyphs = sqSpecs.filter((s) => s.part === 'glyph')
+        expect(rings).toHaveLength(2)
+        expect(glyphs).toHaveLength(cfg.glyphs)
+        return sqSpecs.map((s) => ({
+          part: s.part,
+          shape: s.shape,
+          material: s.material,
+          offset: [
+            Number((s.centre[0] - cx).toFixed(6)),
+            Number((s.centre[1] - sq.h).toFixed(6)),
+            Number((s.centre[2] - cz).toFixed(6)),
+          ],
+          size: s.size,
+          rotation: s.rotation,
+          innerRadius: s.innerRadius,
+        }))
+      })
+
+      expect(normalizedBySq[0]).toEqual(normalizedBySq[1])
+    }
+  })
+
+  it('gives gate-glass-shards a seeded count within count and every shard top under 0.35 above sq.h', () => {
+    const cfg = map3dData.props['gate-glass-shards']
+    for (let seed = 230; seed <= 235; seed++) {
+      const { look, plan } = makePropsRoom(seed, ['gate-glass-shards'])
+      const specs = propLayout(plan, look, look.seed)
+      const squares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'gate-glass-shards')
+      expect(squares.length).toBeGreaterThan(0)
+
+      for (const sqPiece of squares) {
+        const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+        const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
+        expect(sqSpecs.length).toBeGreaterThanOrEqual(cfg.count[0])
+        expect(sqSpecs.length).toBeLessThanOrEqual(cfg.count[1])
+
+        for (const shard of sqSpecs) {
+          expect(shard.shape).toBe('cone')
+          expect(shard.material).toBe('glass')
+          expect(shard.segments).toBeGreaterThanOrEqual(4)
+          expect(shard.segments).toBeLessThanOrEqual(6)
+          const { maxY } = coneRotatedBounds(shard)
+          expect(shard.centre[1] + maxY - sq.h).toBeLessThan(0.35)
+        }
+      }
+    }
+  })
+
+  it('gives pool-of-raw-stride-energy one light, crackles, and its disc at the profile height', () => {
+    const cfg = map3dData.props['pool-of-raw-stride-energy']
+    const profileHeight = map3dData.profiles['pool-of-raw-stride-energy'].height
+    for (let seed = 240; seed <= 245; seed++) {
+      const { look, plan } = makePropsRoom(seed, ['pool-of-raw-stride-energy'])
+      const specs = propLayout(plan, look, look.seed)
+      const squares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'pool-of-raw-stride-energy')
+      expect(squares.length).toBeGreaterThan(0)
+
+      for (const sqPiece of squares) {
+        const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+        const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
+        const lights = sqSpecs.filter((s) => s.shape === 'light')
+        const discs = sqSpecs.filter((s) => s.shape === 'disc')
+        const crackles = sqSpecs.filter((s) => s.shape === 'tube')
+
+        expect(lights).toHaveLength(1)
+        expect(discs).toHaveLength(1)
+        expect(crackles).toHaveLength(cfg.crackles)
+        expect(discs[0].centre[1]).toBeCloseTo(sq.h + profileHeight + 0.02, 6)
+      }
+    }
+  })
+
+  it('keeps every inverted-overgrowth piece at or above sq.h + lowest with exact blades and vines', () => {
+    const cfg = map3dData.props['inverted-overgrowth']
+    for (let seed = 250; seed <= 255; seed++) {
+      const { look, plan } = makePropsRoom(seed, ['inverted-overgrowth'])
+      const specs = propLayout(plan, look, look.seed)
+      const squares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'inverted-overgrowth')
+      expect(squares.length).toBeGreaterThan(0)
+
+      for (const sqPiece of squares) {
+        const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+        const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
+        const blades = sqSpecs.filter((s) => s.part === 'blade')
+        const vines = sqSpecs.filter((s) => s.part === 'vine' && s.shape === 'tube')
+        const leaves = sqSpecs.filter((s) => s.part === 'leaf')
+
+        expect(blades).toHaveLength(cfg.blades)
+        expect(vines).toHaveLength(cfg.vines)
+        expect(leaves).toHaveLength(cfg.vines * cfg.leavesPerVine)
+
+        for (const spec of sqSpecs) {
+          if (spec.shape === 'tube') {
+            const r = spec.tubeRadius ?? 0
+            for (const [, py] of spec.points ?? []) {
+              expect(py - r - sq.h).toBeGreaterThanOrEqual(cfg.lowest - 1e-6)
+            }
+          } else if (spec.shape === 'cone') {
+            const { minY } = coneRotatedBounds(spec)
+            expect(spec.centre[1] + minY - sq.h).toBeGreaterThanOrEqual(cfg.lowest - 1e-6)
+          } else {
+            const halfY = specVerticalHalfSize(spec)
+            expect(spec.centre[1] - halfY - sq.h).toBeGreaterThanOrEqual(cfg.lowest - 1e-6)
+          }
+        }
+      }
+    }
+  })
+
+  it('gives nothing for terrain ids without props data', () => {
+    const { look, plan } = makePropsRoom(260, ['tall-columns', 'narrow-catwalk', 'dead-end-alcoves'])
+    expect(look.structure.length).toBeGreaterThan(0)
+    expect(propLayout(plan, look, look.seed)).toEqual([])
+  })
+
+  it('builds meshes and lights for the four new features with proper G-buffer, shadow, and material settings and disposes cleanly', () => {
+    const { look, plan } = makePropsRoom(270, FOUR_NEW_TERRAIN)
+    const specs = propLayout(plan, look, look.seed)
+    expect(specs.length).toBeGreaterThan(0)
+
+    const props = new TerrainProps(specs)
+    expect(props.group.children).toHaveLength(specs.length)
+
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i]
+      const child = props.group.children[i]
+      if (spec.shape === 'light') {
+        expect(child).toBeInstanceOf(THREE.PointLight)
+        expect((child as THREE.PointLight).castShadow).toBe(false)
+        continue
+      }
+
+      const mesh = child as THREE.Mesh
+      expect(mesh).toBeInstanceOf(THREE.Mesh)
+      if (spec.material === 'rune') {
+        const mat = mesh.material as THREE.MeshStandardMaterial
+        expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial)
+        expect(mat.toneMapped).toBe(true)
+        expect(mat.polygonOffset).toBe(true)
+        expect(mesh.castShadow).toBe(false)
+        expect(mesh.userData.noGBuffer).toBe(true)
+      } else if (spec.material === 'glass') {
+        const mat = mesh.material as THREE.MeshPhysicalMaterial
+        expect(mat).toBeInstanceOf(THREE.MeshPhysicalMaterial)
+        expect(mat.iridescence).toBe(1)
+        expect(mat.iridescenceIOR).toBe(1.3)
+        expect(mat.transparent).toBe(true)
+        expect(mat.flatShading).toBe(true)
+        expect(mat.emissive.r + mat.emissive.g + mat.emissive.b).toBe(0)
+        expect(mesh.castShadow).toBe(true)
+        expect(mesh.receiveShadow).toBe(true)
+        expect(mesh.userData.noGBuffer).not.toBe(true)
+      } else if (spec.material === 'stride') {
+        const mat = mesh.material as THREE.ShaderMaterial
+        expect(mat).toBeInstanceOf(THREE.ShaderMaterial)
+        expect(mat.blending).toBe(THREE.NormalBlending)
+        expect(mat.toneMapped).toBe(true)
+        expect(mesh.castShadow).toBe(false)
+        expect(mesh.userData.noGBuffer).toBe(true)
+      } else if (spec.material === 'strideCrackle') {
+        const mat = mesh.material as THREE.MeshBasicMaterial
+        expect(mat).toBeInstanceOf(THREE.MeshBasicMaterial)
+        expect(mat.blending).toBe(THREE.NormalBlending)
+        expect(mat.toneMapped).toBe(true)
+        expect(mesh.castShadow).toBe(false)
+        expect(mesh.userData.noGBuffer).toBe(true)
+      } else {
+        const mat = mesh.material as THREE.MeshStandardMaterial
+        expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial)
+        expect(mat.emissive.r + mat.emissive.g + mat.emissive.b).toBe(0)
+        expect(mesh.castShadow).toBe(true)
+        expect(mesh.receiveShadow).toBe(true)
+        expect(mesh.userData.noGBuffer).not.toBe(true)
       }
     }
 

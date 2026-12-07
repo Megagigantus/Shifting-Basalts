@@ -29,6 +29,12 @@ export type PropMaterial =
   | 'chalk'
   | 'flower'
   | 'cable'
+  | 'rune'
+  | 'glass'
+  | 'stride'
+  | 'strideCrackle'
+  | 'grass'
+  | 'vine'
 
 export type RgbColor = [number, number, number]
 
@@ -131,6 +137,41 @@ interface HangingCablesConfig {
   ferruleLength: number
 }
 
+interface TransitRunePairConfig {
+  outerRadius: number
+  innerRadius: number
+  lineWidth: number
+  glyphs: number
+  glyphSize: number
+  glow: number
+}
+
+interface GateGlassShardsConfig {
+  count: Range
+  height: Range
+  radius: Range
+  tilt: Range
+  spread: number
+}
+
+interface PoolOfRawStrideEnergyConfig {
+  radius: number
+  glow: number
+  crackles: number
+  lightIntensity: number
+  lightDistance: number
+}
+
+interface InvertedOvergrowthConfig {
+  top: number
+  blades: number
+  bladeLength: Range
+  vines: number
+  vineLength: Range
+  leavesPerVine: number
+  lowest: number
+}
+
 interface PropsData {
   'broken-column-field'?: BrokenColumnFieldConfig
   'collapsed-archway'?: CollapsedArchwayConfig
@@ -139,13 +180,19 @@ interface PropsData {
   'shrine-to-thils'?: ShrineToThilsConfig
   'strider-remains'?: StriderRemainsConfig
   'hanging-cables'?: HangingCablesConfig
+  'transit-rune-pair'?: TransitRunePairConfig
+  'gate-glass-shards'?: GateGlassShardsConfig
+  'pool-of-raw-stride-energy'?: PoolOfRawStrideEnergyConfig
+  'inverted-overgrowth'?: InvertedOvergrowthConfig
 }
 
 const PROPS = map3dData.props as unknown as PropsData
 const GOLD_COLOR = map3dData.gold.color as RgbColor
 const SHRINE_BASE_HEIGHT = map3dData.profiles['shrine-to-thils']?.height ?? 0.3
+const POOL_SURFACE_HEIGHT = (map3dData.profiles['pool-of-raw-stride-energy']?.height ?? -0.18) + 0.02
 
-const FLOOR_RING_LIFT = 0.03
+// Above the tallest floor-top jitter so flat floor lines are never half hidden under a column.
+const FLOOR_RING_LIFT = map3dData.heights.floorJitter + 0.02
 const MAX_GOLD_GLOW = 0.59
 const SHRINE_SPIRAL_GLOW = 0.22
 const DEFAULT_RING_SEGMENTS = 32
@@ -160,12 +207,24 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   chalk: RgbColor
   chalkGlow: number
   cable: RgbColor
+  rune: RgbColor
+  glass: RgbColor
+  strideCore: RgbColor
+  strideEdge: RgbColor
+  grass: RgbColor
+  vine: RgbColor
 }
 const WAX_COLOR = PROP_MATERIALS.wax
 const BRASS_COLOR = PROP_MATERIALS.brass
 const CHALK_COLOR = PROP_MATERIALS.chalk
 const CHALK_GLOW = PROP_MATERIALS.chalkGlow
 const CABLE_COLOR = PROP_MATERIALS.cable
+const RUNE_COLOR = PROP_MATERIALS.rune
+const GLASS_COLOR = PROP_MATERIALS.glass
+const STRIDE_CORE_COLOR = PROP_MATERIALS.strideCore
+const STRIDE_EDGE_COLOR = PROP_MATERIALS.strideEdge
+const GRASS_COLOR = PROP_MATERIALS.grass
+const VINE_COLOR = PROP_MATERIALS.vine
 
 function pieceSeed(roomSeed: number, id: string, x: number, y: number): number {
   let h = (roomSeed ^ 0x811c9dc5) >>> 0
@@ -889,6 +948,286 @@ function layoutHangingCables(
   }
 }
 
+function layoutTransitRunePair(
+  cfg: TransitRunePairConfig,
+  cx: number,
+  cz: number,
+  floorY: number,
+  square: [number, number],
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const ringY = floorY + FLOOR_RING_LIFT
+  const outerRingOuter = Math.min(SQUARE_HALF_LIMIT, cfg.outerRadius + cfg.lineWidth * 0.5)
+  const outerRingInner = Math.max(0.005, outerRingOuter - cfg.lineWidth)
+  const innerRingOuter = Math.min(outerRingInner - 0.005, cfg.innerRadius + cfg.lineWidth * 0.5)
+  const innerRingInner = Math.max(0.005, innerRingOuter - cfg.lineWidth)
+
+  for (const [outerR, innerR] of [
+    [outerRingOuter, outerRingInner],
+    [innerRingOuter, innerRingInner],
+  ] as const) {
+    out.push({
+      id: 'transit-rune-pair',
+      part: 'ring',
+      shape: 'ring',
+      centre: [cx, ringY, cz],
+      size: [outerR * 2, 0, outerR * 2],
+      rotation: [0, 0, 0],
+      material: 'rune',
+      square,
+      innerRadius: innerR,
+      glow: cfg.glow,
+    })
+  }
+
+  const midR = (innerRingOuter + outerRingInner) * 0.5
+  const glyphLen = Math.min(cfg.glyphSize, Math.max(0.01, outerRingInner - innerRingOuter - 0.008))
+  const glyphW = Math.max(0.006, cfg.lineWidth * 0.6)
+  const glyphH = 0.002
+
+  for (let i = 0; i < cfg.glyphs; i++) {
+    const angle = (i / Math.max(1, cfg.glyphs)) * Math.PI * 2
+    const ox = Math.cos(angle) * midR
+    const oz = Math.sin(angle) * midR
+    const yaw = angle + (rnd() - 0.5) * 1.6
+
+    out.push({
+      id: 'transit-rune-pair',
+      part: 'glyph',
+      shape: 'box',
+      centre: [cx + ox, ringY, cz + oz],
+      size: [glyphLen, glyphH, glyphW],
+      rotation: [0, yaw, 0],
+      material: 'rune',
+      square,
+      glow: cfg.glow,
+    })
+  }
+}
+
+function layoutGateGlassShards(
+  cfg: GateGlassShardsConfig,
+  cx: number,
+  cz: number,
+  floorY: number,
+  square: [number, number],
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const count = randInt(rnd, cfg.count)
+  const baseAngle = rnd() * Math.PI * 2
+
+  for (let i = 0; i < count; i++) {
+    const angle = baseAngle + (i / Math.max(1, count)) * Math.PI * 2 + (rnd() - 0.5) * 0.45
+    const sides = 4 + Math.floor(rnd() * 3)
+    const r = randRange(rnd, cfg.radius)
+    const tilt = randRange(rnd, cfg.tilt)
+    const rawH = randRange(rnd, cfg.height)
+    const cosT = Math.cos(tilt)
+    const sinT = Math.sin(tilt)
+    const maxH = (0.34 + r * sinT) / Math.max(0.1, cosT)
+    const h = Math.min(rawH, maxH)
+
+    const horizHalf = h * 0.5 * sinT + r * cosT
+    const maxDist = Math.max(0, SQUARE_HALF_LIMIT - horizHalf)
+    const dist = Math.min(maxDist, cfg.spread * (0.22 + rnd() * 0.78))
+    const ox = Math.cos(angle) * dist
+    const oz = Math.sin(angle) * dist
+    const centreY = floorY + h * 0.5 * cosT - r * sinT
+
+    out.push({
+      id: 'gate-glass-shards',
+      part: 'shard',
+      shape: 'cone',
+      centre: [cx + ox, centreY, cz + oz],
+      size: [r * 2, h, r * 2],
+      rotation: [0, -angle, -tilt],
+      material: 'glass',
+      square,
+      segments: sides,
+    })
+  }
+}
+
+function layoutPoolOfRawStrideEnergy(
+  cfg: PoolOfRawStrideEnergyConfig,
+  cx: number,
+  cz: number,
+  floorY: number,
+  square: [number, number],
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const poolR = Math.min(SQUARE_HALF_LIMIT, cfg.radius)
+  const surfaceY = floorY + POOL_SURFACE_HEIGHT
+
+  out.push({
+    id: 'pool-of-raw-stride-energy',
+    part: 'surface',
+    shape: 'disc',
+    centre: [cx, surfaceY, cz],
+    size: [poolR * 2, 0, poolR * 2],
+    rotation: [0, 0, 0],
+    material: 'stride',
+    square,
+    segments: 40,
+    glow: cfg.glow,
+  })
+
+  const tubeR = 0.004
+  const maxCrackleR = Math.max(0.05, poolR * 0.86 - tubeR)
+  const baseAngle = rnd() * Math.PI * 2
+  for (let i = 0; i < cfg.crackles; i++) {
+    const a0 = baseAngle + (i / Math.max(1, cfg.crackles)) * Math.PI * 2 + (rnd() - 0.5) * 0.4
+    const pts: [number, number, number][] = []
+    const segs = 5
+    const rStart = poolR * (0.08 + rnd() * 0.14)
+    const rEnd = poolR * (0.72 + rnd() * 0.14)
+    let curA = a0
+    for (let k = 0; k < segs; k++) {
+      const t = k / (segs - 1)
+      const rad = Math.min(maxCrackleR, lerp(rStart, rEnd, t))
+      if (k > 0) curA += (k % 2 === 0 ? 1 : -1) * (0.18 + rnd() * 0.26)
+      pts.push([cx + Math.cos(curA) * rad, surfaceY + 0.004, cz + Math.sin(curA) * rad])
+    }
+    out.push({
+      id: 'pool-of-raw-stride-energy',
+      part: 'crackle',
+      shape: 'tube',
+      centre: [cx, surfaceY + 0.004, cz],
+      size: [poolR * 2, tubeR * 2, poolR * 2],
+      rotation: [0, 0, 0],
+      material: 'strideCrackle',
+      square,
+      points: pts,
+      tubeRadius: tubeR,
+      glow: cfg.glow,
+      color: STRIDE_CORE_COLOR,
+    })
+  }
+
+  out.push({
+    id: 'pool-of-raw-stride-energy',
+    part: 'light',
+    shape: 'light',
+    centre: [cx, surfaceY + 0.25, cz],
+    size: [0, 0, 0],
+    rotation: [0, 0, 0],
+    material: 'stride',
+    square,
+    color: STRIDE_EDGE_COLOR,
+    lightIntensity: cfg.lightIntensity,
+    lightDistance: cfg.lightDistance,
+  })
+}
+
+function layoutInvertedOvergrowth(
+  cfg: InvertedOvergrowthConfig,
+  cx: number,
+  cz: number,
+  floorY: number,
+  square: [number, number],
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const topY = floorY + cfg.top
+  const minY = floorY + cfg.lowest
+  const maxSpan = Math.max(0.05, cfg.top - cfg.lowest)
+  const bladeMaxTilt = 0.12
+
+  for (let i = 0; i < cfg.blades; i++) {
+    const bladeR = 0.012 + rnd() * 0.01
+    const len = Math.min(randRange(rnd, cfg.bladeLength), maxSpan)
+    const tiltX = (rnd() * 2 - 1) * bladeMaxTilt
+    const tiltZ = (rnd() * 2 - 1) * bladeMaxTilt
+    const yaw = rnd() * Math.PI * 2
+    const bladeHoriz = bladeR + len * 0.5 * Math.sin(bladeMaxTilt * Math.SQRT2)
+    const bladeLim = Math.max(0, SQUARE_HALF_LIMIT - bladeHoriz)
+    const ox = (rnd() * 2 - 1) * bladeLim
+    const oz = (rnd() * 2 - 1) * bladeLim
+    const centreY = Math.max(minY + len * 0.5, topY - len * 0.5)
+
+    out.push({
+      id: 'inverted-overgrowth',
+      part: 'blade',
+      shape: 'cone',
+      centre: [cx + ox, centreY, cz + oz],
+      size: [bladeR * 2, len, bladeR * 2],
+      rotation: [Math.PI + tiltX, yaw, tiltZ],
+      material: 'grass',
+      square,
+      segments: 4,
+    })
+  }
+
+  const vineR = 0.01
+  const maxVineSpan = Math.max(0.05, cfg.top - cfg.lowest - vineR)
+  const vineLim = Math.max(0, SQUARE_HALF_LIMIT - vineR - 0.04)
+  const baseVineAngle = rnd() * Math.PI * 2
+
+  for (let i = 0; i < cfg.vines; i++) {
+    const angle = baseVineAngle + (i / Math.max(1, cfg.vines)) * Math.PI * 2 + (rnd() - 0.5) * 0.5
+    const dist = 0.08 + rnd() * Math.max(0.04, vineLim - 0.08)
+    const ox = clamp(Math.cos(angle) * dist, -vineLim, vineLim)
+    const oz = clamp(Math.sin(angle) * dist, -vineLim, vineLim)
+    const vineLen = Math.min(randRange(rnd, cfg.vineLength), maxVineSpan)
+    const botY = topY - vineLen
+    const phase = rnd() * Math.PI * 2
+    const sway = 0.03 + rnd() * 0.045
+
+    const pts: [number, number, number][] = []
+    for (let k = 0; k <= 4; k++) {
+      const t = k / 4
+      const swayScale = Math.sin(t * Math.PI)
+      const px = cx + clamp(ox + Math.sin(t * Math.PI * 2 + phase) * sway * swayScale, -vineLim, vineLim)
+      const pz = cz + clamp(oz + Math.cos(t * Math.PI * 1.5 + phase) * sway * swayScale, -vineLim, vineLim)
+      pts.push([px, lerp(topY, botY, t), pz])
+    }
+
+    out.push({
+      id: 'inverted-overgrowth',
+      part: 'vine',
+      shape: 'tube',
+      centre: [cx + ox, (topY + botY) * 0.5, cz + oz],
+      size: [vineR * 2, vineLen, vineR * 2],
+      rotation: [0, 0, 0],
+      material: 'vine',
+      square,
+      points: pts,
+      tubeRadius: vineR,
+    })
+
+    const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)))
+    for (let j = 0; j < cfg.leavesPerVine; j++) {
+      const t = (j + 0.8) / (cfg.leavesPerVine + 0.6)
+      const stemPt = curve.getPoint(t)
+      const leafLen = 0.06 + rnd() * 0.025
+      const leafWid = 0.032 + rnd() * 0.015
+      const leafThick = 0.004
+      const leafYaw = angle + j * 2.1 + (rnd() - 0.5) * 0.6
+      const leafRoll = (rnd() * 2 - 1) * 0.45
+      const leafPitch = (rnd() * 2 - 1) * 0.35
+      const leafMaxR = 0.5 * Math.hypot(leafLen, leafWid) + 0.005
+      const leafLim = Math.max(0, SQUARE_HALF_LIMIT - leafMaxR)
+      const lx = clamp(stemPt.x - cx + Math.cos(leafYaw) * (vineR + leafLen * 0.32), -leafLim, leafLim)
+      const lz = clamp(stemPt.z - cz + Math.sin(leafYaw) * (vineR + leafLen * 0.32), -leafLim, leafLim)
+      const ly = Math.max(minY + leafMaxR, stemPt.y)
+
+      out.push({
+        id: 'inverted-overgrowth',
+        part: 'leaf',
+        shape: 'box',
+        centre: [cx + lx, ly, cz + lz],
+        size: [leafLen, leafThick, leafWid],
+        rotation: [leafPitch, leafYaw, leafRoll],
+        material: 'vine',
+        square,
+      })
+    }
+  }
+}
+
 export function propLayout(plan: Plan, look: Pick<RoomLook, 'structure'>, seed: number): PropSpec[] {
   const half = plan.n / 2
   const alongX = plan.entrySide === 'south' || plan.entrySide === 'north'
@@ -942,6 +1281,27 @@ export function propLayout(plan: Plan, look: Pick<RoomLook, 'structure'>, seed: 
       case 'hanging-cables':
         if (PROPS['hanging-cables']) {
           layoutHangingCables(PROPS['hanging-cables'], cx, cz, floorY, square, rnd, out)
+        }
+        break
+      case 'transit-rune-pair':
+        if (PROPS['transit-rune-pair']) {
+          const pairRnd = seeded(pieceSeed(seed, piece.id, 0, 0))
+          layoutTransitRunePair(PROPS['transit-rune-pair'], cx, cz, floorY, square, pairRnd, out)
+        }
+        break
+      case 'gate-glass-shards':
+        if (PROPS['gate-glass-shards']) {
+          layoutGateGlassShards(PROPS['gate-glass-shards'], cx, cz, floorY, square, rnd, out)
+        }
+        break
+      case 'pool-of-raw-stride-energy':
+        if (PROPS['pool-of-raw-stride-energy']) {
+          layoutPoolOfRawStrideEnergy(PROPS['pool-of-raw-stride-energy'], cx, cz, floorY, square, rnd, out)
+        }
+        break
+      case 'inverted-overgrowth':
+        if (PROPS['inverted-overgrowth']) {
+          layoutInvertedOvergrowth(PROPS['inverted-overgrowth'], cx, cz, floorY, square, rnd, out)
         }
         break
     }
@@ -1018,8 +1378,8 @@ export class TerrainProps {
     let hexGeom: THREE.CylinderGeometry | null = null
     let octGeom: THREE.CylinderGeometry | null = null
     let cylGeom: THREE.CylinderGeometry | null = null
-    let coneGeom: THREE.ConeGeometry | null = null
     let boxGeom: THREE.BoxGeometry | null = null
+    const coneGeoms = new Map<number, THREE.ConeGeometry>()
     const ringGeoms = new Map<string, THREE.BufferGeometry>()
     const discGeoms = new Map<number, THREE.CircleGeometry>()
     const torusGeoms = new Map<string, THREE.TorusGeometry>()
@@ -1029,10 +1389,16 @@ export class TerrainProps {
     let brassMat: THREE.MeshStandardMaterial | null = null
     let chalkMat: THREE.MeshStandardMaterial | null = null
     let cableMat: THREE.MeshStandardMaterial | null = null
+    let glassMat: THREE.MeshPhysicalMaterial | null = null
+    let grassMat: THREE.MeshStandardMaterial | null = null
+    let vineMat: THREE.MeshStandardMaterial | null = null
     const goldMats = new Map<string, THREE.MeshStandardMaterial>()
     const flameMats = new Map<string, THREE.MeshBasicMaterial>()
     const canvasMats = new Map<string, THREE.MeshStandardMaterial>()
     const flowerMats = new Map<string, THREE.MeshStandardMaterial>()
+    const runeMats = new Map<string, THREE.MeshStandardMaterial>()
+    const strideMats = new Map<string, THREE.ShaderMaterial>()
+    const strideCrackleMats = new Map<string, THREE.MeshBasicMaterial>()
 
     const getHexGeom = (): THREE.CylinderGeometry => {
       if (!hexGeom) {
@@ -1058,12 +1424,14 @@ export class TerrainProps {
       return cylGeom
     }
 
-    const getConeGeom = (): THREE.ConeGeometry => {
-      if (!coneGeom) {
-        coneGeom = new THREE.ConeGeometry(0.5, 1, 12)
-        this.geometries.push(coneGeom)
+    const getConeGeom = (segs: number): THREE.ConeGeometry => {
+      let g = coneGeoms.get(segs)
+      if (!g) {
+        g = new THREE.ConeGeometry(0.5, 1, segs)
+        coneGeoms.set(segs, g)
+        this.geometries.push(g)
       }
-      return coneGeom
+      return g
     }
 
     const getBoxGeom = (): THREE.BoxGeometry => {
@@ -1235,6 +1603,140 @@ export class TerrainProps {
       return cableMat
     }
 
+    const getRuneMat = (glow: number): THREE.MeshStandardMaterial => {
+      const key = glow.toFixed(4)
+      let m = runeMats.get(key)
+      if (!m) {
+        const col = srgbColor(RUNE_COLOR)
+        m = new THREE.MeshStandardMaterial({
+          color: col,
+          emissive: col.clone().multiplyScalar(glow),
+          roughness: 0.5,
+          metalness: 0.1,
+          toneMapped: true,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+        runeMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getGlassMat = (): THREE.MeshPhysicalMaterial => {
+      if (!glassMat) {
+        glassMat = new THREE.MeshPhysicalMaterial({
+          color: srgbColor(GLASS_COLOR),
+          roughness: 0.1,
+          metalness: 0,
+          iridescence: 1,
+          iridescenceIOR: 1.3,
+          transparent: true,
+          opacity: 0.75,
+          flatShading: true,
+        })
+        this.materials.push(glassMat)
+      }
+      return glassMat
+    }
+
+    const getStrideMat = (glow: number): THREE.ShaderMaterial => {
+      const key = glow.toFixed(4)
+      let m = strideMats.get(key)
+      if (!m) {
+        const core = srgbColor(STRIDE_CORE_COLOR)
+        const edge = srgbColor(STRIDE_EDGE_COLOR)
+        m = new THREE.ShaderMaterial({
+          transparent: true,
+          blending: THREE.NormalBlending,
+          depthWrite: false,
+          toneMapped: true,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+          uniforms: {
+            uCoreColor: { value: new THREE.Vector3(core.r, core.g, core.b) },
+            uEdgeColor: { value: new THREE.Vector3(edge.r, edge.g, edge.b) },
+            uGlow: { value: glow },
+          },
+          vertexShader: /* glsl */ `
+            varying vec2 vPos;
+            void main() {
+              vPos = position.xz * 2.0;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform vec3 uCoreColor;
+            uniform vec3 uEdgeColor;
+            uniform float uGlow;
+            varying vec2 vPos;
+
+            void main() {
+              float r = clamp(length(vPos), 0.0, 1.0);
+              float a = atan(vPos.y, vPos.x);
+              float swirl1 = 0.5 + 0.5 * sin(a * 3.0 + r * 9.0 + sin(a * 2.0 - r * 4.0) * 0.8);
+              float swirl2 = 0.5 + 0.5 * cos(a * 5.0 - r * 6.5);
+              float swirl = mix(swirl1, swirl2, 0.35);
+              float radialT = smoothstep(0.06, 0.86, r);
+              float band = (swirl - 0.5) * 0.28 * smoothstep(0.08, 0.45, r) * (1.0 - smoothstep(0.75, 1.0, r));
+              float colorT = clamp(radialT - band, 0.0, 1.0);
+              vec3 col = mix(uCoreColor, uEdgeColor, colorT);
+              float boost = 1.0 + 0.16 * swirl * (1.0 - smoothstep(0.3, 0.95, r));
+              float alpha = 1.0 - smoothstep(0.76, 1.0, r);
+              gl_FragColor = vec4(col * (uGlow * boost), alpha);
+            }
+          `,
+        })
+        strideMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getStrideCrackleMat = (glow: number): THREE.MeshBasicMaterial => {
+      const key = glow.toFixed(4)
+      let m = strideCrackleMats.get(key)
+      if (!m) {
+        m = new THREE.MeshBasicMaterial({
+          color: srgbColor(STRIDE_CORE_COLOR).multiplyScalar(glow * 1.15),
+          blending: THREE.NormalBlending,
+          toneMapped: true,
+          polygonOffset: true,
+          polygonOffsetFactor: -3,
+          polygonOffsetUnits: -3,
+        })
+        strideCrackleMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getGrassMat = (): THREE.MeshStandardMaterial => {
+      if (!grassMat) {
+        grassMat = new THREE.MeshStandardMaterial({
+          color: srgbColor(GRASS_COLOR),
+          roughness: 0.78,
+          metalness: 0,
+        })
+        this.materials.push(grassMat)
+      }
+      return grassMat
+    }
+
+    const getVineMat = (): THREE.MeshStandardMaterial => {
+      if (!vineMat) {
+        vineMat = new THREE.MeshStandardMaterial({
+          color: srgbColor(VINE_COLOR),
+          roughness: 0.82,
+          metalness: 0,
+        })
+        this.materials.push(vineMat)
+      }
+      return vineMat
+    }
+
     const resolveMaterial = (spec: PropSpec, isFlat: boolean): THREE.Material => {
       switch (spec.material) {
         case 'gold':
@@ -1255,6 +1757,18 @@ export class TerrainProps {
           return getFlowerMat(spec.color ?? [0.72, 0.16, 0.14], isFlat)
         case 'cable':
           return getCableMat()
+        case 'rune':
+          return getRuneMat(spec.glow ?? PROPS['transit-rune-pair']?.glow ?? 0.9)
+        case 'glass':
+          return getGlassMat()
+        case 'stride':
+          return getStrideMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6)
+        case 'strideCrackle':
+          return getStrideCrackleMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6)
+        case 'grass':
+          return getGrassMat()
+        case 'vine':
+          return getVineMat()
         default:
           return getBasaltMat()
       }
@@ -1276,8 +1790,15 @@ export class TerrainProps {
         continue
       }
 
-      const isFlat = (spec.shape === 'ring' && spec.size[1] <= 0) || spec.shape === 'disc' || spec.material === 'chalk'
-      const isFlame = spec.material === 'flame'
+      const isFlat =
+        (spec.shape === 'ring' && spec.size[1] <= 0) ||
+        spec.shape === 'disc' ||
+        spec.material === 'chalk' ||
+        spec.material === 'rune'
+      const isGlow =
+        spec.material === 'flame' ||
+        spec.material === 'stride' ||
+        spec.material === 'strideCrackle'
       const material = resolveMaterial(spec, isFlat)
 
       let geometry: THREE.BufferGeometry
@@ -1297,7 +1818,7 @@ export class TerrainProps {
           scale = [spec.size[0], spec.size[1], spec.size[2]]
           break
         case 'cone':
-          geometry = getConeGeom()
+          geometry = getConeGeom(spec.segments ?? 12)
           scale = [spec.size[0], spec.size[1], spec.size[2]]
           break
         case 'box':
@@ -1326,7 +1847,11 @@ export class TerrainProps {
         case 'tube': {
           const pts = spec.points ?? []
           if (pts.length < 2) continue
-          const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)))
+          const vectors = pts.map(([x, y, z]) => new THREE.Vector3(x, y, z))
+          const curve =
+            spec.material === 'strideCrackle'
+              ? new THREE.CatmullRomCurve3(vectors, false, 'catmullrom', 0.1)
+              : new THREE.CatmullRomCurve3(vectors)
           const tubularSegs = pts.length > 10 ? 48 : 20
           const radialSegs = pts.length > 10 ? 6 : 8
           geometry = new THREE.TubeGeometry(curve, tubularSegs, spec.tubeRadius ?? 0.01, radialSegs, false)
@@ -1345,7 +1870,7 @@ export class TerrainProps {
       }
       mesh.scale.set(scale[0], scale[1], scale[2])
 
-      if (isFlame) {
+      if (isGlow) {
         mesh.castShadow = false
         mesh.receiveShadow = false
         mesh.userData.noGBuffer = true

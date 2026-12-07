@@ -525,7 +525,13 @@
     "brass": [0.76, 0.58, 0.26],
     "chalk": [0.94, 0.93, 0.9],
     "chalkGlow": 0.14,
-    "cable": [0.22, 0.24, 0.28]
+    "cable": [0.22, 0.24, 0.28],
+    "rune": [1.0, 0.86, 0.55],
+    "glass": [0.86, 0.92, 0.96],
+    "strideCore": [0.92, 0.94, 1.0],
+    "strideEdge": [0.5, 0.42, 1.0],
+    "grass": [0.72, 0.6, 0.22],
+    "vine": [0.42, 0.45, 0.16]
   },
   "props": {
     "_note": "Terrain feature 3D props (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max].",
@@ -588,6 +594,37 @@
       "spread": 0.18,
       "sag": 0.12,
       "ferruleLength": 0.05
+    },
+    "transit-rune-pair": {
+      "outerRadius": 0.42,
+      "innerRadius": 0.3,
+      "lineWidth": 0.02,
+      "glyphs": 10,
+      "glyphSize": 0.045,
+      "glow": 0.9
+    },
+    "gate-glass-shards": {
+      "count": [6, 9],
+      "height": [0.14, 0.32],
+      "radius": [0.045, 0.08],
+      "tilt": [0.2, 0.7],
+      "spread": 0.36
+    },
+    "pool-of-raw-stride-energy": {
+      "radius": 0.42,
+      "glow": 1.6,
+      "crackles": 5,
+      "lightIntensity": 0.5,
+      "lightDistance": 1.8
+    },
+    "inverted-overgrowth": {
+      "top": 3.2,
+      "blades": 70,
+      "bladeLength": [0.25, 0.7],
+      "vines": 6,
+      "vineLength": [0.8, 1.5],
+      "leavesPerVine": 6,
+      "lowest": 1.6
     }
   }
 }
