@@ -697,6 +697,191 @@ describe('heights', () => {
     expect(middleDepths).toBeGreaterThan(0)
   })
 
+  it('builds a deterministic walled bridge in R2 with full deck, void-edge parapets, and four corner posts', () => {
+    const r2Opts = {
+      seed: 202,
+      floor: 1,
+      shape: 'split-chamber',
+      size: 'medium',
+      elevation: 1,
+      lighting: 'bright-rune-light',
+      terrain: [] as string[],
+    }
+    const stoneA = buildStone(reviewLook(r2Opts))
+    const stoneB = buildStone(reviewLook(r2Opts))
+    expect(stoneA.cells).toEqual(stoneB.cells)
+    expect(Array.from(stoneA.tops)).toEqual(Array.from(stoneB.tops))
+
+    const { plan, cells, tops } = stoneA
+    const n = plan.n
+    const half = n / 2
+    const bridgeFeature = map3dData.shapes['split-chamber'].bridgeFeature
+    const cfg = map3dData.profiles.bridge
+    const maxEdgeDist = Math.max(cfg.parapetWidth, cfg.postSize)
+
+    let minCol = Infinity
+    let maxCol = -Infinity
+    let minRow = Infinity
+    let maxRow = -Infinity
+    for (let k = 0; k < plan.sq.length; k++) {
+      const q = plan.sq[k]
+      if (q.feature === bridgeFeature && q.kind !== 'void') {
+        const col = k % n
+        const row = (k / n) | 0
+        if (col < minCol) minCol = col
+        if (col > maxCol) maxCol = col
+        if (row < minRow) minRow = row
+        if (row > maxRow) maxRow = row
+      }
+    }
+    expect(minCol).toBeLessThanOrEqual(maxCol)
+    const minX = minCol - half
+    const maxX = maxCol + 1 - half
+    const minZ = minRow - half
+    const maxZ = maxRow + 1 - half
+
+    const bridgeCells = cells
+      .map((c, i) => ({ c, top: tops[i], sq: c.sx >= 0 ? plan.sq[c.sy * n + c.sx] : null }))
+      .filter((e): e is { c: (typeof cells)[number]; top: number; sq: Sq } =>
+        e.sq !== null && e.sq.feature === bridgeFeature && e.sq.kind !== 'void',
+      )
+    expect(bridgeCells.length).toBeGreaterThan(0)
+
+    const deckCols: typeof bridgeCells = []
+    const parapetCols: typeof bridgeCells = []
+    const postCols: typeof bridgeCells = []
+    for (const entry of bridgeCells) {
+      const { c, top, sq } = entry
+      expect(top).toBeGreaterThan(map3dData.heights.voidDepth + 1)
+
+      const deck = sq.h + cfg.raise
+      const parapet = deck + cfg.parapetHeight
+      const post = deck + cfg.postHeight
+      const inPost =
+        (c.x - minX < cfg.postSize || maxX - c.x < cfg.postSize) &&
+        (c.z - minZ < cfg.postSize || maxZ - c.z < cfg.postSize)
+      const inParapet = c.z - minZ < cfg.parapetWidth || maxZ - c.z < cfg.parapetWidth
+
+      if (inPost) {
+        postCols.push(entry)
+        expect(top).toBeGreaterThanOrEqual(post - 1e-6)
+        expect(top).toBeLessThanOrEqual(post + 0.04)
+      } else if (inParapet) {
+        parapetCols.push(entry)
+        expect(top).toBeGreaterThanOrEqual(parapet - 1e-6)
+        expect(top).toBeLessThanOrEqual(parapet + 0.04)
+      } else {
+        deckCols.push(entry)
+        expect(top).toBeGreaterThanOrEqual(deck - 1e-6)
+        expect(top).toBeLessThanOrEqual(deck + 0.04)
+      }
+    }
+
+    expect(deckCols.length).toBeGreaterThan(0)
+    expect(parapetCols.some((e) => e.c.z - minZ < cfg.parapetWidth)).toBe(true)
+    expect(parapetCols.some((e) => maxZ - e.c.z < cfg.parapetWidth)).toBe(true)
+
+    const corners = [
+      { name: 'NW', hit: (x: number, z: number) => x - minX < cfg.postSize && z - minZ < cfg.postSize },
+      { name: 'NE', hit: (x: number, z: number) => maxX - x < cfg.postSize && z - minZ < cfg.postSize },
+      { name: 'SW', hit: (x: number, z: number) => x - minX < cfg.postSize && maxZ - z < cfg.postSize },
+      { name: 'SE', hit: (x: number, z: number) => maxX - x < cfg.postSize && maxZ - z < cfg.postSize },
+    ]
+    for (const corner of corners) {
+      expect(postCols.some((e) => corner.hit(e.c.x, e.c.z)), `corner ${corner.name}`).toBe(true)
+    }
+
+    for (const { c } of [...parapetCols, ...postCols]) {
+      const edgeDist = Math.min(c.x - minX, maxX - c.x, c.z - minZ, maxZ - c.z)
+      expect(edgeDist).toBeLessThanOrEqual(maxEdgeDist + 1e-6)
+    }
+  })
+
+  it('orients walled bridge parapets and posts along x-void edges when the chasm runs east-west', () => {
+    const n = 10
+    const half = n / 2
+    const bridgeFeature = map3dData.shapes['split-chamber'].bridgeFeature
+    const cfg = map3dData.profiles.bridge
+    const sq: Sq[] = Array.from({ length: n * n }, (_, k) => {
+      const x = k % n
+      const y = (k / n) | 0
+      if (x === 0 || y === 0 || x === n - 1 || y === n - 1) {
+        return { kind: 'wall', h: 0, top: 5, arch: false }
+      }
+      if (y === 4 || y === 5) {
+        if (x === 4 || x === 5) return { kind: 'floor', h: 0, top: 0, arch: false, feature: bridgeFeature }
+        return { kind: 'void', h: -12, top: -12, arch: false }
+      }
+      return { kind: 'floor', h: 0, top: 0, arch: false }
+    })
+    sq[4].kind = 'door'
+    sq[9 * n + 4].kind = 'entry'
+
+    const plan: Plan = {
+      n,
+      sq,
+      doors: [{ x: 4, y: 0, side: 'north', exit: 1 }],
+      entry: [{ x: 4, y: 9 }],
+      entrySide: 'south',
+      routes: {},
+      unreachable: [],
+      carved: 0,
+      hanging: [],
+    }
+    const ctx: HeightCtx = { plan, raise: new Map(), holes: new Set() }
+    const cells = makeCells(n, 202, { limit: sizeLimit(plan), seams: heightSeams(plan) })
+
+    const minX = 4 - half
+    const maxX = 6 - half
+    const minZ = 4 - half
+    const maxZ = 6 - half
+
+    let deckCount = 0
+    let minXParapet = 0
+    let maxXParapet = 0
+    const postHits = [0, 0, 0, 0]
+
+    for (const c of cells) {
+      if (c.sx < 0) continue
+      const s = plan.sq[c.sy * n + c.sx]
+      if (s.feature !== bridgeFeature || s.kind === 'void') continue
+      const top = cellTop(c, ctx)
+      const deck = s.h + cfg.raise
+      const parapet = deck + cfg.parapetHeight
+      const post = deck + cfg.postHeight
+
+      const inLeft = c.x - minX < cfg.postSize
+      const inRight = maxX - c.x < cfg.postSize
+      const inTop = c.z - minZ < cfg.postSize
+      const inBot = maxZ - c.z < cfg.postSize
+      if ((inLeft || inRight) && (inTop || inBot)) {
+        expect(top).toBeGreaterThanOrEqual(post - 1e-6)
+        expect(top).toBeLessThanOrEqual(post + 0.04)
+        if (inLeft && inTop) postHits[0]++
+        if (inRight && inTop) postHits[1]++
+        if (inLeft && inBot) postHits[2]++
+        if (inRight && inBot) postHits[3]++
+      } else if (c.x - minX < cfg.parapetWidth) {
+        expect(top).toBeGreaterThanOrEqual(parapet - 1e-6)
+        expect(top).toBeLessThanOrEqual(parapet + 0.04)
+        minXParapet++
+      } else if (maxX - c.x < cfg.parapetWidth) {
+        expect(top).toBeGreaterThanOrEqual(parapet - 1e-6)
+        expect(top).toBeLessThanOrEqual(parapet + 0.04)
+        maxXParapet++
+      } else {
+        expect(top).toBeGreaterThanOrEqual(deck - 1e-6)
+        expect(top).toBeLessThanOrEqual(deck + 0.04)
+        deckCount++
+      }
+    }
+
+    expect(deckCount).toBeGreaterThan(0)
+    expect(minXParapet).toBeGreaterThan(0)
+    expect(maxXParapet).toBeGreaterThan(0)
+    for (const count of postHits) expect(count).toBeGreaterThan(0)
+  })
+
   it('contains no banned Math calls, rendering imports, or hardcoded terrain/tag id literals', () => {
     const bannedMath = /\bMath\.(random|sin|cos|tan|pow|exp|log|hypot)\b/
     expect(heightsText).not.toMatch(bannedMath)

@@ -748,6 +748,7 @@ if (!map3d.profiles || typeof map3d.profiles !== 'object') {
   fail('map-3d.json: missing profiles section')
 } else {
   for (const [id, cfg] of Object.entries(map3d.profiles)) {
+    if (id === '_note') continue
     const where = `map-3d.json profiles "${id}"`
     if (!terrainIds.has(id) && !artFiles.has(`objects:${id}`) && !internalTags.has(id)) {
       fail(`${where}: unknown terrain, object art id, or internal tag`)
@@ -759,6 +760,18 @@ if (!map3d.profiles || typeof map3d.profiles !== 'object') {
       if (k === 'profile') continue
       if (!isFiniteNum(v)) fail(`${where}.${k}: must be a number`)
       if (k === 'limit' && isFiniteNum(v) && v <= 0) fail(`${where}.limit: must be > 0`)
+    }
+    if (cfg.profile === 'causeway') {
+      for (const k of ['raise', 'parapetWidth', 'parapetHeight', 'postSize', 'postHeight']) {
+        const val = cfg[k]
+        if (!isFiniteNum(val) || val <= 0) fail(`${where}.${k}: must be a number > 0`)
+      }
+      if (isFiniteNum(cfg.parapetWidth) && cfg.parapetWidth >= 0.5) {
+        fail(`${where}.parapetWidth: must be < 0.5`)
+      }
+      if (isFiniteNum(cfg.postSize) && cfg.postSize >= 0.5) {
+        fail(`${where}.postSize: must be < 0.5`)
+      }
     }
   }
 }

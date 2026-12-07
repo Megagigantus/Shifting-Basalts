@@ -21,7 +21,15 @@ type ProfileConfig =
   | { profile: 'sides'; edge: number; height: number; jitter: number; limit?: number }
   | { profile: 'pillar'; radius: number; topJitter: number; baseJitter: number; limit?: number }
   | { profile: 'disc-over-void'; radius: number; height: number; jitter: number; limit?: number }
-  | { profile: 'causeway'; halfWidth: number; raise: number; limit?: number }
+  | {
+      profile: 'causeway'
+      raise: number
+      parapetWidth: number
+      parapetHeight: number
+      postSize: number
+      postHeight: number
+      limit?: number
+    }
 
 const HEIGHTS = map3dData.heights
 const WALLS = map3dData.walls
@@ -37,12 +45,26 @@ const dist = (dx: number, dz: number): number => Math.sqrt(dx * dx + dz * dz)
 const isFloorLike = (s: Sq): boolean =>
   s.kind === 'floor' || s.kind === 'door' || s.kind === 'entry' || s.kind === 'drop'
 
-const effHeight = (s: Sq): number => (s.kind === 'wall' || s.kind === 'block' ? s.top : s.h)
+const causewayRaise = (s: Sq): number | null => {
+  if (s.kind === 'void' || s.kind === 'wall' || s.kind === 'block' || !s.feature) return null
+  const prof = PROFILES[s.feature]
+  return prof?.profile === 'causeway' ? prof.raise : null
+}
+
+const baseHeight = (s: Sq): number => (s.kind === 'wall' || s.kind === 'block' ? s.top : s.h)
 
 const isVoidOrDrop = (s: Sq): boolean => s.kind === 'void' || s.kind === 'drop'
 
-const squaresDiffer = (a: Sq, b: Sq): boolean =>
-  isVoidOrDrop(a) !== isVoidOrDrop(b) || Math.abs(effHeight(a) - effHeight(b)) > HEIGHTS.edgeTolerance
+const squaresDiffer = (a: Sq, b: Sq): boolean => {
+  if (isVoidOrDrop(a) !== isVoidOrDrop(b)) return true
+  const ra = causewayRaise(a)
+  const rb = causewayRaise(b)
+  if ((ra !== null) !== (rb !== null)) return true
+  const ba = baseHeight(a)
+  const bb = baseHeight(b)
+  if (Math.abs(ba - bb) > HEIGHTS.edgeTolerance) return true
+  return Math.abs(ba + (ra ?? 0) - (bb + (rb ?? 0))) > HEIGHTS.edgeTolerance
+}
 
 /** Top height of one Voronoi column from the room plan and dynamic state. */
 export function cellTop(c: Cell, ctx: HeightCtx): number {
@@ -103,8 +125,7 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
   }
 
   if (prof?.profile === 'causeway' && s.kind !== 'void') {
-    const mid = causewayMidZ(plan, s.feature!)
-    h = Math.abs(c.z - mid) < prof.halfWidth ? s.h + prof.raise : HEIGHTS.voidDepth
+    h = causewayHeight(c, s, plan, prof)
   }
 
   if (s.kind !== 'wall' && s.kind !== 'void' && s.kind !== 'block' && prof) {
@@ -155,6 +176,38 @@ export function heightSeams(plan: Plan): { x0: number; z0: number; x1: number; z
       }
     }
   }
+
+  const causeways = new Set<string>()
+  for (const q of sq) {
+    if (q.kind !== 'void' && q.feature && PROFILES[q.feature]?.profile === 'causeway') {
+      causeways.add(q.feature)
+    }
+  }
+  for (const featureId of causeways) {
+    const prof = PROFILES[featureId]
+    if (prof?.profile !== 'causeway') continue
+    const b = causewayBounds(plan, featureId)
+    if (!b) continue
+    const pw = prof.parapetWidth
+    const ps = prof.postSize
+    if (b.voidMinZ) seams.push({ x0: b.minX, z0: b.minZ + pw, x1: b.maxX, z1: b.minZ + pw })
+    if (b.voidMaxZ) seams.push({ x0: b.minX, z0: b.maxZ - pw, x1: b.maxX, z1: b.maxZ - pw })
+    if (b.voidMinX) seams.push({ x0: b.minX + pw, z0: b.minZ, x1: b.minX + pw, z1: b.maxZ })
+    if (b.voidMaxX) seams.push({ x0: b.maxX - pw, z0: b.minZ, x1: b.maxX - pw, z1: b.maxZ })
+    const addPost = (x0: number, z0: number, x1: number, z1: number) => {
+      seams.push(
+        { x0, z0, x1, z1: z0 },
+        { x0, z0: z1, x1, z1 },
+        { x0, z0, x1: x0, z1 },
+        { x0: x1, z0, x1, z1 },
+      )
+    }
+    if (b.voidMinZ || b.voidMinX) addPost(b.minX, b.minZ, b.minX + ps, b.minZ + ps)
+    if (b.voidMinZ || b.voidMaxX) addPost(b.maxX - ps, b.minZ, b.maxX, b.minZ + ps)
+    if (b.voidMaxZ || b.voidMinX) addPost(b.minX, b.maxZ - ps, b.minX + ps, b.maxZ)
+    if (b.voidMaxZ || b.voidMaxX) addPost(b.maxX - ps, b.maxZ - ps, b.maxX, b.maxZ)
+  }
+
   return seams
 }
 
@@ -244,18 +297,89 @@ function applyProfile(
   }
 }
 
-function causewayMidZ(plan: Plan, featureId: string): number {
+interface CausewayBounds {
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+  voidMinX: boolean
+  voidMaxX: boolean
+  voidMinZ: boolean
+  voidMaxZ: boolean
+}
+
+/** World bounding box of non-void causeway squares and which bbox edges border void. */
+function causewayBounds(plan: Plan, featureId: string): CausewayBounds | null {
+  const { n, sq } = plan
+  const half = n / 2
+  let minCol = Infinity
+  let maxCol = -Infinity
   let minRow = Infinity
   let maxRow = -Infinity
-  for (let k = 0; k < plan.sq.length; k++) {
-    const q = plan.sq[k]
+  for (let k = 0; k < sq.length; k++) {
+    const q = sq[k]
     if (q.feature === featureId && q.kind !== 'void') {
-      const row = Math.floor(k / plan.n)
+      const col = k % n
+      const row = (k / n) | 0
+      if (col < minCol) minCol = col
+      if (col > maxCol) maxCol = col
       if (row < minRow) minRow = row
       if (row > maxRow) maxRow = row
     }
   }
-  return minRow <= maxRow ? (minRow + maxRow + 1) / 2 - plan.n / 2 : 0
+  if (minCol > maxCol) return null
+
+  let voidMinX = false
+  let voidMaxX = false
+  let voidMinZ = false
+  let voidMaxZ = false
+  for (let row = minRow; row <= maxRow; row++) {
+    if (minCol > 0 && sq[row * n + (minCol - 1)].kind === 'void') voidMinX = true
+    if (maxCol + 1 < n && sq[row * n + (maxCol + 1)].kind === 'void') voidMaxX = true
+  }
+  for (let col = minCol; col <= maxCol; col++) {
+    if (minRow > 0 && sq[(minRow - 1) * n + col].kind === 'void') voidMinZ = true
+    if (maxRow + 1 < n && sq[(maxRow + 1) * n + col].kind === 'void') voidMaxZ = true
+  }
+
+  return {
+    minX: minCol - half,
+    maxX: maxCol + 1 - half,
+    minZ: minRow - half,
+    maxZ: maxRow + 1 - half,
+    voidMinX,
+    voidMaxX,
+    voidMinZ,
+    voidMaxZ,
+  }
+}
+
+/** Column top height for a bridge square: full raised deck, void-side parapets, and corner posts. */
+function causewayHeight(
+  c: Cell,
+  s: Sq,
+  plan: Plan,
+  prof: Extract<ProfileConfig, { profile: 'causeway' }>,
+): number {
+  const b = causewayBounds(plan, s.feature!)
+  let extra = prof.raise
+  if (b) {
+    const ps = prof.postSize
+    const pw = prof.parapetWidth
+    const inPost =
+      ((b.voidMinZ || b.voidMinX) && c.x - b.minX < ps && c.z - b.minZ < ps) ||
+      ((b.voidMinZ || b.voidMaxX) && b.maxX - c.x < ps && c.z - b.minZ < ps) ||
+      ((b.voidMaxZ || b.voidMinX) && c.x - b.minX < ps && b.maxZ - c.z < ps) ||
+      ((b.voidMaxZ || b.voidMaxX) && b.maxX - c.x < ps && b.maxZ - c.z < ps)
+    const inParapet =
+      (b.voidMinZ && c.z - b.minZ < pw) ||
+      (b.voidMaxZ && b.maxZ - c.z < pw) ||
+      (b.voidMinX && c.x - b.minX < pw) ||
+      (b.voidMaxX && b.maxX - c.x < pw)
+    if (inPost) extra += prof.postHeight
+    else if (inParapet) extra += prof.parapetHeight
+  }
+  return s.h + extra + c.r1 * HEIGHTS.floorJitter
 }
 
 /** Distance and floor height of the nearest non-hole floor-like square within 2 squares. */

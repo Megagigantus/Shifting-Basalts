@@ -271,6 +271,7 @@
     "noLimit": 100
   },
   "profiles": {
+    "_note": "Sub-square height profiles by feature or terrain id (proposed; easy to tune). Units: 1 = one 5 ft square. causeway (bridge): raise lifts the full deck above s.h; parapetWidth and parapetHeight set the low wall along void-bordering edges; postSize and postHeight set the taller corner posts; limit caps column size.",
     "hex-dais": {
       "profile": "disc",
       "radius": 0.62,
@@ -358,9 +359,12 @@
     },
     "bridge": {
       "profile": "causeway",
-      "halfWidth": 0.52,
       "raise": 0.3,
-      "limit": 0.32
+      "limit": 0.32,
+      "parapetWidth": 0.14,
+      "parapetHeight": 0.42,
+      "postSize": 0.3,
+      "postHeight": 0.95
     }
   },
   "faces": {
