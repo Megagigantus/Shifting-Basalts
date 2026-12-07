@@ -857,6 +857,99 @@ if (!quality || typeof quality !== 'object') {
   }
 }
 
+// 3D lintel inscriptions and rune alphabet (rune-alphabet.json, lintel-inscriptions.json).
+const runeAlphabet = loadObject<{
+  cell?: unknown
+  advance?: unknown
+  spaceAdvance?: unknown
+  glyphs?: unknown
+}>('rune-alphabet.json')
+
+let cellW = 0
+let cellH = 0
+if (
+  !Array.isArray(runeAlphabet.cell) ||
+  runeAlphabet.cell.length !== 2 ||
+  !Number.isInteger(runeAlphabet.cell[0]) ||
+  !Number.isInteger(runeAlphabet.cell[1]) ||
+  (runeAlphabet.cell[0] as number) <= 0 ||
+  (runeAlphabet.cell[1] as number) <= 0
+) {
+  fail('rune-alphabet.json cell: must be two positive whole numbers [width, height]')
+} else {
+  cellW = runeAlphabet.cell[0] as number
+  cellH = runeAlphabet.cell[1] as number
+}
+
+if (!isFiniteNum(runeAlphabet.advance) || runeAlphabet.advance <= 0) {
+  fail('rune-alphabet.json advance: must be a positive number')
+}
+if (!isFiniteNum(runeAlphabet.spaceAdvance) || runeAlphabet.spaceAdvance <= 0) {
+  fail('rune-alphabet.json spaceAdvance: must be a positive number')
+}
+
+const runeGlyphs =
+  runeAlphabet.glyphs && typeof runeAlphabet.glyphs === 'object' && !Array.isArray(runeAlphabet.glyphs)
+    ? (runeAlphabet.glyphs as Record<string, unknown>)
+    : null
+
+if (!runeGlyphs) {
+  fail('rune-alphabet.json glyphs: must be an object mapping characters to stroke arrays')
+} else {
+  for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+    if (!Object.hasOwn(runeGlyphs, ch)) {
+      fail(`rune-alphabet.json glyphs: missing glyph for "${ch}"`)
+    }
+  }
+  for (const [ch, strokes] of Object.entries(runeGlyphs)) {
+    const where = `rune-alphabet.json glyphs["${ch}"]`
+    if (!Array.isArray(strokes) || strokes.length === 0) {
+      fail(`${where}: must be a non-empty array of strokes`)
+      continue
+    }
+    for (let i = 0; i < strokes.length; i++) {
+      const s = strokes[i]
+      if (!Array.isArray(s) || s.length !== 4 || !s.every((v) => Number.isInteger(v))) {
+        fail(`${where}[${i}]: stroke must be 4 whole numbers [x0, y0, x1, y1]`)
+        continue
+      }
+      if (cellW > 0 && cellH > 0) {
+        const [x0, y0, x1, y1] = s as number[]
+        if (x0 < 0 || x0 > cellW || x1 < 0 || x1 > cellW || y0 < 0 || y0 > cellH || y1 < 0 || y1 > cellH) {
+          fail(`${where}[${i}]: stroke coordinates must lie inside [0..${cellW}, 0..${cellH}]`)
+        }
+      }
+    }
+  }
+}
+
+const lintelInscriptions = loadObject<{ lines?: unknown }>('lintel-inscriptions.json')
+const INSCRIPTION_RE = /^[A-Z ,.]{1,28}$/
+const INSCRIPTION_BANNED = ['sonder', 'thilsavrass', 'lorebook']
+if (!Array.isArray(lintelInscriptions.lines) || lintelInscriptions.lines.length === 0) {
+  fail('lintel-inscriptions.json lines: must be a non-empty array of strings')
+} else {
+  for (let i = 0; i < lintelInscriptions.lines.length; i++) {
+    const line = lintelInscriptions.lines[i]
+    const where = `lintel-inscriptions.json lines[${i}]`
+    if (typeof line !== 'string' || !INSCRIPTION_RE.test(line)) {
+      fail(`${where}: must be a string matching /^[A-Z ,.]{1,28}$/`)
+      continue
+    }
+    const lower = line.toLowerCase()
+    for (const term of INSCRIPTION_BANNED) {
+      if (lower.includes(term)) fail(`${where}: contains banned term "${term}"`)
+    }
+    if (runeGlyphs) {
+      for (const ch of line) {
+        if (ch !== ' ' && !Object.hasOwn(runeGlyphs, ch)) {
+          fail(`${where}: character "${ch}" has no glyph in rune-alphabet.json`)
+        }
+      }
+    }
+  }
+}
+
 // Loot (Phase 6).
 const lootRolls = loadObject<{
   rarities: { id: string }[]
