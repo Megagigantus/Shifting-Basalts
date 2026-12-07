@@ -719,10 +719,15 @@ if (!faces || typeof faces !== 'object') {
     const v = faces[key]
     if (!isFiniteNum(v) || v < 0 || v > 1) fail(`map-3d.json faces.${key}: must be a number from 0 to 1`)
   }
-  for (const key of ['rimVariation', 'topTilt', 'floorTilt', 'lean', 'toneRange', 'toneMinStep', 'lowerDarken', 'banding', 'grit', 'fracture', 'edgeWear']) {
+  for (const key of ['rimVariation', 'topTilt', 'floorTilt', 'lean', 'toneRange', 'toneMinStep', 'lowerDarken', 'banding', 'grit', 'fracture', 'edgeWear', 'outsideFade']) {
     const v = faces[key]
     if (!isFiniteNum(v) || v < 0) fail(`map-3d.json faces.${key}: must be a number >= 0`)
   }
+}
+
+for (const key of ['topColor', 'sideColor', 'outsideColor']) {
+  const c = (map3d as unknown as { faces?: Record<string, unknown> }).faces?.[key]
+  if (!Array.isArray(c) || c.length !== 3 || !c.every((v) => isFiniteNum(v) && v >= 0 && v <= 1)) fail(`map-3d.json faces.${key}: must be [r, g, b] with values from 0 to 1`)
 }
 
 // 3D grout and gold veins (map-3d.json grout, gold). Keep in sync with src/map3d/plan/veins.ts and field.ts.
