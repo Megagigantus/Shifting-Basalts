@@ -719,7 +719,7 @@ if (!faces || typeof faces !== 'object') {
     const v = faces[key]
     if (!isFiniteNum(v) || v < 0 || v > 1) fail(`map-3d.json faces.${key}: must be a number from 0 to 1`)
   }
-  for (const key of ['rimVariation', 'topTilt', 'floorTilt', 'lean', 'toneRange', 'toneMinStep', 'lowerDarken', 'banding', 'grit', 'fracture', 'edgeWear', 'outsideFade']) {
+  for (const key of ['rimVariation', 'topTilt', 'floorTilt', 'lean', 'toneRange', 'toneMinStep', 'lowerDarken', 'banding', 'grit', 'fracture', 'edgeWear', 'outsideFade', 'mottle']) {
     const v = faces[key]
     if (!isFiniteNum(v) || v < 0) fail(`map-3d.json faces.${key}: must be a number >= 0`)
   }

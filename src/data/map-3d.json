@@ -281,14 +281,15 @@
     "toneRange": 0.15,
     "toneMinStep": 0.04,
     "lowerDarken": 0.13,
-    "banding": 0.3,
-    "grit": 0.05,
-    "fracture": 0.5,
+    "banding": 0.6,
+    "grit": 0.08,
+    "fracture": 0.9,
     "edgeWear": 0.1,
-    "topColor": [0.19, 0.235, 0.25],
-    "sideColor": [0.135, 0.145, 0.165],
+    "mottle": 0.16,
+    "topColor": [0.165, 0.2, 0.225],
+    "sideColor": [0.14, 0.155, 0.175],
     "outsideFade": 1.6,
-    "outsideColor": [0.02, 0.025, 0.035]
+    "outsideColor": [0.012, 0.018, 0.034]
   },
   "grout": {
     "_note": "Grout between column tops (proposed; easy to tune). gap is the half-gap each column is shrunk by, in squares. color is the grout's linear RGB (dark charcoal-navy, never pure black). edge is how far up the chamfer the grout darkening reaches (0 to 1).",
@@ -299,7 +300,7 @@
   },
   "gold": {
     "_note": "Gold vein network (proposed; easy to tune). density = vein networks per 100 squares of room. Lengths and widths in squares. seamShare = chance a step follows the grout seams instead of crossing a top. color is linear RGB. restGlow is the faint resting emissive; flareGlow is added when the dungeon acts (uniform 0 to 1).",
-    "density": 3,
+    "density": 2.2,
     "length": [3, 8],
     "step": 0.3,
     "jitterDeg": 12,
@@ -307,13 +308,13 @@
     "branchChance": 0.18,
     "branchLength": [0.8, 2.5],
     "branchAngleDeg": [25, 60],
-    "width": 0.012,
-    "branchWidth": 0.008,
+    "width": 0.008,
+    "branchWidth": 0.005,
     "color": [0.78, 0.56, 0.22],
     "restGlow": 0.15,
     "flareGlow": 5,
     "halo": 0.12,
-    "textureSize": 2048,
+    "textureSize": 4096,
     "margin": 1
   },
   "quality": {

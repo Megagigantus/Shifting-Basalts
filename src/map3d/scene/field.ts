@@ -264,7 +264,7 @@ function makeMaterial(
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
-uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uFracture, uEdgeWear, uOutsideFade;
+uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uFracture, uEdgeWear, uOutsideFade, uMottle;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
 uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor;
 uniform sampler2D uVeinTex;
@@ -337,7 +337,7 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   // Tops: soft two-octave blotchy mottling.
   vec3 mp = vWp + colOff * 0.15;
   float mott = snoise(vec3(mp.xz * 1.4, seed * 3.0)) * 0.6 + snoise(vec3(mp.xz * 3.6, seed * 7.0 + 4.1)) * 0.3;
-  col *= mix(1.0, 0.95 + 0.1 * mott, isTop);
+  col *= mix(1.0, 1.0 + uMottle * mott, isTop);
   // All faces: fine soft grit faded out at distance with fwidth.
   vec3 gp = (vWp + colOff) * 14.0;
   float gFade = 1.0 - smoothstep(0.35, 1.2, length(fwidth(gp)));
@@ -443,7 +443,7 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   // Highlight (route, telegraph): a warm rim on the top.
   veinEmF += vec3(1.0, 0.74, 0.32) * vA.w * (0.25 + 0.75 * smoothstep(0.15, 0.4, rimD)) * (isTop + isCham);
   veinEmF *= 1.0 - outFade;
-  diffuseColor.rgb = col * mix(1.0, 0.15, outFade);`,
+  diffuseColor.rgb = col * mix(1.0, 0.08, outFade);`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
@@ -542,6 +542,7 @@ export class ColumnField {
       uVeinExtent: { value: veinExtent },
       uLowerDarken: { value: FACES.lowerDarken },
       uBanding: { value: FACES.banding },
+      uMottle: { value: FACES.mottle },
       uGrit: { value: FACES.grit },
       uFracture: { value: FACES.fracture },
       uEdgeWear: { value: FACES.edgeWear },

@@ -24,6 +24,8 @@ export interface FacesConfig {
   grit: number
   fracture: number
   edgeWear: number
+  /** Top mottling strength (soft blotches, as in the painted pavers). */
+  mottle: number
   topColor: [number, number, number]
   sideColor: [number, number, number]
   outsideColor: [number, number, number]
