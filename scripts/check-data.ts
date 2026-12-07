@@ -1124,6 +1124,29 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
   } else {
     checkLightingFields('map-3d.json lighting.default', def as Record<string, unknown>, true)
   }
+  const floors = extra.lighting.floors
+  if (!floors || typeof floors !== 'object' || Array.isArray(floors)) {
+    fail('map-3d.json lighting: missing floors object')
+  } else {
+    for (const [key, cfg] of Object.entries(floors as Record<string, unknown>)) {
+      if (key === '_note') continue
+      const where = `map-3d.json lighting.floors "${key}"`
+      if (!/^[1-5]$/.test(key)) {
+        fail(`${where}: floor key must be a whole number from 1 to 5`)
+      }
+      if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      const entry = cfg as Record<string, unknown>
+      checkLightingFields(where, entry, false)
+      for (const banned of ['uplight', 'shaftCount', 'flicker']) {
+        if (banned in entry) {
+          fail(`${where}: floor tones must not set "${banned}"`)
+        }
+      }
+    }
+  }
   const rooms = extra.lighting.rooms
   if (!rooms || typeof rooms !== 'object' || Array.isArray(rooms)) {
     fail('map-3d.json lighting: missing rooms object')

@@ -117,6 +117,55 @@ describe('lightingFor', () => {
       expect(cfg.shaftStrength).toBeGreaterThanOrEqual(0)
     }
   })
+
+  it('applies floor tone overrides without clobbering the room lighting roll', () => {
+    const dimNoFloor = lightingFor('dim-seam-light')
+    const dimFloor3 = lightingFor('dim-seam-light', 3)
+    expect(dimFloor3.rimColor).not.toEqual(dimNoFloor.rimColor)
+    expect(dimFloor3.keyIntensity).toBe(dimNoFloor.keyIntensity)
+  })
+
+  it('lets a room lighting override beat a floor override', () => {
+    expect(lightingFor('golden-light', 4).hemiGround).toEqual(
+      map3dData.lighting.rooms['golden-light'].hemiGround,
+    )
+  })
+
+  it('skips the floor layer for missing or unknown floors', () => {
+    const allIds = ['unknown', ...Object.keys(map3dData.lighting.rooms)]
+    for (const id of allIds) {
+      const base = lightingFor(id)
+      expect(lightingFor(id, 99)).toEqual(base)
+      expect(lightingFor(id, null)).toEqual(base)
+      expect(lightingFor(id, undefined)).toEqual(base)
+    }
+  })
+
+  it('never merges _note from lighting.floors into the resolved config', () => {
+    for (const id of ['unknown', ...Object.keys(map3dData.lighting.rooms)]) {
+      for (const floor of [1, 2, 3, 4, 5, 99, null]) {
+        const cfg = lightingFor(id, floor) as unknown as Record<string, unknown>
+        expect(Object.hasOwn(cfg, '_note')).toBe(false)
+      }
+    }
+  })
+
+  it('preserves uplight and shaftCount across all floors for every lighting id', () => {
+    const allIds = [
+      'unknown',
+      ...Object.keys(map3dData.lighting.rooms),
+      ...roomLayouts.lighting.map((l) => l.id),
+      roomLayouts.floor4GoldenLight.id,
+    ]
+    for (const id of allIds) {
+      const base = lightingFor(id)
+      for (const floor of [1, 2, 3, 4, 5]) {
+        const cfg = lightingFor(id, floor)
+        expect(cfg.uplight).toBe(base.uplight)
+        expect(cfg.shaftCount).toBe(base.shaftCount)
+      }
+    }
+  })
 })
 
 describe('flickerMultiplier', () => {

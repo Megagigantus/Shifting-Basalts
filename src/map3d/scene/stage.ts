@@ -60,17 +60,33 @@ const ATMOSPHERE = map3dData.atmosphere as unknown as {
 
 const lightingData = map3dData.lighting as unknown as {
   default: RoomLighting
+  floors?: Record<string, Partial<RoomLighting>>
   rooms: Record<string, Partial<RoomLighting>>
 }
 
-/** Return the resolved lighting configuration for a room lighting id, falling back to default. */
-export function lightingFor(id: string): RoomLighting {
+function stripLightingNote(override: Partial<RoomLighting> | undefined): Partial<RoomLighting> | undefined {
+  if (!override || !Object.hasOwn(override, '_note')) return override
+  const copy = { ...override }
+  delete (copy as Record<string, unknown>)._note
+  return copy
+}
+
+/** Return the resolved lighting configuration for a room lighting id and optional floor, falling back to default. */
+export function lightingFor(id: string, floor?: number | null): RoomLighting {
   const base = lightingData.default
-  const override = Object.hasOwn(lightingData.rooms, id) ? lightingData.rooms[id] : undefined
-  if (!override) return { ...base }
+  const floors = lightingData.floors
+  const floorKey = typeof floor === 'number' && Number.isFinite(floor) ? String(floor) : ''
+  const floorOverride =
+    floors && floorKey && floorKey !== '_note' && Object.hasOwn(floors, floorKey)
+      ? stripLightingNote(floors[floorKey])
+      : undefined
+  const roomOverride = Object.hasOwn(lightingData.rooms, id)
+    ? stripLightingNote(lightingData.rooms[id])
+    : undefined
   return {
     ...base,
-    ...override,
+    ...floorOverride,
+    ...roomOverride,
   }
 }
 
@@ -258,6 +274,7 @@ export class Stage {
   private manualPose: StagePose | null = null
   private transition: CameraTransition | null = null
   private baseFogDensity = 0.03
+  private floor: number | null = null
   private lighting: RoomLighting = lightingFor('')
   private round: number | null = null
   private currentMultiplier = 1
@@ -415,6 +432,7 @@ export class Stage {
     const stone = buildStone(look)
     this.stone = stone
     this.isBoss = Boolean(look.arena)
+    this.floor = look.floor
     const n = stone.plan.n
 
     this.uniforms.uHalf.value = (n / 2) % 1
@@ -426,7 +444,7 @@ export class Stage {
     this.rebuildDarkness(stone, look)
     this.rebuildShafts(stone, look)
 
-    this.applyLighting(look.lighting)
+    this.applyLighting(look.lighting, this.floor)
 
     const lim = n / 2 + 5
     this.key.shadow.camera.left = -lim
@@ -672,7 +690,7 @@ export class Stage {
       this.shafts.dispose()
       this.shafts = null
     }
-    const lighting = lightingFor(look.lighting)
+    const lighting = lightingFor(look.lighting, look.floor)
     const layout = shaftLayout(stone.plan, stone.seed, lighting.shaftCount)
     if (layout.length === 0) return
     const keyDir = new THREE.Vector3(
@@ -813,8 +831,8 @@ export class Stage {
     }
   }
 
-  private applyLighting(lightingId: string): void {
-    const lighting = lightingFor(lightingId)
+  private applyLighting(lightingId: string, floor: number | null = this.floor): void {
+    const lighting = lightingFor(lightingId, floor)
     this.lighting = lighting
     this.flickerEase = null
     const mult = flickerMultiplier(lighting, this.round)
