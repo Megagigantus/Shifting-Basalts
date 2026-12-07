@@ -3,11 +3,19 @@
 import * as THREE from 'three'
 import type { Stone } from '../plan/build'
 import type { Cell } from '../plan/lattice'
+import type { QualitySettings } from './quality'
 
 export const CHAMFER = 0.045
 const GAP = 0.011
 const TEXW = 1024
 const BOTTOM = 9
+
+const DEFAULT_DETAIL: QualitySettings['detail'] = {
+  surface: true,
+  chips: true,
+  grout: true,
+  gold: true,
+}
 
 const NOISE_GLSL = /* glsl */ `
 vec3 m289(vec3 x){return x-floor(x*(1./289.))*289.;}vec4 m289(vec4 x){return x-floor(x*(1./289.))*289.;}
@@ -136,13 +144,35 @@ function buildGeometry(cells: Cell[]): THREE.BufferGeometry {
   return g
 }
 
-function makeMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({ color: 0x59616b, roughness: 0.82, metalness: 0.05 })
-  mat.customProgramCacheKey = () => 'basalt-field-v1'
+function injectFieldVertex(
+  mat: THREE.Material,
+  cacheKey: string,
+  uniforms: Record<string, THREE.IUniform>,
+  fragmentHook?: (s: THREE.WebGLProgramParametersWithUniforms) => void,
+): void {
+  mat.customProgramCacheKey = () => cacheKey
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms)
     s.vertexShader =
       VERT_HEAD + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_BODY)
+    fragmentHook?.(s)
+  }
+}
+
+function makeMaterial(
+  uniforms: Record<string, THREE.IUniform>,
+  detail: QualitySettings['detail'],
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({ color: 0x59616b, roughness: 0.82, metalness: 0.05 })
+  const defines: Record<string, number> = {}
+  if (detail.surface) defines.DETAIL_SURFACE = 1
+  if (detail.chips) defines.DETAIL_CHIPS = 1
+  if (detail.grout) defines.DETAIL_GROUT = 1
+  if (detail.gold) defines.DETAIL_GOLD = 1
+  ;(mat as THREE.MeshStandardMaterial & { defines?: Record<string, number> }).defines = defines
+
+  const cacheKey = `basalt-field-v1-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
 uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN; uniform vec4 uDark[4];
@@ -223,23 +253,27 @@ ${NOISE_GLSL}
           '#include <emissivemap_fragment>',
           '#include <emissivemap_fragment>\ntotalEmissiveRadiance += veinEmF;',
         )
-  }
+  })
   return mat
 }
 
 function makeDepthMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshDepthMaterial {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-  m.customProgramCacheKey = () => 'basalt-field-depth-v1'
-  m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, uniforms)
-    s.vertexShader = VERT_HEAD + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT_BODY)
-  }
+  injectFieldVertex(m, 'basalt-field-depth-v1', uniforms)
+  return m
+}
+
+function makeNormalMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshNormalMaterial {
+  const m = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
+  injectFieldVertex(m, 'basalt-field-normal-v1', uniforms)
   return m
 }
 
 /** Static merged basalt column field built from a deterministic Stone layout. */
 export class ColumnField {
   readonly mesh: THREE.Mesh
+  readonly normalMaterial: THREE.MeshNormalMaterial
+  readonly detail: QualitySettings['detail']
   private readonly cells: Cell[]
   private readonly topByIndex: Float32Array
   private readonly dataA: Float32Array
@@ -250,7 +284,12 @@ export class ColumnField {
   private readonly material: THREE.MeshStandardMaterial
   private readonly depthMaterial: THREE.MeshDepthMaterial
 
-  constructor(stone: Stone, uniforms: Record<string, THREE.IUniform>) {
+  constructor(
+    stone: Stone,
+    uniforms: Record<string, THREE.IUniform>,
+    detail: QualitySettings['detail'] = DEFAULT_DETAIL,
+  ) {
+    this.detail = { ...detail }
     this.cells = stone.cells
     let maxIdx = -1
     for (const c of stone.cells) {
@@ -280,8 +319,9 @@ export class ColumnField {
       uCh: { value: CHAMFER },
     }
     this.geometry = buildGeometry(stone.cells)
-    this.material = makeMaterial(fieldUniforms)
+    this.material = makeMaterial(fieldUniforms, this.detail)
     this.depthMaterial = makeDepthMaterial(fieldUniforms)
+    this.normalMaterial = makeNormalMaterial(fieldUniforms)
 
     this.mesh = new THREE.Mesh(this.geometry, this.material)
     this.mesh.customDepthMaterial = this.depthMaterial
@@ -312,6 +352,7 @@ export class ColumnField {
     this.geometry.dispose()
     this.material.dispose()
     this.depthMaterial.dispose()
+    this.normalMaterial.dispose()
     this.texA.dispose()
     this.texB.dispose()
   }
