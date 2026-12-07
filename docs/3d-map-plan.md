@@ -64,7 +64,7 @@ See "Sound design" below for the cue list.
 From `CLAUDE.md`, restated for this feature:
 
 - One branch and PR per phase (`feature/3d-map-p0-toggle`, and so on). Never commit to main. Ask before merging.
-- **Dependencies:** Brian approved `three`, `@types/three` (dev) and `d3-delaunay` on Dec 6, 2026. Ask before adding anything else.
+- **Dependencies:** Brian approved `three`, `@types/three` (dev) and `d3-delaunay` on Dec 6, 2026, and `playwright` (dev only, for review shots) for P1. Ask before adding anything else.
 - Game content stays in data: trick motion styles, shift-effect visuals, cue recipes per trick, boss arena 3D dressing. The renderer reads them; it does not hard-code a trick by name except through a data-keyed lookup.
 - **Player view safety:** a player's 3D scene is built only from what that player may see (the same filtered pieces the 2D board gets, plus a room "look" with no hidden fields). Unsprung tricks, the false wall, hidden enemies, enemy stats and hidden room conditions are never sent to, built in, or drawn on a player's device. Sonder glimpses are never tracked or shown.
 - The app tracks only what the dungeon adds. The 3D map shows Bloodied and Down markers, never HP numbers, on players' devices.
@@ -126,8 +126,96 @@ Each phase lists what must be true before it is merged. "Review shots" means the
 
 ### P1. Stone and room fidelity
 
-- The column field at production detail (faces, grout, veins, walls, doorways, the void), all 8 shapes, 3 sizes, elevation, terrain features, lighting rolls (including magical darkness and golden light from below).
+- The column field at production detail (faces, grout, veins, walls, doorways, the void), all 8 shapes, 3 sizes, elevation, terrain features, lighting rolls (including magical darkness and golden light from below), per-floor tone and the rolled flavor details.
 - **Done when:** review shots R1 to R5 pass the reviewer with nothing major, each screenshot sits convincingly beside its reference art, and the Low quality version of each still reads clearly.
+
+#### P1 decisions (Dec 6, 2026)
+
+| Question | Decision |
+| --- | --- |
+| How P1 ships | Five PRs, in order: P1a, P1b, P1c, P1d, P1e (below). Each has its own branch, review loop and Final Gate, and Brian approves each merge |
+| Review shots | Add `playwright` as a **dev dependency** (approved) with an `npm run review-shots` script that writes PNGs to a git-ignored folder. It must work unattended, without the app's browser pane |
+| Lintel inscriptions | Short Thils prayer lines in a data file Brian edits (seeded with placeholders marked *(proposed)*), carved in a rune alphabet drawn in code, so every device shows the same letters. No font files, no image files |
+| Magical darkness patches | Drawn only where the DM drops the palette's "Magical darkness" object, as on the 2D map. The lighting roll sets the room's mood; the 3D map never places patches itself |
+| Palette and arena objects | Shown as their existing icon art on small bases (standees), like portrait tokens, until P4 and P7 build real models |
+| Floor tone | Each floor's light and dressing from data, **plus** each room's rolled flavor details (P1e) |
+| Workers | Follow the delegation protocol: tasks touching 5+ files or restructuring modules start on neon, the rest on Hydrogen. The labels below are fixed; ask Brian before switching any |
+
+Defaults Claude chose that Brian can override:
+
+- **Flavor details that aren't visual draw nothing.** These are sounds, smells and warmth (hymns, warm stone, voices, the tooth-aching hum, backward birdsong, rain and honey). Music and ambience stay with the table's sound system.
+- **Rolled flavor props are decoration only.** They sit at seeded spots, never on a route square or a square with a piece, never block a route, stay smaller than terrain features, and keep to wall bases and column sides where they can. "Abandoned gear" must not look like Strider Remains, which is searchable terrain.
+- **Echoing Chamber and Polished Floor are surface treatments, not objects.** Echoing Chamber gets fine concentric ripple lines in the stone; Polished Floor gets glossy worn pavers.
+- **The Rotating Column Ring is static in P1.** Its 30° turn is motion and belongs to P3.
+- **Lighting ids move into data.** `src/map3d/scene/stage.ts` currently switches on lighting ids in code. P1c moves those values into `map-3d.json`.
+
+#### P1a. Stone surface and review tooling (`feature/3d-map-p1a-stone`)
+
+1. **Review harness (Hydrogen).**
+   - A dev-only review page plus a `window.__map3d` hook. It sets a room by seed, shape, size, elevation, lighting and floor; picks a camera preset and a quality level; and has a virtual clock (`timeScale`) for catching motion mid-frame.
+   - The hook must not exist in production builds.
+   - `npm run review-shots` (Playwright) renders R1 to R5 and their Low versions at fixed seeds into the git-ignored folder.
+   - Freeze each shot's framing once it matches its reference art.
+2. **Quality tiers (Hydrogen).**
+   - High, Medium and Low settings in `map-3d.json`: pixel ratio, shadows, ambient occlusion (GTAO on High, baked neighbor AO on Low), bloom, and detail toggles.
+   - Use only `three`'s own `examples/jsm` post-processing; no new packages.
+3. **Column faces (neon).**
+   - Per-column chamfer width, slight lean and top tilt.
+   - Chipped corners, made by displacing the chamfer ring in geometry rather than with a texture.
+   - Triplanar procedural banding, grit and hairline fractures, all low in contrast.
+   - About ±15% tone per column, darker lower down, no two neighbors identical.
+   - Remove the concept shader's sparkling gold flecks. The bible says gold "never sparkles".
+4. **Grout and the gold network (neon).**
+   - Dark grout between every paver.
+   - Gold that lives in grout lines and in long branching fractures crossing several tops, as in `twisted-vault`. Sparse, thin and metallic.
+   - A faint resting glow, plus a uniform that later phases use to flare it when the dungeon acts.
+   - Gold density in data.
+5. **Review loop** on R1 to R5 for the stone, then the **Final Gate**, then the PR.
+
+#### P1b. Walls, doorways and the void (`feature/3d-map-p1b-architecture`)
+
+1. **Walls (neon).** Stacked column ends, pilasters, stepped bases and broken tops, like `split-chamber` and `basalts-int`. Not uniform tall prisms. The camera-side cutaway stays.
+2. **Doorways and lintels (Hydrogen).**
+   - Arched or broken-arch openings, lintels carved with the inscription lines from data in the code-drawn rune alphabet, lit so they read from across the room.
+   - To players every doorway looks the same until the true exit is revealed, then that one glows.
+   - The DM sees the true exit marked from the start.
+   - Pass the exit state into `Map3D` separately from the look: on the DM screen from the room, on players' screens from `roomView.trueExit`. Never add it to `RoomLook`, which must not change when things are revealed.
+3. **The void (Hydrogen).** Pit and chasm walls visible a few feet down, then black, with haze deepening on the way down. The void chasm area may show faint distant specks. Contact darkness wherever stone meets stone.
+4. **Review loop**, **Final Gate**, PR.
+
+#### P1c. Light (`feature/3d-map-p1c-light`)
+
+1. **Lighting rolls from data (Hydrogen).**
+   - Dim seam-light (the veins become the main light), bright rune-light, flickering (swells and drops each round, driven by `roomView.round`), and golden light from below (floor 4 rolls of 5 or 6; light rises from cracks and shadows fall upward).
+   - All values live in `map-3d.json`, replacing the id switches in `stage.ts`.
+2. **Magical darkness (Hydrogen).** Sharp-edged volumes where light simply stops, at each "Magical darkness" object the DM placed. No black discs, no fog.
+3. **Shafts, dust and haze (neon).**
+   - Raking light shafts from above with dust drifting only inside the shafts.
+   - Haze that builds with distance and with depth below the floor; the room reads as an island of light.
+   - Bloom only on things that emit light.
+4. **Per-floor tone (Hydrogen).** Each floor's light and scattered dressing from data, as the bible's design principle 6 describes (pilgrims' floor, expedition floor, gate floor, inverted floor, Quarantine).
+5. **Review loop**, **Final Gate**, PR.
+
+#### P1d. Terrain features and objects (`feature/3d-map-p1d-terrain`)
+
+Every public terrain feature is modeled after its icon in `src/art/terrain/` (and `src/art/areas/` where one fits), never a stand-in. Each feature's model parameters live in data.
+
+1. **Stone features (Hydrogen):** low columns, tall columns, broken column field (rubble that is broken columns, not boxes), fissure, hex dais, collapsed archway, dead-end alcoves, narrow catwalk, rotating column ring (static), polished floor, echoing chamber.
+2. **Thils's offerings and expedition remains (Hydrogen):**
+   - The shrine to Thils: wax drips, candles with flickering warm pools, pressed flowers, a brass placard and chalk.
+   - Strider remains.
+   - Hanging cables with sag and brackets.
+3. **Energy and glass (Hydrogen):** transit rune pair (paired glowing runes), gate-glass shards (iridescent, clear at the center), pool of raw stride energy (violet-blue, crackling, never fire), inverted overgrowth (grass and vines hanging from above).
+4. **Object standees (Hydrogen):** palette and arena objects as their icon art on bases sized to their footprint, on every device. The "Magical darkness" object draws as its darkness volume (from P1c), not a standee.
+5. **Review loop**, **Final Gate**, PR.
+
+#### P1e. Rolled flavor details (`feature/3d-map-p1e-flavor`)
+
+1. **Visual flavor details from data (Hydrogen).**
+   - Each visual detail in `src/data/room-flavor.json` (floors 1 to 4; floor 5 uses floor 4's) is drawn when the room rolled it (`roomView.flavor`), keyed by floor and index in `map-3d.json`.
+   - Examples: wax and pressed flowers in the cracks, chalk arrows, the half-swallowed brass placard, the survey beacon, the Pale Lodge tag, abandoned gear, scratched tallies, pulsing transit runes, hanging gate-glass, Quantum Basalt veins, riveted schematic struts, static sparks, upward-folding flowers, ceiling grass with upward dew, the peeling painted meadow.
+2. **Animated details (Hydrogen):** gentle loops for the flickering strider, turning shards, breathing runes and the peeling meadow. Reduced motion stops them.
+3. **Final review loop** on R1 to R5 plus their Low versions against the P1 "Done when" above, then the **Final Gate**, then the PR.
 
 ### P2. Tokens, moves and the player view
 
