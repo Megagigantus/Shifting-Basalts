@@ -1238,6 +1238,31 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
       }
     }
   }
+  const bcf = extra.props['broken-column-field'] as Record<string, unknown> | undefined
+  if (bcf && typeof bcf === 'object') {
+    for (const reqKey of ['chipHeightRatio', 'chipTilt']) {
+      if (!(reqKey in bcf)) fail(`map-3d.json props "broken-column-field": missing ${reqKey}`)
+    }
+    if (isFiniteNum(bcf.chipTilt) && bcf.chipTilt > Math.PI * 0.5) {
+      fail('map-3d.json props "broken-column-field".chipTilt: must be <= pi/2')
+    }
+  }
+  const ca = extra.props['collapsed-archway'] as Record<string, unknown> | undefined
+  if (ca && typeof ca === 'object') {
+    for (const reqKey of ['stoneLengthScale', 'stoneTilt', 'pierDrumShare', 'pierCapHeight', 'pierCapTilt', 'lintelRadius', 'lintelLength']) {
+      if (!(reqKey in ca)) fail(`map-3d.json props "collapsed-archway": missing ${reqKey}`)
+    }
+    if (Array.isArray(ca.pierDrumShare) && isFiniteNum(ca.pierDrumShare[1]) && ca.pierDrumShare[1] >= 1) {
+      fail('map-3d.json props "collapsed-archway".pierDrumShare: max must be < 1')
+    }
+    for (const tiltKey of ['stoneTilt', 'pierCapTilt']) {
+      const val = ca[tiltKey]
+      const maxTilt = Array.isArray(val) ? val[1] : val
+      if (isFiniteNum(maxTilt) && maxTilt > Math.PI * 0.5) {
+        fail(`map-3d.json props "collapsed-archway".${tiltKey}: must be <= pi/2`)
+      }
+    }
+  }
 }
 
 // 3D object standees (map-3d.json standees). Keep in sync with src/map3d/scene/standees.ts.
@@ -1279,9 +1304,19 @@ if (!extra.falseWall || typeof extra.falseWall !== 'object' || Array.isArray(ext
   fail('map-3d.json: missing falseWall section')
 } else {
   const fw = extra.falseWall
-  const scalarKeys = ['openingWidth', 'openingHeight', 'openingDepth', 'jambRadius', 'lintelHeight']
-  const rangeKeys = ['fallenStones', 'stoneSize']
-  for (const reqKey of [...scalarKeys, 'openingColor', ...rangeKeys]) {
+  const scalarKeys = [
+    'openingWidth',
+    'openingHeight',
+    'openingDepth',
+    'innerWidthScale',
+    'innerHeightScale',
+    'innerInset',
+    'jambRadius',
+    'jambMaxTilt',
+    'lintelHeight',
+  ]
+  const rangeKeys = ['jambSegments', 'fallenStones', 'stoneSize', 'stoneLengthScale']
+  for (const reqKey of [...scalarKeys, 'openingColor', 'innerColor', ...rangeKeys]) {
     if (!(reqKey in fw)) fail(`map-3d.json falseWall: missing ${reqKey}`)
   }
   for (const key of scalarKeys) {
@@ -1289,16 +1324,30 @@ if (!extra.falseWall || typeof extra.falseWall !== 'object' || Array.isArray(ext
       fail(`map-3d.json falseWall.${key}: must be a number > 0`)
     }
   }
-  if ('openingColor' in fw) {
-    checkColor('map-3d.json falseWall.openingColor', fw.openingColor)
+  for (const scaleKey of ['innerWidthScale', 'innerHeightScale']) {
+    if (isFiniteNum(fw[scaleKey]) && (fw[scaleKey] as number) > 1) {
+      fail(`map-3d.json falseWall.${scaleKey}: must be <= 1`)
+    }
+  }
+  if (isFiniteNum(fw.jambMaxTilt) && fw.jambMaxTilt >= 0.03) {
+    fail('map-3d.json falseWall.jambMaxTilt: must be < 0.03')
+  }
+  for (const colorKey of ['openingColor', 'innerColor']) {
+    if (colorKey in fw) {
+      checkColor(`map-3d.json falseWall.${colorKey}`, fw[colorKey])
+    }
   }
   for (const key of rangeKeys) {
     if (!(key in fw)) continue
     const r = fw[key]
     if (!Array.isArray(r) || r.length !== 2 || !isFiniteNum(r[0]) || !isFiniteNum(r[1]) || r[0] <= 0 || r[0] > r[1]) {
       fail(`map-3d.json falseWall.${key}: expected [min, max] with 0 < min <= max`)
-    } else if (key === 'fallenStones' && (!Number.isInteger(r[0]) || !Number.isInteger(r[1]))) {
-      fail('map-3d.json falseWall.fallenStones: range entries must be whole numbers')
+    } else if (key === 'fallenStones' || key === 'jambSegments') {
+      if (!Number.isInteger(r[0]) || !Number.isInteger(r[1])) {
+        fail(`map-3d.json falseWall.${key}: range entries must be whole numbers`)
+      } else if (key === 'jambSegments' && r[0] < 2) {
+        fail('map-3d.json falseWall.jambSegments: min must be >= 2')
+      }
     }
   }
 }

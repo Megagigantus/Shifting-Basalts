@@ -545,13 +545,22 @@
       "drumRadius": [0.14, 0.17],
       "drumLength": [0.45, 0.7],
       "chips": [6, 10],
-      "chipSize": [0.04, 0.08]
+      "chipSize": [0.04, 0.08],
+      "chipHeightRatio": 0.8,
+      "chipTilt": 0.7
     },
     "collapsed-archway": {
       "fallenStones": [3, 5],
-      "stoneSize": [0.1, 0.18],
+      "stoneSize": [0.1, 0.16],
+      "stoneLengthScale": [0.85, 1.15],
+      "stoneTilt": 0.22,
       "pierRadius": 0.13,
-      "pierHeight": [0.9, 1.5]
+      "pierHeight": [0.9, 1.5],
+      "pierDrumShare": [0.24, 0.32],
+      "pierCapHeight": [0.12, 0.18],
+      "pierCapTilt": [0.16, 0.32],
+      "lintelRadius": 0.095,
+      "lintelLength": [0.36, 0.44]
     },
     "rotating-column-ring": {
       "count": 7,
@@ -664,9 +673,16 @@
     "openingHeight": 1.15,
     "openingDepth": 0.3,
     "openingColor": [0.02, 0.03, 0.06],
+    "innerColor": [0.04, 0.06, 0.11],
+    "innerWidthScale": 0.82,
+    "innerHeightScale": 0.9,
+    "innerInset": 0.08,
     "jambRadius": 0.09,
+    "jambSegments": [2, 3],
+    "jambMaxTilt": 0.025,
     "lintelHeight": 0.14,
-    "fallenStones": [3, 5],
-    "stoneSize": [0.08, 0.16]
+    "fallenStones": [4, 6],
+    "stoneSize": [0.08, 0.15],
+    "stoneLengthScale": [0.85, 1.15]
   }
 }

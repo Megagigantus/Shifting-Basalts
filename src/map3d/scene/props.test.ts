@@ -32,20 +32,31 @@ function makePropsRoom(
   return { look, plan: makePlan(look) }
 }
 
+function prismRotatedHalfExtents(spec: PropSpec): [number, number, number] {
+  const m = new THREE.Matrix4().makeRotationFromEuler(
+    new THREE.Euler(spec.rotation[0], spec.rotation[1], spec.rotation[2]),
+  )
+  const e = m.elements
+  const r = spec.size[0] * 0.5
+  const h = spec.size[1] * 0.5
+  return [
+    h * Math.abs(e[4]) + r * Math.hypot(e[0], e[8]),
+    h * Math.abs(e[5]) + r * Math.hypot(e[1], e[9]),
+    h * Math.abs(e[6]) + r * Math.hypot(e[2], e[10]),
+  ]
+}
+
 function verticalHalfSize(spec: PropSpec): number {
-  if (spec.shape === 'hexPrism' && Math.abs(spec.rotation[2]) > Math.PI * 0.25) {
-    return spec.size[0] * 0.5
+  if (spec.shape === 'hexPrism' || spec.shape === 'octPrism' || spec.shape === 'cylinder') {
+    return prismRotatedHalfExtents(spec)[1]
   }
   return spec.size[1] * 0.5
 }
 
 function horizontalHalfSizes(spec: PropSpec): [number, number] {
-  if (spec.shape === 'hexPrism' && Math.abs(spec.rotation[2]) > Math.PI * 0.25) {
-    const len = spec.size[1]
-    const d = spec.size[0]
-    const cosY = Math.abs(Math.cos(spec.rotation[1]))
-    const sinY = Math.abs(Math.sin(spec.rotation[1]))
-    return [0.5 * (len * cosY + d * sinY), 0.5 * (len * sinY + d * cosY)]
+  if (spec.shape === 'hexPrism' || spec.shape === 'octPrism' || spec.shape === 'cylinder') {
+    const [hx, , hz] = prismRotatedHalfExtents(spec)
+    return [hx, hz]
   }
   if (spec.shape === 'box') {
     const cosY = Math.abs(Math.cos(spec.rotation[1]))
@@ -105,14 +116,14 @@ describe('propLayout', () => {
     }
   })
 
-  it('keeps broken-column-field drums/chips and collapsed-archway fallen stones under 0.35 above sq.h', () => {
+  it('keeps broken-column-field drums/chips and collapsed-archway fallen stones/lintels under 0.35 above sq.h', () => {
     for (let seed = 30; seed <= 36; seed++) {
       const { look, plan } = makePropsRoom(seed, ['broken-column-field', 'collapsed-archway'])
       const specs = propLayout(plan, look, look.seed)
       const lowParts = specs.filter(
         (s) =>
           s.id === 'broken-column-field' ||
-          (s.id === 'collapsed-archway' && s.part === 'fallen-stone'),
+          (s.id === 'collapsed-archway' && (s.part === 'fallen-stone' || s.part === 'lintel')),
       )
       expect(lowParts.length).toBeGreaterThan(0)
 
@@ -122,25 +133,76 @@ describe('propLayout', () => {
         const topY = spec.centre[1] + verticalHalfSize(spec)
         expect(topY - sq.h).toBeLessThan(0.35)
       }
+
+      const chips = specs.filter((s) => s.id === 'broken-column-field' && s.part === 'chip')
+      expect(chips.length).toBeGreaterThan(0)
+      for (const chip of chips) {
+        expect(chip.shape).toBe('hexPrism')
+        expect(chip.material).toBe('basalt')
+      }
     }
   })
 
-  it('keeps collapsed-archway fallen stones at least 0.2 from the centre across the route axis', () => {
+  it('gives collapsed-archway stacked broken piers, 2 low lintel halves, and hexPrism rubble outside the passage clearance', () => {
+    const [minStones, maxStones] = map3dData.props['collapsed-archway'].fallenStones
     for (const shape of ['hex-hall', 'split-chamber', 'switchback']) {
       for (let seed = 40; seed <= 43; seed++) {
         const { look, plan } = makePropsRoom(seed, ['collapsed-archway'], { shape })
         const specs = propLayout(plan, look, look.seed)
-        const stones = specs.filter((s) => s.id === 'collapsed-archway' && s.part === 'fallen-stone')
-        expect(stones.length).toBeGreaterThan(0)
+        const archSquares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'collapsed-archway')
+        expect(archSquares.length).toBeGreaterThan(0)
 
         const half = plan.n / 2
         const alongX = plan.entrySide === 'south' || plan.entrySide === 'north'
-        for (const stone of stones) {
-          const [gx, gy] = stone.square
-          const cx = gx - half + 0.5
-          const cz = gy - half + 0.5
-          const acrossDist = alongX ? Math.abs(stone.centre[0] - cx) : Math.abs(stone.centre[2] - cz)
-          expect(acrossDist).toBeGreaterThanOrEqual(0.2)
+
+        for (const sqPiece of archSquares) {
+          const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+          const sqSpecs = specs.filter(
+            (s) => s.id === 'collapsed-archway' && s.square[0] === sqPiece.x && s.square[1] === sqPiece.y,
+          )
+          const piers = sqSpecs.filter((s) => s.part === 'pier')
+          const drums = sqSpecs.filter((s) => s.part === 'pier-drum')
+          const caps = sqSpecs.filter((s) => s.part === 'pier-cap')
+          const lintels = sqSpecs.filter((s) => s.part === 'lintel')
+          const stones = sqSpecs.filter((s) => s.part === 'fallen-stone')
+
+          expect(piers).toHaveLength(2)
+          expect(drums).toHaveLength(2)
+          expect(caps).toHaveLength(2)
+          expect(lintels).toHaveLength(2)
+          expect(stones.length).toBeGreaterThanOrEqual(minStones)
+          expect(stones.length).toBeLessThanOrEqual(maxStones)
+
+          const cx = sqPiece.x - half + 0.5
+          const cz = sqPiece.y - half + 0.5
+
+          for (const lintel of lintels) {
+            expect(lintel.shape).toBe('hexPrism')
+            expect(lintel.material).toBe('basalt')
+            const topY = lintel.centre[1] + verticalHalfSize(lintel)
+            expect(topY - sq.h).toBeLessThan(0.3)
+            const [hx, hz] = horizontalHalfSizes(lintel)
+            if (alongX) expect(hz).toBeGreaterThan(hx)
+            else expect(hx).toBeGreaterThan(hz)
+          }
+
+          for (const stone of stones) {
+            expect(stone.shape).toBe('hexPrism')
+            expect(stone.material).toBe('basalt')
+            const acrossDist = alongX ? Math.abs(stone.centre[0] - cx) : Math.abs(stone.centre[2] - cz)
+            expect(acrossDist).toBeGreaterThanOrEqual(0.2)
+          }
+
+          for (const piece of sqSpecs) {
+            expect(piece.shape).toBe('hexPrism')
+            const topRel = piece.centre[1] + verticalHalfSize(piece) - sq.h
+            if (topRel > 0.05) {
+              const [hx, hz] = horizontalHalfSizes(piece)
+              const acrossDist = alongX ? Math.abs(piece.centre[0] - cx) : Math.abs(piece.centre[2] - cz)
+              const halfAcross = alongX ? hx : hz
+              expect(acrossDist - halfAcross).toBeGreaterThanOrEqual(0.21 - 1e-6)
+            }
+          }
         }
       }
     }

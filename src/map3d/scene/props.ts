@@ -80,13 +80,22 @@ interface BrokenColumnFieldConfig {
   drumLength: Range
   chips: Range
   chipSize: Range
+  chipHeightRatio: number
+  chipTilt: number
 }
 
 interface CollapsedArchwayConfig {
   fallenStones: Range
   stoneSize: Range
+  stoneLengthScale: Range
+  stoneTilt: number
   pierRadius: number
   pierHeight: Range
+  pierDrumShare: Range
+  pierCapHeight: Range
+  pierCapTilt: Range
+  lintelRadius: number
+  lintelLength: Range
 }
 
 interface RotatingColumnRingConfig {
@@ -275,6 +284,21 @@ function randInt(rnd: () => number, [min, max]: Range): number {
   return min + Math.floor(rnd() * (max - min + 1))
 }
 
+function hexHalfExtents(
+  size: readonly [number, number, number],
+  rot: readonly [number, number, number],
+): [number, number, number] {
+  const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]))
+  const e = m.elements
+  const r = size[0] * 0.5
+  const h = size[1] * 0.5
+  return [
+    h * Math.abs(e[4]) + r * Math.hypot(e[0], e[8]),
+    h * Math.abs(e[5]) + r * Math.hypot(e[1], e[9]),
+    h * Math.abs(e[6]) + r * Math.hypot(e[2], e[10]),
+  ]
+}
+
 function layoutBrokenColumnField(
   cfg: BrokenColumnFieldConfig,
   cx: number,
@@ -319,22 +343,27 @@ function layoutBrokenColumnField(
 
   const chipCount = randInt(rnd, cfg.chips)
   for (let i = 0; i < chipCount; i++) {
-    const sx = randRange(rnd, cfg.chipSize)
-    const sz = randRange(rnd, cfg.chipSize)
-    const sy = randRange(rnd, cfg.chipSize) * (0.55 + rnd() * 0.45)
-    const yaw = rnd() * Math.PI * 2
-    const halfH = 0.5 * Math.hypot(sx, sz)
-    const lim = Math.max(0, RUBBLE_LIMIT - halfH)
-    const ox = (rnd() * 2 - 1) * lim
-    const oz = (rnd() * 2 - 1) * lim
+    const r = randRange(rnd, cfg.chipSize)
+    const d = r * 2
+    const h = r * cfg.chipHeightRatio * (0.85 + rnd() * 0.3)
+    const rot: [number, number, number] = [
+      (rnd() * 2 - 1) * cfg.chipTilt,
+      rnd() * Math.PI * 2,
+      (rnd() * 2 - 1) * cfg.chipTilt,
+    ]
+    const [hx, hy, hz] = hexHalfExtents([d, h, d], rot)
+    const limX = Math.max(0, RUBBLE_LIMIT - hx)
+    const limZ = Math.max(0, RUBBLE_LIMIT - hz)
+    const ox = (rnd() * 2 - 1) * limX
+    const oz = (rnd() * 2 - 1) * limZ
 
     out.push({
       id: 'broken-column-field',
       part: 'chip',
-      shape: 'box',
-      centre: [cx + ox, floorY + sy * 0.5, cz + oz],
-      size: [sx, sy, sz],
-      rotation: [0, yaw, 0],
+      shape: 'hexPrism',
+      centre: [cx + ox, floorY + hy, cz + oz],
+      size: [d, h, d],
+      rotation: rot,
       material: 'basalt',
       square,
     })
@@ -356,53 +385,165 @@ function layoutCollapsedArchway(
   const az = alongX ? 0 : 1
   const rx = alongX ? 0 : 1
   const rz = alongX ? 1 : 0
+  const clampVal = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
 
   const pierR = cfg.pierRadius
-  const pierAcross = Math.min(ARCH_PIER_OFFSET, SQUARE_HALF_LIMIT - pierR)
+  const pierAcrossTarget = Math.min(ARCH_PIER_OFFSET, SQUARE_HALF_LIMIT - pierR)
+  const pierBaseAlongs: Record<-1 | 1, number> = { [-1]: 0, 1: 0 }
 
   for (const side of [-1, 1] as const) {
     const pierH = randRange(rnd, cfg.pierHeight)
-    const alongOff = (rnd() - 0.5) * 0.06
-    const ox = ax * (side * pierAcross) + rx * alongOff
-    const oz = az * (side * pierAcross) + rz * alongOff
+    const capH = randRange(rnd, cfg.pierCapHeight)
+    const drumH = (pierH - capH) * randRange(rnd, cfg.pierDrumShare)
+    const baseH = Math.max(0.35, pierH - capH - drumH)
+
+    // Base pier shaft.
+    const baseYaw = rnd() * Math.PI * 2
+    const baseRot: [number, number, number] = [(rnd() - 0.5) * 0.03, baseYaw, (rnd() - 0.5) * 0.03]
+    const [bHx, bHy, bHz] = hexHalfExtents([pierR * 2, baseH, pierR * 2], baseRot)
+    const bHalfAcross = alongX ? bHx : bHz
+    const bHalfAlong = alongX ? bHz : bHx
+    const bMinAcross = ARCH_PASSAGE_CLEARANCE + bHalfAcross
+    const bMaxAcross = Math.max(bMinAcross, SQUARE_HALF_LIMIT - bHalfAcross)
+    const bAcross = clampVal(pierAcrossTarget, bMinAcross, bMaxAcross)
+    const bAlongLim = Math.max(0, SQUARE_HALF_LIMIT - bHalfAlong)
+    const bAlong = clampVal((rnd() - 0.5) * 0.06, -bAlongLim, bAlongLim)
+    pierBaseAlongs[side] = bAlong
 
     out.push({
       id: 'collapsed-archway',
       part: 'pier',
       shape: 'hexPrism',
-      centre: [cx + ox, floorY + pierH * 0.5, cz + oz],
-      size: [pierR * 2, pierH, pierR * 2],
-      rotation: [(rnd() - 0.5) * 0.12, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.12],
+      centre: [cx + ax * side * bAcross + rx * bAlong, floorY + bHy, cz + az * side * bAcross + rz * bAlong],
+      size: [pierR * 2, baseH, pierR * 2],
+      rotation: baseRot,
+      material: 'basalt',
+      square,
+    })
+
+    // Shorter stacked column drum resting on the base pier.
+    const drumR = pierR * (0.91 + rnd() * 0.07)
+    const drumRot: [number, number, number] = [
+      (rnd() - 0.5) * 0.05,
+      baseYaw + (rnd() - 0.5) * 0.45,
+      (rnd() - 0.5) * 0.05,
+    ]
+    const [dHx, dHy, dHz] = hexHalfExtents([drumR * 2, drumH, drumR * 2], drumRot)
+    const dHalfAcross = alongX ? dHx : dHz
+    const dHalfAlong = alongX ? dHz : dHx
+    const dMinAcross = ARCH_PASSAGE_CLEARANCE + dHalfAcross
+    const dMaxAcross = Math.max(dMinAcross, SQUARE_HALF_LIMIT - dHalfAcross)
+    const dAcross = clampVal(bAcross + (rnd() - 0.5) * 0.018, dMinAcross, dMaxAcross)
+    const dAlongLim = Math.max(0, SQUARE_HALF_LIMIT - dHalfAlong)
+    const dAlong = clampVal(bAlong + (rnd() - 0.5) * 0.018, -dAlongLim, dAlongLim)
+
+    out.push({
+      id: 'collapsed-archway',
+      part: 'pier-drum',
+      shape: 'hexPrism',
+      centre: [
+        cx + ax * side * dAcross + rx * dAlong,
+        floorY + baseH + dHy - 0.004,
+        cz + az * side * dAcross + rz * dAlong,
+      ],
+      size: [drumR * 2, drumH, drumR * 2],
+      rotation: drumRot,
+      material: 'basalt',
+      square,
+    })
+
+    // Snapped-off tilted cap segment sitting slightly offset on top.
+    const capR = pierR * (0.82 + rnd() * 0.08)
+    const capTilt = randRange(rnd, cfg.pierCapTilt)
+    const capAz = rnd() * Math.PI * 2
+    const capRot: [number, number, number] = [
+      Math.cos(capAz) * capTilt,
+      rnd() * Math.PI * 2,
+      Math.sin(capAz) * capTilt,
+    ]
+    const [cHx, , cHz] = hexHalfExtents([capR * 2, capH, capR * 2], capRot)
+    const cHalfAcross = alongX ? cHx : cHz
+    const cHalfAlong = alongX ? cHz : cHx
+    const cMinAcross = ARCH_PASSAGE_CLEARANCE + cHalfAcross
+    const cMaxAcross = Math.max(cMinAcross, SQUARE_HALF_LIMIT - cHalfAcross)
+    const cAcross = clampVal(dAcross + (rnd() - 0.5) * 0.032, cMinAcross, cMaxAcross)
+    const cAlongLim = Math.max(0, SQUARE_HALF_LIMIT - cHalfAlong)
+    const cAlong = clampVal(dAlong + (rnd() - 0.5) * 0.032, -cAlongLim, cAlongLim)
+
+    out.push({
+      id: 'collapsed-archway',
+      part: 'pier-cap',
+      shape: 'hexPrism',
+      centre: [
+        cx + ax * side * cAcross + rx * cAlong,
+        floorY + baseH + drumH + capH * 0.5 - 0.008,
+        cz + az * side * cAcross + rz * cAlong,
+      ],
+      size: [capR * 2, capH, capR * 2],
+      rotation: capRot,
+      material: 'basalt',
+      square,
+    })
+
+    // One half of the fallen arch lintel lying along this pier's side of the passage.
+    const lintelD = cfg.lintelRadius * 2
+    const lintelLen = randRange(rnd, cfg.lintelLength)
+    const lintelYaw = (alongX ? Math.PI * 0.5 : 0) + (rnd() - 0.5) * 0.2
+    const lintelRot: [number, number, number] = [0, lintelYaw, Math.PI * 0.5]
+    const [lHx, lHy, lHz] = hexHalfExtents([lintelD, lintelLen, lintelD], lintelRot)
+    const lHalfAcross = alongX ? lHx : lHz
+    const lHalfAlong = alongX ? lHz : lHx
+    const lMinAcross = ARCH_PASSAGE_CLEARANCE + lHalfAcross
+    const lMaxAcross = Math.max(lMinAcross, SQUARE_HALF_LIMIT - lHalfAcross)
+    const lAcross = lMinAcross + rnd() * (lMaxAcross - lMinAcross)
+    const lAlongLim = Math.max(0, SQUARE_HALF_LIMIT - lHalfAlong)
+    const lAlong = (rnd() * 2 - 1) * lAlongLim
+
+    out.push({
+      id: 'collapsed-archway',
+      part: 'lintel',
+      shape: 'hexPrism',
+      centre: [cx + ax * side * lAcross + rx * lAlong, floorY + lHy, cz + az * side * lAcross + rz * lAlong],
+      size: [lintelD, lintelLen, lintelD],
+      rotation: lintelRot,
       material: 'basalt',
       square,
     })
   }
 
+  // Fallen column chunks clustered at the pier feet, outside the passage clearance.
   const stoneCount = randInt(rnd, cfg.fallenStones)
   for (let i = 0; i < stoneCount; i++) {
     const side = i % 2 === 0 ? -1 : 1
-    const sx = randRange(rnd, cfg.stoneSize)
-    const sz = randRange(rnd, cfg.stoneSize)
-    const sy = randRange(rnd, cfg.stoneSize) * (0.55 + rnd() * 0.45)
+    const d = randRange(rnd, cfg.stoneSize)
+    const len = d * randRange(rnd, cfg.stoneLengthScale)
     const yaw = rnd() * Math.PI * 2
-    const halfBox = 0.5 * Math.hypot(sx, sz)
+    const stoneRot: [number, number, number] = [
+      (rnd() * 2 - 1) * cfg.stoneTilt,
+      yaw,
+      Math.PI * 0.5 + (rnd() * 2 - 1) * cfg.stoneTilt,
+    ]
+    const [sHx, sHy, sHz] = hexHalfExtents([d, len, d], stoneRot)
+    const sHalfAcross = alongX ? sHx : sHz
+    const sHalfAlong = alongX ? sHz : sHx
 
-    const minAcross = ARCH_PASSAGE_CLEARANCE
-    const maxAcross = Math.max(minAcross, SQUARE_HALF_LIMIT - halfBox)
+    const minAcross = ARCH_PASSAGE_CLEARANCE + sHalfAcross
+    const maxAcross = Math.max(minAcross, SQUARE_HALF_LIMIT - sHalfAcross)
     const acrossDist = minAcross + rnd() * (maxAcross - minAcross)
-    const alongLim = Math.max(0.05, 0.46 - halfBox)
-    const alongOff = (rnd() * 2 - 1) * alongLim
-
-    const ox = ax * (side * acrossDist) + rx * alongOff
-    const oz = az * (side * acrossDist) + rz * alongOff
+    const alongLim = Math.max(0.02, SQUARE_HALF_LIMIT - sHalfAlong - 0.02)
+    const alongOff = clampVal(pierBaseAlongs[side] + (rnd() - rnd()) * alongLim, -alongLim, alongLim)
 
     out.push({
       id: 'collapsed-archway',
       part: 'fallen-stone',
-      shape: 'box',
-      centre: [cx + ox, floorY + sy * 0.5, cz + oz],
-      size: [sx, sy, sz],
-      rotation: [(rnd() - 0.5) * 0.14, yaw, (rnd() - 0.5) * 0.14],
+      shape: 'hexPrism',
+      centre: [
+        cx + ax * side * acrossDist + rx * alongOff,
+        floorY + sHy,
+        cz + az * side * acrossDist + rz * alongOff,
+      ],
+      size: [d, len, d],
+      rotation: stoneRot,
       material: 'basalt',
       square,
     })

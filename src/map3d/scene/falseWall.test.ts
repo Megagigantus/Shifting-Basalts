@@ -42,7 +42,32 @@ function findFloorEdgeSquare(plan: Plan, side: 'north' | 'south' | 'east' | 'wes
   return { x, y }
 }
 
-function boxHalfExtentsXZ(spec: PropSpec): [number, number] {
+function specVerticalHalfSize(spec: PropSpec): number {
+  if (spec.shape === 'hexPrism') {
+    const m = new THREE.Matrix4().makeRotationFromEuler(
+      new THREE.Euler(spec.rotation[0], spec.rotation[1], spec.rotation[2]),
+    )
+    const e = m.elements
+    const r = spec.size[0] * 0.5
+    const h = spec.size[1] * 0.5
+    return h * Math.abs(e[5]) + r * Math.hypot(e[1], e[9])
+  }
+  return spec.size[1] * 0.5
+}
+
+function specHalfExtentsXZ(spec: PropSpec): [number, number] {
+  if (spec.shape === 'hexPrism') {
+    const m = new THREE.Matrix4().makeRotationFromEuler(
+      new THREE.Euler(spec.rotation[0], spec.rotation[1], spec.rotation[2]),
+    )
+    const e = m.elements
+    const r = spec.size[0] * 0.5
+    const h = spec.size[1] * 0.5
+    return [
+      h * Math.abs(e[4]) + r * Math.hypot(e[0], e[8]),
+      h * Math.abs(e[6]) + r * Math.hypot(e[2], e[10]),
+    ]
+  }
   const cosY = Math.abs(Math.cos(spec.rotation[1]))
   const sinY = Math.abs(Math.sin(spec.rotation[1]))
   return [
@@ -93,30 +118,59 @@ describe('falseWallLayout', () => {
       expect(specs.length).toBeGreaterThan(0)
 
       const opening = specs.find((s) => s.part === 'opening')!
+      const openingInner = specs.find((s) => s.part === 'opening-inner')!
       expect(opening).toBeDefined()
       expect(opening.material).toBe('opening')
       expect(opening.shape).toBe('box')
+      expect(openingInner).toBeDefined()
+      expect(openingInner.material).toBe('opening')
+      expect(openingInner.shape).toBe('box')
+      expect(openingInner.color).toEqual(map3dData.falseWall.innerColor)
+      expect(openingInner.size[1]).toBeLessThan(opening.size[1])
+
+      const innerDotNorm =
+        (openingInner.centre[0] - opening.centre[0]) * entry.nx +
+        (openingInner.centre[2] - opening.centre[2]) * entry.ny
+      expect(innerDotNorm).toBeLessThan(0)
+
       if (entry.axis === 'x') {
         expect(opening.centre[0]).toBeCloseTo(entry.line, 6)
         expect(opening.centre[2]).toBeCloseTo(sq.y - half + 0.5, 6)
         expect(opening.size[0]).toBeCloseTo(map3dData.falseWall.openingDepth, 6)
         expect(opening.size[2]).toBeCloseTo(map3dData.falseWall.openingWidth, 6)
+        expect(openingInner.size[2]).toBeLessThan(opening.size[2])
       } else {
         expect(opening.centre[2]).toBeCloseTo(entry.line, 6)
         expect(opening.centre[0]).toBeCloseTo(sq.x - half + 0.5, 6)
         expect(opening.size[2]).toBeCloseTo(map3dData.falseWall.openingDepth, 6)
         expect(opening.size[0]).toBeCloseTo(map3dData.falseWall.openingWidth, 6)
+        expect(openingInner.size[0]).toBeLessThan(opening.size[0])
       }
 
-      // Jambs and lintel remain within the wall square's width along the wall.
+      // Each jamb has 2+ stacked hexPrism drums, lintel is a lying hexPrism, and all stay within the wall square's width.
       const jambs = specs.filter((s) => s.part === 'jamb')
       const lintel = specs.find((s) => s.part === 'lintel')!
-      expect(jambs).toHaveLength(2)
-      expect(lintel).toBeDefined()
       const alongCenter = entry.axis === 'x' ? sq.y - half + 0.5 : sq.x - half + 0.5
+      const negJambs = jambs.filter((p) => (entry.axis === 'x' ? p.centre[2] : p.centre[0]) < alongCenter)
+      const posJambs = jambs.filter((p) => (entry.axis === 'x' ? p.centre[2] : p.centre[0]) > alongCenter)
+      expect(negJambs.length).toBeGreaterThanOrEqual(2)
+      expect(posJambs.length).toBeGreaterThanOrEqual(2)
+      for (const j of jambs) {
+        expect(j.shape).toBe('hexPrism')
+        expect(j.material).toBe('basalt')
+        expect(Math.abs(j.rotation[0])).toBeLessThan(0.03)
+        expect(Math.abs(j.rotation[2])).toBeLessThan(0.03)
+      }
+
+      expect(lintel).toBeDefined()
+      expect(lintel.shape).toBe('hexPrism')
+      expect(lintel.material).toBe('basalt')
+      expect(Math.abs(lintel.rotation[2])).toBeGreaterThan(Math.PI * 0.25)
+
       for (const piece of [...jambs, lintel]) {
         const c = entry.axis === 'x' ? piece.centre[2] : piece.centre[0]
-        const halfSpan = entry.axis === 'x' ? piece.size[2] * 0.5 : piece.size[0] * 0.5
+        const [hx, hz] = specHalfExtentsXZ(piece)
+        const halfSpan = entry.axis === 'x' ? hz : hx
         expect(Math.abs(c - alongCenter) + halfSpan).toBeLessThanOrEqual(0.5 + 1e-6)
       }
     }
@@ -166,13 +220,15 @@ describe('falseWallLayout', () => {
       for (const stone of stones) {
         expect(stone.square).toEqual([nx, ny])
         expect(stone.material).toBe('basalt')
+        expect(stone.shape).toBe('hexPrism')
 
-        const bottomY = stone.centre[1] - stone.size[1] * 0.5
-        const topY = stone.centre[1] + stone.size[1] * 0.5
+        const halfY = specVerticalHalfSize(stone)
+        const bottomY = stone.centre[1] - halfY
+        const topY = stone.centre[1] + halfY
         expect(bottomY).toBeGreaterThanOrEqual(floorY - 1e-6)
         expect(topY - floorY).toBeLessThan(0.3)
 
-        const [hx, hz] = boxHalfExtentsXZ(stone)
+        const [hx, hz] = specHalfExtentsXZ(stone)
         expect(Math.abs(stone.centre[0] - ncx) + hx).toBeLessThanOrEqual(0.5 + 1e-6)
         expect(Math.abs(stone.centre[2] - ncz) + hz).toBeLessThanOrEqual(0.5 + 1e-6)
 
