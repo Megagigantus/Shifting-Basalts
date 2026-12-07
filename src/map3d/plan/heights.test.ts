@@ -6,9 +6,9 @@ import { placeMap } from '../../rules/battleMap'
 import { generateEncounter } from '../../rules/encounters'
 import { roomLook } from '../../rules/map3dLook'
 import { generateRoom, playerView, type Room } from '../../rules/rooms'
-import { cellTop, heightSeams, sizeLimit, type HeightCtx } from './heights'
+import { cellTop, heightSeams, sizeLimit, wallFaceDepth, type HeightCtx } from './heights'
 import { makeCells } from './lattice'
-import { makePlan, type Sq } from './layout'
+import { makePlan, type Plan, type Sq } from './layout'
 
 function seeded(seed: number) {
   let s = seed >>> 0
@@ -32,6 +32,46 @@ function buildCombatRoom(seed: number, floor: number, overrides: Partial<Room> =
 }
 
 const effHeight = (s: Sq) => (s.kind === 'wall' || s.kind === 'block' ? s.top : s.h)
+
+function floorAroundSq(plan: Plan, x: number, y: number): number {
+  const n = plan.n
+  let best = 0
+  for (const [dx, dy] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ]) {
+    const nx = x + dx
+    const ny = y + dy
+    if (nx <= 0 || ny <= 0 || nx >= n - 1 || ny >= n - 1) continue
+    const s = plan.sq[ny * n + nx]
+    best = Math.max(best, s.kind === 'void' ? 0 : s.h)
+  }
+  return best
+}
+
+function isDoorNear(plan: Plan, sx: number, sy: number): boolean {
+  return (
+    plan.doors.some((d) => Math.abs(d.x - sx) + Math.abs(d.y - sy) === 1) ||
+    plan.entry.some(
+      (q) =>
+        Math.abs(q.x - sx) + Math.abs(q.y - sy) === 1 &&
+        plan.sq[q.y * plan.n + q.x].kind !== 'floor',
+    )
+  )
+}
+
+function isPilasterWallSq(plan: Plan, sx: number, sy: number): boolean {
+  const n = plan.n
+  if (plan.sq[sy * n + sx].kind !== 'wall') return false
+  const onNS = sy === 0 || sy === n - 1
+  const onWE = sx === 0 || sx === n - 1
+  if (onNS === onWE) return false
+  const along = onNS ? sx : sy
+  const spacing = map3dData.walls.pilasterSpacing
+  return along % spacing === Math.floor(spacing / 2)
+}
 
 describe('heights', () => {
   it('is deterministic across 10 rooms when building cells with sizeLimit and computing cellTop', () => {
@@ -84,8 +124,11 @@ describe('heights', () => {
     expect(checked).toBeGreaterThan(0)
   })
 
-  it('raises every wall-square cell at least 2 above the highest neighboring floor', () => {
+  it('keeps wall steps above the floor and wall bodies at least 2 above the highest neighboring floor', () => {
+    const { stepWidth, steps } = map3dData.walls
+    const bodyDepth = steps.length * stepWidth
     let checked = 0
+    let bodyChecked = 0
     for (let i = 0; i < 10; i++) {
       const floor = 1 + (i % 4)
       const room = buildCombatRoom(80 + i, floor, {}, 80 + i)
@@ -115,9 +158,242 @@ describe('heights', () => {
         if (maxFloorH === -Infinity) continue
 
         checked++
-        expect(cellTop(c, ctx)).toBeGreaterThanOrEqual(maxFloorH + 2)
+        const h = cellTop(c, ctx)
+        expect(h).toBeGreaterThanOrEqual(maxFloorH + steps[0] - 0.05)
+        if (wallFaceDepth(plan, c.x, c.z, c.sx, c.sy) >= bodyDepth) {
+          bodyChecked++
+          expect(h).toBeGreaterThanOrEqual(maxFloorH + 2)
+        }
       }
     }
+    expect(checked).toBeGreaterThan(0)
+    expect(bodyChecked).toBeGreaterThan(0)
+  })
+
+  it('places wall cells within stepWidth of a floor face within 0.05 of floor + steps[0]', () => {
+    const { stepWidth, steps } = map3dData.walls
+    let checked = 0
+    for (let i = 0; i < 10; i++) {
+      const floor = 1 + (i % 4)
+      const room = buildCombatRoom(80 + i, floor, {}, 80 + i)
+      const look = roomLook(playerView(room), 'run-test')!
+      const plan = makePlan(look)
+      const ctx: HeightCtx = { plan, raise: new Map(), holes: new Set() }
+      const cells = makeCells(look.squares, look.seed, { limit: sizeLimit(plan) })
+
+      for (const c of cells) {
+        if (c.sx < 0) continue
+        const s = plan.sq[c.sy * plan.n + c.sx]
+        if (s.kind !== 'wall') continue
+        const besideOpening =
+          plan.doors.some((d) => Math.abs(d.x - c.sx) + Math.abs(d.y - c.sy) === 1) ||
+          plan.entry.some((q) => Math.abs(q.x - c.sx) + Math.abs(q.y - c.sy) === 1)
+        if (besideOpening) continue
+
+        let maxFloorH = -Infinity
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const nx = c.sx + dx
+          const ny = c.sy + dy
+          if (nx < 0 || ny < 0 || nx >= plan.n || ny >= plan.n) continue
+          const nb = plan.sq[ny * plan.n + nx]
+          if (nb.kind === 'floor') maxFloorH = Math.max(maxFloorH, nb.h)
+        }
+        if (maxFloorH === -Infinity) continue
+
+        if (wallFaceDepth(plan, c.x, c.z, c.sx, c.sy) < stepWidth) {
+          checked++
+          expect(Math.abs(cellTop(c, ctx) - (maxFloorH + steps[0]))).toBeLessThanOrEqual(0.05)
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(0)
+  })
+
+  it('raises pilaster body cells above neighbouring non-pilaster, non-broken wall body cells on the same wall', () => {
+    const { stepWidth, steps, pilasterWidth } = map3dData.walls
+    const bodyDepth = steps.length * stepWidth
+    let pilasterRooms = 0
+    let pairsChecked = 0
+    let pilasterSum = 0
+    let pilasterCount = 0
+    let neighborSum = 0
+    let neighborCount = 0
+
+    for (let i = 0; i < 10; i++) {
+      const floor = 1 + (i % 4)
+      const room = buildCombatRoom(80 + i, floor, { elevation: 1 }, 80 + i)
+      const look = roomLook(playerView(room), 'run-test')!
+      const plan = makePlan(look)
+      const ctx: HeightCtx = { plan, raise: new Map(), holes: new Set() }
+      const cells = makeCells(look.squares, look.seed, { limit: sizeLimit(plan) })
+      const n = plan.n
+      const half = n / 2
+
+      const bodyBySq = new Map<string, { h: number; alongDist: number }[]>()
+      for (const c of cells) {
+        if (c.sx < 0) continue
+        if (plan.sq[c.sy * n + c.sx].kind !== 'wall') continue
+        if (wallFaceDepth(plan, c.x, c.z, c.sx, c.sy) < bodyDepth) continue
+        const onNS = c.sy === 0 || c.sy === n - 1
+        const alongDist = onNS ? Math.abs(c.x - (c.sx - half + 0.5)) : Math.abs(c.z - (c.sy - half + 0.5))
+        const key = `${c.sx},${c.sy}`
+        const list = bodyBySq.get(key)
+        if (list) list.push({ h: cellTop(c, ctx), alongDist })
+        else bodyBySq.set(key, [{ h: cellTop(c, ctx), alongDist }])
+      }
+
+      let roomHasPilaster = false
+      for (let sy = 0; sy < n; sy++) {
+        for (let sx = 0; sx < n; sx++) {
+          if (!isPilasterWallSq(plan, sx, sy) || isDoorNear(plan, sx, sy)) continue
+          const pilasterCells = (bodyBySq.get(`${sx},${sy}`) ?? []).filter((e) => e.alongDist < pilasterWidth / 2)
+          if (pilasterCells.length === 0) continue
+          roomHasPilaster = true
+
+          const pSq = plan.sq[sy * n + sx]
+          const pBase = floorAroundSq(plan, sx, sy)
+          const onNS = sy === 0 || sy === n - 1
+          const stepDirs = onNS
+            ? [
+                [-1, 0],
+                [1, 0],
+              ]
+            : [
+                [0, -1],
+                [0, 1],
+              ]
+
+          for (const [dx, dy] of stepDirs) {
+            const nx = sx + dx
+            const ny = sy + dy
+            if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue
+            if ((nx === 0 || nx === n - 1) && (ny === 0 || ny === n - 1)) continue
+            if (plan.sq[ny * n + nx].kind !== 'wall') continue
+            if (isPilasterWallSq(plan, nx, ny) || isDoorNear(plan, nx, ny)) continue
+            const nbCells = bodyBySq.get(`${nx},${ny}`) ?? []
+            if (nbCells.length === 0) continue
+
+            const nSq = plan.sq[ny * n + nx]
+            const nBase = floorAroundSq(plan, nx, ny)
+            const expectedNb = nBase + nSq.top
+            if (nbCells[0].h < expectedNb - 0.35) continue
+
+            pairsChecked++
+            const minPilasterRel = Math.min(...pilasterCells.map((e) => e.h - pBase - pSq.top))
+            const maxNbRel = Math.max(...nbCells.map((e) => e.h - nBase - nSq.top))
+            expect(minPilasterRel).toBeGreaterThan(maxNbRel)
+
+            for (const e of pilasterCells) {
+              pilasterSum += e.h
+              pilasterCount++
+            }
+            for (const e of nbCells) {
+              neighborSum += e.h
+              neighborCount++
+            }
+          }
+        }
+      }
+      if (roomHasPilaster) pilasterRooms++
+    }
+
+    expect(pilasterRooms).toBeGreaterThanOrEqual(1)
+    expect(pairsChecked).toBeGreaterThan(0)
+    expect(pilasterSum / pilasterCount).toBeGreaterThan(neighborSum / neighborCount)
+  })
+
+  it('breaks between 5% and 40% of wall squares across 20 rooms', () => {
+    const { stepWidth, steps } = map3dData.walls
+    const bodyDepth = steps.length * stepWidth
+    let totalWallSquares = 0
+    let brokenWallSquares = 0
+
+    for (let i = 0; i < 20; i++) {
+      const floor = 1 + (i % 4)
+      const room = buildCombatRoom(400 + i, floor, {}, 400 + i)
+      const look = roomLook(playerView(room), 'run-test')!
+      const plan = makePlan(look)
+      const ctx: HeightCtx = { plan, raise: new Map(), holes: new Set() }
+      const cells = makeCells(look.squares, look.seed, { limit: sizeLimit(plan) })
+
+      const bodyHeightsBySq = new Map<string, number[]>()
+      for (const c of cells) {
+        if (c.sx < 0) continue
+        if (plan.sq[c.sy * plan.n + c.sx].kind !== 'wall') continue
+        if (wallFaceDepth(plan, c.x, c.z, c.sx, c.sy) < bodyDepth) continue
+        const key = `${c.sx},${c.sy}`
+        const list = bodyHeightsBySq.get(key)
+        if (list) list.push(cellTop(c, ctx))
+        else bodyHeightsBySq.set(key, [cellTop(c, ctx)])
+      }
+
+      for (let sy = 0; sy < plan.n; sy++) {
+        for (let sx = 0; sx < plan.n; sx++) {
+          const s = plan.sq[sy * plan.n + sx]
+          if (s.kind !== 'wall') continue
+          const bodyHeights = bodyHeightsBySq.get(`${sx},${sy}`)
+          if (!bodyHeights || bodyHeights.length === 0) continue
+          totalWallSquares++
+          const expected =
+            floorAroundSq(plan, sx, sy) + s.top + (isDoorNear(plan, sx, sy) ? map3dData.heights.doorSideRaise : 0)
+          const mean = bodyHeights.reduce((a, b) => a + b, 0) / bodyHeights.length
+          if (mean < expected - 0.35) brokenWallSquares++
+        }
+      }
+    }
+
+    expect(totalWallSquares).toBeGreaterThan(0)
+    const fraction = brokenWallSquares / totalWallSquares
+    expect(fraction).toBeGreaterThanOrEqual(0.05)
+    expect(fraction).toBeLessThanOrEqual(0.4)
+  })
+
+  it('keeps body top spread inside a single non-broken, non-pilaster wall square within bodyJitter + 0.01', () => {
+    const { stepWidth, steps, bodyJitter } = map3dData.walls
+    const bodyDepth = steps.length * stepWidth
+    let checked = 0
+
+    for (let i = 0; i < 10; i++) {
+      const floor = 1 + (i % 4)
+      const room = buildCombatRoom(80 + i, floor, {}, 80 + i)
+      const look = roomLook(playerView(room), 'run-test')!
+      const plan = makePlan(look)
+      const ctx: HeightCtx = { plan, raise: new Map(), holes: new Set() }
+      const cells = makeCells(look.squares, look.seed, { limit: sizeLimit(plan) })
+
+      const bodyHeightsBySq = new Map<string, number[]>()
+      for (const c of cells) {
+        if (c.sx < 0) continue
+        if (plan.sq[c.sy * plan.n + c.sx].kind !== 'wall') continue
+        if (wallFaceDepth(plan, c.x, c.z, c.sx, c.sy) < bodyDepth) continue
+        const key = `${c.sx},${c.sy}`
+        const list = bodyHeightsBySq.get(key)
+        if (list) list.push(cellTop(c, ctx))
+        else bodyHeightsBySq.set(key, [cellTop(c, ctx)])
+      }
+
+      for (let sy = 0; sy < plan.n; sy++) {
+        for (let sx = 0; sx < plan.n; sx++) {
+          const s = plan.sq[sy * plan.n + sx]
+          if (s.kind !== 'wall' || isPilasterWallSq(plan, sx, sy)) continue
+          const bodyHeights = bodyHeightsBySq.get(`${sx},${sy}`)
+          if (!bodyHeights || bodyHeights.length < 2) continue
+          const expected =
+            floorAroundSq(plan, sx, sy) + s.top + (isDoorNear(plan, sx, sy) ? map3dData.heights.doorSideRaise : 0)
+          if (bodyHeights[0] < expected - 0.35) continue
+
+          checked++
+          const spread = Math.max(...bodyHeights) - Math.min(...bodyHeights)
+          expect(spread).toBeLessThanOrEqual(bodyJitter + 0.01)
+        }
+      }
+    }
+
     expect(checked).toBeGreaterThan(0)
   })
 

@@ -546,6 +546,7 @@ const map3d = loadObject<{
   elevation: Record<string, Record<string, unknown>>
   features: Record<string, Record<string, unknown>>
   lattice: Record<string, unknown>
+  walls: Record<string, unknown>
   heights: Record<string, unknown>
   profiles: Record<string, Record<string, unknown>>
 }>('map-3d.json')
@@ -617,6 +618,42 @@ if (!map3d.lattice || typeof map3d.lattice !== 'object') {
     map3d.lattice.minAcross >= map3d.lattice.maxAcross
   ) {
     fail('map-3d.json lattice: minAcross must be < maxAcross')
+  }
+}
+
+if (!map3d.walls || typeof map3d.walls !== 'object' || Array.isArray(map3d.walls)) {
+  fail('map-3d.json: missing walls section')
+} else {
+  const w = map3d.walls
+  if (!isFiniteNum(w.stepWidth) || w.stepWidth <= 0 || w.stepWidth > 0.5) {
+    fail('map-3d.json walls.stepWidth: must be a number > 0 and <= 0.5')
+  }
+  const wallSteps = w.steps
+  if (
+    !Array.isArray(wallSteps) ||
+    wallSteps.length === 0 ||
+    !wallSteps.every((v): v is number => isFiniteNum(v) && v > 0) ||
+    wallSteps.some((v, i) => i > 0 && v <= wallSteps[i - 1])
+  ) {
+    fail('map-3d.json walls.steps: must be a non-empty array of numbers > 0 in increasing order')
+  }
+  for (const key of ['bodyJitter', 'pilasterRaise', 'brokenJitter']) {
+    const val = w[key]
+    if (!isFiniteNum(val) || val < 0) fail(`map-3d.json walls.${key}: must be a number >= 0`)
+  }
+  if (!Number.isInteger(w.pilasterSpacing) || (w.pilasterSpacing as number) < 2) {
+    fail('map-3d.json walls.pilasterSpacing: must be a whole number >= 2')
+  }
+  if (!isFiniteNum(w.pilasterWidth) || w.pilasterWidth <= 0 || w.pilasterWidth > 1) {
+    fail('map-3d.json walls.pilasterWidth: must be a number > 0 and <= 1')
+  }
+  if (!isFiniteNum(w.brokenChance) || w.brokenChance < 0 || w.brokenChance > 1) {
+    fail('map-3d.json walls.brokenChance: must be a number from 0 to 1')
+  }
+  checkRange('map-3d.json walls.brokenDrop', w.brokenDrop)
+  const brokenDrop = w.brokenDrop as number[]
+  if (Array.isArray(brokenDrop) && brokenDrop.length === 2 && isFiniteNum(brokenDrop[0]) && brokenDrop[0] < 0) {
+    fail('map-3d.json walls.brokenDrop: values must be >= 0')
   }
 }
 

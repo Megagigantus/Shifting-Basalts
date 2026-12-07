@@ -24,12 +24,17 @@ type ProfileConfig =
   | { profile: 'causeway'; halfWidth: number; raise: number; limit?: number }
 
 const HEIGHTS = map3dData.heights
+const WALLS = map3dData.walls
 const PROFILES = map3dData.profiles as unknown as Record<string, ProfileConfig>
 
 const FISSURE_NOISE_SALT = 0x2c1b3c6d
 const OUTSIDE_NOISE_SALT = 0x517cc1b7
+const WALL_BREAK_SALT = 0x7f4a7c15
 
 const dist = (dx: number, dz: number): number => Math.sqrt(dx * dx + dz * dz)
+
+const isFloorLike = (s: Sq): boolean =>
+  s.kind === 'floor' || s.kind === 'door' || s.kind === 'entry' || s.kind === 'drop'
 
 const effHeight = (s: Sq): number => (s.kind === 'wall' || s.kind === 'block' ? s.top : s.h)
 
@@ -55,17 +60,9 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
 
   let h: number
   switch (s.kind) {
-    case 'wall': {
-      const doorNear =
-        plan.doors.some((d) => Math.abs(d.x - c.sx) + Math.abs(d.y - c.sy) === 1) ||
-        plan.entry.some(
-          (q) =>
-            Math.abs(q.x - c.sx) + Math.abs(q.y - c.sy) === 1 &&
-            plan.sq[q.y * n + q.x].kind !== 'floor',
-        )
-      h = floorAround(plan, c.sx, c.sy) + s.top + j(HEIGHTS.wallJitter) + (doorNear ? HEIGHTS.doorSideRaise : 0)
+    case 'wall':
+      h = wallHeight(c, s, lx, lz, plan)
       break
-    }
     case 'block': {
       if (prof?.profile === 'pillar') {
         h = dist(lx, lz) < prof.radius ? s.top + c.r1 * prof.topJitter : s.h + c.r1 * prof.baseJitter
@@ -73,6 +70,10 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
       }
       if (prof?.profile === 'disc-over-void') {
         h = dist(lx, lz) < prof.radius ? prof.height + j(prof.jitter) : HEIGHTS.voidDepth
+        break
+      }
+      if (s.wallish) {
+        h = wallHeight(c, s, lx, lz, plan)
         break
       }
       const edge = Math.max(Math.abs(lx), Math.abs(lz))
@@ -254,6 +255,77 @@ function causewayMidZ(plan: Plan, featureId: string): number {
     }
   }
   return minRow <= maxRow ? (minRow + maxRow + 1) / 2 - plan.n / 2 : 0
+}
+
+/** Distance from a world point on square (sx, sy) to the nearest edge of a floor-like square within 2 squares. */
+export function wallFaceDepth(plan: Plan, x: number, z: number, sx: number, sy: number): number {
+  const n = plan.n
+  const half = n / 2
+  let best = Infinity
+  for (let dy = -2; dy <= 2; dy++) {
+    const ny = sy + dy
+    if (ny < 0 || ny >= n) continue
+    for (let dx = -2; dx <= 2; dx++) {
+      if (dx === 0 && dy === 0) continue
+      const nx = sx + dx
+      if (nx < 0 || nx >= n) continue
+      if (!isFloorLike(plan.sq[ny * n + nx])) continue
+      const rx = nx - half
+      const rz = ny - half
+      const cx = x < rx ? rx - x : x > rx + 1 ? x - (rx + 1) : 0
+      const cz = z < rz ? rz - z : z > rz + 1 ? z - (rz + 1) : 0
+      const d = dist(cx, cz)
+      if (d < best) best = d
+    }
+  }
+  return best
+}
+
+function wallHeight(c: Cell, s: Sq, lx: number, lz: number, plan: Plan): number {
+  const n = plan.n
+  const isWall = s.kind === 'wall'
+  const base = isWall ? floorAround(plan, c.sx, c.sy) : s.h
+  const d = wallFaceDepth(plan, c.x, c.z, c.sx, c.sy)
+  const stepCount = WALLS.steps.length
+  if (d < stepCount * WALLS.stepWidth) {
+    const stepIdx = Math.min(stepCount - 1, Math.floor(d / WALLS.stepWidth))
+    const h = base + WALLS.steps[stepIdx] + (c.r1 - 0.5) * 0.06
+    return Math.max(h, base + WALLS.steps[0] - 0.05)
+  }
+
+  let h = base + s.top + (c.r1 - 0.5) * WALLS.bodyJitter
+  if (isWall) {
+    const doorNear =
+      plan.doors.some((door) => Math.abs(door.x - c.sx) + Math.abs(door.y - c.sy) === 1) ||
+      plan.entry.some(
+        (q) =>
+          Math.abs(q.x - c.sx) + Math.abs(q.y - c.sy) === 1 &&
+          plan.sq[q.y * n + q.x].kind !== 'floor',
+      )
+    if (doorNear) h += HEIGHTS.doorSideRaise
+  }
+
+  const onNS = c.sy === 0 || c.sy === n - 1
+  const onWE = c.sx === 0 || c.sx === n - 1
+  let isPilasterSq = false
+  if (isWall && onNS !== onWE) {
+    const along = onNS ? c.sx : c.sy
+    if (along % WALLS.pilasterSpacing === Math.floor(WALLS.pilasterSpacing / 2)) {
+      isPilasterSq = true
+      const alongDist = onNS ? Math.abs(lx) : Math.abs(lz)
+      if (alongDist < WALLS.pilasterWidth / 2) {
+        h += WALLS.pilasterRaise
+      }
+    }
+  }
+
+  if (!isPilasterSq && hash2(c.sx, c.sy, WALL_BREAK_SALT) < WALLS.brokenChance) {
+    const t = hash2(c.sx, c.sy, WALL_BREAK_SALT + 1)
+    const drop = WALLS.brokenDrop[0] + (WALLS.brokenDrop[1] - WALLS.brokenDrop[0]) * t
+    h += -drop + (c.r2 - 0.5) * WALLS.brokenJitter
+  }
+
+  return Math.max(h, base + (isWall ? 2.0 : 1.0))
 }
 
 function floorAround(plan: Plan, x: number, y: number): number {
