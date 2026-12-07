@@ -316,9 +316,27 @@ function boxRotatedHalfExtents(spec: PropSpec): [number, number, number] {
   ]
 }
 
+function ellipsoidRotatedHalfExtents(spec: PropSpec): [number, number, number] {
+  const m = new THREE.Matrix4().makeRotationFromEuler(
+    new THREE.Euler(spec.rotation[0], spec.rotation[1], spec.rotation[2]),
+  )
+  const e = m.elements
+  const hx = spec.size[0] * 0.5
+  const hy = spec.size[1] * 0.5
+  const hz = spec.size[2] * 0.5
+  return [
+    Math.hypot(e[0] * hx, e[4] * hy, e[8] * hz),
+    Math.hypot(e[1] * hx, e[5] * hy, e[9] * hz),
+    Math.hypot(e[2] * hx, e[6] * hy, e[10] * hz),
+  ]
+}
+
 function specVerticalHalfSize(spec: PropSpec): number {
   if (spec.shape === 'box') {
     return boxRotatedHalfExtents(spec)[1]
+  }
+  if (spec.shape === 'ellipsoid') {
+    return ellipsoidRotatedHalfExtents(spec)[1]
   }
   if (
     (spec.shape === 'hexPrism' || spec.shape === 'octPrism' || spec.shape === 'cylinder') &&
@@ -332,6 +350,10 @@ function specVerticalHalfSize(spec: PropSpec): number {
 function specHorizontalHalfSizes(spec: PropSpec): [number, number] {
   if (spec.shape === 'box' || spec.shape === 'glyph') {
     const [ex, , ez] = boxRotatedHalfExtents(spec)
+    return [ex, ez]
+  }
+  if (spec.shape === 'ellipsoid') {
+    const [ex, , ez] = ellipsoidRotatedHalfExtents(spec)
     return [ex, ez]
   }
   if (
@@ -434,6 +456,7 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
 
         const packBody = sqSpecs.filter((s) => s.part === 'backpack' || s.part === 'backpack-upper' || s.part === 'backpack-pocket')
         expect(packBody.length).toBeGreaterThanOrEqual(2)
+        expect(packBody.filter((s) => s.shape === 'ellipsoid').length).toBeGreaterThanOrEqual(2)
         expect(sqSpecs.filter((s) => s.part === 'backpack-flap')).toHaveLength(1)
         expect(sqSpecs.filter((s) => s.part === 'backpack-strap' && s.material === 'leather')).toHaveLength(2)
         expect(sqSpecs.filter((s) => s.part === 'buckle' && s.material === 'brass')).toHaveLength(2)
@@ -445,14 +468,18 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
         expect(sqSpecs.filter((s) => s.part === 'lantern-glass' && s.material === 'lanternGlass')).toHaveLength(1)
         expect(sqSpecs.filter((s) => s.part === 'lantern-handle' && s.shape === 'torus')).toHaveLength(1)
 
+        expect(sqSpecs.filter((s) => s.part === 'boot-heel' && s.material === 'leather')).toHaveLength(2)
         expect(sqSpecs.filter((s) => s.part === 'boot-sole' && s.material === 'leather')).toHaveLength(2)
         expect(sqSpecs.filter((s) => s.part === 'boot-foot' && s.material === 'leather')).toHaveLength(2)
-        expect(sqSpecs.filter((s) => s.part === 'boot-shaft' && s.material === 'leather')).toHaveLength(2)
+        expect(sqSpecs.filter((s) => s.part === 'boot-toe' && s.shape === 'ellipsoid' && s.material === 'leather')).toHaveLength(2)
+        const bootShafts = sqSpecs.filter((s) => s.part === 'boot-shaft' && s.material === 'leather')
+        expect(bootShafts).toHaveLength(2)
+        for (const shaft of bootShafts) expect(shaft.topScale ?? 1).toBeGreaterThan(1)
       }
     }
   })
 
-  it('keeps shrine-to-thils under 0.6 above sq.h with candles flame pieces and one light', () => {
+  it('keeps shrine-to-thils under 0.6 above sq.h with candles flame pieces, drips, flower blooms, entry-facing placard, calm spiral, and one light', () => {
     const cfg = map3dData.props['shrine-to-thils']
     for (let seed = 130; seed <= 135; seed++) {
       const { look, plan } = makePropsRoom(seed, ['shrine-to-thils'])
@@ -460,17 +487,48 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
       const squares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'shrine-to-thils')
       expect(squares.length).toBeGreaterThan(0)
 
+      const half = plan.n / 2
       for (const sqPiece of squares) {
         const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+        const cz = sqPiece.y - half + 0.5
         const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
         const flames = sqSpecs.filter((s) => s.material === 'flame' && s.shape !== 'light')
         const lights = sqSpecs.filter((s) => s.shape === 'light')
         const spirals = sqSpecs.filter((s) => s.material === 'gold')
+        const dripRuns = sqSpecs.filter((s) => s.part === 'drip-run' && s.material === 'wax')
+        const petals = sqSpecs.filter((s) => s.part === 'flower' && s.material === 'flower')
+        const leaves = sqSpecs.filter((s) => s.part === 'flower-leaf' && s.material === 'flower')
+        const placards = sqSpecs.filter((s) => s.part === 'placard' && s.material === 'brass')
+        const insets = sqSpecs.filter((s) => s.part === 'placard-inset' && s.material === 'brass')
 
         expect(flames).toHaveLength(cfg.candles)
         expect(lights).toHaveLength(1)
         expect(spirals.length).toBeGreaterThan(0)
-        for (const s of spirals) expect(s.glow ?? 0).toBeLessThanOrEqual(0.25)
+        for (const s of spirals) expect(s.glow ?? 0).toBeLessThanOrEqual(0.12)
+        expect(dripRuns.length).toBeGreaterThanOrEqual(cfg.candles * cfg.dripRuns[0])
+        expect(dripRuns.length).toBeLessThanOrEqual(cfg.candles * cfg.dripRuns[1])
+
+        // Cluster flower petals into individual blooms (adjacent blooms are separated by >= 0.15).
+        const bloomGroups: PropSpec[][] = []
+        for (const p of petals) {
+          const group = bloomGroups.find((g) => {
+            const ref = g[0]
+            return Math.hypot(p.centre[0] - ref.centre[0], p.centre[1] - ref.centre[1], p.centre[2] - ref.centre[2]) < 0.06
+          })
+          if (group) group.push(p)
+          else bloomGroups.push([p])
+        }
+        expect(bloomGroups).toHaveLength(cfg.flowers)
+        for (const g of bloomGroups) {
+          expect(g.length).toBeGreaterThanOrEqual(3)
+          expect(g.length).toBeLessThanOrEqual(5)
+        }
+        expect(leaves.length).toBeGreaterThanOrEqual(cfg.flowers * 2)
+
+        expect(placards).toHaveLength(1)
+        expect(insets).toHaveLength(1)
+        expect(placards[0].centre[2]).toBeGreaterThan(cz)
+        expect(insets[0].centre[2]).toBeGreaterThan(placards[0].centre[2])
 
         for (const spec of sqSpecs) {
           if (spec.shape === 'tube') {
@@ -485,6 +543,34 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
             expect(spec.centre[1] + halfY - sq.h).toBeLessThan(0.6)
           }
         }
+      }
+    }
+
+    // Placard faces plan.entrySide for all four room orientations.
+    for (const side of ['south', 'north', 'east', 'west'] as const) {
+      const { look, plan } = makePropsRoom(131, ['shrine-to-thils'])
+      plan.entrySide = side
+      const specs = propLayout(plan, look, look.seed)
+      const sqPiece = look.structure.find((p) => p.kind === 'terrain' && p.id === 'shrine-to-thils')!
+      const half = plan.n / 2
+      const cx = sqPiece.x - half + 0.5
+      const cz = sqPiece.y - half + 0.5
+      const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
+      const placard = sqSpecs.find((s) => s.part === 'placard')!
+      const inset = sqSpecs.find((s) => s.part === 'placard-inset')!
+
+      if (side === 'south') {
+        expect(placard.centre[2]).toBeGreaterThan(cz)
+        expect(inset.centre[2]).toBeGreaterThan(placard.centre[2])
+      } else if (side === 'north') {
+        expect(placard.centre[2]).toBeLessThan(cz)
+        expect(inset.centre[2]).toBeLessThan(placard.centre[2])
+      } else if (side === 'east') {
+        expect(placard.centre[0]).toBeGreaterThan(cx)
+        expect(inset.centre[0]).toBeGreaterThan(placard.centre[0])
+      } else {
+        expect(placard.centre[0]).toBeLessThan(cx)
+        expect(inset.centre[0]).toBeLessThan(placard.centre[0])
       }
     }
   })

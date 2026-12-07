@@ -14,9 +14,10 @@ export type PropShape =
   | 'ring'
   | 'disc'
   | 'cylinder'
+  | 'cone'
+  | 'ellipsoid'
   | 'torus'
   | 'tube'
-  | 'cone'
   | 'glyph'
   | 'light'
 
@@ -65,6 +66,10 @@ export interface PropSpec {
   segments?: number
   /** Emissive glow multiplier for gold/flame/chalk pieces (gold kept below 0.6). */
   glow?: number
+  /** Material roughness override (e.g. calmer brushed gold on the shrine spiral). */
+  roughness?: number
+  /** Top radius multiplier for cylinder shapes (1 = straight, >1 = flared cuff). */
+  topScale?: number
   /** World-space curve control points for tube shapes. */
   points?: [number, number, number][]
   /** Cross-section radius for tube shapes. */
@@ -129,20 +134,31 @@ interface ShrineToThilsConfig {
   baseHeight: number
   topRadius: number
   topHeight: number
+  spiralGlow: number
+  spiralRoughness: number
+  lightLift: number
   candles: number
   candleRadius: number
   candleHeight: Range
+  dripRuns: Range
+  dripRunRadius: Range
+  dripPoolRadius: number
+  dripPoolHeight: number
   flameColor: RgbColor
   flameGlow: number
   lightIntensity: number
   lightDistance: number
   flowers: number
+  flowerSize: Range
   flowerColors: RgbColor[]
+  placardSize: [number, number, number]
+  placardTilt: number
   chalkMarks: number
 }
 
 interface StriderRemainsConfig {
   packSize: [number, number, number]
+  packFlapThickness: number
   canvasColor: RgbColor
   pocketColor: RgbColor
   strapTubeRadius: number
@@ -153,6 +169,7 @@ interface StriderRemainsConfig {
   lanternSize: number
   bootSize: [number, number, number]
   bootShaftHeight: number
+  bootShaftFlare: number
   soleColor: RgbColor
 }
 
@@ -241,7 +258,6 @@ const POOL_SURFACE_HEIGHT = POOL_PROFILE_HEIGHT + 0.02
 // Above the tallest floor-top jitter so flat floor lines are never half hidden under a column.
 const FLOOR_RING_LIFT = map3dData.heights.floorJitter + 0.02
 const MAX_GOLD_GLOW = 0.59
-const SHRINE_SPIRAL_GLOW = 0.22
 const DEFAULT_RING_SEGMENTS = 32
 const SQUARE_HALF_LIMIT = 0.495
 const RUBBLE_LIMIT = 0.42
@@ -251,6 +267,7 @@ const ARCH_PASSAGE_CLEARANCE = 0.21
 const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   wax: RgbColor
   brass: RgbColor
+  placardInset: RgbColor
   chalk: RgbColor
   chalkGlow: number
   cable: RgbColor
@@ -266,10 +283,12 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   grass: RgbColor
   grassDeep: RgbColor
   vine: RgbColor
+  flowerLeaf: RgbColor
   stone: RgbColor
 }
 const WAX_COLOR = PROP_MATERIALS.wax
 const BRASS_COLOR = PROP_MATERIALS.brass
+const PLACARD_INSET_COLOR = PROP_MATERIALS.placardInset
 const CHALK_COLOR = PROP_MATERIALS.chalk
 const CHALK_GLOW = PROP_MATERIALS.chalkGlow
 const CABLE_COLOR = PROP_MATERIALS.cable
@@ -285,6 +304,7 @@ const STRIDE_RIM_COLOR = PROP_MATERIALS.strideRim
 const GRASS_COLOR = PROP_MATERIALS.grass
 const GRASS_DEEP_COLOR = PROP_MATERIALS.grassDeep
 const VINE_COLOR = PROP_MATERIALS.vine
+const FLOWER_LEAF_COLOR = PROP_MATERIALS.flowerLeaf
 const OPENING_COLOR = map3dData.falseWall.openingColor as RgbColor
 
 function pieceSeed(roomSeed: number, id: string, x: number, y: number): number {
@@ -658,6 +678,7 @@ function layoutShrineToThils(
   cz: number,
   floorY: number,
   square: [number, number],
+  entrySide: Plan['entrySide'],
   rnd: () => number,
   out: PropSpec[],
 ): void {
@@ -688,7 +709,7 @@ function layoutShrineToThils(
     square,
   })
 
-  // Carved gold spiral inlaid on the top face (low glow, non-blooming).
+  // Carved gold spiral inlaid on the top face (calm glow and rougher brushed gold).
   const spiralTubeR = 0.0045
   const spiralTurns = 2.5
   const spiralSteps = 44
@@ -714,16 +735,17 @@ function layoutShrineToThils(
     square,
     points: spiralPoints,
     tubeRadius: spiralTubeR,
-    glow: SHRINE_SPIRAL_GLOW,
+    glow: cfg.spiralGlow,
+    roughness: cfg.spiralRoughness,
   })
 
-  // Candles stand on the base tier ledge at the corners around the top tier.
+  // Candles stand on the base tier ledge at the corners around the top tier, with wax runs and drip pools.
   const apothemFactor = Math.cos(octYaw)
   const candlePlaceR = (cfg.topRadius + cfg.baseRadius) * 0.5 * apothemFactor
   const flameH = 0.028
   const flameR = cfg.candleRadius * 0.55
-  const dripH = 0.006
-  const dripOuterR = cfg.candleRadius * 1.32
+  const dripPoolH = cfg.dripPoolHeight
+  const dripOuterR = cfg.dripPoolRadius
   const dripInnerR = cfg.candleRadius * 0.85
   let maxFlameTop = topTopY
 
@@ -738,8 +760,8 @@ function layoutShrineToThils(
       id: 'shrine-to-thils',
       part: 'drip',
       shape: 'ring',
-      centre: [cx + ox, baseTopY + dripH * 0.5, cz + oz],
-      size: [dripOuterR * 2, dripH, dripOuterR * 2],
+      centre: [cx + ox, baseTopY + dripPoolH * 0.5, cz + oz],
+      size: [dripOuterR * 2, dripPoolH, dripOuterR * 2],
       rotation: [0, 0, 0],
       material: 'wax',
       square,
@@ -758,6 +780,28 @@ function layoutShrineToThils(
       square,
     })
 
+    const runCount = randInt(rnd, cfg.dripRuns)
+    const baseRunAngle = rnd() * Math.PI * 2
+    for (let d = 0; d < runCount; d++) {
+      const runAngle = baseRunAngle + (d / Math.max(1, runCount)) * Math.PI * 2 + (rnd() - 0.5) * 0.45
+      const runR = randRange(rnd, cfg.dripRunRadius)
+      const runLen = ch * (0.45 + rnd() * 0.42)
+      const runDist = cfg.candleRadius * 0.92
+      const runTopY = candleTopY - 0.003
+      const runCentreY = Math.max(baseTopY + runLen * 0.5, runTopY - runLen * 0.5)
+      out.push({
+        id: 'shrine-to-thils',
+        part: 'drip-run',
+        shape: 'cone',
+        centre: [cx + ox + Math.cos(runAngle) * runDist, runCentreY, cz + oz + Math.sin(runAngle) * runDist],
+        size: [runR * 2, runLen, runR * 2],
+        rotation: [Math.PI, 0, 0],
+        material: 'wax',
+        square,
+        segments: 8,
+      })
+    }
+
     const flameTop = candleTopY + flameH
     maxFlameTop = Math.max(maxFlameTop, flameTop)
     out.push({
@@ -774,54 +818,174 @@ function layoutShrineToThils(
     })
   }
 
-  // Pressed flowers scattered in a ring around the base tier.
-  const flowerPalette = cfg.flowerColors.length > 0 ? cfg.flowerColors : [[0.72, 0.16, 0.14] as RgbColor]
-  for (let i = 0; i < cfg.flowers; i++) {
-    const angle = (i / Math.max(1, cfg.flowers)) * Math.PI * 2 + (rnd() - 0.5) * 0.35
-    const fr = 0.02 + rnd() * 0.012
-    const distR = cfg.baseRadius + 0.018 + rnd() * 0.032
-    out.push({
-      id: 'shrine-to-thils',
-      part: 'flower',
-      shape: 'disc',
-      centre: [cx + Math.cos(angle) * distR, shrineBaseY + 0.004, cz + Math.sin(angle) * distR],
-      size: [fr * 2, 0, fr * 2],
-      rotation: [0, rnd() * Math.PI * 2, 0],
-      material: 'flower',
-      square,
-      segments: 6,
-      color: flowerPalette[i % flowerPalette.length],
-    })
-  }
-
-  // Small brass placard leaning against one flat face of the base tier.
-  const placardW = 0.11
-  const placardH = 0.08
-  const placardT = 0.012
-  const tilt = 0.28
+  // Brass placard leaning against the base tier on the side facing the play camera (entrySide).
+  const [placardW, placardH, placardT] = cfg.placardSize
+  const tilt = cfg.placardTilt
   const halfV = 0.5 * (placardH * Math.cos(tilt) + placardT * Math.sin(tilt))
   const halfDepth = 0.5 * (placardT * Math.cos(tilt) + placardH * Math.sin(tilt))
   const distOut = cfg.baseRadius * apothemFactor + halfDepth
-  const faceIdx = Math.floor(rnd() * 4)
-  const placardSpec: { ox: number; oz: number; size: [number, number, number]; rot: [number, number, number] } =
-    faceIdx === 0
-      ? { ox: 0, oz: distOut, size: [placardW, placardH, placardT], rot: [-tilt, 0, 0] }
-      : faceIdx === 1
-        ? { ox: 0, oz: -distOut, size: [placardW, placardH, placardT], rot: [tilt, 0, 0] }
-        : faceIdx === 2
-          ? { ox: distOut, oz: 0, size: [placardT, placardH, placardW], rot: [0, 0, tilt] }
-          : { ox: -distOut, oz: 0, size: [placardT, placardH, placardW], rot: [0, 0, -tilt] }
+  const insetW = placardW * 0.76
+  const insetH = placardH * 0.7
+  const insetT = 0.004
+  const placardFace: {
+    ox: number
+    oz: number
+    angle: number
+    size: [number, number, number]
+    insetSize: [number, number, number]
+    rot: [number, number, number]
+    normal: [number, number, number]
+  } =
+    entrySide === 'north'
+      ? {
+          ox: 0,
+          oz: -distOut,
+          angle: -Math.PI * 0.5,
+          size: [placardW, placardH, placardT],
+          insetSize: [insetW, insetH, insetT],
+          rot: [tilt, 0, 0],
+          normal: [0, Math.sin(tilt), -Math.cos(tilt)],
+        }
+      : entrySide === 'east'
+        ? {
+            ox: distOut,
+            oz: 0,
+            angle: 0,
+            size: [placardT, placardH, placardW],
+            insetSize: [insetT, insetH, insetW],
+            rot: [0, 0, tilt],
+            normal: [Math.cos(tilt), Math.sin(tilt), 0],
+          }
+        : entrySide === 'west'
+          ? {
+              ox: -distOut,
+              oz: 0,
+              angle: Math.PI,
+              size: [placardT, placardH, placardW],
+              insetSize: [insetT, insetH, insetW],
+              rot: [0, 0, -tilt],
+              normal: [-Math.cos(tilt), Math.sin(tilt), 0],
+            }
+          : {
+              ox: 0,
+              oz: distOut,
+              angle: Math.PI * 0.5,
+              size: [placardW, placardH, placardT],
+              insetSize: [insetW, insetH, insetT],
+              rot: [-tilt, 0, 0],
+              normal: [0, Math.sin(tilt), Math.cos(tilt)],
+            }
 
+  const placardCy = shrineBaseY + halfV
   out.push({
     id: 'shrine-to-thils',
     part: 'placard',
     shape: 'box',
-    centre: [cx + placardSpec.ox, shrineBaseY + halfV, cz + placardSpec.oz],
-    size: placardSpec.size,
-    rotation: placardSpec.rot,
+    centre: [cx + placardFace.ox, placardCy, cz + placardFace.oz],
+    size: placardFace.size,
+    rotation: placardFace.rot,
     material: 'brass',
     square,
   })
+
+  const insetOffset = placardT * 0.5 + 0.0012
+  out.push({
+    id: 'shrine-to-thils',
+    part: 'placard-inset',
+    shape: 'box',
+    centre: [
+      cx + placardFace.ox + placardFace.normal[0] * insetOffset,
+      placardCy + placardFace.normal[1] * insetOffset,
+      cz + placardFace.oz + placardFace.normal[2] * insetOffset,
+    ],
+    size: placardFace.insetSize,
+    rotation: placardFace.rot,
+    material: 'brass',
+    square,
+    color: PLACARD_INSET_COLOR,
+  })
+
+  // Pressed flowers: a ring of blooms around the base tier and on the step between the tiers.
+  const flowerPalette = cfg.flowerColors.length > 0 ? cfg.flowerColors : [[0.72, 0.16, 0.14] as RgbColor]
+  const addBloom = (bx: number, surfaceY: number, bz: number, color: RgbColor) => {
+    const bloomSpan = randRange(rnd, cfg.flowerSize)
+    const bloomR = bloomSpan * 0.5
+    const petalCount = 3 + Math.floor(rnd() * 3)
+    const petalDiam = bloomSpan * 0.52
+    const petalOffset = bloomR - petalDiam * 0.5
+    const petalH = 0.005
+    const baseAngle = rnd() * Math.PI * 2
+
+    for (let p = 0; p < petalCount; p++) {
+      const pa = baseAngle + (p / petalCount) * Math.PI * 2 + (rnd() - 0.5) * 0.3
+      out.push({
+        id: 'shrine-to-thils',
+        part: 'flower',
+        shape: 'cone',
+        centre: [
+          bx + Math.cos(pa) * petalOffset,
+          surfaceY + petalH * 0.5 + 0.0025,
+          bz + Math.sin(pa) * petalOffset,
+        ],
+        size: [petalDiam, petalH, petalDiam * 0.82],
+        rotation: [0, -pa, 0],
+        material: 'flower',
+        square,
+        segments: 6,
+        color,
+      })
+    }
+
+    const leafCount = 2 + Math.floor(rnd() * 2)
+    const leafLen = bloomSpan * 0.44
+    const leafW = bloomSpan * 0.16
+    const leafH = 0.003
+    const leafOffset = bloomR * 0.65
+    for (let l = 0; l < leafCount; l++) {
+      const la = baseAngle + ((l + 0.5) / leafCount) * Math.PI * 2 + (rnd() - 0.5) * 0.4
+      out.push({
+        id: 'shrine-to-thils',
+        part: 'flower-leaf',
+        shape: 'box',
+        centre: [bx + Math.cos(la) * leafOffset, surfaceY + leafH * 0.5 + 0.001, bz + Math.sin(la) * leafOffset],
+        size: [leafLen, leafH, leafW],
+        rotation: [0, -la, 0],
+        material: 'flower',
+        square,
+        color: FLOWER_LEAF_COLOR,
+      })
+    }
+  }
+
+  const floorBlooms = cfg.flowers >= 2 ? Math.ceil(cfg.flowers * 0.67) : cfg.flowers
+  const skipArc = 0.48
+  const usableArc = Math.PI * 2 - skipArc * 2
+  for (let i = 0; i < floorBlooms; i++) {
+    const angle = placardFace.angle + skipArc + ((i + 0.5) / Math.max(1, floorBlooms)) * usableArc + (rnd() - 0.5) * 0.14
+    const distR = cfg.baseRadius + 0.022 + rnd() * 0.022
+    addBloom(
+      cx + Math.cos(angle) * distR,
+      shrineBaseY,
+      cz + Math.sin(angle) * distR,
+      flowerPalette[i % flowerPalette.length],
+    )
+  }
+
+  const stepBlooms = cfg.flowers - floorBlooms
+  const stepSlots = [0, 1, 3, 2]
+  for (let j = 0; j < stepBlooms; j++) {
+    const slotAngle =
+      j < stepSlots.length
+        ? placardFace.angle + stepSlots[j] * Math.PI * 0.5 + (rnd() - 0.5) * 0.1
+        : placardFace.angle + (j / Math.max(1, stepBlooms)) * Math.PI * 2
+    const stepR = candlePlaceR + (rnd() - 0.5) * 0.012
+    addBloom(
+      cx + Math.cos(slotAngle) * stepR,
+      baseTopY,
+      cz + Math.sin(slotAngle) * stepR,
+      flowerPalette[(floorBlooms + j) % flowerPalette.length],
+    )
+  }
 
   // Chalk arrow marks on the floor nearby inside the same square.
   const corners: [number, number][] = [
@@ -878,7 +1042,7 @@ function layoutShrineToThils(
   }
 
   // One warm PointLight just above the candles (still < 0.6 above sq.h).
-  const lightY = Math.min(floorY + 0.59, maxFlameTop + 0.02)
+  const lightY = Math.min(floorY + 0.59, maxFlameTop + cfg.lightLift)
   out.push({
     id: 'shrine-to-thils',
     part: 'light',
@@ -900,10 +1064,16 @@ function rotY(lx: number, lz: number, yaw: number): [number, number] {
   return [lx * c + lz * s, -lx * s + lz * c]
 }
 
-function boxHalfY(size: readonly [number, number, number], rot: readonly [number, number, number]): number {
+function ellipsoidHalfY(size: readonly [number, number, number], rot: readonly [number, number, number]): number {
   const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]))
   const e = m.elements
-  return Math.abs(e[1]) * size[0] * 0.5 + Math.abs(e[5]) * size[1] * 0.5 + Math.abs(e[9]) * size[2] * 0.5
+  return Math.hypot(e[1] * size[0] * 0.5, e[5] * size[1] * 0.5, e[9] * size[2] * 0.5)
+}
+
+function yawTiltEuler(yaw: number, tiltX: number, tiltZ: number): [number, number, number] {
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tiltX, yaw, tiltZ, 'YXZ'))
+  const e = new THREE.Euler().setFromQuaternion(q, 'XYZ')
+  return [e.x, e.y, e.z]
 }
 
 function eulerForUpAxis(upDir: THREE.Vector3): [number, number, number] {
@@ -926,12 +1096,12 @@ function layoutStriderRemains(
   const sinC = Math.sin(clusterYaw)
   const place = (lx: number, lz: number): [number, number] => [lx * cosC - lz * sinC, lx * sinC + lz * cosC]
 
-  // Backpack: slumped multi-part canvas body, draped flap, leather straps, brass buckles.
+  // Backpack: soft slumped canvas sack from overlapping ellipsoids, thin draped flap, leather straps, brass buckles.
   const [pw, ph, pd] = cfg.packSize
   const packYaw = clusterYaw + (rnd() - 0.5) * 0.35
   const [px, pz] = place(0.06, -0.14)
 
-  const addPackBox = (
+  const addPackEllipsoid = (
     part: string,
     lx: number,
     lz: number,
@@ -944,8 +1114,8 @@ function layoutStriderRemains(
     out.push({
       id: 'strider-remains',
       part,
-      shape: 'box',
-      centre: [cx + px + rx, floorY + boxHalfY(size, rot) + yLift, cz + pz + rz],
+      shape: 'ellipsoid',
+      centre: [cx + px + rx, floorY + ellipsoidHalfY(size, rot) + yLift, cz + pz + rz],
       size,
       rotation: rot,
       material: 'canvas',
@@ -954,40 +1124,40 @@ function layoutStriderRemains(
     })
   }
 
-  addPackBox(
+  addPackEllipsoid(
     'backpack',
     0,
-    pd * 0.14,
-    [pw * 0.96, ph * 0.72, pd * 0.68],
-    [0.08, packYaw, 0.05],
+    pd * 0.1,
+    [pw * 1.02, ph * 0.94, pd * 0.86],
+    yawTiltEuler(packYaw, 0.08, 0.05),
     cfg.canvasColor,
   )
-  addPackBox(
+  addPackEllipsoid(
     'backpack-upper',
-    -pw * 0.02,
-    -pd * 0.18,
-    [pw * 0.88, ph * 0.68, pd * 0.56],
-    [-0.16, packYaw + 0.06, -0.04],
+    -pw * 0.03,
+    -pd * 0.22,
+    [pw * 0.82, ph * 0.78, pd * 0.64],
+    yawTiltEuler(packYaw + 0.07, -0.18, -0.04),
     cfg.canvasColor,
     ph * 0.14,
   )
-  addPackBox(
+  addPackEllipsoid(
     'backpack-pocket',
-    0,
-    pd * 0.34,
-    [pw * 0.62, ph * 0.44, pd * 0.36],
-    [0.18, packYaw - 0.04, 0.04],
+    pw * 0.02,
+    pd * 0.32,
+    [pw * 0.56, ph * 0.56, pd * 0.44],
+    yawTiltEuler(packYaw - 0.05, 0.16, 0.04),
     cfg.pocketColor,
   )
 
-  const flapSize: [number, number, number] = [pw * 0.84, ph * 0.22, pd * 0.52]
-  const flapRot: [number, number, number] = [0.36, packYaw, 0.02]
-  const [flapRx, flapRz] = rotY(0, -pd * 0.02, packYaw)
+  const flapSize: [number, number, number] = [pw * 0.76, cfg.packFlapThickness, pd * 0.54]
+  const flapRot = yawTiltEuler(packYaw + 0.04, 0.34, -0.04)
+  const [flapRx, flapRz] = rotY(-pw * 0.01, -pd * 0.04, packYaw)
   out.push({
     id: 'strider-remains',
     part: 'backpack-flap',
     shape: 'box',
-    centre: [cx + px + flapRx, floorY + ph * 0.82, cz + pz + flapRz],
+    centre: [cx + px + flapRx, floorY + ph * 0.84, cz + pz + flapRz],
     size: flapSize,
     rotation: flapRot,
     material: 'canvas',
@@ -998,11 +1168,11 @@ function layoutStriderRemains(
   for (const side of [-1, 1] as const) {
     const sx = side * pw * 0.23
     const strapLocal: [number, number, number][] = [
-      [sx, floorY + ph * 0.52, -pd * 0.24],
-      [sx, floorY + ph * 0.88, -pd * 0.12],
-      [sx, floorY + ph * 0.98, 0],
-      [sx, floorY + ph * 0.8, pd * 0.17],
-      [sx, floorY + ph * 0.44, pd * 0.36],
+      [sx, floorY + ph * 0.5, -pd * 0.25],
+      [sx, floorY + ph * 0.86, -pd * 0.13],
+      [sx, floorY + ph * 0.94, 0],
+      [sx, floorY + ph * 0.78, pd * 0.17],
+      [sx, floorY + ph * 0.44, pd * 0.34],
     ]
     const strapPts: [number, number, number][] = strapLocal.map(([lx, ly, lz]) => {
       const [rx, rz] = rotY(lx, lz, packYaw)
@@ -1026,9 +1196,9 @@ function layoutStriderRemains(
       id: 'strider-remains',
       part: 'buckle',
       shape: 'box',
-      centre: [cx + px + bxOff, floorY + ph * 0.8, cz + pz + bzOff],
+      centre: [cx + px + bxOff, floorY + ph * 0.78, cz + pz + bzOff],
       size: [0.028, 0.014, 0.026],
-      rotation: [0.36, packYaw, 0],
+      rotation: yawTiltEuler(packYaw, 0.34, 0),
       material: 'brass',
       square,
     })
@@ -1142,98 +1312,74 @@ function layoutStriderRemains(
     torusTubeRadius: handleTubeR,
   })
 
-  // Two worn leather boots (sole + foot box + cylindrical shaft): one upright, one fallen on its side.
+  // Two worn leather boots (heel block + sole + vamp + rounded ellipsoid toe + flared shaft): one upright, one fallen.
   const [bl, bh, bw] = cfg.bootSize
   const shaftH = cfg.bootShaftHeight
-  const soleH = bh * 0.25
-  const footH = bh * 0.55
+  const soleH = bh * 0.2
+  const heelH = bh * 0.3
+  const footH = bh * 0.56
+  const shaftBaseD = bw * 0.84
+
+  const addBoot = (bx: number, bz: number, yaw: number, fallen: boolean) => {
+    const qRoll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI * 0.5)
+    const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
+    const fallenEuler = new THREE.Euler().setFromQuaternion(qYaw.multiply(qRoll), 'XYZ')
+    const fallenRot: [number, number, number] = [fallenEuler.x, fallenEuler.y, fallenEuler.z]
+    const uprightRot: [number, number, number] = [0, yaw, 0]
+    const shaftFallenRot: [number, number, number] = [0, yaw + Math.PI * 0.5, Math.PI * 0.5]
+
+    const dirX = [Math.cos(yaw), -Math.sin(yaw)] as const
+    const dirY = [Math.sin(yaw), Math.cos(yaw)] as const
+    const fallenMidY = floorY + (bw * 1.06) * 0.5
+    const yAnchor = -(soleH + footH * 0.55 + shaftH * 0.5) * 0.45
+
+    const emitBootPart = (
+      part: string,
+      shape: PropShape,
+      lx: number,
+      ly: number,
+      size: [number, number, number],
+      opts: { color?: RgbColor; topScale?: number; isShaft?: boolean } = {},
+    ) => {
+      const centre: [number, number, number] = fallen
+        ? [cx + bx + dirX[0] * lx + dirY[0] * (yAnchor + ly), fallenMidY, cz + bz + dirX[1] * lx + dirY[1] * (yAnchor + ly)]
+        : [cx + bx + dirX[0] * lx, floorY + ly, cz + bz + dirX[1] * lx]
+      const rotation = fallen ? (opts.isShaft ? shaftFallenRot : fallenRot) : uprightRot
+      out.push({
+        id: 'strider-remains',
+        part,
+        shape,
+        centre,
+        size,
+        rotation,
+        material: 'leather',
+        square,
+        ...(opts.color ? { color: opts.color } : {}),
+        ...(opts.topScale !== undefined ? { topScale: opts.topScale } : {}),
+      })
+    }
+
+    emitBootPart('boot-heel', 'box', -bl * 0.32, heelH * 0.5, [bl * 0.32, heelH, bw * 1.04], { color: cfg.soleColor })
+    emitBootPart('boot-sole', 'box', bl * 0.08, soleH * 0.5, [bl * 0.72, soleH, bw * 1.06], { color: cfg.soleColor })
+    emitBootPart('boot-foot', 'ellipsoid', -bl * 0.1, heelH * 0.75 + footH * 0.5, [bl * 0.62, footH * 1.04, bw * 0.98])
+    emitBootPart('boot-toe', 'ellipsoid', bl * 0.22, soleH + footH * 0.38, [bl * 0.54, footH * 0.82, bw * 0.96])
+    emitBootPart(
+      'boot-shaft',
+      'cylinder',
+      -bl * 0.24,
+      heelH * 0.75 + footH * 0.55 + shaftH * 0.5,
+      [shaftBaseD, shaftH, shaftBaseD],
+      { topScale: cfg.bootShaftFlare, isShaft: true },
+    )
+  }
 
   const [b1x, b1z] = place(0.2, 0.13)
   const boot1Yaw = clusterYaw + (rnd() - 0.5) * 0.7
-  const [b1ShaftX, b1ShaftZ] = rotY(-bl * 0.23, 0, boot1Yaw)
-  out.push({
-    id: 'strider-remains',
-    part: 'boot-sole',
-    shape: 'box',
-    centre: [cx + b1x, floorY + soleH * 0.5, cz + b1z],
-    size: [bl * 1.04, soleH, bw * 1.06],
-    rotation: [0, boot1Yaw, 0],
-    material: 'leather',
-    square,
-    color: cfg.soleColor,
-  })
-  out.push({
-    id: 'strider-remains',
-    part: 'boot-foot',
-    shape: 'box',
-    centre: [cx + b1x, floorY + soleH + footH * 0.5, cz + b1z],
-    size: [bl, footH, bw],
-    rotation: [0, boot1Yaw, 0],
-    material: 'leather',
-    square,
-  })
-  out.push({
-    id: 'strider-remains',
-    part: 'boot-shaft',
-    shape: 'cylinder',
-    centre: [cx + b1x + b1ShaftX, floorY + soleH + footH * 0.55 + shaftH * 0.5, cz + b1z + b1ShaftZ],
-    size: [bw * 0.94, shaftH, bw * 0.94],
-    rotation: [0, boot1Yaw, 0],
-    material: 'leather',
-    square,
-  })
+  addBoot(b1x, b1z, boot1Yaw, false)
 
   const [b2x, b2z] = place(0.05, 0.23)
   const boot2Yaw = boot1Yaw + 0.8 + (rnd() - 0.5) * 0.45
-  const qRoll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI * 0.5)
-  const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), boot2Yaw)
-  const boot2Euler = new THREE.Euler().setFromQuaternion(qYaw.multiply(qRoll), 'XYZ')
-  const boot2Rot: [number, number, number] = [boot2Euler.x, boot2Euler.y, boot2Euler.z]
-  const boot2MidY = floorY + (bw * 1.06) * 0.5
-  const dir2X = [Math.cos(boot2Yaw), -Math.sin(boot2Yaw)] as const
-  const dir2Y = [Math.sin(boot2Yaw), Math.cos(boot2Yaw)] as const
-  const yAnchor = -(soleH + footH * 0.55 + shaftH * 0.5) * 0.45
-
-  out.push({
-    id: 'strider-remains',
-    part: 'boot-sole',
-    shape: 'box',
-    centre: [cx + b2x + dir2Y[0] * (yAnchor + soleH * 0.5), boot2MidY, cz + b2z + dir2Y[1] * (yAnchor + soleH * 0.5)],
-    size: [bl * 1.04, soleH, bw * 1.06],
-    rotation: boot2Rot,
-    material: 'leather',
-    square,
-    color: cfg.soleColor,
-  })
-  out.push({
-    id: 'strider-remains',
-    part: 'boot-foot',
-    shape: 'box',
-    centre: [
-      cx + b2x + dir2Y[0] * (yAnchor + soleH + footH * 0.5),
-      boot2MidY,
-      cz + b2z + dir2Y[1] * (yAnchor + soleH + footH * 0.5),
-    ],
-    size: [bl, footH, bw],
-    rotation: boot2Rot,
-    material: 'leather',
-    square,
-  })
-  const shaftOffsetY = yAnchor + soleH + footH * 0.55 + shaftH * 0.5
-  out.push({
-    id: 'strider-remains',
-    part: 'boot-shaft',
-    shape: 'cylinder',
-    centre: [
-      cx + b2x + dir2Y[0] * shaftOffsetY + dir2X[0] * (-bl * 0.23),
-      boot2MidY,
-      cz + b2z + dir2Y[1] * shaftOffsetY + dir2X[1] * (-bl * 0.23),
-    ],
-    size: [bw * 0.94, shaftH, bw * 0.94],
-    rotation: [0, boot2Yaw + Math.PI * 0.5, Math.PI * 0.5],
-    material: 'leather',
-    square,
-  })
+  addBoot(b2x, b2z, boot2Yaw, true)
 }
 
 function layoutHangingCables(
@@ -1893,7 +2039,7 @@ export function propLayout(plan: Plan, look: Pick<RoomLook, 'structure'>, seed: 
         break
       case 'shrine-to-thils':
         if (PROPS['shrine-to-thils']) {
-          layoutShrineToThils(PROPS['shrine-to-thils'], cx, cz, floorY, square, rnd, out)
+          layoutShrineToThils(PROPS['shrine-to-thils'], cx, cz, floorY, square, plan.entrySide, rnd, out)
         }
         break
       case 'strider-remains':
@@ -1974,7 +2120,7 @@ function rgbKey(rgb: readonly [number, number, number]): string {
   return `${rgb[0].toFixed(4)}:${rgb[1].toFixed(4)}:${rgb[2].toFixed(4)}`
 }
 
-function makeGoldMaterial(glow: number, isFlat: boolean): THREE.MeshStandardMaterial {
+function makeGoldMaterial(glow: number, isFlat: boolean, roughness = 0.4): THREE.MeshStandardMaterial {
   const clampedGlow = Math.min(Math.max(0, glow), MAX_GOLD_GLOW)
   return new THREE.MeshStandardMaterial({
     color: new THREE.Color(GOLD_COLOR[0], GOLD_COLOR[1], GOLD_COLOR[2]),
@@ -1984,7 +2130,7 @@ function makeGoldMaterial(glow: number, isFlat: boolean): THREE.MeshStandardMate
       GOLD_COLOR[2] * clampedGlow,
     ),
     metalness: 0.8,
-    roughness: 0.4,
+    roughness,
     ...(isFlat ? { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 } : {}),
   })
 }
@@ -2074,8 +2220,9 @@ export class TerrainProps {
   constructor(specs: readonly PropSpec[]) {
     let hexGeom: THREE.CylinderGeometry | null = null
     let octGeom: THREE.CylinderGeometry | null = null
-    let cylGeom: THREE.CylinderGeometry | null = null
     let boxGeom: THREE.BoxGeometry | null = null
+    let sphereGeom: THREE.SphereGeometry | null = null
+    const cylGeoms = new Map<string, THREE.CylinderGeometry>()
     const coneGeoms = new Map<number, THREE.ConeGeometry>()
     const ringGeoms = new Map<string, THREE.BufferGeometry>()
     const discGeoms = new Map<number, THREE.CircleGeometry>()
@@ -2083,7 +2230,6 @@ export class TerrainProps {
 
     let basaltMat: THREE.MeshStandardMaterial | null = null
     let waxMat: THREE.MeshStandardMaterial | null = null
-    let brassMat: THREE.MeshStandardMaterial | null = null
     let chalkMat: THREE.MeshStandardMaterial | null = null
     let cableMat: THREE.MeshStandardMaterial | null = null
     let ropeMat: THREE.MeshStandardMaterial | null = null
@@ -2091,6 +2237,7 @@ export class TerrainProps {
     let glassMat: THREE.MeshPhysicalMaterial | null = null
     let glassEnvMap: THREE.DataTexture | null = null
     let vineMat: THREE.MeshStandardMaterial | null = null
+    const brassMats = new Map<string, THREE.MeshStandardMaterial>()
     const grassMats = new Map<string, THREE.MeshStandardMaterial>()
     const goldMats = new Map<string, THREE.MeshStandardMaterial>()
     const flameMats = new Map<string, THREE.MeshBasicMaterial>()
@@ -2118,12 +2265,23 @@ export class TerrainProps {
       return octGeom
     }
 
-    const getCylGeom = (): THREE.CylinderGeometry => {
-      if (!cylGeom) {
-        cylGeom = new THREE.CylinderGeometry(0.5, 0.5, 1, 16)
-        this.geometries.push(cylGeom)
+    const getCylGeom = (topScale = 1): THREE.CylinderGeometry => {
+      const key = topScale.toFixed(3)
+      let g = cylGeoms.get(key)
+      if (!g) {
+        g = new THREE.CylinderGeometry(0.5 * topScale, 0.5, 1, 16)
+        cylGeoms.set(key, g)
+        this.geometries.push(g)
       }
-      return cylGeom
+      return g
+    }
+
+    const getSphereGeom = (): THREE.SphereGeometry => {
+      if (!sphereGeom) {
+        sphereGeom = new THREE.SphereGeometry(0.5, 16, 12)
+        this.geometries.push(sphereGeom)
+      }
+      return sphereGeom
     }
 
     const getConeGeom = (segs: number): THREE.ConeGeometry => {
@@ -2192,12 +2350,12 @@ export class TerrainProps {
       return basaltMat
     }
 
-    const getGoldMat = (glow: number, isFlat: boolean): THREE.MeshStandardMaterial => {
+    const getGoldMat = (glow: number, isFlat: boolean, roughness = 0.4): THREE.MeshStandardMaterial => {
       const clamped = Math.min(Math.max(0, glow), MAX_GOLD_GLOW)
-      const key = `${clamped.toFixed(4)}:${isFlat ? 1 : 0}`
+      const key = `${clamped.toFixed(4)}:${isFlat ? 1 : 0}:${roughness.toFixed(3)}`
       let m = goldMats.get(key)
       if (!m) {
-        m = makeGoldMaterial(clamped, isFlat)
+        m = makeGoldMaterial(clamped, isFlat, roughness)
         goldMats.set(key, m)
         this.materials.push(m)
       }
@@ -2233,16 +2391,20 @@ export class TerrainProps {
       return m
     }
 
-    const getBrassMat = (): THREE.MeshStandardMaterial => {
-      if (!brassMat) {
-        brassMat = new THREE.MeshStandardMaterial({
-          color: srgbColor(BRASS_COLOR),
-          metalness: 0.85,
-          roughness: 0.35,
+    const getBrassMat = (color: RgbColor = BRASS_COLOR): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = brassMats.get(key)
+      if (!m) {
+        const isDefault = key === rgbKey(BRASS_COLOR)
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          metalness: isDefault ? 0.85 : 0.5,
+          roughness: isDefault ? 0.35 : 0.6,
         })
-        this.materials.push(brassMat)
+        brassMats.set(key, m)
+        this.materials.push(m)
       }
-      return brassMat
+      return m
     }
 
     const getCanvasMat = (color: RgbColor): THREE.MeshStandardMaterial => {
@@ -2521,7 +2683,7 @@ export class TerrainProps {
     const resolveMaterial = (spec: PropSpec, isFlat: boolean): THREE.Material => {
       switch (spec.material) {
         case 'gold':
-          return getGoldMat(spec.glow ?? 0.3, isFlat)
+          return getGoldMat(spec.glow ?? 0.3, isFlat, spec.roughness)
         case 'wax':
           return getWaxMat()
         case 'flame': {
@@ -2529,7 +2691,7 @@ export class TerrainProps {
           return getFlameMat(spec.color ?? shrineCfg?.flameColor ?? [1, 0.72, 0.38], spec.glow ?? shrineCfg?.flameGlow ?? 2.2)
         }
         case 'brass':
-          return getBrassMat()
+          return getBrassMat(spec.color ?? BRASS_COLOR)
         case 'canvas':
           return getCanvasMat(spec.color ?? PROPS['strider-remains']?.canvasColor ?? [0.78, 0.72, 0.6])
         case 'chalk':
@@ -2623,11 +2785,15 @@ export class TerrainProps {
           scale = [spec.size[0], spec.size[1], spec.size[2]]
           break
         case 'cylinder':
-          geometry = getCylGeom()
+          geometry = getCylGeom(spec.topScale ?? 1)
           scale = [spec.size[0], spec.size[1], spec.size[2]]
           break
         case 'cone':
           geometry = getConeGeom(spec.segments ?? 12)
+          scale = [spec.size[0], spec.size[1], spec.size[2]]
+          break
+        case 'ellipsoid':
+          geometry = getSphereGeom()
           scale = [spec.size[0], spec.size[1], spec.size[2]]
           break
         case 'box':

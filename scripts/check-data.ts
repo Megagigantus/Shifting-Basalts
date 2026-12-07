@@ -1171,7 +1171,7 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
   const pm = (map3d as unknown as Record<string, unknown>).propMaterials as Record<string, unknown> | undefined
   if (!pm || typeof pm !== "object") fail("map-3d.json propMaterials: missing")
   else {
-    for (const key of ["wax", "brass", "chalk", "cable", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "vine", "stone"]) {
+    for (const key of ["wax", "brass", "placardInset", "chalk", "cable", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "vine", "flowerLeaf", "stone"]) {
       checkColor(`map-3d.json propMaterials.${key}`, pm[key])
     }
     if (!isFiniteNum(pm.chalkGlow) || (pm.chalkGlow as number) < 0) fail("map-3d.json propMaterials.chalkGlow: must be a number >= 0")
@@ -1183,8 +1183,8 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
 
 // 3D terrain feature props (map-3d.json props). Keep in sync with src/map3d/scene/props.ts.
 const PROP_NONNEG_INT_KEYS = new Set(['candles', 'flowers', 'chalkMarks', 'count', 'glyphs', 'crackles', 'rimStones', 'blades', 'vines', 'leavesPerVine', 'bandCount'])
-const PROP_INT_KEYS = new Set([...PROP_NONNEG_INT_KEYS, 'rings', 'drums', 'chips', 'fallenStones', 'ropeLoops', 'frayCount'])
-const PROP_SIZE3_KEYS = new Set(['packSize', 'bootSize'])
+const PROP_INT_KEYS = new Set([...PROP_NONNEG_INT_KEYS, 'rings', 'drums', 'chips', 'fallenStones', 'ropeLoops', 'frayCount', 'dripRuns'])
+const PROP_SIZE3_KEYS = new Set(['packSize', 'bootSize', 'placardSize'])
 const isNonNegScalarKey = (k: string) =>
   k === 'glow' || k.endsWith('Glow') || k === 'lightIntensity' || k.endsWith('Intensity')
 const isColorKey = (k: string) => k === 'color' || k.endsWith('Color')
@@ -1236,6 +1236,30 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
       } else {
         fail(`${field}: must be a number, range, colour, or size vector`)
       }
+    }
+  }
+  const shrine = extra.props['shrine-to-thils'] as Record<string, unknown> | undefined
+  if (shrine && typeof shrine === 'object') {
+    for (const reqKey of ['spiralGlow', 'spiralRoughness', 'lightLift', 'flowerSize', 'placardSize', 'placardTilt', 'dripRuns', 'dripRunRadius', 'dripPoolRadius', 'dripPoolHeight']) {
+      if (!(reqKey in shrine)) fail(`map-3d.json props "shrine-to-thils": missing ${reqKey}`)
+    }
+    if (isFiniteNum(shrine.spiralGlow) && shrine.spiralGlow > 0.12) {
+      fail('map-3d.json props "shrine-to-thils".spiralGlow: must be <= 0.12')
+    }
+    if (isFiniteNum(shrine.spiralRoughness) && (shrine.spiralRoughness < 0 || shrine.spiralRoughness > 1)) {
+      fail('map-3d.json props "shrine-to-thils".spiralRoughness: must be from 0 to 1')
+    }
+    if (isFiniteNum(shrine.placardTilt) && shrine.placardTilt > Math.PI * 0.5) {
+      fail('map-3d.json props "shrine-to-thils".placardTilt: must be <= pi/2')
+    }
+  }
+  const remains = extra.props['strider-remains'] as Record<string, unknown> | undefined
+  if (remains && typeof remains === 'object') {
+    for (const reqKey of ['packFlapThickness', 'bootShaftFlare']) {
+      if (!(reqKey in remains)) fail(`map-3d.json props "strider-remains": missing ${reqKey}`)
+    }
+    if (isFiniteNum(remains.bootShaftFlare) && remains.bootShaftFlare < 1) {
+      fail('map-3d.json props "strider-remains".bootShaftFlare: must be >= 1')
     }
   }
   const bcf = extra.props['broken-column-field'] as Record<string, unknown> | undefined
