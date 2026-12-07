@@ -146,6 +146,9 @@ export function heightSeams(plan: Plan): { x0: number; z0: number; x1: number; z
   const half = n / 2
   const seams: { x0: number; z0: number; x1: number; z1: number }[] = []
   const isOpening = (s: Sq): boolean => s.kind === 'door' || s.kind === 'entry'
+  // Plain obstacle blocks in one cluster share one hex lattice, so no seams cut between them.
+  const plainBlock = (s: Sq): boolean => s.kind === 'block' && !s.wallish && !s.feature
+  const cut = (a: Sq, b: Sq): boolean => !(a.stair && b.stair) && !(plainBlock(a) && plainBlock(b)) && squaresDiffer(a, b)
 
   for (let y = 0; y <= n; y++) {
     const z = y - half
@@ -160,7 +163,7 @@ export function heightSeams(plan: Plan): { x0: number; z0: number; x1: number; z
         } else {
           const a = sq[(y - 1) * n + x]
           const b = sq[y * n + x]
-          emitH = !(a.stair && b.stair) && squaresDiffer(a, b)
+          emitH = cut(a, b)
         }
         if (emitH) seams.push({ x0: wx, z0: z, x1: wx + 1, z1: z })
       }
@@ -173,7 +176,7 @@ export function heightSeams(plan: Plan): { x0: number; z0: number; x1: number; z
         } else {
           const a = sq[y * n + (x - 1)]
           const b = sq[y * n + x]
-          emitV = !(a.stair && b.stair) && squaresDiffer(a, b)
+          emitV = cut(a, b)
         }
         if (emitV) seams.push({ x0: wx, z0: z, x1: wx, z1: z + 1 })
       }

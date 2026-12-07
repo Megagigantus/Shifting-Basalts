@@ -588,6 +588,9 @@ describe('heights', () => {
             const by = Math.floor(idx[b] / plan.n)
             if (Math.abs(ax - bx) + Math.abs(ay - by) !== 1) continue
             if (sa.stair && sb.stair) continue
+            // A plain obstacle cluster is one hex lattice; each column takes its own cluster height.
+            const plainBlock = (s: Sq) => s.kind === 'block' && !s.wallish && !s.feature
+            if (plainBlock(sa) && plainBlock(sb)) continue
             if (cellSq.stair && sa !== cellSq && sb !== cellSq && (sa.stair || sb.stair)) continue
             const diff = Math.abs(effHeight(sa) - effHeight(sb))
             expect(
