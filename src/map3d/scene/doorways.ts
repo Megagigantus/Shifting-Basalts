@@ -556,6 +556,8 @@ interface DoorwayEntry {
   runeTex: THREE.DataTexture
   runeColorUniform: THREE.IUniform<THREE.Vector3>
   runeGlowUniform: THREE.IUniform<number>
+  /** Inscription glow before the room's rune-light boost. */
+  baseGlow: number
   cutAway: boolean
   revealActive: boolean
 }
@@ -566,6 +568,7 @@ interface PlaqueEntry {
   borderMeshes: THREE.Mesh[]
   light: THREE.PointLight
   runeMat: THREE.MeshStandardMaterial
+  runeGlowUniform: THREE.IUniform<number>
   frameMat: THREE.MeshStandardMaterial
   runeTex: THREE.DataTexture
   cutAway: boolean
@@ -878,6 +881,7 @@ export class Doorways {
   private readonly revealMaterial: THREE.ShaderMaterial
   private readonly spillMaterial: THREE.ShaderMaterial
   private disposed = false
+  private runeLight = 0
 
   constructor(plan: Plan, seed: number) {
     this.basaltMaterial = makeBasaltMaterial()
@@ -989,6 +993,7 @@ export class Doorways {
         runeTex,
         runeColorUniform,
         runeGlowUniform,
+        baseGlow: DOORWAYS.inscriptionGlow,
         cutAway: false,
         revealActive: false,
       })
@@ -1059,11 +1064,22 @@ export class Doorways {
         borderMeshes,
         light,
         runeMat,
+        runeGlowUniform,
         frameMat,
         runeTex,
         cutAway: false,
       }
     }
+  }
+
+  /** Room rune-light boost (lighting.runeGlow): inscriptions and the plaque glow (1 + boost) times brighter. */
+  setRuneLight(boost: number): void {
+    if (this.disposed) return
+    this.runeLight = Math.max(0, boost)
+    for (const entry of this.entries) {
+      if (!entry.revealActive) entry.runeGlowUniform.value = entry.baseGlow * (1 + this.runeLight)
+    }
+    if (this.plaque) this.plaque.runeGlowUniform.value = PLAQUE.glow * (1 + this.runeLight)
   }
 
   /** Apply exit reveal or DM-only marker state without leaking hidden data into the public room look. */
@@ -1089,7 +1105,9 @@ export class Doorways {
           : [DOORWAYS.inscriptionColor, DOORWAYS.inscriptionGlow, DOORWAYS.lampIntensity]
 
       entry.runeColorUniform.value.set(color[0], color[1], color[2])
-      entry.runeGlowUniform.value = glow
+      // The revealed true exit keeps its own capped glow; other inscriptions follow the room's rune-light.
+      entry.baseGlow = glow
+      entry.runeGlowUniform.value = isRevealed ? glow : glow * (1 + this.runeLight)
       entry.lamp.intensity = lampIntensity
       entry.revealActive = isRevealed
       this.applyVisibility(entry)

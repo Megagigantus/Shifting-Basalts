@@ -45,6 +45,8 @@ export interface RoomLighting {
   rimColor: RgbColor
   rimIntensity: number
   seam: number
+  /** Rune-light boost: doorway inscriptions and plaque glow (1 + runeGlow) times brighter. */
+  runeGlow?: number
   exposure: number
   uplight: number
   uplightColor: RgbColor
@@ -700,6 +702,7 @@ export class Stage {
     if (look.arena && stone.plan.doors.length === 0) return
     const doorways = new Doorways(stone.plan, stone.seed)
     doorways.setExitState(this.exitState)
+    doorways.setRuneLight((this.lighting.runeGlow ?? 0) * this.currentMultiplier)
     this.doorways = doorways
     this.scene.add(doorways.group)
   }
@@ -959,6 +962,7 @@ export class Stage {
     this.hemi.intensity = this.lighting.hemiIntensity * mult
     this.rim.intensity = this.lighting.rimIntensity * mult
     this.uniforms.uSeam.value = this.lighting.seam * mult
+    this.doorways?.setRuneLight((this.lighting.runeGlow ?? 0) * mult)
     this.uniforms.uUplight.value = this.lighting.uplight * mult
     this.shafts?.setStrength(this.lighting.shaftStrength * mult)
   }

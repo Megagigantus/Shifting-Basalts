@@ -532,6 +532,7 @@
       "rimColor": [0.498, 0.576, 0.722],
       "rimIntensity": 0.35,
       "seam": 1,
+      "runeGlow": 0,
       "exposure": 0.88,
       "uplight": 0,
       "uplightColor": [1, 0.72, 0.3],
@@ -559,7 +560,8 @@
         "keyIntensity": 2.2,
         "hemiIntensity": 2,
         "shaftCount": 3,
-        "shaftStrength": 1.2
+        "shaftStrength": 1.2,
+        "runeGlow": 3
       },
       "flickering": {
         "flicker": {

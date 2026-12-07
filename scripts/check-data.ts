@@ -1169,6 +1169,7 @@ const LIGHTING_NONNEG_KEYS = [
   'hemiIntensity',
   'rimIntensity',
   'seam',
+  'runeGlow',
   'exposure',
   'uplight',
   'uplightHeight',
