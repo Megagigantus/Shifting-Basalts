@@ -552,6 +552,7 @@ const map3d = loadObject<{
   elevation: Record<string, Record<string, unknown>>
   features: Record<string, Record<string, unknown>>
   lattice: Record<string, unknown>
+  pavers: Record<string, unknown>
   walls: Record<string, unknown>
   heights: Record<string, unknown>
   profiles: Record<string, Record<string, unknown>>
@@ -624,6 +625,23 @@ if (!map3d.lattice || typeof map3d.lattice !== 'object') {
     map3d.lattice.minAcross >= map3d.lattice.maxAcross
   ) {
     fail('map-3d.json lattice: minAcross must be < maxAcross')
+  }
+}
+
+if (!map3d.pavers || typeof map3d.pavers !== 'object' || Array.isArray(map3d.pavers)) {
+  fail('map-3d.json: missing pavers section')
+} else {
+  const p = map3d.pavers
+  for (const key of ['across', 'drift', 'driftScale', 'jitter', 'margin']) {
+    const val = p[key]
+    if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json pavers.${key}: must be a number > 0`)
+  }
+  if (isFiniteNum(p.across) && (p.across < 0.3 || p.across > 1.0)) {
+    fail('map-3d.json pavers.across: must be from 0.3 to 1.0')
+  }
+  for (const key of ['jitter', 'drift']) {
+    const val = p[key]
+    if (isFiniteNum(val) && val >= 0.4) fail(`map-3d.json pavers.${key}: must be below 0.4`)
   }
 }
 

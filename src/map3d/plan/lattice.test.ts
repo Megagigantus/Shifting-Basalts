@@ -172,4 +172,47 @@ describe('makeCells', () => {
       }
     }
   })
+
+  it('builds mostly six-sided, evenly sized hex pavers inside opts.paver', () => {
+    const paver = (x: number, z: number) => Math.abs(x) < 4 && Math.abs(z) < 4
+    for (const seed of SEEDS.slice(0, 3)) {
+      const cells = makeCells(12, seed, { paver })
+      const wellInside = cells.filter((c) => Math.abs(c.x) < 3 && Math.abs(c.z) < 3)
+      expect(wellInside.length).toBeGreaterThan(0)
+
+      let sixes = 0
+      let sum = 0
+      for (const c of wellInside) {
+        if (c.poly.length === 6) sixes++
+        sum += c.across
+        expect(c.across, `seed=${seed} across in [0.3, 1.0]`).toBeGreaterThanOrEqual(0.3)
+        expect(c.across, `seed=${seed} across in [0.3, 1.0]`).toBeLessThanOrEqual(1.0)
+      }
+
+      expect(sixes / wellInside.length, `seed=${seed} six-sided fraction`).toBeGreaterThanOrEqual(0.8)
+
+      const mean = sum / wellInside.length
+      let sqDiff = 0
+      for (const c of wellInside) {
+        const d = c.across - mean
+        sqDiff += d * d
+      }
+      const cv = Math.sqrt(sqDiff / wellInside.length) / mean
+      expect(cv, `seed=${seed} across CV`).toBeLessThan(0.2)
+    }
+  })
+
+  it('is deterministic with opts.paver, varies with seed, and leaves no-paver output unchanged', () => {
+    const paver = (x: number, z: number) => Math.abs(x) < 3 && Math.abs(z) < 3
+    const a = makeCells(10, 42, { paver })
+    const b = makeCells(10, 42, { paver })
+    const c = makeCells(10, 43, { paver })
+    expect(a).toEqual(b)
+    expect(a).not.toEqual(c)
+
+    const baseline = makeCells(10, 42)
+    expect(makeCells(10, 42, {})).toEqual(baseline)
+    expect(makeCells(10, 42, { paver: undefined })).toEqual(baseline)
+    expect(a).not.toEqual(baseline)
+  })
 })

@@ -135,6 +135,14 @@
     "samplerAttempts": 30,
     "minPieceArea": 0.004
   },
+  "pavers": {
+    "_note": "Walkable floor hex paver lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square.",
+    "across": 0.5,
+    "drift": 0.12,
+    "driftScale": 0.35,
+    "jitter": 0.1,
+    "margin": 0.15
+  },
   "walls": {
     "_note": "Wall shaping (proposed; easy to tune). Units: 1 = one 5 ft square. Steps are measured from the wall face that meets the floor.",
     "stepWidth": 0.22,
