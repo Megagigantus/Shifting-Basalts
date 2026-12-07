@@ -191,7 +191,11 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
       }
     >
       {mapView.view === '3d' ? (
-        <LazyMap3D {...boardProps} look={roomLook(playerView(room), state.run.id)} />
+        <LazyMap3D
+          {...boardProps}
+          look={roomLook(playerView(room), state.run.id)}
+          exitState={{ trueExit: room.trueExit, revealed: room.revealed.trueExit, dm: true }}
+        />
       ) : (
         <BattleBoard {...boardProps} />
       )}

@@ -6,10 +6,14 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
 import { buildStone, type Stone } from '../plan/build'
+import { Doorways, type ExitState } from './doorways'
 import { ColumnField } from './field'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
+
+export type { ExitState } from './doorways'
 
 export type CameraMode = 'play' | 'top' | 'low'
 
@@ -63,6 +67,74 @@ function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
 }
 
+function makeAbyssMaterial(): THREE.ShaderMaterial {
+  const v = map3dData.void
+  return new THREE.ShaderMaterial({
+    fog: false,
+    uniforms: {
+      uSpeckDensity: { value: v.speckDensity },
+      uSpeckSize: { value: v.speckSize },
+      uSpeckBrightness: { value: v.speckBrightness },
+      uSpeckColor: { value: new THREE.Vector3(v.speckColor[0], v.speckColor[1], v.speckColor[2]) },
+      uSpeckExtent: { value: 5 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vWorldXz;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldXz = wp.xz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uSpeckDensity;
+      uniform float uSpeckSize;
+      uniform float uSpeckBrightness;
+      uniform vec3 uSpeckColor;
+      uniform float uSpeckExtent;
+      varying vec2 vWorldXz;
+
+      vec3 hash32(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        p3 += dot(p3, p3.yxz + 33.33);
+        return fract((p3.xxy + p3.yzz) * p3.zyx);
+      }
+
+      void main() {
+        if (uSpeckDensity <= 0.0 || uSpeckSize <= 0.0 || uSpeckBrightness <= 0.0) {
+          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+          return;
+        }
+        float cellSize = 1.0 / sqrt(uSpeckDensity);
+        vec2 cell = floor(vWorldXz / cellSize);
+        vec2 fw = fwidth(vWorldXz);
+        float px = max(max(fw.x, fw.y), 1e-5);
+        float diamPx = (2.0 * uSpeckSize) / px;
+        float pxFade = smoothstep(0.5, 1.5, diamPx);
+        float aa = max(px * 0.75, 1e-4);
+
+        float speck = 0.0;
+        for (int dy = -1; dy <= 1; dy++) {
+          for (int dx = -1; dx <= 1; dx++) {
+            vec2 nb = cell + vec2(float(dx), float(dy));
+            vec3 h = hash32(nb + vec2(17.3, 31.7));
+            if (h.z < 0.35) {
+              vec2 pt = (nb + h.xy) * cellSize;
+              float d = length(vWorldXz - pt);
+              float dotF = 1.0 - smoothstep(uSpeckSize * 0.15, uSpeckSize + aa, d);
+              speck = max(speck, dotF);
+            }
+          }
+        }
+
+        float inRoom = 1.0 - step(uSpeckExtent, max(abs(vWorldXz.x), abs(vWorldXz.y)));
+        vec3 col = uSpeckColor * uSpeckBrightness * speck * pxFade * inRoom;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  })
+}
+
 /** Owns the WebGLRenderer, scene, lights, cameras, and active ColumnField for a container element. */
 export class Stage {
   private readonly container: HTMLElement
@@ -98,6 +170,8 @@ export class Stage {
   private stone: Stone | null = null
   private isBoss = false
   private field: ColumnField | null = null
+  private doorways: Doorways | null = null
+  private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
   private manualPose: StagePose | null = null
   private transition: CameraTransition | null = null
@@ -152,12 +226,10 @@ export class Stage {
     this.rim.position.set(8, 5, 10)
     this.scene.add(this.rim)
 
-    this.abyss = new THREE.Mesh(
-      new THREE.PlaneGeometry(200, 200),
-      new THREE.MeshBasicMaterial({ color: 0x000000, fog: false }),
-    )
+    this.abyss = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), makeAbyssMaterial())
     this.abyss.rotation.x = -Math.PI / 2
-    this.abyss.position.y = -7
+    this.abyss.position.y = map3dData.heights.voidDepth + 2
+    this.abyss.userData.noGBuffer = true
     this.scene.add(this.abyss)
 
     this.plainNormalMaterial = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
@@ -233,8 +305,10 @@ export class Stage {
 
     this.uniforms.uHalf.value = (n / 2) % 1
     this.uniforms.uHalfN.value = n / 2
+    ;(this.abyss.material as THREE.ShaderMaterial).uniforms.uSpeckExtent.value = n / 2
 
     this.rebuildField(stone, qualityTier(this.quality).detail)
+    this.rebuildDoorways(stone, look)
 
     this.applyLighting(look.lighting)
 
@@ -249,6 +323,7 @@ export class Stage {
 
     this.baseFogDensity = 0.42 / (n + 4)
     this.applyCameraPose(this.cameraMode, true)
+    this.updateCameraUniforms()
     this.requestRender()
   }
 
@@ -292,6 +367,14 @@ export class Stage {
       target: [this.cameraTarget.x, this.cameraTarget.y, this.cameraTarget.z],
       fov: this.camera.fov,
     }
+  }
+
+  /** Set the exit reveal and DM marker state (passed separately from public RoomLook). */
+  setExitState(state: ExitState | null): void {
+    if (this.disposed) return
+    this.exitState = state ? { ...state } : null
+    this.doorways?.setExitState(this.exitState)
+    this.requestRender()
   }
 
   /** Flare the gold veins: 0 is the faint resting glow, 1 is full flare (when the dungeon acts). */
@@ -355,6 +438,11 @@ export class Stage {
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.resizeObserver.disconnect()
 
+    if (this.doorways) {
+      this.scene.remove(this.doorways.group)
+      this.doorways.dispose()
+      this.doorways = null
+    }
     if (this.field) {
       this.scene.remove(this.field.mesh)
       this.field.dispose()
@@ -380,6 +468,19 @@ export class Stage {
     field.snap(stone.tops)
     this.field = field
     this.scene.add(field.mesh)
+  }
+
+  private rebuildDoorways(stone: Stone, look: RoomLook): void {
+    if (this.doorways) {
+      this.scene.remove(this.doorways.group)
+      this.doorways.dispose()
+      this.doorways = null
+    }
+    if (look.arena && stone.plan.doors.length === 0) return
+    const doorways = new Doorways(stone.plan, stone.seed)
+    doorways.setExitState(this.exitState)
+    this.doorways = doorways
+    this.scene.add(doorways.group)
   }
 
   private disposeComposer(): void {
@@ -461,8 +562,14 @@ export class Stage {
   private renderGBuffer(): void {
     if (!this.gbufferTarget) return
     const saved: [THREE.Mesh, THREE.Material | THREE.Material[]][] = []
+    const hidden: THREE.Mesh[] = []
     this.scene.traverseVisible((obj) => {
       if (!(obj instanceof THREE.Mesh)) return
+      if (obj.userData.noGBuffer === true) {
+        hidden.push(obj)
+        obj.visible = false
+        return
+      }
       saved.push([obj, obj.material])
       obj.material = this.field && obj === this.field.mesh ? this.field.normalMaterial : this.plainNormalMaterial
     })
@@ -491,6 +598,9 @@ export class Stage {
       this.renderer.setClearColor(this.savedClearColor, prevClearAlpha)
       this.scene.fog = prevFog
       this.scene.background = prevBg
+      for (const mesh of hidden) {
+        mesh.visible = true
+      }
       for (const [mesh, mat] of saved) {
         mesh.material = mat
       }
@@ -613,6 +723,7 @@ export class Stage {
       this.uniforms.uCam.value.set(dx / horizLen, dz / horizLen)
     }
     this.uniforms.uCut.value = pitch > 1.25 ? 0 : 1
+    this.doorways?.updateCutaway(this.uniforms.uCam.value, this.uniforms.uCut.value, this.uniforms.uHalfN.value)
   }
 
   private handleResize = (): void => {

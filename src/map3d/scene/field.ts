@@ -1,5 +1,5 @@
 // Static basalt column field mesh: one merged BufferGeometry with per-column
-// state stored in two float DataTextures read via texelFetch in custom shaders.
+// state stored in three float DataTextures read via texelFetch in custom shaders.
 import * as THREE from 'three'
 import map3dData from '../../data/map-3d.json'
 import type { Stone } from '../plan/build'
@@ -12,6 +12,18 @@ export const CHAMFER = 0.045
 const TEXW = 1024
 const BOTTOM = 9
 const GROUT = map3dData.grout
+const VOID = map3dData.void
+
+/** Lowest walkable floor height in a room plan (ignoring void, wall, and block squares). */
+export function voidLine(plan: Stone['plan']): number {
+  let min = Infinity
+  for (const s of plan.sq) {
+    if (s.kind === 'floor' || s.kind === 'door' || s.kind === 'entry' || s.kind === 'drop') {
+      if (s.h < min) min = s.h
+    }
+  }
+  return min === Infinity ? 0 : min
+}
 
 const DEFAULT_DETAIL: QualitySettings['detail'] = {
   surface: true,
@@ -35,9 +47,9 @@ vec4 m=max(.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.);m=m*m;return
 `
 
 const VERT_HEAD = /* glsl */ `
-uniform sampler2D uCellA; uniform sampler2D uCellB; uniform float uTime; uniform vec2 uCam; uniform float uCut; uniform float uHalfN;
+uniform sampler2D uCellA; uniform sampler2D uCellB; uniform sampler2D uCellC; uniform float uTime; uniform vec2 uCam; uniform float uCut; uniform float uHalfN;
 attribute float aK; attribute float aCell; attribute vec2 aCtr; attribute float aDy; attribute vec2 aLean; attribute float aTone; attribute vec3 aWear;
-varying vec4 vA; varying vec4 vB; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz;
+varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz;
 `
 
 const VERT_BODY = /* glsl */ `
@@ -45,6 +57,7 @@ const VERT_BODY = /* glsl */ `
   ivec2 tc = ivec2(ci % ${TEXW}, ci / ${TEXW});
   vec4 A = texelFetch(uCellA, tc, 0);
   vec4 B = texelFetch(uCellB, tc, 0);
+  vec4 C = texelFetch(uCellC, tc, 0);
   float off = aK < 0.5 ? aDy : (aK < 1.5 ? aDy : -A.y);
   // Cutaway: walls between the camera and the room drop to knee height.
   float isWall = step(1.5, B.w);
@@ -55,7 +68,7 @@ const VERT_BODY = /* glsl */ `
   if (A.z > 0.5) transformed.xz += vec2(sin(uTime * 61.0 + aCell), cos(uTime * 53.0 + aCell * 1.7)) * 0.025;
   vTopXz = transformed.xz;
   transformed.xz += aLean * (topY - transformed.y);
-  vA = A; vB = B; vDepth = max(0.0, -off); vCtr = aCtr; vCut = cut; vSeed = fract(sin(aCell * 0.1731 + 1.3) * 43758.5453);
+  vA = A; vB = B; vC = C; vDepth = max(0.0, -off); vCtr = aCtr; vCut = cut; vSeed = fract(sin(aCell * 0.1731 + 1.3) * 43758.5453);
   vTone = aTone; vWear = aWear; vGrout = clamp(aK, 0.0, 1.0);
   vWp = transformed; vNo = normal;
 `
@@ -260,17 +273,18 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v5-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v6-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
 uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uSideGrit, uFracture, uEdgeWear, uOutsideFade, uMottle, uHueMottle, uTopCrackChance, uSecondCrackChance;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldWidthVar, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
-uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor;
+uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength;
+uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor, uHazeColor;
 uniform sampler2D uVeinTex;
 uniform vec4 uDark[4];
-varying vec4 vA; varying vec4 vB; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz;
-float veinLineF; float veinSpecF; float groutF; vec3 veinEmF;
+varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz;
+float veinLineF; float veinSpecF; float groutF; vec3 veinEmF; float voidFadeF; float voidBlackF;
 ${NOISE_GLSL}
 #ifdef DETAIL_SURFACE
 vec3 triWeights(vec3 n) {
@@ -323,6 +337,10 @@ float topChordDist(vec2 tp, float s) {
   veinSpecF = 0.0;
   groutF = 0.0;
   veinEmF = vec3(0.0);
+  float below = uVoidLine - vWp.y;
+  voidFadeF = smoothstep(uVisibleDepth, uVisibleDepth + max(uFadeDepth, 1e-4), below);
+  float voidHazeF = smoothstep(0.0, max(uHazeShare, 1e-4), voidFadeF);
+  voidBlackF = smoothstep(min(uHazeShare, 0.9999), 1.0, voidFadeF);
   float isTop = step(0.95, vNo.y);
   float isCham = step(0.08, vNo.y) * (1.0 - isTop);
   float isSide = 1.0 - isTop - isCham;
@@ -416,9 +434,10 @@ float topChordDist(vec2 tp, float s) {
   float outFade = smoothstep(0.0, uOutsideFade, outD);
   col = mix(col, uOutsideColor, outFade);
   col *= 1.0 - 0.6 * vCut;
-  // Contact shading, and sunken floors sit in shadow.
+  // Contact shading on tops (B.x) and column feet on side faces (C.x).
   col *= mix(1.0, vB.x, isTop + isCham * 0.7);
-  col *= mix(0.22, 1.0, smoothstep(-2.2, -0.2, vA.x));
+  float foot = 1.0 - smoothstep(0.0, max(uContactHeight, 1e-4), vWp.y - vC.x);
+  col *= 1.0 - uContactStrength * foot * (1.0 - voidFadeF) * isSide;
   float rimD = length(vWp.xz - vCtr);
 #ifdef DETAIL_GOLD
   vec2 veinXz = vWp.xz;
@@ -457,19 +476,31 @@ float topChordDist(vec2 tp, float s) {
   // Highlight (route, telegraph): a warm rim on the top.
   veinEmF += vec3(1.0, 0.74, 0.32) * vA.w * (0.25 + 0.75 * smoothstep(0.15, 0.4, rimD)) * (isTop + isCham);
   veinEmF *= 1.0 - outFade;
+  // Void depth fade: stone sinks through dark navy haze into pure black.
+  col = mix(col, uHazeColor, voidHazeF);
+  col = mix(col, vec3(0.0), voidBlackF);
+  veinEmF *= 1.0 - voidFadeF;
   diffuseColor.rgb = col * mix(1.0, 0.08, outFade);`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, max(dark, outFade));',
+          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, max(max(dark, outFade), voidFadeF));',
         )
         .replace(
           '#include <metalnessmap_fragment>',
-          '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.9, veinSpecF);',
+          '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.9, veinSpecF) * (1.0 - voidFadeF);',
         )
         .replace(
           '#include <emissivemap_fragment>',
           '#include <emissivemap_fragment>\ntotalEmissiveRadiance += veinEmF;',
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          'outgoingLight *= 1.0 - voidBlackF;\n#include <opaque_fragment>',
+        )
+        .replace(
+          '#include <fog_fragment>',
+          '#include <fog_fragment>\ngl_FragColor.rgb *= 1.0 - voidBlackF;\nif (voidFadeF >= 1.0) discard;',
         )
   })
   return mat
@@ -477,13 +508,13 @@ float topChordDist(vec2 tp, float s) {
 
 function makeDepthMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshDepthMaterial {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-  injectFieldVertex(m, 'basalt-field-depth-v3', uniforms)
+  injectFieldVertex(m, 'basalt-field-depth-v4', uniforms)
   return m
 }
 
 function makeNormalMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshNormalMaterial {
   const m = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
-  injectFieldVertex(m, 'basalt-field-normal-v3', uniforms)
+  injectFieldVertex(m, 'basalt-field-normal-v4', uniforms)
   return m
 }
 
@@ -496,8 +527,10 @@ export class ColumnField {
   private readonly topByIndex: Float32Array
   private readonly dataA: Float32Array
   private readonly dataB: Float32Array
+  private readonly dataC: Float32Array
   private readonly texA: THREE.DataTexture
   private readonly texB: THREE.DataTexture
+  private readonly texC: THREE.DataTexture
   private readonly texVein: THREE.DataTexture
   private readonly geometry: THREE.BufferGeometry
   private readonly material: THREE.MeshStandardMaterial
@@ -520,10 +553,12 @@ export class ColumnField {
     this.topByIndex = new Float32Array(count)
     this.dataA = new Float32Array(TEXW * rows * 4)
     this.dataB = new Float32Array(TEXW * rows * 4)
+    this.dataC = new Float32Array(TEXW * rows * 4)
 
     this.texA = new THREE.DataTexture(this.dataA, TEXW, rows, THREE.RGBAFormat, THREE.FloatType)
     this.texB = new THREE.DataTexture(this.dataB, TEXW, rows, THREE.RGBAFormat, THREE.FloatType)
-    for (const t of [this.texA, this.texB]) {
+    this.texC = new THREE.DataTexture(this.dataC, TEXW, rows, THREE.RGBAFormat, THREE.FloatType)
+    for (const t of [this.texA, this.texB, this.texC]) {
       t.magFilter = THREE.NearestFilter
       t.minFilter = THREE.NearestFilter
       t.needsUpdate = true
@@ -552,8 +587,16 @@ export class ColumnField {
       ...uniforms,
       uCellA: { value: this.texA },
       uCellB: { value: this.texB },
+      uCellC: { value: this.texC },
       uVeinTex: { value: this.texVein },
       uVeinExtent: { value: veinExtent },
+      uVoidLine: { value: voidLine(stone.plan) },
+      uVisibleDepth: { value: VOID.visibleDepth },
+      uFadeDepth: { value: VOID.fadeDepth },
+      uHazeColor: { value: new THREE.Vector3(VOID.hazeColor[0], VOID.hazeColor[1], VOID.hazeColor[2]) },
+      uHazeShare: { value: VOID.hazeShare },
+      uContactHeight: { value: VOID.contactHeight },
+      uContactStrength: { value: VOID.contactStrength },
       uLowerDarken: { value: FACES.lowerDarken },
       uBanding: { value: FACES.banding },
       uMottle: { value: FACES.mottle },
@@ -617,6 +660,7 @@ export class ColumnField {
     this.normalMaterial.dispose()
     this.texA.dispose()
     this.texB.dispose()
+    this.texC.dispose()
     this.texVein.dispose()
   }
 
@@ -641,14 +685,20 @@ export class ColumnField {
 
   private computeAO(): void {
     const B = this.dataB
+    const C = this.dataC
     for (const c of this.cells) {
       const h = this.topByIndex[c.i]
       let occ = 0
+      let minNb = Infinity
       for (const j of c.nb) {
-        occ += Math.min(1, Math.max(0, (this.topByIndex[j] - h) / 1.4))
+        const nh = this.topByIndex[j]
+        occ += Math.min(1, Math.max(0, (nh - h) / 1.4))
+        if (nh < minNb) minNb = nh
       }
       B[c.i * 4] = 1 - 0.6 * Math.min(1, occ / Math.max(3, c.nb.length * 0.6))
+      C[c.i * 4] = c.nb.length > 0 ? minNb : h
     }
     this.texB.needsUpdate = true
+    this.texC.needsUpdate = true
   }
 }

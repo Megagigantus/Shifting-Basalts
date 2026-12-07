@@ -546,6 +546,7 @@ const map3d = loadObject<{
   elevation: Record<string, Record<string, unknown>>
   features: Record<string, Record<string, unknown>>
   lattice: Record<string, unknown>
+  walls: Record<string, unknown>
   heights: Record<string, unknown>
   profiles: Record<string, Record<string, unknown>>
 }>('map-3d.json')
@@ -617,6 +618,42 @@ if (!map3d.lattice || typeof map3d.lattice !== 'object') {
     map3d.lattice.minAcross >= map3d.lattice.maxAcross
   ) {
     fail('map-3d.json lattice: minAcross must be < maxAcross')
+  }
+}
+
+if (!map3d.walls || typeof map3d.walls !== 'object' || Array.isArray(map3d.walls)) {
+  fail('map-3d.json: missing walls section')
+} else {
+  const w = map3d.walls
+  if (!isFiniteNum(w.stepWidth) || w.stepWidth <= 0 || w.stepWidth > 0.5) {
+    fail('map-3d.json walls.stepWidth: must be a number > 0 and <= 0.5')
+  }
+  const wallSteps = w.steps
+  if (
+    !Array.isArray(wallSteps) ||
+    wallSteps.length === 0 ||
+    !wallSteps.every((v): v is number => isFiniteNum(v) && v > 0) ||
+    wallSteps.some((v, i) => i > 0 && v <= wallSteps[i - 1])
+  ) {
+    fail('map-3d.json walls.steps: must be a non-empty array of numbers > 0 in increasing order')
+  }
+  for (const key of ['bodyJitter', 'pilasterRaise', 'brokenJitter']) {
+    const val = w[key]
+    if (!isFiniteNum(val) || val < 0) fail(`map-3d.json walls.${key}: must be a number >= 0`)
+  }
+  if (!Number.isInteger(w.pilasterSpacing) || (w.pilasterSpacing as number) < 2) {
+    fail('map-3d.json walls.pilasterSpacing: must be a whole number >= 2')
+  }
+  if (!isFiniteNum(w.pilasterWidth) || w.pilasterWidth <= 0 || w.pilasterWidth > 1) {
+    fail('map-3d.json walls.pilasterWidth: must be a number > 0 and <= 1')
+  }
+  if (!isFiniteNum(w.brokenChance) || w.brokenChance < 0 || w.brokenChance > 1) {
+    fail('map-3d.json walls.brokenChance: must be a number from 0 to 1')
+  }
+  checkRange('map-3d.json walls.brokenDrop', w.brokenDrop)
+  const brokenDrop = w.brokenDrop as number[]
+  if (Array.isArray(brokenDrop) && brokenDrop.length === 2 && isFiniteNum(brokenDrop[0]) && brokenDrop[0] < 0) {
+    fail('map-3d.json walls.brokenDrop: values must be >= 0')
   }
 }
 
@@ -750,7 +787,12 @@ const checkColor = (where: string, c: unknown) => {
     fail(`${where}: must be [r, g, b] with values from 0 to 1`)
   }
 }
-const extra = map3d as unknown as { grout?: Record<string, unknown>; gold?: Record<string, unknown> }
+const extra = map3d as unknown as {
+  grout?: Record<string, unknown>
+  gold?: Record<string, unknown>
+  doorways?: Record<string, unknown>
+  void?: Record<string, unknown>
+}
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
 } else {
@@ -780,6 +822,109 @@ if (!extra.gold || typeof extra.gold !== 'object') {
   }
   if (![512, 1024, 2048, 4096].includes(g.textureSize as number)) fail('map-3d.json gold.textureSize: must be 512, 1024, 2048 or 4096')
   checkColor('map-3d.json gold.color', g.color)
+}
+
+// 3D void, pit depth fade, specks, and column foot contact darkness (map-3d.json void).
+if (!extra.void || typeof extra.void !== 'object' || Array.isArray(extra.void)) {
+  fail('map-3d.json: missing void section')
+} else {
+  const v = extra.void
+  for (const key of ['visibleDepth', 'speckSize', 'speckBrightness', 'contactHeight']) {
+    if (!isFiniteNum(v[key]) || (v[key] as number) < 0) {
+      fail(`map-3d.json void.${key}: must be a number >= 0`)
+    }
+  }
+  if (!isFiniteNum(v.fadeDepth) || (v.fadeDepth as number) <= 0) {
+    fail('map-3d.json void.fadeDepth: must be a number > 0')
+  }
+  for (const key of ['hazeShare', 'speckDensity', 'contactStrength']) {
+    if (!isFiniteNum(v[key]) || (v[key] as number) < 0 || (v[key] as number) > 1) {
+      fail(`map-3d.json void.${key}: must be a number from 0 to 1`)
+    }
+  }
+  checkColor('map-3d.json void.hazeColor', v.hazeColor)
+  checkColor('map-3d.json void.speckColor', v.speckColor)
+  const rim = v.rim as Record<string, unknown> | undefined
+  if (!rim || typeof rim !== 'object' || Array.isArray(rim)) {
+    fail('map-3d.json void: missing rim object')
+  } else {
+    if (!isFiniteNum(rim.width) || rim.width < 0 || rim.width > 1) {
+      fail('map-3d.json void.rim.width: must be a number from 0 to 1')
+    }
+    if (!isFiniteNum(rim.gapChance) || rim.gapChance < 0 || rim.gapChance > 1) {
+      fail('map-3d.json void.rim.gapChance: must be a number from 0 to 1')
+    }
+    if (!Array.isArray(rim.drops) || rim.drops.length === 0) {
+      fail('map-3d.json void.rim.drops: must be a non-empty array of [lo, hi] pairs')
+    } else {
+      for (let i = 0; i < rim.drops.length; i++) {
+        const pair = rim.drops[i]
+        if (
+          !Array.isArray(pair) ||
+          pair.length !== 2 ||
+          !isFiniteNum(pair[0]) ||
+          !isFiniteNum(pair[1]) ||
+          pair[0] <= 0 ||
+          pair[0] > pair[1]
+        ) {
+          fail(`map-3d.json void.rim.drops[${i}]: expected [lo, hi] with 0 < lo <= hi`)
+        }
+      }
+    }
+  }
+}
+
+// 3D exit doorways (map-3d.json doorways). Keep in sync with src/map3d/scene/doorways.ts.
+if (!extra.doorways || typeof extra.doorways !== 'object' || Array.isArray(extra.doorways)) {
+  fail('map-3d.json: missing doorways section')
+} else {
+  const d = extra.doorways
+  for (const key of [
+    'lintelHeight',
+    'lintelThickness',
+    'lintelDepth',
+    'lintelOverhang',
+    'archChance',
+    'brokenSideChance',
+    'inscriptionStroke',
+    'inscriptionGlow',
+    'lampIntensity',
+    'lampDistance',
+    'trueExitGlow',
+    'trueExitLampBoost',
+    'trueExitSpill',
+    'dmMarkerGlow',
+  ]) {
+    const val = d[key]
+    if (!isFiniteNum(val) || val < 0) fail(`map-3d.json doorways.${key}: must be a finite number >= 0`)
+  }
+  for (const key of ['archRise', 'archRing', 'jambWidth', 'jambProud', 'spillLength']) {
+    const val = d[key]
+    if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json doorways.${key}: must be a finite number > 0`)
+  }
+  for (const key of ['archChance', 'brokenSideChance']) {
+    const val = d[key]
+    if (isFiniteNum(val) && (val < 0 || val > 1)) fail(`map-3d.json doorways.${key}: must be from 0 to 1`)
+  }
+  if (
+    !Number.isInteger(d.archSegments) ||
+    (d.archSegments as number) < 3 ||
+    (d.archSegments as number) > 15 ||
+    (d.archSegments as number) % 2 !== 1
+  ) {
+    fail('map-3d.json doorways.archSegments: must be an odd whole number from 3 to 15')
+  }
+  if (!Number.isInteger(d.brokenStones) || (d.brokenStones as number) < 0) {
+    fail('map-3d.json doorways.brokenStones: must be a whole number >= 0')
+  }
+  const isPow2Tex = (v: unknown): v is number =>
+    Number.isInteger(v) && (v as number) >= 32 && (v as number) <= 2048 && (((v as number) & ((v as number) - 1)) === 0)
+  if (!Array.isArray(d.inscriptionTexture) || d.inscriptionTexture.length !== 2 || !d.inscriptionTexture.every(isPow2Tex)) {
+    fail('map-3d.json doorways.inscriptionTexture: must be two whole powers of two from 32 to 2048')
+  }
+  for (const key of ['inscriptionColor', 'lampColor', 'trueExitColor', 'dmMarkerColor']) {
+    checkColor(`map-3d.json doorways.${key}`, d[key])
+  }
 }
 
 // 3D render quality tiers (map-3d.json quality). Keep in sync with src/map3d/scene/quality.ts.
@@ -816,6 +961,99 @@ if (!quality || typeof quality !== 'object') {
     const detail = t.detail as Record<string, unknown> | undefined
     for (const k of ['surface', 'chips', 'grout', 'gold']) {
       if (typeof detail?.[k] !== 'boolean') fail(`${where}.detail.${k}: must be true or false`)
+    }
+  }
+}
+
+// 3D lintel inscriptions and rune alphabet (rune-alphabet.json, lintel-inscriptions.json).
+const runeAlphabet = loadObject<{
+  cell?: unknown
+  advance?: unknown
+  spaceAdvance?: unknown
+  glyphs?: unknown
+}>('rune-alphabet.json')
+
+let cellW = 0
+let cellH = 0
+if (
+  !Array.isArray(runeAlphabet.cell) ||
+  runeAlphabet.cell.length !== 2 ||
+  !Number.isInteger(runeAlphabet.cell[0]) ||
+  !Number.isInteger(runeAlphabet.cell[1]) ||
+  (runeAlphabet.cell[0] as number) <= 0 ||
+  (runeAlphabet.cell[1] as number) <= 0
+) {
+  fail('rune-alphabet.json cell: must be two positive whole numbers [width, height]')
+} else {
+  cellW = runeAlphabet.cell[0] as number
+  cellH = runeAlphabet.cell[1] as number
+}
+
+if (!isFiniteNum(runeAlphabet.advance) || runeAlphabet.advance <= 0) {
+  fail('rune-alphabet.json advance: must be a positive number')
+}
+if (!isFiniteNum(runeAlphabet.spaceAdvance) || runeAlphabet.spaceAdvance <= 0) {
+  fail('rune-alphabet.json spaceAdvance: must be a positive number')
+}
+
+const runeGlyphs =
+  runeAlphabet.glyphs && typeof runeAlphabet.glyphs === 'object' && !Array.isArray(runeAlphabet.glyphs)
+    ? (runeAlphabet.glyphs as Record<string, unknown>)
+    : null
+
+if (!runeGlyphs) {
+  fail('rune-alphabet.json glyphs: must be an object mapping characters to stroke arrays')
+} else {
+  for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+    if (!Object.hasOwn(runeGlyphs, ch)) {
+      fail(`rune-alphabet.json glyphs: missing glyph for "${ch}"`)
+    }
+  }
+  for (const [ch, strokes] of Object.entries(runeGlyphs)) {
+    const where = `rune-alphabet.json glyphs["${ch}"]`
+    if (!Array.isArray(strokes) || strokes.length === 0) {
+      fail(`${where}: must be a non-empty array of strokes`)
+      continue
+    }
+    for (let i = 0; i < strokes.length; i++) {
+      const s = strokes[i]
+      if (!Array.isArray(s) || s.length !== 4 || !s.every((v) => Number.isInteger(v))) {
+        fail(`${where}[${i}]: stroke must be 4 whole numbers [x0, y0, x1, y1]`)
+        continue
+      }
+      if (cellW > 0 && cellH > 0) {
+        const [x0, y0, x1, y1] = s as number[]
+        if (x0 < 0 || x0 > cellW || x1 < 0 || x1 > cellW || y0 < 0 || y0 > cellH || y1 < 0 || y1 > cellH) {
+          fail(`${where}[${i}]: stroke coordinates must lie inside [0..${cellW}, 0..${cellH}]`)
+        }
+      }
+    }
+  }
+}
+
+const lintelInscriptions = loadObject<{ lines?: unknown }>('lintel-inscriptions.json')
+const INSCRIPTION_RE = /^[A-Z ,.]{1,28}$/
+const INSCRIPTION_BANNED = ['sonder', 'thilsavrass', 'lorebook']
+if (!Array.isArray(lintelInscriptions.lines) || lintelInscriptions.lines.length === 0) {
+  fail('lintel-inscriptions.json lines: must be a non-empty array of strings')
+} else {
+  for (let i = 0; i < lintelInscriptions.lines.length; i++) {
+    const line = lintelInscriptions.lines[i]
+    const where = `lintel-inscriptions.json lines[${i}]`
+    if (typeof line !== 'string' || !INSCRIPTION_RE.test(line)) {
+      fail(`${where}: must be a string matching /^[A-Z ,.]{1,28}$/`)
+      continue
+    }
+    const lower = line.toLowerCase()
+    for (const term of INSCRIPTION_BANNED) {
+      if (lower.includes(term)) fail(`${where}: contains banned term "${term}"`)
+    }
+    if (runeGlyphs) {
+      for (const ch of line) {
+        if (ch !== ' ' && !Object.hasOwn(runeGlyphs, ch)) {
+          fail(`${where}: character "${ch}" has no glyph in rune-alphabet.json`)
+        }
+      }
     }
   }
 }
