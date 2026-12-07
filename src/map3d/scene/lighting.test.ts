@@ -16,7 +16,7 @@ describe('lightingFor', () => {
     expect(def.keyIntensity).toBe(2.2)
     expect(def.keyPosition).toEqual([-5, 18, -3.5])
     expect(def.hemiSky).toEqual([0.588, 0.635, 0.706])
-    expect(def.hemiGround).toEqual([0.078, 0.086, 0.106])
+    expect(def.hemiGround).toEqual([0.12, 0.14, 0.2])
     expect(def.hemiIntensity).toBe(0.9)
     expect(def.rimColor).toEqual([0.498, 0.576, 0.722])
     expect(def.rimIntensity).toBe(0.35)
