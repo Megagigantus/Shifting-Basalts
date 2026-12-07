@@ -101,6 +101,25 @@ function collectBlockedSquares(plan: Plan, look: ReturnType<typeof reviewLook>):
   return blocked
 }
 
+function minWallFaceDist(plan: Plan, gx: number, gy: number, wx: number, wz: number): number {
+  const half = plan.n / 2
+  const cx = gx - half + 0.5
+  const cz = gy - half + 0.5
+  let best = Infinity
+  for (const [dx, dy] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ] as const) {
+    const nb = plan.sq[(gy + dy) * plan.n + (gx + dx)]
+    if (!nb || (nb.kind !== 'wall' && !(nb.kind === 'block' && nb.wallish))) continue
+    const dist = dx !== 0 ? 0.5 - (wx - cx) * dx : 0.5 - (wz - cz) * dy
+    best = Math.min(best, dist)
+  }
+  return best
+}
+
 describe('flavorLayout', () => {
   it('is deterministic for the same inputs', () => {
     for (let seed = 1; seed <= 6; seed++) {
@@ -298,29 +317,60 @@ describe('flavorLayout', () => {
     }
   })
 
-  it('places 3 to 5 chalk-arrows lifted above floorJitter whose directions differ by at least 45 degrees', () => {
+  it('places 3 to 5 hand-drawn chalk-arrows lifted above floorJitter with multi-segment shafts, uneven heads, and >= 45 deg separation', () => {
     const floorJitter = map3dData.heights.floorJitter
+    const cfg = map3dData.flavorProps['chalk-arrows']
     for (let seed = 50; seed <= 55; seed++) {
       const { look, plan } = makeFlavorRoom(seed, 1, [2], { size: 'large' })
       const specs = flavorLayout(plan, look, look.seed)
       const shafts = specs.filter((s) => s.part === 'chalk-shaft')
       const heads = specs.filter((s) => s.part === 'chalk-head')
 
-      expect(shafts.length).toBeGreaterThanOrEqual(3)
-      expect(shafts.length).toBeLessThanOrEqual(5)
-      expect(heads).toHaveLength(shafts.length * 2)
+      const bySquare = new Map<string, { shafts: PropSpec[]; heads: PropSpec[] }>()
+      for (const s of shafts) {
+        const k = `${s.square[0]},${s.square[1]}`
+        const entry = bySquare.get(k) ?? { shafts: [], heads: [] }
+        entry.shafts.push(s)
+        bySquare.set(k, entry)
+      }
+      for (const h of heads) {
+        const k = `${h.square[0]},${h.square[1]}`
+        const entry = bySquare.get(k) ?? { shafts: [], heads: [] }
+        entry.heads.push(h)
+        bySquare.set(k, entry)
+      }
 
-      const squares = new Set(shafts.map((s) => `${s.square[0]},${s.square[1]}`))
-      expect(squares.size).toBe(shafts.length)
+      expect(bySquare.size).toBeGreaterThanOrEqual(3)
+      expect(bySquare.size).toBeLessThanOrEqual(5)
 
-      const dirs = shafts.map((s) => {
-        const [gx, gy] = s.square
-        const sq = plan.sq[gy * plan.n + gx]
-        expect(s.material).toBe('chalk')
-        expect(s.centre[1]).toBeGreaterThan(sq.h + floorJitter)
-        return ((-s.rotation[1] % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)
-      })
+      const dirs: number[] = []
+      const widths = new Set<number>()
+      for (const { shafts: sqShafts, heads: sqHeads } of bySquare.values()) {
+        expect(sqShafts.length).toBeGreaterThanOrEqual(2)
+        expect(sqShafts.length).toBeLessThanOrEqual(cfg.shaftSegments[1])
+        expect(sqHeads).toHaveLength(2)
+        expect(Math.abs(sqHeads[0].size[0] - sqHeads[1].size[0])).toBeGreaterThan(1e-3)
 
+        let sumX = 0
+        let sumZ = 0
+        for (const s of [...sqShafts, ...sqHeads]) {
+          const [gx, gy] = s.square
+          const sq = plan.sq[gy * plan.n + gx]
+          expect(s.material).toBe('chalk')
+          expect(s.centre[1]).toBeGreaterThan(sq.h + floorJitter)
+          expect(s.size[2]).toBeGreaterThanOrEqual(cfg.lineWidth[0] - 1e-6)
+          expect(s.size[2]).toBeLessThanOrEqual(cfg.lineWidth[1] + 1e-6)
+          widths.add(Number(s.size[2].toFixed(4)))
+        }
+        for (const s of sqShafts) {
+          const a = -s.rotation[1]
+          sumX += Math.cos(a) * s.size[0]
+          sumZ += Math.sin(a) * s.size[0]
+        }
+        dirs.push(((Math.atan2(sumZ, sumX) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2))
+      }
+
+      expect(widths.size).toBeGreaterThan(1)
       for (let i = 0; i < dirs.length; i++) {
         for (let j = i + 1; j < dirs.length; j++) {
           const raw = Math.abs(dirs[i] - dirs[j]) % (Math.PI * 2)
@@ -415,7 +465,7 @@ describe('flavorLayout', () => {
     }
   })
 
-  it('places a static ~0.55 tall flickering-strider in translucent stride colour with strider-body parts', () => {
+  it('places a static ~0.55 tall flickering-strider within 0.2 of a wall face in faint translucent stride colour with strider-body parts', () => {
     for (let seed = 90; seed <= 94; seed++) {
       const { look, plan } = makeFlavorRoom(seed, 2, [2])
       const specs = flavorLayout(plan, look, look.seed)
@@ -426,13 +476,16 @@ describe('flavorLayout', () => {
       const [gx, gy] = specs[0].square
       const sq = plan.sq[gy * plan.n + gx]
 
+      const wallDist = minWallFaceDist(plan, gx, gy, specs[0].centre[0], specs[0].centre[2])
+      expect(wallDist).toBeLessThanOrEqual(0.2 + 1e-6)
+
       for (const spec of specs) {
         expect(spec.id).toBe('flickering-strider')
         expect(spec.part).toBe('strider-body')
         expect(spec.shape).toBe('ellipsoid')
         expect(spec.material).toBe('stride')
         expect(spec.opacity).toBeGreaterThan(0)
-        expect(spec.opacity).toBeLessThan(1)
+        expect(spec.opacity).toBeLessThanOrEqual(0.25)
         expect(spec.noGBuffer).toBe(true)
 
         const [, hy] = specHalfExtents(spec)
@@ -550,7 +603,11 @@ describe('flavorLayout', () => {
         } else if (spec.id === 'flickering-strider') {
           const mat = mesh.material as THREE.MeshStandardMaterial
           expect(mat.transparent).toBe(true)
+          expect(mat.depthWrite).toBe(false)
+          expect(mat.opacity).toBeLessThanOrEqual(0.25)
           expect(mat.opacity).toBeCloseTo(map3dData.flavorProps['flickering-strider'].opacity, 6)
+          expect(mat.color.b).toBeGreaterThan(mat.color.r)
+          expect(mat.emissive.b).toBeGreaterThan(mat.emissive.r)
           expect(mesh.userData.noGBuffer).toBe(true)
           expect(mesh.castShadow).toBe(false)
           expect(mesh.receiveShadow).toBe(false)
@@ -562,36 +619,76 @@ describe('flavorLayout', () => {
     }
   })
 
-  it('places 3 to 5 breathing-runes glyph groups with 2 to 4 strokes, soft pale gold glow, noGBuffer, and linking veins', () => {
+  it('places 3 to 5 breathing-runes glyph groups with 2 to 4 strokes, soft pale gold glow, noGBuffer, and 1 to 3 short local veins per glyph', () => {
     const floorJitter = map3dData.heights.floorJitter
+    const brCfg = map3dData.flavorProps['breathing-runes']
+    expect('linkedGlyphs' in brCfg).toBe(false)
+
     for (let seed = 130; seed <= 135; seed++) {
       const { look, plan } = makeFlavorRoom(seed, 3, [0], { size: 'large' })
       const specs = flavorLayout(plan, look, look.seed)
       const glyphs = specs.filter((s) => s.shape === 'glyph')
       const veins = specs.filter((s) => s.shape === 'box')
+      const half = plan.n / 2
+
+      const routeSquares = new Set<string>()
+      for (const route of Object.values(plan.routes)) {
+        for (const q of route) routeSquares.add(`${q.x},${q.y}`)
+      }
 
       expect(glyphs.length).toBeGreaterThanOrEqual(3)
       expect(glyphs.length).toBeLessThanOrEqual(5)
-      expect(veins.length).toBeGreaterThanOrEqual(2)
+      expect(veins.length).toBeGreaterThanOrEqual(glyphs.length)
 
       for (const g of glyphs) {
         expect(g.id).toBe('breathing-runes')
         expect(g.part).toBe('rune-breath')
         expect(g.material).toBe('rune')
         expect(g.noGBuffer).toBe(true)
-        expect(g.glow).toBeCloseTo(map3dData.flavorProps['breathing-runes'].glow, 6)
+        expect(g.glow).toBeCloseTo(brCfg.glow, 6)
         expect(g.strokes?.length ?? 0).toBeGreaterThanOrEqual(2)
         expect(g.strokes?.length ?? 0).toBeLessThanOrEqual(4)
         const [gx, gy] = g.square
+        const cx = gx - half + 0.5
+        const cz = gy - half + 0.5
+        expect(routeSquares.has(`${gx},${gy}`)).toBe(false)
+        expect(minWallFaceDist(plan, gx, gy, cx, cz)).toBeLessThan(Infinity)
         expect(g.centre[1]).toBeGreaterThan(plan.sq[gy * plan.n + gx].h + floorJitter)
+
+        const qGlyph = new THREE.Quaternion().setFromEuler(new THREE.Euler(g.rotation[0], g.rotation[1], g.rotation[2]))
+        for (const stroke of g.strokes ?? []) {
+          const offset = new THREE.Vector3(...stroke.offset).applyQuaternion(qGlyph)
+          const qStroke = qGlyph
+            .clone()
+            .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...stroke.rotation)))
+          const e = new THREE.Euler().setFromQuaternion(qStroke, 'XYZ')
+          const [shx, , shz] = boxRotatedHalfExtents({
+            ...g,
+            size: stroke.size,
+            rotation: [e.x, e.y, e.z],
+          })
+          expect(Math.abs(g.centre[0] + offset.x - cx) + shx).toBeLessThanOrEqual(0.5 + 1e-6)
+          expect(Math.abs(g.centre[2] + offset.z - cz) + shz).toBeLessThanOrEqual(0.5 + 1e-6)
+        }
+
+        const sqVeins = veins.filter((v) => v.square[0] === gx && v.square[1] === gy)
+        expect(sqVeins.length).toBeGreaterThanOrEqual(1)
+        expect(sqVeins.length).toBeLessThanOrEqual(3)
       }
 
       for (const v of veins) {
         expect(v.part).toBe('rune-breath')
         expect(v.material).toBe('rune')
         expect(v.noGBuffer).toBe(true)
+        expect(v.size[0]).toBeLessThanOrEqual(0.35 + 1e-6)
         const [gx, gy] = v.square
+        const cx = gx - half + 0.5
+        const cz = gy - half + 0.5
+        expect(routeSquares.has(`${gx},${gy}`)).toBe(false)
         expect(v.centre[1]).toBeGreaterThan(plan.sq[gy * plan.n + gx].h + floorJitter)
+        const [hx, , hz] = specHalfExtents(v)
+        expect(Math.abs(v.centre[0] - cx) + hx).toBeLessThanOrEqual(0.5 + 1e-6)
+        expect(Math.abs(v.centre[2] - cz) + hz).toBeLessThanOrEqual(0.5 + 1e-6)
       }
     }
   })
@@ -752,11 +849,20 @@ describe('flavorLayout', () => {
     }
   })
 
-  it('places ceiling-grass over 2 or 3 squares never below 2.0 and 6 to 12 dew drops in [0.3, 1.8]', () => {
+  it('places ceiling-grass over 2 or 3 squares with small dark root mats, 30 to 44 long blades never below 2.0, and 6 to 12 dew drops in [0.3, 1.8]', () => {
+    const cfg = map3dData.flavorProps['ceiling-grass']
+    expect(cfg.blades[0]).toBeGreaterThanOrEqual(30)
+    expect(cfg.blades[1]).toBeLessThanOrEqual(44)
+    expect(cfg.bladeLength[0]).toBeGreaterThanOrEqual(0.5)
+    expect(cfg.bladeLength[1]).toBeLessThanOrEqual(1.0)
+    expect(Math.max(...map3dData.propMaterials.rootMat)).toBeLessThan(0.25)
+
     for (let seed = 190; seed <= 195; seed++) {
       const { look, plan } = makeFlavorRoom(seed, 4, [4], { size: 'large' })
       const specs = flavorLayout(plan, look, look.seed)
       const grassAndRoots = specs.filter((s) => s.part === 'root-mat' || s.part === 'grass-blade')
+      const blades = specs.filter((s) => s.part === 'grass-blade')
+      const roots = specs.filter((s) => s.part === 'root-mat')
       const dew = specs.filter((s) => s.part === 'dew')
 
       const squares = new Set(grassAndRoots.map((s) => `${s.square[0]},${s.square[1]}`))
@@ -765,13 +871,34 @@ describe('flavorLayout', () => {
       expect(dew.length).toBeGreaterThanOrEqual(6)
       expect(dew.length).toBeLessThanOrEqual(12)
 
+      for (const key of squares) {
+        const [gx, gy] = key.split(',').map(Number)
+        const sqBlades = blades.filter((b) => b.square[0] === gx && b.square[1] === gy)
+        expect(sqBlades.length).toBeGreaterThanOrEqual(cfg.blades[0])
+        expect(sqBlades.length).toBeLessThanOrEqual(cfg.blades[1])
+        for (const blade of sqBlades) {
+          const pts = blade.points ?? []
+          let arcLen = 0
+          for (let k = 1; k < pts.length; k++) {
+            arcLen += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1], pts[k][2] - pts[k - 1][2])
+          }
+          expect(arcLen).toBeGreaterThanOrEqual(cfg.bladeLength[0] - 1e-4)
+          expect(arcLen).toBeLessThanOrEqual(cfg.bladeLength[1] + 1e-4)
+        }
+        const sqRoots = roots.filter((r) => r.square[0] === gx && r.square[1] === gy)
+        for (const r of sqRoots) {
+          expect(r.size[0]).toBeLessThanOrEqual(0.25)
+          expect(r.size[2]).toBeLessThanOrEqual(0.25)
+        }
+      }
+
       for (const spec of grassAndRoots) {
         const [gx, gy] = spec.square
         const sq = plan.sq[gy * plan.n + gx]
         const [, hy] = specHalfExtents(spec)
-        expect(spec.centre[1] - hy - sq.h).toBeGreaterThanOrEqual(2.0 - 1e-6)
+        expect(spec.centre[1] - hy - sq.h).toBeGreaterThanOrEqual(cfg.lowest - 1e-6)
         for (const pt of spec.points ?? []) {
-          expect(pt[1] - sq.h).toBeGreaterThanOrEqual(2.0 - 1e-6)
+          expect(pt[1] - sq.h).toBeGreaterThanOrEqual(cfg.lowest - 1e-6)
         }
       }
 

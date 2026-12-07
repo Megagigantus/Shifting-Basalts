@@ -26,8 +26,10 @@ interface WaxFlowersConfig {
 interface ChalkArrowsConfig {
   squares: Range
   shaftLength: Range
+  shaftSegments: Range
+  shaftWobble: number
   headLength: Range
-  lineWidth: number
+  lineWidth: Range
   lineHeight: number
   minAngleDeg: number
 }
@@ -105,10 +107,11 @@ interface ScratchedTalliesConfig {
 
 interface BreathingRunesConfig {
   glyphs: Range
-  linkedGlyphs: Range
   glyphSize: number
   strokeWidth: number
   strokeHeight: number
+  veins: Range
+  veinLength: Range
   veinWidth: number
   veinHeight: number
   glow: number
@@ -677,70 +680,134 @@ function layoutChalkArrows(
 
   for (let i = 0; i < picked.length; i++) {
     const cand = picked[i]
+    const face = cand.faces[0]
     const square: [number, number] = [cand.gx, cand.gy]
     const dirAngle = angles[i]
     const shaftLen = randRange(rnd, cfg.shaftLength)
-    const headLen = randRange(rnd, cfg.headLength)
-    const lineW = cfg.lineWidth
+    const segCount = Math.max(2, randInt(rnd, cfg.shaftSegments))
     const lineH = cfg.lineHeight
     const chalkY = cand.floorY + FLOOR_RING_LIFT
 
     const fx = Math.cos(dirAngle)
     const fz = Math.sin(dirAngle)
-    const headSpread = 0.65
-    const endShaftX = fx * shaftLen * 0.5
-    const endShaftZ = fz * shaftLen * 0.5
-    let minLx = Math.min(-endShaftX, endShaftX)
-    let maxLx = Math.max(-endShaftX, endShaftX)
-    let minLz = Math.min(-endShaftZ, endShaftZ)
-    let maxLz = Math.max(-endShaftZ, endShaftZ)
+    const px = -fz
+    const pz = fx
+    const toLocal = (along: number, perp: number): [number, number] => [
+      fx * along + px * perp,
+      fz * along + pz * perp,
+    ]
 
-    const tipRelX = fx * shaftLen * 0.5
-    const tipRelZ = fz * shaftLen * 0.5
-    for (const side of [-1, 1] as const) {
-      const headAngle = dirAngle + Math.PI + side * headSpread
-      const endX = tipRelX + Math.cos(headAngle) * headLen
-      const endZ = tipRelZ + Math.sin(headAngle) * headLen
-      minLx = Math.min(minLx, tipRelX, endX)
-      maxLx = Math.max(maxLx, tipRelX, endX)
-      minLz = Math.min(minLz, tipRelZ, endZ)
-      maxLz = Math.max(maxLz, tipRelZ, endZ)
+    const pts: [number, number][] = [[-shaftLen * 0.5, 0]]
+    for (let k = 1; k < segCount; k++) {
+      const t = k / segCount
+      const along = lerp(-shaftLen * 0.5, shaftLen * 0.5, t) + (rnd() - 0.5) * 0.02
+      const sign = (i + k) % 2 === 0 ? 1 : -1
+      const perp = sign * (0.007 + rnd() * cfg.shaftWobble)
+      pts.push([along, perp])
+    }
+    pts.push([shaftLen * 0.5, 0])
+
+    interface ChalkStroke {
+      part: 'chalk-shaft' | 'chalk-head'
+      lx: number
+      lz: number
+      len: number
+      w: number
+      angle: number
+    }
+    const strokes: ChalkStroke[] = []
+
+    for (let k = 0; k < segCount; k++) {
+      const [a0, p0] = pts[k]
+      const [a1, p1] = pts[k + 1]
+      const ma = (a0 + a1) * 0.5 + (rnd() - 0.5) * 0.006
+      const mp = (p0 + p1) * 0.5 + (rnd() - 0.5) * 0.006
+      const [lx, lz] = toLocal(ma, mp)
+      const segLen = Math.hypot(a1 - a0, p1 - p0) * (0.94 + rnd() * 0.12)
+      const segAngle = dirAngle + Math.atan2(p1 - p0, a1 - a0) + (rnd() - 0.5) * 0.04
+      strokes.push({
+        part: 'chalk-shaft',
+        lx,
+        lz,
+        len: segLen,
+        w: randRange(rnd, cfg.lineWidth),
+        angle: segAngle,
+      })
     }
 
-    const pad = lineW * 0.6
-    const oxMin = -SQUARE_HALF_LIMIT + pad - minLx
-    const oxMax = SQUARE_HALF_LIMIT - pad - maxLx
-    const ozMin = -SQUARE_HALF_LIMIT + pad - minLz
-    const ozMax = SQUARE_HALF_LIMIT - pad - maxLz
-    const ox = oxMin <= oxMax ? clamp((rnd() * 2 - 1) * 0.14, oxMin, oxMax) : (oxMin + oxMax) * 0.5
-    const oz = ozMin <= ozMax ? clamp((rnd() * 2 - 1) * 0.14, ozMin, ozMax) : (ozMin + ozMax) * 0.5
+    let lenA = randRange(rnd, cfg.headLength)
+    let lenB = randRange(rnd, cfg.headLength)
+    if (Math.abs(lenA - lenB) < 0.018) {
+      const [minH, maxH] = cfg.headLength
+      const span = Math.max(0.02, maxH - minH)
+      const shortH = minH + rnd() * span * 0.3
+      const longH = maxH - rnd() * span * 0.3
+      if (rnd() < 0.5) {
+        lenA = shortH
+        lenB = longH
+      } else {
+        lenA = longH
+        lenB = shortH
+      }
+    }
 
-    out.push({
-      id: 'chalk-arrows',
-      part: 'chalk-shaft',
-      shape: 'box',
-      centre: [cand.cx + ox, chalkY, cand.cz + oz],
-      size: [shaftLen, lineH, lineW],
-      rotation: [0, -dirAngle, 0],
-      material: 'chalk',
-      square,
-    })
+    for (const [idx, side] of [
+      [0, -1],
+      [1, 1],
+    ] as const) {
+      const hLen = idx === 0 ? lenA : lenB
+      const spread = 0.52 + rnd() * 0.24
+      const headAngle = dirAngle + Math.PI + side * spread
+      const tipA = shaftLen * 0.5 + (rnd() - 0.5) * 0.01
+      const tipP = (rnd() - 0.5) * 0.008
+      const [tx, tz] = toLocal(tipA, tipP)
+      strokes.push({
+        part: 'chalk-head',
+        lx: tx + Math.cos(headAngle) * hLen * 0.5,
+        lz: tz + Math.sin(headAngle) * hLen * 0.5,
+        len: hLen,
+        w: randRange(rnd, cfg.lineWidth),
+        angle: headAngle,
+      })
+    }
 
-    const tipX = cand.cx + ox + tipRelX
-    const tipZ = cand.cz + oz + tipRelZ
-    for (const side of [-1, 1] as const) {
-      const headAngle = dirAngle + Math.PI + side * headSpread
+    let minLx = Infinity
+    let maxLx = -Infinity
+    let minLz = Infinity
+    let maxLz = -Infinity
+    for (const s of strokes) {
+      const hx = 0.5 * (s.len * Math.abs(Math.cos(s.angle)) + s.w * Math.abs(Math.sin(s.angle)))
+      const hz = 0.5 * (s.len * Math.abs(Math.sin(s.angle)) + s.w * Math.abs(Math.cos(s.angle)))
+      minLx = Math.min(minLx, s.lx - hx)
+      maxLx = Math.max(maxLx, s.lx + hx)
+      minLz = Math.min(minLz, s.lz - hz)
+      maxLz = Math.max(maxLz, s.lz + hz)
+    }
+
+    const oxMin = -SQUARE_HALF_LIMIT - minLx
+    const oxMax = SQUARE_HALF_LIMIT - maxLx
+    const ozMin = -SQUARE_HALF_LIMIT - minLz
+    const ozMax = SQUARE_HALF_LIMIT - maxLz
+
+    let targetOx = (rnd() * 2 - 1) * 0.14
+    let targetOz = (rnd() * 2 - 1) * 0.14
+    if (face) {
+      const alongWall = (rnd() * 2 - 1) * 0.14
+      const towardWall = -(0.12 + rnd() * 0.1)
+      targetOx = face.axisX * alongWall + face.normX * towardWall
+      targetOz = face.axisZ * alongWall + face.normZ * towardWall
+    }
+    const ox = oxMin <= oxMax ? clamp(targetOx, oxMin, oxMax) : (oxMin + oxMax) * 0.5
+    const oz = ozMin <= ozMax ? clamp(targetOz, ozMin, ozMax) : (ozMin + ozMax) * 0.5
+
+    for (const s of strokes) {
       out.push({
         id: 'chalk-arrows',
-        part: 'chalk-head',
+        part: s.part,
         shape: 'box',
-        centre: [
-          tipX + Math.cos(headAngle) * headLen * 0.5,
-          chalkY,
-          tipZ + Math.sin(headAngle) * headLen * 0.5,
-        ],
-        size: [headLen, lineH, lineW],
-        rotation: [0, -headAngle, 0],
+        centre: [cand.cx + ox + s.lx, chalkY, cand.cz + oz + s.lz],
+        size: [s.len, lineH, s.w],
+        rotation: [0, -s.angle, 0],
         material: 'chalk',
         square,
       })
@@ -1059,11 +1126,14 @@ function layoutFlickeringStrider(
   const square: [number, number] = [cand.gx, cand.gy]
   const scale = cfg.height / 0.55
 
-  const lim = Math.max(0.05, SQUARE_HALF_LIMIT - 0.16 * scale)
-  const along = (rnd() * 2 - 1) * Math.min(0.24, lim)
-  const fromWall = 0.24 + rnd() * 0.08
-  const bx = clamp(face.faceX + face.axisX * along + face.normX * fromWall, cand.cx - lim, cand.cx + lim)
-  const bz = clamp(face.faceZ + face.axisZ * along + face.normZ * fromWall, cand.cz - lim, cand.cz + lim)
+  const alongLim = Math.max(0.05, SQUARE_HALF_LIMIT - 0.16 * scale)
+  const normLim = Math.max(0.05, SQUARE_HALF_LIMIT - 0.115 * scale)
+  const limX = Math.abs(face.normX) > 0.5 ? normLim : alongLim
+  const limZ = Math.abs(face.normZ) > 0.5 ? normLim : alongLim
+  const along = (rnd() * 2 - 1) * Math.min(0.18, alongLim)
+  const fromWall = clamp((0.12 + rnd() * 0.04) * scale, 0.115 * scale, 0.18)
+  const bx = clamp(face.faceX + face.axisX * along + face.normX * fromWall, cand.cx - limX, cand.cx + limX)
+  const bz = clamp(face.faceZ + face.axisZ * along + face.normZ * fromWall, cand.cz - limZ, cand.cz + limZ)
 
   const alongWallYaw = Math.atan2(face.axisX, face.axisZ)
   const yaw = alongWallYaw + (rnd() < 0.5 ? 0 : Math.PI) + (rnd() - 0.5) * 0.6
@@ -1422,123 +1492,113 @@ function layoutScratchedTallies(
   }
 }
 
+function nearestWallAngle(plan: Plan, cand: CandidateSquare): number {
+  const face = cand.faces[0]
+  if (face) return Math.atan2(-face.normZ, -face.normX)
+
+  let bestDistSq = Infinity
+  let bestDx = 0
+  let bestDz = -1
+  for (let y = 0; y < plan.n; y++) {
+    for (let x = 0; x < plan.n; x++) {
+      const sq = plan.sq[y * plan.n + x]
+      if (!sq || (sq.kind !== 'wall' && !(sq.kind === 'block' && sq.wallish))) continue
+      const dx = x - cand.gx
+      const dz = y - cand.gy
+      const dSq = dx * dx + dz * dz
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq
+        bestDx = dx
+        bestDz = dz
+      }
+    }
+  }
+  return Math.atan2(bestDz, bestDx)
+}
+
 function layoutBreathingRunes(
   cfg: BreathingRunesConfig,
+  plan: Plan,
   candidates: readonly CandidateSquare[],
   used: Set<string>,
   rnd: () => number,
   out: PropSpec[],
 ): void {
   const desiredGlyphs = randInt(rnd, cfg.glyphs)
-  const linkTarget = Math.min(desiredGlyphs, randInt(rnd, cfg.linkedGlyphs))
-
-  const freeMap = new Map<string, CandidateSquare>()
-  for (const c of candidates) {
-    if (!used.has(`${c.gx},${c.gy}`)) freeMap.set(`${c.gx},${c.gy}`, c)
-  }
-
-  // Try to pick linkTarget glyphs connected by same-height orthogonal non-blocked squares.
-  const glyphSquares: CandidateSquare[] = []
-  const linkEdges: [CandidateSquare, CandidateSquare][] = []
-  const linkNodes = new Set<string>()
-  const seedOrder = shuffle([...freeMap.values()], rnd)
-
-  for (const start of seedOrder) {
-    if (linkTarget < 2) break
-    const parent = new Map<string, string | null>()
-    const dist = new Map<string, number>()
-    const byKey = new Map<string, CandidateSquare>()
-    const queue: CandidateSquare[] = [start]
-    const startKey = `${start.gx},${start.gy}`
-    parent.set(startKey, null)
-    dist.set(startKey, 0)
-    byKey.set(startKey, start)
-    const reachable: CandidateSquare[] = []
-
-    for (let qi = 0; qi < queue.length && reachable.length < 18; qi++) {
-      const cur = queue[qi]
-      const curKey = `${cur.gx},${cur.gy}`
-      const curD = dist.get(curKey) ?? 0
-      if (curD > 0) reachable.push(cur)
-      if (curD >= 4) continue
-
-      const dirs = shuffle(
-        [
-          [1, 0],
-          [-1, 0],
-          [0, 1],
-          [0, -1],
-        ] as [number, number][],
-        rnd,
-      )
-      for (const [dx, dy] of dirs) {
-        const nk = `${cur.gx + dx},${cur.gy + dy}`
-        if (parent.has(nk)) continue
-        const nb = freeMap.get(nk)
-        if (!nb || Math.abs(nb.floorY - start.floorY) > 1e-6) continue
-        parent.set(nk, curKey)
-        dist.set(nk, curD + 1)
-        byKey.set(nk, nb)
-        queue.push(nb)
-      }
-    }
-
-    if (reachable.length + 1 < linkTarget) continue
-
-    const pickedLinked: CandidateSquare[] = [start]
-    for (const cand of reachable) {
-      if (pickedLinked.length >= linkTarget) break
-      pickedLinked.push(cand)
-    }
-
-    const edgeSet = new Set<string>()
-    for (const target of pickedLinked) {
-      let curKey: string | null = `${target.gx},${target.gy}`
-      while (curKey !== null) {
-        linkNodes.add(curKey)
-        const pKey: string | null = parent.get(curKey) ?? null
-        if (pKey !== null) {
-          const a = byKey.get(pKey)!
-          const b = byKey.get(curKey)!
-          const ek = a.gx < b.gx || (a.gx === b.gx && a.gy < b.gy) ? `${pKey}>${curKey}` : `${curKey}>${pKey}`
-          if (!edgeSet.has(ek)) {
-            edgeSet.add(ek)
-            linkEdges.push([a, b])
-          }
-        }
-        curKey = pKey
-      }
-    }
-
-    glyphSquares.push(...pickedLinked)
-    for (const k of linkNodes) used.add(k)
-    break
-  }
-
-  if (glyphSquares.length < desiredGlyphs) {
-    const extra = pickSquares(candidates, used, desiredGlyphs - glyphSquares.length, rnd)
-    glyphSquares.push(...extra)
-  }
+  const glyphSquares = pickSquares(candidates, used, desiredGlyphs, rnd)
   if (glyphSquares.length === 0) return
 
   const glyphTall = cfg.glyphSize
   const glyphWide = glyphTall * 0.62
   const strokeW = cfg.strokeWidth
   const strokeH = cfg.strokeHeight
-  const glyphBound = glyphTall + strokeW
+  const glyphBound = Math.hypot(glyphWide, glyphTall) + strokeW
   const glyphOffsetLim = Math.max(0.02, SQUARE_HALF_LIMIT - glyphBound * 0.5 - 0.01)
+  const veinLim = Math.max(0.05, SQUARE_HALF_LIMIT - cfg.veinWidth * 0.5 - 0.002)
+  const maxVeinLen = Math.min(0.35, cfg.veinLength[1])
 
-  const anchors = new Map<string, { cand: CandidateSquare; x: number; z: number }>()
+  const emitVeinSegment = (
+    cand: CandidateSquare,
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+  ): void => {
+    const dx = x1 - x0
+    const dz = z1 - z0
+    const len = Math.hypot(dx, dz)
+    if (len < 0.01) return
+    const angle = Math.atan2(dz, dx)
+    out.push({
+      id: 'breathing-runes',
+      part: 'rune-breath',
+      shape: 'box',
+      centre: [(x0 + x1) * 0.5, cand.floorY + FLOOR_RING_LIFT - 0.0005, (z0 + z1) * 0.5],
+      size: [len, cfg.veinHeight, cfg.veinWidth],
+      rotation: [0, -angle, 0],
+      material: 'rune',
+      square: [cand.gx, cand.gy],
+      glow: cfg.glow,
+      noGBuffer: true,
+    })
+  }
+
+  const clipRayInSquare = (
+    cand: CandidateSquare,
+    x0: number,
+    z0: number,
+    dirAngle: number,
+    targetLen: number,
+  ): number => {
+    const cxMin = cand.cx - veinLim
+    const cxMax = cand.cx + veinLim
+    const czMin = cand.cz - veinLim
+    const czMax = cand.cz + veinLim
+    const dx = Math.cos(dirAngle)
+    const dz = Math.sin(dirAngle)
+    let maxT = targetLen
+    if (dx > 1e-6) maxT = Math.min(maxT, (cxMax - x0) / dx)
+    else if (dx < -1e-6) maxT = Math.min(maxT, (cxMin - x0) / dx)
+    if (dz > 1e-6) maxT = Math.min(maxT, (czMax - z0) / dz)
+    else if (dz < -1e-6) maxT = Math.min(maxT, (czMin - z0) / dz)
+    return Math.max(0, maxT)
+  }
 
   for (const cand of glyphSquares) {
-    const key = `${cand.gx},${cand.gy}`
     const square: [number, number] = [cand.gx, cand.gy]
-    const ox = (rnd() * 2 - 1) * Math.min(0.16, glyphOffsetLim)
-    const oz = (rnd() * 2 - 1) * Math.min(0.16, glyphOffsetLim)
-    const gx = cand.cx + ox
-    const gz = cand.cz + oz
+    const face = cand.faces[0]
+    let gx: number
+    let gz: number
+    if (face) {
+      const along = (rnd() * 2 - 1) * Math.min(0.16, glyphOffsetLim)
+      const fromWall = 0.28 + rnd() * 0.1
+      gx = clamp(face.faceX + face.axisX * along + face.normX * fromWall, cand.cx - glyphOffsetLim, cand.cx + glyphOffsetLim)
+      gz = clamp(face.faceZ + face.axisZ * along + face.normZ * fromWall, cand.cz - glyphOffsetLim, cand.cz + glyphOffsetLim)
+    } else {
+      gx = cand.cx + (rnd() * 2 - 1) * Math.min(0.14, glyphOffsetLim)
+      gz = cand.cz + (rnd() * 2 - 1) * Math.min(0.14, glyphOffsetLim)
+    }
     const glyphY = cand.floorY + FLOOR_RING_LIFT
-    anchors.set(key, { cand, x: gx, z: gz })
 
     const yaw = rnd() * Math.PI * 2
     const pattern = RUNE_PATTERNS[Math.floor(rnd() * RUNE_PATTERNS.length)]
@@ -1570,83 +1630,43 @@ function layoutBreathingRunes(
       noGBuffer: true,
       strokes,
     })
-  }
 
-  // Ensure every intermediate node along a vein path has an interior anchor.
-  for (const [a, b] of linkEdges) {
-    for (const c of [a, b]) {
-      const k = `${c.gx},${c.gy}`
-      if (!anchors.has(k)) {
-        anchors.set(k, {
-          cand: c,
-          x: c.cx + (rnd() * 2 - 1) * 0.14,
-          z: c.cz + (rnd() * 2 - 1) * 0.14,
-        })
+    // 1 to 3 short branching gold strips radiating from the glyph toward the nearest wall inside this square.
+    const wallDir = nearestWallAngle(plan, cand)
+    const veinCount = clamp(randInt(rnd, cfg.veins), 1, 3)
+    const a0 = wallDir + (rnd() - 0.5) * 0.4
+    const startR = glyphTall * 0.35
+    const sx0 = clamp(gx + Math.cos(a0) * startR, cand.cx - veinLim, cand.cx + veinLim)
+    const sz0 = clamp(gz + Math.sin(a0) * startR, cand.cz - veinLim, cand.cz + veinLim)
+    const target0 = Math.min(maxVeinLen, randRange(rnd, cfg.veinLength))
+    const len0 = clipRayInSquare(cand, sx0, sz0, a0, target0)
+    const ex0 = sx0 + Math.cos(a0) * len0
+    const ez0 = sz0 + Math.sin(a0) * len0
+    emitVeinSegment(cand, sx0, sz0, ex0, ez0)
+
+    if (veinCount >= 2 && len0 >= 0.04) {
+      const branchSign = rnd() < 0.5 ? 1 : -1
+      const t1 = 0.35 + rnd() * 0.3
+      const bx1 = lerp(sx0, ex0, t1)
+      const bz1 = lerp(sz0, ez0, t1)
+      const a1 = a0 + branchSign * (0.42 + rnd() * 0.38)
+      const target1 = Math.min(maxVeinLen, randRange(rnd, cfg.veinLength) * (0.55 + rnd() * 0.25))
+      const len1 = clipRayInSquare(cand, bx1, bz1, a1, target1)
+      if (len1 >= 0.02) {
+        emitVeinSegment(cand, bx1, bz1, bx1 + Math.cos(a1) * len1, bz1 + Math.sin(a1) * len1)
       }
-    }
-  }
 
-  const emitVeinSegment = (
-    cand: CandidateSquare,
-    x0: number,
-    z0: number,
-    x1: number,
-    z1: number,
-  ): void => {
-    const dx = x1 - x0
-    const dz = z1 - z0
-    const len = Math.hypot(dx, dz)
-    if (len < 0.01) return
-    const angle = Math.atan2(dz, dx)
-    out.push({
-      id: 'breathing-runes',
-      part: 'rune-breath',
-      shape: 'box',
-      centre: [(x0 + x1) * 0.5, cand.floorY + FLOOR_RING_LIFT - 0.0005, (z0 + z1) * 0.5],
-      size: [len, cfg.veinHeight, cfg.veinWidth],
-      rotation: [0, -angle, 0],
-      material: 'rune',
-      square: [cand.gx, cand.gy],
-      glow: cfg.glow,
-      noGBuffer: true,
-    })
-  }
-
-  // Draw thin gold vein lines per square so each segment stays strictly inside its square.
-  for (const [sqA, sqB] of linkEdges) {
-    const ancA = anchors.get(`${sqA.gx},${sqA.gy}`)!
-    const ancB = anchors.get(`${sqB.gx},${sqB.gy}`)!
-    const stepX = sqB.gx - sqA.gx
-    const stepZ = sqB.gy - sqA.gy
-    const safeEdge = 0.5 - cfg.veinWidth * 0.6 - 0.002
-
-    if (stepX !== 0) {
-      const edgeZ = clamp((ancA.z + ancB.z) * 0.5 + (rnd() - 0.5) * 0.06, sqA.cz - 0.3, sqA.cz + 0.3)
-      const edgeAX = sqA.cx + stepX * safeEdge
-      const edgeBX = sqB.cx - stepX * safeEdge
-      emitVeinSegment(sqA, ancA.x, ancA.z, edgeAX, edgeZ)
-      emitVeinSegment(sqB, edgeBX, edgeZ, ancB.x, ancB.z)
-    } else if (stepZ !== 0) {
-      const edgeX = clamp((ancA.x + ancB.x) * 0.5 + (rnd() - 0.5) * 0.06, sqA.cx - 0.3, sqA.cx + 0.3)
-      const edgeAZ = sqA.cz + stepZ * safeEdge
-      const edgeBZ = sqB.cz - stepZ * safeEdge
-      emitVeinSegment(sqA, ancA.x, ancA.z, edgeX, edgeAZ)
-      emitVeinSegment(sqB, edgeX, edgeBZ, ancB.x, ancB.z)
-    }
-  }
-
-  // Fallback short gold vein wisps if the room had no adjacent non-blocked pair to link.
-  if (linkEdges.length === 0) {
-    const wispCount = Math.min(glyphSquares.length, linkTarget)
-    for (let i = 0; i < wispCount; i++) {
-      const cand = glyphSquares[i]
-      const anc = anchors.get(`${cand.gx},${cand.gy}`)!
-      const dir = rnd() * Math.PI * 2
-      const len = 0.16 + rnd() * 0.1
-      const lim = SQUARE_HALF_LIMIT - cfg.veinWidth - 0.01
-      const ex = clamp(anc.x + Math.cos(dir) * len, cand.cx - lim, cand.cx + lim)
-      const ez = clamp(anc.z + Math.sin(dir) * len, cand.cz - lim, cand.cz + lim)
-      emitVeinSegment(cand, anc.x, anc.z, ex, ez)
+      if (veinCount >= 3) {
+        const t2 = 0.25 + rnd() * 0.45
+        const bx2 = lerp(sx0, ex0, t2)
+        const bz2 = lerp(sz0, ez0, t2)
+        const a2 = a0 - branchSign * (0.42 + rnd() * 0.42)
+        const target2 = Math.min(maxVeinLen, randRange(rnd, cfg.veinLength) * (0.5 + rnd() * 0.25))
+        const len2 = clipRayInSquare(cand, bx2, bz2, a2, target2)
+        if (len2 >= 0.02) {
+          emitVeinSegment(cand, bx2, bz2, bx2 + Math.cos(a2) * len2, bz2 + Math.sin(a2) * len2)
+        }
+      }
     }
   }
 }
@@ -2192,12 +2212,12 @@ function layoutCeilingGrass(
     const minY = cand.floorY + cfg.lowest
     const maxSpan = Math.max(0.05, cfg.top - cfg.lowest)
 
-    const matW = clamp(randRange(rnd, cfg.matSpan), 0.2, 0.6)
-    const matD = clamp(randRange(rnd, cfg.matSpan), 0.2, 0.6)
+    const matW = clamp(randRange(rnd, cfg.matSpan), 0.08, 0.6)
+    const matD = clamp(randRange(rnd, cfg.matSpan), 0.08, 0.6)
     const matR = Math.min(matW, matD) * 0.5
     const matThick = cfg.matThickness
     const matYaw = rnd() * Math.PI * 2
-    const safeOff = Math.max(0, 0.36 - Math.max(matW, matD) * 0.5)
+    const safeOff = Math.max(0, 0.32 - Math.max(matW, matD) * 0.5)
     const matOx = (rnd() * 2 - 1) * Math.min(0.08, safeOff)
     const matOz = (rnd() * 2 - 1) * Math.min(0.08, safeOff)
 
@@ -2257,8 +2277,8 @@ function layoutCeilingGrass(
       const roomX = dirX > 1e-4 ? (lim - ox0) / dirX : dirX < -1e-4 ? (-lim - ox0) / dirX : lim
       const roomZ = dirZ > 1e-4 ? (lim - oz0) / dirZ : dirZ < -1e-4 ? (-lim - oz0) / dirZ : lim
       const maxOut = Math.max(0.04, Math.min(roomX, roomZ))
-      const horizReach = Math.min(maxOut * 0.85, Math.max(0.04, targetLen * (0.18 + rnd() * 0.14)))
-      const vertDrop = Math.min(availDrop * 0.9, targetLen * 0.9)
+      const horizReach = Math.min(maxOut * 0.85, Math.max(0.08, targetLen * (0.22 + rnd() * 0.14)))
+      const vertDrop = Math.min(availDrop * 0.94, targetLen * 0.92)
 
       const rawPts: [number, number, number][] = bladeT.map((t) => [
         dirX * horizReach * Math.sin(t * Math.PI * 0.5),
@@ -2565,7 +2585,7 @@ export function flavorLayout(
         break
       case 'breathing-runes':
         if (FLAVOR_PROPS['breathing-runes']) {
-          layoutBreathingRunes(FLAVOR_PROPS['breathing-runes'], candidates, used, rnd, out)
+          layoutBreathingRunes(FLAVOR_PROPS['breathing-runes'], plan, candidates, used, rnd, out)
         }
         break
       case 'hanging-glass':

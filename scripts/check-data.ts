@@ -1627,11 +1627,12 @@ const FLAVOR_PROP_INT_KEYS = new Set([
   'squares',
   'waxDrips',
   'flowers',
+  'shaftSegments',
   'strokes',
   'groups',
   'marksPerGroup',
   'glyphs',
-  'linkedGlyphs',
+  'veins',
   'count',
   'faces',
   'strips',
@@ -1719,8 +1720,13 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     }
   }
   const caFp = fp['chalk-arrows'] as Record<string, unknown> | undefined
-  if (caFp && typeof caFp === 'object' && isFiniteNum(caFp.minAngleDeg) && caFp.minAngleDeg < 45) {
-    fail('map-3d.json flavorProps "chalk-arrows".minAngleDeg: must be >= 45')
+  if (caFp && typeof caFp === 'object') {
+    if (isFiniteNum(caFp.minAngleDeg) && caFp.minAngleDeg < 45) {
+      fail('map-3d.json flavorProps "chalk-arrows".minAngleDeg: must be >= 45')
+    }
+    if (Array.isArray(caFp.shaftSegments) && isFiniteNum(caFp.shaftSegments[0]) && caFp.shaftSegments[0] < 2) {
+      fail('map-3d.json flavorProps "chalk-arrows".shaftSegments: min must be >= 2')
+    }
   }
   const sbFp = fp['survey-beacon'] as Record<string, unknown> | undefined
   if (sbFp && typeof sbFp === 'object') {
@@ -1733,8 +1739,8 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   }
   const fsFp = fp['flickering-strider'] as Record<string, unknown> | undefined
   if (fsFp && typeof fsFp === 'object') {
-    if (isFiniteNum(fsFp.opacity) && (fsFp.opacity <= 0 || fsFp.opacity >= 1)) {
-      fail('map-3d.json flavorProps "flickering-strider".opacity: must be > 0 and < 1')
+    if (isFiniteNum(fsFp.opacity) && (fsFp.opacity <= 0 || fsFp.opacity > 0.25)) {
+      fail('map-3d.json flavorProps "flickering-strider".opacity: must be > 0 and <= 0.25')
     }
     if (isFiniteNum(fsFp.invisibleShare) && (fsFp.invisibleShare <= 0 || fsFp.invisibleShare >= 1)) {
       fail('map-3d.json flavorProps "flickering-strider".invisibleShare: must be > 0 and < 1')
@@ -1768,8 +1774,17 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   }
   const brFp = fp['breathing-runes'] as Record<string, unknown> | undefined
   if (brFp && typeof brFp === 'object') {
+    if ('linkedGlyphs' in brFp) {
+      fail('map-3d.json flavorProps "breathing-runes": linkedGlyphs must be removed')
+    }
     if (Array.isArray(brFp.glyphs) && isFiniteNum(brFp.glyphs[0]) && isFiniteNum(brFp.glyphs[1]) && (brFp.glyphs[0] < 3 || brFp.glyphs[1] > 5)) {
       fail('map-3d.json flavorProps "breathing-runes".glyphs: must stay within [3, 5]')
+    }
+    if (Array.isArray(brFp.veins) && isFiniteNum(brFp.veins[0]) && isFiniteNum(brFp.veins[1]) && (brFp.veins[0] < 1 || brFp.veins[1] > 3)) {
+      fail('map-3d.json flavorProps "breathing-runes".veins: must stay within [1, 3]')
+    }
+    if (Array.isArray(brFp.veinLength) && isFiniteNum(brFp.veinLength[1]) && brFp.veinLength[1] > 0.35) {
+      fail('map-3d.json flavorProps "breathing-runes".veinLength: max must be <= 0.35')
     }
     if (isFiniteNum(brFp.breathMin) && (brFp.breathMin <= 0 || brFp.breathMin >= 1)) {
       fail('map-3d.json flavorProps "breathing-runes".breathMin: must be > 0 and < 1')

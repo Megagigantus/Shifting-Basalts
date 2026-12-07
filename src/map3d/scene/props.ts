@@ -3685,20 +3685,22 @@ export class TerrainProps {
 
     const getStrideGhostMat = (
       color: RgbColor = STRIDE_EDGE_COLOR,
-      opacity = 0.36,
-      glow = 0.45,
+      opacity = 0.18,
+      glow = 0.35,
     ): THREE.MeshStandardMaterial => {
       const key = `${rgbKey(color)}:${opacity.toFixed(4)}:${glow.toFixed(4)}`
       let m = strideGhostMats.get(key)
       if (!m) {
+        const col = srgbColor(color)
         m = new THREE.MeshStandardMaterial({
-          color: srgbColor(color),
-          emissive: srgbColor(STRIDE_CORE_COLOR).multiplyScalar(glow),
+          color: col,
+          emissive: col.clone().multiplyScalar(glow),
           roughness: 0.35,
           metalness: 0,
           transparent: true,
           opacity,
           depthWrite: false,
+          blending: THREE.AdditiveBlending,
           toneMapped: true,
         })
         strideGhostMats.set(key, m)
@@ -3790,7 +3792,7 @@ export class TerrainProps {
           return getGlassMat()
         case 'stride':
           if (spec.opacity !== undefined) {
-            return getStrideGhostMat(spec.color ?? STRIDE_EDGE_COLOR, spec.opacity, spec.glow ?? 0.45)
+            return getStrideGhostMat(spec.color ?? STRIDE_EDGE_COLOR, spec.opacity, spec.glow ?? 0.35)
           }
           return getStrideMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6)
         case 'strideCrackle':
