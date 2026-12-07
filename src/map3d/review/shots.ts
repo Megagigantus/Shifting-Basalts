@@ -46,8 +46,8 @@ export const REVIEW_SHOTS: ReviewShot[] = [
     refs: ['lore/arr-shift.webp', 'shapes/tiered-stair.webp'],
     room: { seed: 303, floor: 2, shape: 'tiered-stair', size: 'medium', elevation: 1, lighting: 'dim-seam-light', terrain: [] },
     camera: 'low',
-    // Frozen Dec 6, 2026: from the foot of the stair, looking up the climb like arr-shift.
-    pose: { pos: [0, 1.2, 6.2], target: [0, 2.2, -2], fov: 42 },
+    // Frozen Dec 6, 2026; re-aimed Dec 7 so the top of the climb and its plaque are in frame, like arr-shift.
+    pose: { pos: [0, 1.2, 6.2], target: [0, 4.6, -3], fov: 46 },
   },
   {
     id: 'r4',
