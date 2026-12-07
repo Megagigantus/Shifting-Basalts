@@ -332,7 +332,7 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   vec2 streakP = vec2(faceU * 22.0 + seed * 31.7 + facetId * 7.3, vWp.y * 0.8 + seed * 13.1);
   float streakFade = 1.0 - smoothstep(0.3, 1.1, length(fwidth(streakP)));
   float streak = snoise(vec3(streakP, facetId * 0.37)) * streakFade;
-  float sideBand = facetTone * 0.35 + streak * 0.14;
+  float sideBand = facetTone * 0.5 + streak * 0.05;
   col *= mix(1.0, 1.0 + sideBand * uBanding, isSide);
   // Tops: soft two-octave blotchy mottling.
   vec3 mp = vWp + colOff * 0.15;
@@ -362,7 +362,7 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   float sCore = (1.0 - smoothstep(0.0, sFw * 0.9 + 0.014, sDist)) * sFade;
   // Tops: short polyline chord across ~15% of tops.
   vec2 tp = vWp.xz - vCtr;
-  float hasTopCrack = step(0.85, hash11(seed * 41.3 + 3.7));
+  float hasTopCrack = step(0.65, hash11(seed * 41.3 + 3.7));
   float a1 = hash11(seed * 73.1 + 1.9) * 6.2831853;
   float a2 = a1 + 1.4 + hash11(seed * 89.7 + 5.3) * 3.48;
   float r1 = 0.22 + 0.16 * hash11(seed * 59.3 + 2.1);
@@ -392,7 +392,7 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   float chipFresh = clamp(vWear.y * (isCham + isSide * 0.5 + isTop * 0.3), 0.0, 1.0);
   col = mix(col, col * 1.18 + vec3(0.02, 0.024, 0.028), chipFresh * 0.75);
   // Walls sit darker than the floor so the walkable stone reads first.
-  col *= mix(1.0, 0.3, wallF * (isTop + isCham));
+  col *= mix(vec3(1.0), vec3(0.28, 0.31, 0.34), wallF * (isTop + isCham));
 #ifdef DETAIL_GROUT
   float chamGrout = isCham * smoothstep(1.0 - uGroutEdge, 1.0, vGrout);
   float sideGrout = isSide * (1.0 - smoothstep(0.05, max(uGroutDepthFade, 0.06), vDepth));
@@ -417,7 +417,7 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   float vPx = max(max(vFw.x, vFw.y), 1e-5);
   float vCov = clamp((2.0 * uGoldWidth) / vPx, 0.0, 1.0);
   float vLine = (1.0 - smoothstep(0.0, vaa * 1.5, vd)) * vCov;
-  float vSurf = clamp(isTop + isCham, 0.0, 1.0);
+  float vSurf = clamp(isTop + isCham * (1.0 - wallF), 0.0, 1.0);
   float vInExt = 1.0 - smoothstep(uVeinExtent - 0.15, uVeinExtent, max(abs(veinXz.x), abs(veinXz.y)));
   float vRoom = 1.0 - smoothstep(0.0, max(uGoldMargin, 0.1), outD);
   float vMask = vSurf * vInExt * vRoom * step(-8.0, vA.x);
@@ -425,7 +425,7 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   veinSpecF = veinLineF * vCov;
   col = mix(col, uGoldColor, veinLineF);
   float vHalo = (1.0 - smoothstep(0.0, max(uGoldHalo, 1e-4), vd)) * uPulse * 0.15 * uVein * vMask;
-  float goldEmScale = mix(1.0, 0.5, wallF);
+  float goldEmScale = mix(1.0, 0.3, wallF);
   veinEmF += uGoldColor * (veinLineF * (uGoldRestGlow * uSeam * 0.3 + uPulse * uGoldFlareGlow) + vHalo) * goldEmScale;
 #endif
   // Magical darkness: inside a patch, light simply stops.
@@ -438,8 +438,8 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   vec2 gw = fwidth(vWp.xz) * 1.1;
   float gl = max(1.0 - smoothstep(0.012, 0.012 + gw.x, g.x), 1.0 - smoothstep(0.012, 0.012 + gw.y, g.y));
   float gridA = gl * (isTop + isCham * 0.6) * uGrid * floorF * (1.0 - outFade);
-  col = mix(col, vec3(0.9, 0.84, 0.68), gridA * 0.3);
-  veinEmF += vec3(0.4, 0.35, 0.25) * gridA * 0.06 * (1.0 - dark);
+  col = mix(col, vec3(0.9, 0.84, 0.68), gridA * 0.17);
+  veinEmF += vec3(0.4, 0.35, 0.25) * gridA * 0.03 * (1.0 - dark);
   // Highlight (route, telegraph): a warm rim on the top.
   veinEmF += vec3(1.0, 0.74, 0.32) * vA.w * (0.25 + 0.75 * smoothstep(0.15, 0.4, rimD)) * (isTop + isCham);
   veinEmF *= 1.0 - outFade;
