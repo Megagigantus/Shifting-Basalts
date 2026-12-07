@@ -637,5 +637,16 @@
     "baseHeight": 0.07,
     "cardHeight": 0.9,
     "cardTint": 0.85
+  },
+  "falseWall": {
+    "_note": "Revealed false wall overlay (proposed). Sizes in squares.",
+    "openingWidth": 0.62,
+    "openingHeight": 1.15,
+    "openingDepth": 0.3,
+    "openingColor": [0.02, 0.02, 0.03],
+    "jambRadius": 0.09,
+    "lintelHeight": 0.14,
+    "fallenStones": [3, 5],
+    "stoneSize": [0.06, 0.14]
   }
 }

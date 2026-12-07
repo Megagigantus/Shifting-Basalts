@@ -12,6 +12,7 @@ import { buildStone, type Stone } from '../plan/build'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
 import { ColumnField } from './field'
+import { falseWallLayout } from './falseWall'
 import { propLayout, TerrainProps } from './props'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
@@ -272,6 +273,8 @@ export class Stage {
   private darkness: DarknessVolumes | null = null
   private shafts: LightShafts | null = null
   private props: TerrainProps | null = null
+  private falseWall: TerrainProps | null = null
+  private falseWallSquare: { x: number; y: number } | null = null
   private standees: Standees | null = null
   private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
@@ -448,6 +451,7 @@ export class Stage {
     this.rebuildDarkness(stone, look)
     this.rebuildShafts(stone, look)
     this.rebuildProps(stone, look)
+    this.rebuildFalseWall(stone.plan, this.falseWallSquare)
     this.rebuildStandees(stone, look)
 
     this.applyLighting(look.lighting, this.floor)
@@ -514,6 +518,16 @@ export class Stage {
     if (this.disposed) return
     this.exitState = state ? { ...state } : null
     this.doorways?.setExitState(this.exitState)
+    this.requestRender()
+  }
+
+  /** Set the revealed false wall square (passed separately from public RoomLook). */
+  setFalseWall(square: { x: number; y: number } | null): void {
+    if (this.disposed) return
+    this.falseWallSquare = square ? { x: square.x, y: square.y } : null
+    if (this.stone) {
+      this.rebuildFalseWall(this.stone.plan, this.falseWallSquare)
+    }
     this.requestRender()
   }
 
@@ -616,6 +630,11 @@ export class Stage {
       this.scene.remove(this.standees.group)
       this.standees.dispose()
       this.standees = null
+    }
+    if (this.falseWall) {
+      this.scene.remove(this.falseWall.group)
+      this.falseWall.dispose()
+      this.falseWall = null
     }
     if (this.props) {
       this.scene.remove(this.props.group)
@@ -735,6 +754,19 @@ export class Stage {
     const props = new TerrainProps(specs)
     this.props = props
     this.scene.add(props.group)
+  }
+
+  private rebuildFalseWall(plan: Stone['plan'], square: { x: number; y: number } | null): void {
+    if (this.falseWall) {
+      this.scene.remove(this.falseWall.group)
+      this.falseWall.dispose()
+      this.falseWall = null
+    }
+    const specs = falseWallLayout(plan, square)
+    if (specs.length === 0) return
+    const falseWall = new TerrainProps(specs)
+    this.falseWall = falseWall
+    this.scene.add(falseWall.group)
   }
 
   private rebuildStandees(stone: Stone, look: RoomLook): void {

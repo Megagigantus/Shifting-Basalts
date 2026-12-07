@@ -102,3 +102,10 @@ export function roomLook(view: RoomView, runId: string): RoomLook | null {
 
   return look
 }
+
+/** Return the square of the revealed false wall from a player-safe RoomView, or null if absent or unrevealed. */
+export function falseWallSquare(view: RoomView): { x: number; y: number } | null {
+  if (!view.map || !view.terrain.includes('false-wall')) return null
+  const piece = view.map.pieces.find((p) => p.kind === 'terrain' && p.id === 'false-wall')
+  return piece ? { x: piece.x, y: piece.y } : null
+}

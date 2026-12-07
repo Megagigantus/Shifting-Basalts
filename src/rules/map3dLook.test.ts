@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { arenaOf, mirrorMap, placeArena, placeMap, type PlayerMap } from './battleMap'
 import { generateEncounter } from './encounters'
-import { roomLook, roomSeed } from './map3dLook'
+import { falseWallSquare, roomLook, roomSeed } from './map3dLook'
 import { generateRoom, playerView, TERRAIN, TRICKS, type Room, type RoomView } from './rooms'
 
 function seeded(seed: number) {
@@ -179,5 +179,42 @@ describe('roomLook', () => {
     }
     const filteredLook = roomLook(viewWithSecretArea, 'run-boss')!
     expect(filteredLook.areas).toEqual([{ kind: 'tracks', x: 1, y: 2, w: 3, h: 4, phase: 2 }])
+  })
+})
+
+describe('falseWallSquare', () => {
+  it('returns null before reveal without leaking false-wall, and returns its square after reveal', () => {
+    const room = buildCombatRoom(17)
+    expect(room.terrain).toContain('false-wall')
+    const piece = room.map!.pieces.find((p) => p.kind === 'terrain' && p.id === 'false-wall')!
+    expect(piece).toBeDefined()
+    const n = room.map!.squares
+    expect(piece.x === 0 || piece.y === 0 || piece.x === n - 1 || piece.y === n - 1).toBe(true)
+
+    const hiddenView = playerView(room)
+    expect(falseWallSquare(hiddenView)).toBeNull()
+    expect(JSON.stringify(hiddenView)).not.toContain('false-wall')
+
+    const revealedRoom: Room = {
+      ...room,
+      revealed: { ...room.revealed, falseWall: true },
+    }
+    expect(falseWallSquare(playerView(revealedRoom))).toEqual({ x: piece.x, y: piece.y })
+  })
+
+  it('returns null when the room has no false wall or no map', () => {
+    const base = buildCombatRoom(18)
+    const noFalseWall: Room = {
+      ...base,
+      terrain: base.terrain.filter((id) => id !== 'false-wall'),
+      map: {
+        ...base.map!,
+        pieces: base.map!.pieces.filter((p) => !(p.kind === 'terrain' && p.id === 'false-wall')),
+      },
+    }
+
+    expect(falseWallSquare(playerView(noFalseWall))).toBeNull()
+    expect(falseWallSquare(playerView({ ...noFalseWall, revealed: { ...noFalseWall.revealed, falseWall: true } }))).toBeNull()
+    expect(falseWallSquare({ ...playerView(base), map: null })).toBeNull()
   })
 })

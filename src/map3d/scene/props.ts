@@ -35,6 +35,7 @@ export type PropMaterial =
   | 'strideCrackle'
   | 'grass'
   | 'vine'
+  | 'opening'
 
 export type RgbColor = [number, number, number]
 
@@ -225,6 +226,7 @@ const STRIDE_CORE_COLOR = PROP_MATERIALS.strideCore
 const STRIDE_EDGE_COLOR = PROP_MATERIALS.strideEdge
 const GRASS_COLOR = PROP_MATERIALS.grass
 const VINE_COLOR = PROP_MATERIALS.vine
+const OPENING_COLOR = map3dData.falseWall.openingColor as RgbColor
 
 function pieceSeed(roomSeed: number, id: string, x: number, y: number): number {
   let h = (roomSeed ^ 0x811c9dc5) >>> 0
@@ -1399,6 +1401,7 @@ export class TerrainProps {
     const runeMats = new Map<string, THREE.MeshStandardMaterial>()
     const strideMats = new Map<string, THREE.ShaderMaterial>()
     const strideCrackleMats = new Map<string, THREE.MeshBasicMaterial>()
+    const openingMats = new Map<string, THREE.MeshBasicMaterial>()
 
     const getHexGeom = (): THREE.CylinderGeometry => {
       if (!hexGeom) {
@@ -1737,6 +1740,20 @@ export class TerrainProps {
       return vineMat
     }
 
+    const getOpeningMat = (color: RgbColor): THREE.MeshBasicMaterial => {
+      const key = rgbKey(color)
+      let m = openingMats.get(key)
+      if (!m) {
+        m = new THREE.MeshBasicMaterial({
+          color: srgbColor(color),
+          fog: true,
+        })
+        openingMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
     const resolveMaterial = (spec: PropSpec, isFlat: boolean): THREE.Material => {
       switch (spec.material) {
         case 'gold':
@@ -1769,6 +1786,8 @@ export class TerrainProps {
           return getGrassMat()
         case 'vine':
           return getVineMat()
+        case 'opening':
+          return getOpeningMat(spec.color ?? OPENING_COLOR)
         default:
           return getBasaltMat()
       }
@@ -1870,7 +1889,7 @@ export class TerrainProps {
       }
       mesh.scale.set(scale[0], scale[1], scale[2])
 
-      if (isGlow) {
+      if (isGlow || spec.material === 'opening') {
         mesh.castShadow = false
         mesh.receiveShadow = false
         mesh.userData.noGBuffer = true

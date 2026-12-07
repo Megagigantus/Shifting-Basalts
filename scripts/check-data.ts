@@ -804,6 +804,7 @@ const extra = map3d as unknown as {
   atmosphere?: Record<string, unknown>
   props?: Record<string, unknown>
   standees?: Record<string, unknown>
+  falseWall?: Record<string, unknown>
 }
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
@@ -1264,6 +1265,35 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
       if (v <= 0 || v > 1) fail(`${field}: must be > 0 and <= 1`)
     } else if (v <= 0) {
       fail(`${field}: must be > 0`)
+    }
+  }
+}
+
+// 3D revealed false wall overlay (map-3d.json falseWall). Keep in sync with src/map3d/scene/falseWall.ts.
+if (!extra.falseWall || typeof extra.falseWall !== 'object' || Array.isArray(extra.falseWall)) {
+  fail('map-3d.json: missing falseWall section')
+} else {
+  const fw = extra.falseWall
+  const scalarKeys = ['openingWidth', 'openingHeight', 'openingDepth', 'jambRadius', 'lintelHeight']
+  const rangeKeys = ['fallenStones', 'stoneSize']
+  for (const reqKey of [...scalarKeys, 'openingColor', ...rangeKeys]) {
+    if (!(reqKey in fw)) fail(`map-3d.json falseWall: missing ${reqKey}`)
+  }
+  for (const key of scalarKeys) {
+    if (key in fw && (!isFiniteNum(fw[key]) || (fw[key] as number) <= 0)) {
+      fail(`map-3d.json falseWall.${key}: must be a number > 0`)
+    }
+  }
+  if ('openingColor' in fw) {
+    checkColor('map-3d.json falseWall.openingColor', fw.openingColor)
+  }
+  for (const key of rangeKeys) {
+    if (!(key in fw)) continue
+    const r = fw[key]
+    if (!Array.isArray(r) || r.length !== 2 || !isFiniteNum(r[0]) || !isFiniteNum(r[1]) || r[0] <= 0 || r[0] > r[1]) {
+      fail(`map-3d.json falseWall.${key}: expected [min, max] with 0 < min <= max`)
+    } else if (key === 'fallenStones' && (!Number.isInteger(r[0]) || !Number.isInteger(r[1]))) {
+      fail('map-3d.json falseWall.fallenStones: range entries must be whole numbers')
     }
   }
 }
