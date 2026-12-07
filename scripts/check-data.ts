@@ -1164,9 +1164,23 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
   }
 }
 
+// 3D terrain prop material colours (map-3d.json propMaterials).
+{
+  const pm = (map3d as unknown as Record<string, unknown>).propMaterials as Record<string, unknown> | undefined
+  if (!pm || typeof pm !== "object") fail("map-3d.json propMaterials: missing")
+  else {
+    for (const key of ["wax", "brass", "chalk", "cable"]) checkColor(`map-3d.json propMaterials.${key}`, pm[key])
+    if (!isFiniteNum(pm.chalkGlow) || (pm.chalkGlow as number) < 0) fail("map-3d.json propMaterials.chalkGlow: must be a number >= 0")
+  }
+}
+
 // 3D terrain feature props (map-3d.json props). Keep in sync with src/map3d/scene/props.ts.
-const PROP_INT_KEYS = new Set(['count', 'rings', 'drums', 'chips', 'fallenStones'])
-const isGlowKey = (k: string) => k === 'glow' || k.endsWith('Glow')
+const PROP_NONNEG_INT_KEYS = new Set(['candles', 'flowers', 'chalkMarks', 'count'])
+const PROP_INT_KEYS = new Set([...PROP_NONNEG_INT_KEYS, 'rings', 'drums', 'chips', 'fallenStones'])
+const PROP_SIZE3_KEYS = new Set(['packSize', 'bootSize'])
+const isNonNegScalarKey = (k: string) =>
+  k === 'glow' || k.endsWith('Glow') || k === 'lightIntensity' || k.endsWith('Intensity')
+const isColorKey = (k: string) => k === 'color' || k.endsWith('Color')
 if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props)) {
   fail('map-3d.json: missing props section')
 } else {
@@ -1184,23 +1198,36 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
       if (k === '_note') continue
       const field = `${where}.${k}`
       const whole = PROP_INT_KEYS.has(k)
-      if (Array.isArray(v)) {
+      if (k === 'flowerColors') {
+        if (!Array.isArray(v) || v.length === 0) {
+          fail(`${field}: must be a non-empty array of [r, g, b] colours`)
+        } else {
+          for (let i = 0; i < v.length; i++) checkColor(`${field}[${i}]`, v[i])
+        }
+      } else if (isColorKey(k)) {
+        checkColor(field, v)
+      } else if (PROP_SIZE3_KEYS.has(k)) {
+        if (!Array.isArray(v) || v.length !== 3 || !v.every((n) => isFiniteNum(n) && n > 0)) {
+          fail(`${field}: expected [x, y, z] with numbers > 0`)
+        }
+      } else if (Array.isArray(v)) {
         if (v.length !== 2 || !isFiniteNum(v[0]) || !isFiniteNum(v[1]) || v[0] > v[1] || v[0] <= 0 || v[1] <= 0) {
           fail(`${field}: expected [min, max] with 0 < min <= max`)
         } else if (whole && (!Number.isInteger(v[0]) || !Number.isInteger(v[1]))) {
           fail(`${field}: range entries must be whole numbers`)
         }
       } else if (isFiniteNum(v)) {
-        if (isGlowKey(k)) {
+        if (PROP_NONNEG_INT_KEYS.has(k)) {
+          if (!Number.isInteger(v) || v < 0) fail(`${field}: must be a whole number >= 0`)
+        } else if (isNonNegScalarKey(k)) {
           if (v < 0) fail(`${field}: must be a number >= 0`)
         } else if (v <= 0) {
           fail(`${field}: must be a number > 0`)
-        }
-        if (whole && !Number.isInteger(v)) {
+        } else if (whole && !Number.isInteger(v)) {
           fail(`${field}: must be a whole number`)
         }
       } else {
-        fail(`${field}: must be a number or [min, max] range`)
+        fail(`${field}: must be a number, range, colour, or size vector`)
       }
     }
   }

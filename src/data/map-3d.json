@@ -519,6 +519,14 @@
       }
     }
   },
+  "propMaterials": {
+    "_note": "Colours for terrain prop materials (proposed; easy to tune). sRGB 0 to 1.",
+    "wax": [0.94, 0.9, 0.8],
+    "brass": [0.76, 0.58, 0.26],
+    "chalk": [0.94, 0.93, 0.9],
+    "chalkGlow": 0.14,
+    "cable": [0.22, 0.24, 0.28]
+  },
   "props": {
     "_note": "Terrain feature 3D props (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max].",
     "broken-column-field": {
@@ -548,6 +556,38 @@
       "outerRadius": 0.45,
       "lineWidth": 0.016,
       "glow": 0.35
+    },
+    "shrine-to-thils": {
+      "baseRadius": 0.3,
+      "baseHeight": 0.14,
+      "topRadius": 0.22,
+      "topHeight": 0.1,
+      "candles": 4,
+      "candleRadius": 0.025,
+      "candleHeight": [0.07, 0.12],
+      "flameColor": [1.0, 0.72, 0.38],
+      "flameGlow": 2.2,
+      "lightIntensity": 0.6,
+      "lightDistance": 1.6,
+      "flowers": 9,
+      "flowerColors": [[0.72, 0.16, 0.14], [0.92, 0.86, 0.72], [0.55, 0.36, 0.7]],
+      "chalkMarks": 3
+    },
+    "strider-remains": {
+      "packSize": [0.22, 0.12, 0.16],
+      "canvasColor": [0.78, 0.72, 0.6],
+      "ropeRadius": 0.08,
+      "lanternSize": 0.07,
+      "bootSize": [0.12, 0.07, 0.05]
+    },
+    "hanging-cables": {
+      "count": 3,
+      "radius": 0.035,
+      "top": 5,
+      "bottomClearance": [0.35, 0.6],
+      "spread": 0.18,
+      "sag": 0.12,
+      "ferruleLength": 0.05
     }
   }
 }
