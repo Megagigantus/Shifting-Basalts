@@ -55,15 +55,28 @@ interface DoorwaysConfig {
 const DOORWAYS = map3dData.doorways as unknown as DoorwaysConfig
 const SIDE_COLOR = map3dData.faces.sideColor as Vec3Tuple
 
-const LAMP_INSET = 0.8
-const LAMP_HEIGHT_FACTOR = 2 / 3
+const INNER_WALL_OFFSET = 0.5
+const LAMP_ROOM_INSET = 0.9
+const LAMP_INSET = INNER_WALL_OFFSET + LAMP_ROOM_INSET
+const LAMP_HEIGHT_FACTOR = 0.35
 const REVEAL_WALL_INSET = 0.15
-const REVEAL_CENTRE_OFFSET = -(0.5 - REVEAL_WALL_INSET)
+const REVEAL_CENTRE_OFFSET = -(INNER_WALL_OFFSET - REVEAL_WALL_INSET)
 const REVEAL_GLOW_SCALE = 0.35
 const CORBEL_HEIGHT_FACTOR = 0.65
 const CORBEL_MAX_HEIGHT = 0.34
 const CORBEL_DEPTH_FACTOR = 0.88
 const CORBEL_OVERHANG_FACTOR = 0.85
+
+const BASALT_DARKEN = 0.75
+const BASALT_NOISE_SCALE = 1.8
+const BASALT_NOISE_RANGE = 0.2
+const LINTEL_BORDER_INSET = 0.04
+const LINTEL_BORDER_HALF_WIDTH = 0.012
+const LINTEL_BORDER_DARKEN = 0.45
+const RUNE_GROOVE_THRESHOLD = 0.45
+const RUNE_GROOVE_DARKEN = 0.25
+const RUNE_CORE_THRESHOLD = RUNE_GROOVE_THRESHOLD * 0.4
+const REVEALED_RUNE_GLOW_CAP = 0.9
 
 function hashUnit(seed: number, exit: number, salt: number): number {
   let h = (Math.imul(seed | 0, 0x9e3779b1) ^ Math.imul(exit | 0, 0x85ebca77) ^ Math.imul(salt | 0, 0x2c1b3c6d)) | 0
@@ -179,7 +192,6 @@ interface DoorwayEntry {
   lintelMesh: THREE.Mesh
   corbelMeshes: THREE.Mesh[]
   revealMesh: THREE.Mesh
-  dmMarkerMesh: THREE.Mesh
   lamp: THREE.PointLight
   runeMat: THREE.MeshStandardMaterial
   runeTex: THREE.DataTexture
@@ -187,7 +199,60 @@ interface DoorwayEntry {
   runeGlowUniform: THREE.IUniform<number>
   cutAway: boolean
   revealActive: boolean
-  dmActive: boolean
+}
+
+const BASALT_VERTEX_PREAMBLE = /* glsl */ `
+varying vec3 vBasaltWorldPos;
+`
+
+const BASALT_VERTEX_BODY = /* glsl */ `#include <begin_vertex>
+  vBasaltWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+`
+
+const BASALT_FRAGMENT_PREAMBLE = /* glsl */ `
+varying vec3 vBasaltWorldPos;
+
+float basaltHash3(vec3 p) {
+  vec3 q = fract((p + vec3(1.3, 2.7, 4.1)) * vec3(0.1031, 0.1030, 0.0973));
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+
+float basaltValueNoise(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(basaltHash3(i + vec3(0.0, 0.0, 0.0)), basaltHash3(i + vec3(1.0, 0.0, 0.0)), u.x),
+        mix(basaltHash3(i + vec3(0.0, 1.0, 0.0)), basaltHash3(i + vec3(1.0, 1.0, 0.0)), u.x), u.y),
+    mix(mix(basaltHash3(i + vec3(0.0, 0.0, 1.0)), basaltHash3(i + vec3(1.0, 0.0, 1.0)), u.x),
+        mix(basaltHash3(i + vec3(0.0, 1.0, 1.0)), basaltHash3(i + vec3(1.0, 1.0, 1.0)), u.x), u.y),
+    u.z
+  );
+}
+`
+
+const BASALT_COLOR_CHUNK = /* glsl */ `#include <color_fragment>
+  float basaltTone = ${BASALT_DARKEN.toFixed(2)} * (${(1 - BASALT_NOISE_RANGE * 0.5).toFixed(2)} + ${BASALT_NOISE_RANGE.toFixed(2)} * basaltValueNoise(vBasaltWorldPos * ${BASALT_NOISE_SCALE.toFixed(2)}));
+  diffuseColor.rgb *= basaltTone;
+`
+
+function makeBasaltMaterial(): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: linearColor(SIDE_COLOR),
+    roughness: 0.85,
+    metalness: 0.05,
+  })
+  mat.customProgramCacheKey = () => 'basalt-lintel-stone-v1'
+  mat.onBeforeCompile = (s) => {
+    s.vertexShader =
+      BASALT_VERTEX_PREAMBLE +
+      s.vertexShader.replace('#include <begin_vertex>', BASALT_VERTEX_BODY)
+    s.fragmentShader =
+      BASALT_FRAGMENT_PREAMBLE +
+      s.fragmentShader.replace('#include <color_fragment>', BASALT_COLOR_CHUNK)
+  }
+  return mat
 }
 
 function makeRuneMaterial(
@@ -213,10 +278,11 @@ function makeRuneMaterial(
     uRuneGlow: runeGlowUniform,
   }
 
-  mat.customProgramCacheKey = () => 'basalt-lintel-rune-v1'
+  mat.customProgramCacheKey = () => 'basalt-lintel-rune-v2'
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms)
     s.vertexShader =
+      BASALT_VERTEX_PREAMBLE +
       /* glsl */ `
 uniform vec2 uRuneAxis;
 uniform float uLintelLength;
@@ -225,14 +291,17 @@ varying vec2 vRuneUv;
 ` +
       s.vertexShader.replace(
         '#include <begin_vertex>',
-        /* glsl */ `#include <begin_vertex>
-  vRuneUv = vec2(dot(position.xz, uRuneAxis) / uLintelLength + 0.5, 0.5 - position.y / uLintelThickness);
+        BASALT_VERTEX_BODY +
+          /* glsl */ `  vRuneUv = vec2(dot(position.xz, uRuneAxis) / uLintelLength + 0.5, 0.5 - position.y / uLintelThickness);
 `,
       )
 
     s.fragmentShader =
+      BASALT_FRAGMENT_PREAMBLE +
       /* glsl */ `
 uniform sampler2D uRuneTex;
+uniform float uLintelLength;
+uniform float uLintelThickness;
 uniform vec3 uRuneColor;
 uniform float uRuneGlow;
 varying vec2 vRuneUv;
@@ -240,19 +309,33 @@ varying vec2 vRuneUv;
       s.fragmentShader
         .replace(
           '#include <color_fragment>',
-          /* glsl */ `#include <color_fragment>
-  float runeDist = texture2D(uRuneTex, clamp(vRuneUv, 0.0, 1.0)).r;
+          BASALT_COLOR_CHUNK +
+            /* glsl */ `  float borderDistX = (0.5 - abs(vRuneUv.x - 0.5)) * uLintelLength;
+  float borderDistY = (0.5 - abs(vRuneUv.y - 0.5)) * uLintelThickness;
+  float borderDist = min(borderDistX, borderDistY);
+  float borderFw = max(fwidth(borderDist), 1e-4);
+  float borderEdge0 = max(0.0, ${LINTEL_BORDER_HALF_WIDTH.toFixed(3)} - borderFw);
+  float borderEdge1 = max(borderEdge0 + 1e-4, ${LINTEL_BORDER_HALF_WIDTH.toFixed(3)} + borderFw);
+  float borderGroove = 1.0 - smoothstep(borderEdge0, borderEdge1, abs(borderDist - ${LINTEL_BORDER_INSET.toFixed(2)}));
+  diffuseColor.rgb *= mix(1.0, ${LINTEL_BORDER_DARKEN.toFixed(2)}, borderGroove);
+
+  // Fit the inscription to the visible opening; the lintel ends sit inside the walls.
+  vec2 runeUv = vec2((vRuneUv.x - 0.5) * uLintelLength / 1.05 + 0.5, vRuneUv.y);
+  float runeDist = texture2D(uRuneTex, clamp(runeUv, 0.0, 1.0)).r;
   float runeFw = max(fwidth(runeDist), 1e-4);
-  float runeEdge0 = max(0.0, 0.45 - runeFw);
-  float runeEdge1 = max(runeEdge0 + 1e-4, min(1.0, 0.45 + runeFw));
+  float runeEdge0 = max(0.0, ${RUNE_GROOVE_THRESHOLD.toFixed(2)} - runeFw);
+  float runeEdge1 = max(runeEdge0 + 1e-4, min(1.0, ${RUNE_GROOVE_THRESHOLD.toFixed(2)} + runeFw));
   float runeGroove = 1.0 - smoothstep(runeEdge0, runeEdge1, runeDist);
-  diffuseColor.rgb *= mix(1.0, 0.2, runeGroove);
+  float coreEdge0 = max(0.0, ${RUNE_CORE_THRESHOLD.toFixed(2)} - runeFw);
+  float coreEdge1 = max(coreEdge0 + 1e-4, min(1.0, ${RUNE_CORE_THRESHOLD.toFixed(2)} + runeFw));
+  float runeCore = 1.0 - smoothstep(coreEdge0, coreEdge1, runeDist);
+  diffuseColor.rgb *= mix(1.0, ${RUNE_GROOVE_DARKEN.toFixed(2)}, runeGroove);
 `,
         )
         .replace(
           '#include <emissivemap_fragment>',
           /* glsl */ `#include <emissivemap_fragment>
-  totalEmissiveRadiance += uRuneColor * uRuneGlow * runeGroove;
+  totalEmissiveRadiance += uRuneColor * uRuneGlow * runeCore;
 `,
         )
   }
@@ -339,29 +422,15 @@ export class Doorways {
   private readonly geometries: THREE.BufferGeometry[] = []
   private readonly basaltMaterial: THREE.MeshStandardMaterial
   private readonly revealMaterial: THREE.ShaderMaterial
-  private readonly dmMarkerMaterial: THREE.MeshStandardMaterial
   private disposed = false
 
   constructor(plan: Plan, seed: number) {
-    this.basaltMaterial = new THREE.MeshStandardMaterial({
-      color: linearColor(SIDE_COLOR),
-      roughness: 0.85,
-      metalness: 0.05,
-    })
+    this.basaltMaterial = makeBasaltMaterial()
 
     this.revealMaterial = makeRevealMaterial(DOORWAYS.trueExitColor, DOORWAYS.trueExitGlow)
 
     const revealGeometry = new THREE.PlaneGeometry(1, DOORWAYS.lintelHeight)
     this.geometries.push(revealGeometry)
-
-    const dmColor = linearColor(DOORWAYS.dmMarkerColor)
-    this.dmMarkerMaterial = new THREE.MeshStandardMaterial({
-      color: dmColor,
-      emissive: dmColor,
-      emissiveIntensity: DOORWAYS.dmMarkerGlow,
-      roughness: 0.9,
-      metalness: 0,
-    })
 
     const [texW, texH] = DOORWAYS.inscriptionTexture
     const lintelLength = 1 + 2 * DOORWAYS.lintelOverhang
@@ -421,20 +490,6 @@ export class Doorways {
       const revealMesh = buildRevealSheet(spec, revealGeometry, this.revealMaterial)
       this.group.add(revealMesh)
 
-      // Quiet DM-only strip tucked along the room-facing underside edge of the lintel.
-      const markerSize = worldSize(spec.axis, spec.normal, 0.72, 0.055, 0.1)
-      const markerGeom = new THREE.BoxGeometry(markerSize[0], markerSize[1], markerSize[2])
-      this.geometries.push(markerGeom)
-      const dmMarkerMesh = new THREE.Mesh(markerGeom, this.dmMarkerMaterial)
-      const markerInset = -(DOORWAYS.lintelDepth * 0.5 - 0.03)
-      dmMarkerMesh.position.set(
-        spec.centre.x + spec.normal[0] * markerInset,
-        spec.floor + DOORWAYS.lintelHeight - 0.025,
-        spec.centre.z + spec.normal[1] * markerInset,
-      )
-      dmMarkerMesh.visible = false
-      this.group.add(dmMarkerMesh)
-
       const lamp = new THREE.PointLight(
         linearColor(DOORWAYS.lampColor),
         DOORWAYS.lampIntensity,
@@ -453,7 +508,6 @@ export class Doorways {
         lintelMesh,
         corbelMeshes,
         revealMesh,
-        dmMarkerMesh,
         lamp,
         runeMat,
         runeTex,
@@ -461,7 +515,6 @@ export class Doorways {
         runeGlowUniform,
         cutAway: false,
         revealActive: false,
-        dmActive: false,
       })
     }
   }
@@ -478,26 +531,20 @@ export class Doorways {
       const isRevealed = isTrue && revealed
       const isDm = isTrue && dm
 
-      if (isRevealed) {
-        entry.runeColorUniform.value.set(
-          DOORWAYS.trueExitColor[0],
-          DOORWAYS.trueExitColor[1],
-          DOORWAYS.trueExitColor[2],
-        )
-        entry.runeGlowUniform.value = DOORWAYS.trueExitGlow
-        entry.lamp.intensity = DOORWAYS.lampIntensity * DOORWAYS.trueExitLampBoost
-      } else {
-        entry.runeColorUniform.value.set(
-          DOORWAYS.inscriptionColor[0],
-          DOORWAYS.inscriptionColor[1],
-          DOORWAYS.inscriptionColor[2],
-        )
-        entry.runeGlowUniform.value = DOORWAYS.inscriptionGlow
-        entry.lamp.intensity = DOORWAYS.lampIntensity
-      }
+      const [color, glow, lampIntensity] = isRevealed
+        ? [
+            DOORWAYS.trueExitColor,
+            Math.min(DOORWAYS.trueExitGlow, REVEALED_RUNE_GLOW_CAP),
+            DOORWAYS.lampIntensity * DOORWAYS.trueExitLampBoost,
+          ]
+        : isDm
+          ? [DOORWAYS.dmMarkerColor, DOORWAYS.dmMarkerGlow, DOORWAYS.lampIntensity]
+          : [DOORWAYS.inscriptionColor, DOORWAYS.inscriptionGlow, DOORWAYS.lampIntensity]
 
+      entry.runeColorUniform.value.set(color[0], color[1], color[2])
+      entry.runeGlowUniform.value = glow
+      entry.lamp.intensity = lampIntensity
       entry.revealActive = isRevealed
-      entry.dmActive = isDm
       this.applyVisibility(entry)
     }
   }
@@ -525,7 +572,6 @@ export class Doorways {
 
     this.basaltMaterial.dispose()
     this.revealMaterial.dispose()
-    this.dmMarkerMaterial.dispose()
 
     for (const entry of this.entries) {
       entry.runeMat.dispose()
@@ -540,6 +586,5 @@ export class Doorways {
     entry.lintelMesh.visible = show
     for (const corbel of entry.corbelMeshes) corbel.visible = show
     entry.revealMesh.visible = show && entry.revealActive
-    entry.dmMarkerMesh.visible = show && entry.dmActive
   }
 }
