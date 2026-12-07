@@ -17,6 +17,7 @@ export type PropShape =
   | 'torus'
   | 'tube'
   | 'cone'
+  | 'glyph'
   | 'light'
 
 export type PropMaterial =
@@ -42,6 +43,12 @@ export type PropMaterial =
 
 export type RgbColor = [number, number, number]
 
+export interface RuneStrokeSpec {
+  offset: [number, number, number]
+  size: [number, number, number]
+  rotation: [number, number, number]
+}
+
 export interface PropSpec {
   id: string
   part: string
@@ -66,6 +73,8 @@ export interface PropSpec {
   torusTubeRadius?: number
   /** Per-spec sRGB colour [r, g, b] in [0, 1]. */
   color?: RgbColor
+  /** Local-space box strokes for glyph shapes. */
+  strokes?: RuneStrokeSpec[]
   /** PointLight intensity (when shape === 'light'). */
   lightIntensity?: number
   /** PointLight falloff distance (when shape === 'light'). */
@@ -171,6 +180,8 @@ interface TransitRunePairConfig {
   glyphs: number
   glyphSize: number
   glow: number
+  lightIntensity: number
+  lightDistance: number
 }
 
 interface GateGlassShardsConfig {
@@ -179,10 +190,16 @@ interface GateGlassShardsConfig {
   radius: Range
   tilt: Range
   spread: number
+  envMapIntensity: number
+  opacity: number
 }
 
 interface PoolOfRawStrideEnergyConfig {
   radius: number
+  rimRadius: number
+  rimStones: number
+  rimStoneRadius: number
+  rimStoneHeight: Range
   glow: number
   crackles: number
   lightIntensity: number
@@ -193,6 +210,8 @@ interface InvertedOvergrowthConfig {
   top: number
   blades: number
   bladeLength: Range
+  bladeWidth: Range
+  spread: number
   vines: number
   vineLength: Range
   leavesPerVine: number
@@ -216,7 +235,8 @@ interface PropsData {
 const PROPS = map3dData.props as unknown as PropsData
 const GOLD_COLOR = map3dData.gold.color as RgbColor
 const SHRINE_BASE_HEIGHT = map3dData.profiles['shrine-to-thils']?.height ?? 0.3
-const POOL_SURFACE_HEIGHT = (map3dData.profiles['pool-of-raw-stride-energy']?.height ?? -0.18) + 0.02
+const POOL_PROFILE_HEIGHT = map3dData.profiles['pool-of-raw-stride-energy']?.height ?? -0.18
+const POOL_SURFACE_HEIGHT = POOL_PROFILE_HEIGHT + 0.02
 
 // Above the tallest floor-top jitter so flat floor lines are never half hidden under a column.
 const FLOOR_RING_LIFT = map3dData.heights.floorJitter + 0.02
@@ -242,7 +262,9 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   glass: RgbColor
   strideCore: RgbColor
   strideEdge: RgbColor
+  strideRim: RgbColor
   grass: RgbColor
+  grassDeep: RgbColor
   vine: RgbColor
   stone: RgbColor
 }
@@ -259,7 +281,9 @@ const RUNE_COLOR = PROP_MATERIALS.rune
 const GLASS_COLOR = PROP_MATERIALS.glass
 const STRIDE_CORE_COLOR = PROP_MATERIALS.strideCore
 const STRIDE_EDGE_COLOR = PROP_MATERIALS.strideEdge
+const STRIDE_RIM_COLOR = PROP_MATERIALS.strideRim
 const GRASS_COLOR = PROP_MATERIALS.grass
+const GRASS_DEEP_COLOR = PROP_MATERIALS.grassDeep
 const VINE_COLOR = PROP_MATERIALS.vine
 const OPENING_COLOR = map3dData.falseWall.openingColor as RgbColor
 
@@ -1392,6 +1416,72 @@ function layoutHangingCables(
   }
 }
 
+// Normalized [x0, y0, x1, y1] stroke segments in [-0.5, 0.5] x [-0.5, 0.5] for seeded rune glyphs (2 to 4 strokes each).
+const RUNE_PATTERNS: readonly (readonly [number, number, number, number])[][] = [
+  [
+    [0, -0.5, 0, 0.5],
+    [0, 0.05, 0.48, 0.45],
+    [0, -0.25, 0.48, 0.15],
+  ],
+  [
+    [-0.2, -0.5, -0.2, 0.5],
+    [-0.2, 0.48, 0.45, 0.12],
+    [-0.2, 0.1, 0.45, -0.25],
+  ],
+  [
+    [-0.25, -0.5, -0.25, 0.5],
+    [-0.25, 0.5, 0.4, 0.15],
+    [0.4, 0.15, -0.25, -0.05],
+    [-0.1, -0.02, 0.45, -0.5],
+  ],
+  [
+    [0, -0.5, 0, 0.5],
+    [0, 0.05, -0.48, 0.48],
+    [0, 0.05, 0.48, 0.48],
+  ],
+  [
+    [0, -0.5, 0, 0.5],
+    [-0.45, 0.15, 0, 0.5],
+    [0.45, 0.15, 0, 0.5],
+  ],
+  [
+    [-0.4, 0.1, 0, 0.5],
+    [0.4, 0.1, 0, 0.5],
+    [-0.4, 0.1, 0.35, -0.5],
+    [0.4, 0.1, -0.35, -0.5],
+  ],
+  [
+    [-0.2, -0.5, -0.2, 0.5],
+    [-0.2, 0.25, 0.42, 0],
+    [-0.2, -0.25, 0.42, 0],
+  ],
+  [
+    [-0.25, -0.5, -0.25, 0.5],
+    [-0.25, 0.5, 0.4, 0.15],
+  ],
+  [
+    [-0.42, -0.5, 0.42, 0.5],
+    [-0.42, 0.5, 0.42, -0.5],
+    [0, -0.5, 0, 0.5],
+  ],
+  [
+    [-0.25, -0.5, -0.25, 0.5],
+    [-0.25, 0.5, 0.35, 0.25],
+    [0.35, 0.25, -0.25, 0],
+    [-0.25, -0.5, 0.35, -0.2],
+  ],
+  [
+    [0, -0.5, 0, 0.5],
+    [0, 0.5, 0.4, 0.25],
+    [0, -0.5, -0.4, -0.25],
+  ],
+  [
+    [-0.35, 0.5, 0.35, 0.05],
+    [0.35, 0.05, -0.35, -0.05],
+    [-0.35, -0.05, 0.35, -0.5],
+  ],
+]
+
 function layoutTransitRunePair(
   cfg: TransitRunePairConfig,
   cx: number,
@@ -1426,28 +1516,61 @@ function layoutTransitRunePair(
   }
 
   const midR = (innerRingOuter + outerRingInner) * 0.5
-  const glyphLen = Math.min(cfg.glyphSize, Math.max(0.01, outerRingInner - innerRingOuter - 0.008))
-  const glyphW = Math.max(0.006, cfg.lineWidth * 0.6)
-  const glyphH = 0.002
+  const glyphTall = Math.min(Math.max(0.05, cfg.glyphSize), Math.max(0.05, outerRingInner - innerRingOuter - 0.012))
+  const glyphWide = glyphTall * 0.62
+  const strokeW = Math.max(0.0045, cfg.lineWidth * 0.32)
+  const strokeH = 0.0025
 
   for (let i = 0; i < cfg.glyphs; i++) {
     const angle = (i / Math.max(1, cfg.glyphs)) * Math.PI * 2
     const ox = Math.cos(angle) * midR
     const oz = Math.sin(angle) * midR
-    const yaw = angle + (rnd() - 0.5) * 1.6
+    const yaw = Math.PI * 0.5 - angle + (rnd() - 0.5) * 0.12
+    const pattern = RUNE_PATTERNS[Math.floor(rnd() * RUNE_PATTERNS.length)]
+    const flip = rnd() < 0.5 ? -1 : 1
+
+    const strokes: RuneStrokeSpec[] = pattern.map(([x0, y0, x1, y1]) => {
+      const px0 = flip * x0 * glyphWide
+      const pz0 = y0 * glyphTall
+      const px1 = flip * x1 * glyphWide
+      const pz1 = y1 * glyphTall
+      const dx = px1 - px0
+      const dz = pz1 - pz0
+      const len = Math.hypot(dx, dz) + strokeW * 0.4
+      return {
+        offset: [(px0 + px1) * 0.5, 0, (pz0 + pz1) * 0.5],
+        size: [len, strokeH, strokeW],
+        rotation: [0, -Math.atan2(dz, dx), 0],
+      }
+    })
 
     out.push({
       id: 'transit-rune-pair',
       part: 'glyph',
-      shape: 'box',
+      shape: 'glyph',
       centre: [cx + ox, ringY, cz + oz],
-      size: [glyphLen, glyphH, glyphW],
+      size: [glyphWide + strokeW, strokeH, glyphTall + strokeW],
       rotation: [0, yaw, 0],
       material: 'rune',
       square,
       glow: cfg.glow,
+      strokes,
     })
   }
+
+  out.push({
+    id: 'transit-rune-pair',
+    part: 'light',
+    shape: 'light',
+    centre: [cx, ringY + 0.18, cz],
+    size: [0, 0, 0],
+    rotation: [0, 0, 0],
+    material: 'rune',
+    square,
+    color: RUNE_COLOR,
+    lightIntensity: cfg.lightIntensity,
+    lightDistance: cfg.lightDistance,
+  })
 }
 
 function layoutGateGlassShards(
@@ -1551,6 +1674,33 @@ function layoutPoolOfRawStrideEnergy(
     })
   }
 
+  // Ring of basalt hex stones framing the sunken pool inside the square.
+  const rimCount = Math.max(0, cfg.rimStones)
+  const basinBottom = floorY + POOL_PROFILE_HEIGHT
+  const rimBaseAngle = rnd() * Math.PI * 2
+  for (let i = 0; i < rimCount; i++) {
+    const angle = rimBaseAngle + (i / Math.max(1, rimCount)) * Math.PI * 2 + (rnd() - 0.5) * 0.14
+    const rawStoneR = cfg.rimStoneRadius * (0.88 + rnd() * 0.22)
+    const stoneR = Math.min(rawStoneR, SQUARE_HALF_LIMIT * 0.45)
+    const maxDist = Math.max(0, SQUARE_HALF_LIMIT - stoneR)
+    const dist = Math.min(maxDist, cfg.rimRadius * (0.97 + rnd() * 0.06))
+    const ox = Math.cos(angle) * dist
+    const oz = Math.sin(angle) * dist
+    const stoneTop = floorY + randRange(rnd, cfg.rimStoneHeight)
+    const stoneH = Math.max(0.02, stoneTop - basinBottom)
+
+    out.push({
+      id: 'pool-of-raw-stride-energy',
+      part: 'rim',
+      shape: 'hexPrism',
+      centre: [cx + ox, basinBottom + stoneH * 0.5, cz + oz],
+      size: [stoneR * 2, stoneH, stoneR * 2],
+      rotation: [0, angle + (rnd() - 0.5) * 0.4, 0],
+      material: 'basalt',
+      square,
+    })
+  }
+
   out.push({
     id: 'pool-of-raw-stride-energy',
     part: 'light',
@@ -1579,29 +1729,54 @@ function layoutInvertedOvergrowth(
   const minY = floorY + cfg.lowest
   const maxSpan = Math.max(0.05, cfg.top - cfg.lowest)
   const bladeMaxTilt = 0.12
+  const bladeThick = 0.005
+  const rotMat = new THREE.Matrix4()
+  const rotEuler = new THREE.Euler()
 
   for (let i = 0; i < cfg.blades; i++) {
-    const bladeR = 0.012 + rnd() * 0.01
-    const len = Math.min(randRange(rnd, cfg.bladeLength), maxSpan)
-    const tiltX = (rnd() * 2 - 1) * bladeMaxTilt
-    const tiltZ = (rnd() * 2 - 1) * bladeMaxTilt
+    const width = randRange(rnd, cfg.bladeWidth)
+    const halfW = width * 0.5
+    const spreadLim = Math.max(0, Math.min(cfg.spread, SQUARE_HALF_LIMIT - halfW))
+    const oxRaw = (rnd() * 2 - 1) * spreadLim
+    const ozRaw = (rnd() * 2 - 1) * spreadLim
+    const edgeT = clamp(Math.max(Math.abs(oxRaw), Math.abs(ozRaw)) / Math.max(0.01, spreadLim), 0, 1)
+    const lenFactor = clamp(rnd() * 0.45 + (0.2 + 0.8 * edgeT) * 0.55, 0, 1)
+    const len = Math.min(lerp(cfg.bladeLength[0], cfg.bladeLength[1], lenFactor), maxSpan)
+
+    const clearanceX = Math.max(0, SQUARE_HALF_LIMIT - Math.abs(oxRaw) - halfW)
+    const clearanceZ = Math.max(0, SQUARE_HALF_LIMIT - Math.abs(ozRaw) - halfW)
+    const maxTiltForPos = Math.min(
+      bladeMaxTilt,
+      Math.min(clearanceX, clearanceZ) / Math.max(0.1, len * 0.5 * 2.05),
+    )
+    const tiltX = (rnd() * 2 - 1) * maxTiltForPos
+    const tiltZ = (rnd() * 2 - 1) * maxTiltForPos
     const yaw = rnd() * Math.PI * 2
-    const bladeHoriz = bladeR + len * 0.5 * Math.sin(bladeMaxTilt * Math.SQRT2)
-    const bladeLim = Math.max(0, SQUARE_HALF_LIMIT - bladeHoriz)
-    const ox = (rnd() * 2 - 1) * bladeLim
-    const oz = (rnd() * 2 - 1) * bladeLim
+    const rot: [number, number, number] = [Math.PI + tiltX, yaw, tiltZ]
+
+    rotEuler.set(rot[0], rot[1], rot[2])
+    rotMat.makeRotationFromEuler(rotEuler)
+    const me = rotMat.elements
+    const hx = 0.5 * len * Math.abs(me[4]) + halfW * Math.hypot(me[0], me[8])
+    const hz = 0.5 * len * Math.abs(me[6]) + halfW * Math.hypot(me[2], me[10])
+    const oxLim = Math.max(0, SQUARE_HALF_LIMIT - hx)
+    const ozLim = Math.max(0, SQUARE_HALF_LIMIT - hz)
+    const ox = clamp(oxRaw, -oxLim, oxLim)
+    const oz = clamp(ozRaw, -ozLim, ozLim)
     const centreY = Math.max(minY + len * 0.5, topY - len * 0.5)
+    const isDeep = rnd() < 0.34
 
     out.push({
       id: 'inverted-overgrowth',
       part: 'blade',
       shape: 'cone',
       centre: [cx + ox, centreY, cz + oz],
-      size: [bladeR * 2, len, bladeR * 2],
-      rotation: [Math.PI + tiltX, yaw, tiltZ],
+      size: [width, len, bladeThick],
+      rotation: rot,
       material: 'grass',
       square,
       segments: 4,
+      color: isDeep ? GRASS_DEEP_COLOR : GRASS_COLOR,
     })
   }
 
@@ -1643,20 +1818,24 @@ function layoutInvertedOvergrowth(
     })
 
     const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)))
+    const pairCount = Math.max(1, Math.ceil(cfg.leavesPerVine / 2))
     for (let j = 0; j < cfg.leavesPerVine; j++) {
-      const t = (j + 0.8) / (cfg.leavesPerVine + 0.6)
+      const pairIdx = Math.floor(j / 2)
+      const side = j % 2 === 0 ? 1 : -1
+      const t = (pairIdx + 0.65) / (pairCount + 0.4)
       const stemPt = curve.getPoint(t)
-      const leafLen = 0.06 + rnd() * 0.025
-      const leafWid = 0.032 + rnd() * 0.015
+      const leafLen = 0.075 + rnd() * 0.03
+      const leafWid = 0.038 + rnd() * 0.015
       const leafThick = 0.004
-      const leafYaw = angle + j * 2.1 + (rnd() - 0.5) * 0.6
-      const leafRoll = (rnd() * 2 - 1) * 0.45
-      const leafPitch = (rnd() * 2 - 1) * 0.35
-      const leafMaxR = 0.5 * Math.hypot(leafLen, leafWid) + 0.005
-      const leafLim = Math.max(0, SQUARE_HALF_LIMIT - leafMaxR)
-      const lx = clamp(stemPt.x - cx + Math.cos(leafYaw) * (vineR + leafLen * 0.32), -leafLim, leafLim)
-      const lz = clamp(stemPt.z - cz + Math.sin(leafYaw) * (vineR + leafLen * 0.32), -leafLim, leafLim)
-      const ly = Math.max(minY + leafMaxR, stemPt.y)
+      const baseYaw = angle + pairIdx * 1.15
+      const leafYaw = baseYaw + (side === 1 ? 0 : Math.PI) + (rnd() - 0.5) * 0.35
+      const leafRoll = side * (0.25 + rnd() * 0.3)
+      const leafPitch = (rnd() * 2 - 1) * 0.3
+      const leafHalfBound = 0.5 * Math.hypot(leafLen, leafWid) + leafThick * 0.5 + 0.002
+      const leafLim = Math.max(0, SQUARE_HALF_LIMIT - leafHalfBound)
+      const lx = clamp(stemPt.x - cx + Math.cos(leafYaw) * (vineR + leafLen * 0.34), -leafLim, leafLim)
+      const lz = clamp(stemPt.z - cz + Math.sin(leafYaw) * (vineR + leafLen * 0.34), -leafLim, leafLim)
+      const ly = Math.max(minY + leafHalfBound, stemPt.y)
 
       out.push({
         id: 'inverted-overgrowth',
@@ -1810,11 +1989,85 @@ function makeGoldMaterial(glow: number, isFlat: boolean): THREE.MeshStandardMate
   })
 }
 
+function makeGlassEnvMap(): THREE.DataTexture {
+  const width = 64
+  const height = 32
+  const data = new Uint8Array(width * height * 4)
+
+  const patches: { dir: [number, number, number]; color: RgbColor; power: number; strength: number }[] = [
+    { dir: [0.68, 0.36, -0.64], color: [0.68, 0.5, 0.98], power: 5, strength: 0.72 },
+    { dir: [-0.78, -0.22, 0.58], color: [0.62, 0.45, 0.96], power: 5, strength: 0.58 },
+    { dir: [-0.58, 0.42, 0.69], color: [0.3, 0.85, 0.88], power: 5, strength: 0.7 },
+    { dir: [0.42, -0.34, 0.84], color: [0.28, 0.78, 0.86], power: 5, strength: 0.56 },
+    { dir: [0.22, 0.7, 0.68], color: [0.98, 0.78, 0.4], power: 6, strength: 0.68 },
+    { dir: [-0.46, 0.22, -0.86], color: [0.95, 0.74, 0.36], power: 6, strength: 0.54 },
+  ]
+  for (const p of patches) {
+    const len = Math.hypot(p.dir[0], p.dir[1], p.dir[2]) || 1
+    p.dir[0] /= len
+    p.dir[1] /= len
+    p.dir[2] /= len
+  }
+
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height
+    const theta = (1 - v) * Math.PI
+    const sinT = Math.sin(theta)
+    const dy = Math.cos(theta)
+
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width
+      const phi = u * Math.PI * 2
+      const dx = sinT * Math.cos(phi)
+      const dz = sinT * Math.sin(phi)
+
+      // Dark navy base field.
+      let r = 0.04
+      let g = 0.06
+      let b = 0.14
+
+      // Soft bright bands for crisp glass reflections.
+      const band1 = Math.exp(-Math.pow((dy - 0.52) / 0.14, 2)) * (0.45 + 0.55 * Math.max(0, dx * 0.6 + dz * 0.8))
+      const band2 = Math.exp(-Math.pow((dy + 0.14 - dx * 0.32) / 0.11, 2)) * 0.52
+      const bandLight = band1 * 0.72 + band2 * 0.42
+      r += 0.84 * bandLight
+      g += 0.91 * bandLight
+      b += 1.0 * bandLight
+
+      // Pale violet, teal, and gold patches so iridescence shows colour shifts.
+      for (const p of patches) {
+        const dot = Math.max(0, dx * p.dir[0] + dy * p.dir[1] + dz * p.dir[2])
+        const w = Math.pow(dot, p.power) * p.strength
+        r += p.color[0] * w
+        g += p.color[1] * w
+        b += p.color[2] * w
+      }
+
+      const idx = (y * width + x) * 4
+      data[idx] = Math.round(clamp(r, 0, 1) * 255)
+      data[idx + 1] = Math.round(clamp(g, 0, 1) * 255)
+      data[idx + 2] = Math.round(clamp(b, 0, 1) * 255)
+      data[idx + 3] = 255
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat)
+  tex.mapping = THREE.EquirectangularReflectionMapping
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.magFilter = THREE.LinearFilter
+  tex.minFilter = THREE.LinearFilter
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.needsUpdate = true
+  return tex
+}
+
 /** Three.js meshes and lights for terrain feature props, sharing geometries and materials and disposing all GPU resources. */
 export class TerrainProps {
   readonly group = new THREE.Group()
   private readonly geometries: THREE.BufferGeometry[] = []
   private readonly materials: THREE.Material[] = []
+  private readonly textures: THREE.Texture[] = []
   private readonly lights: THREE.Light[] = []
   private disposed = false
 
@@ -1836,8 +2089,9 @@ export class TerrainProps {
     let ropeMat: THREE.MeshStandardMaterial | null = null
     let lanternGlassMat: THREE.MeshStandardMaterial | null = null
     let glassMat: THREE.MeshPhysicalMaterial | null = null
-    let grassMat: THREE.MeshStandardMaterial | null = null
+    let glassEnvMap: THREE.DataTexture | null = null
     let vineMat: THREE.MeshStandardMaterial | null = null
+    const grassMats = new Map<string, THREE.MeshStandardMaterial>()
     const goldMats = new Map<string, THREE.MeshStandardMaterial>()
     const flameMats = new Map<string, THREE.MeshBasicMaterial>()
     const canvasMats = new Map<string, THREE.MeshStandardMaterial>()
@@ -2114,16 +2368,30 @@ export class TerrainProps {
       return m
     }
 
+    const getGlassEnvMap = (): THREE.DataTexture => {
+      if (!glassEnvMap) {
+        glassEnvMap = makeGlassEnvMap()
+        this.textures.push(glassEnvMap)
+      }
+      return glassEnvMap
+    }
+
     const getGlassMat = (): THREE.MeshPhysicalMaterial => {
       if (!glassMat) {
+        const glassCfg = PROPS['gate-glass-shards']
         glassMat = new THREE.MeshPhysicalMaterial({
           color: srgbColor(GLASS_COLOR),
-          roughness: 0.1,
-          metalness: 0,
+          roughness: 0.08,
+          metalness: 0.05,
+          ior: 1.5,
+          reflectivity: 0.9,
           iridescence: 1,
           iridescenceIOR: 1.3,
+          iridescenceThicknessRange: [180, 560],
+          envMap: getGlassEnvMap(),
+          envMapIntensity: glassCfg?.envMapIntensity ?? 1.4,
           transparent: true,
-          opacity: 0.75,
+          opacity: glassCfg?.opacity ?? 0.55,
           flatShading: true,
         })
         this.materials.push(glassMat)
@@ -2137,10 +2405,11 @@ export class TerrainProps {
       if (!m) {
         const core = srgbColor(STRIDE_CORE_COLOR)
         const edge = srgbColor(STRIDE_EDGE_COLOR)
+        const rim = srgbColor(STRIDE_RIM_COLOR)
         m = new THREE.ShaderMaterial({
-          transparent: true,
+          transparent: false,
           blending: THREE.NormalBlending,
-          depthWrite: false,
+          depthWrite: true,
           toneMapped: true,
           polygonOffset: true,
           polygonOffsetFactor: -2,
@@ -2148,6 +2417,7 @@ export class TerrainProps {
           uniforms: {
             uCoreColor: { value: new THREE.Vector3(core.r, core.g, core.b) },
             uEdgeColor: { value: new THREE.Vector3(edge.r, edge.g, edge.b) },
+            uRimColor: { value: new THREE.Vector3(rim.r, rim.g, rim.b) },
             uGlow: { value: glow },
           },
           vertexShader: /* glsl */ `
@@ -2160,6 +2430,7 @@ export class TerrainProps {
           fragmentShader: /* glsl */ `
             uniform vec3 uCoreColor;
             uniform vec3 uEdgeColor;
+            uniform vec3 uRimColor;
             uniform float uGlow;
             varying vec2 vPos;
 
@@ -2169,13 +2440,15 @@ export class TerrainProps {
               float swirl1 = 0.5 + 0.5 * sin(a * 3.0 + r * 9.0 + sin(a * 2.0 - r * 4.0) * 0.8);
               float swirl2 = 0.5 + 0.5 * cos(a * 5.0 - r * 6.5);
               float swirl = mix(swirl1, swirl2, 0.35);
-              float radialT = smoothstep(0.06, 0.86, r);
-              float band = (swirl - 0.5) * 0.28 * smoothstep(0.08, 0.45, r) * (1.0 - smoothstep(0.75, 1.0, r));
-              float colorT = clamp(radialT - band, 0.0, 1.0);
-              vec3 col = mix(uCoreColor, uEdgeColor, colorT);
-              float boost = 1.0 + 0.16 * swirl * (1.0 - smoothstep(0.3, 0.95, r));
-              float alpha = 1.0 - smoothstep(0.76, 1.0, r);
-              gl_FragColor = vec4(col * (uGlow * boost), alpha);
+
+              float coreFactor = 1.0 - smoothstep(0.05, 0.31, r + (swirl - 0.5) * 0.04);
+              float rimFactor = smoothstep(0.68, 0.94, r);
+
+              vec3 baseCol = mix(uEdgeColor, uCoreColor, coreFactor);
+              vec3 col = mix(baseCol, uRimColor, rimFactor);
+              float midSwirl = 0.85 + 0.25 * swirl;
+              float brightness = mix(0.62 * midSwirl, 1.05, coreFactor) * (1.0 - 0.42 * rimFactor);
+              gl_FragColor = vec4(col * (uGlow * brightness), 1.0);
             }
           `,
         })
@@ -2203,16 +2476,20 @@ export class TerrainProps {
       return m
     }
 
-    const getGrassMat = (): THREE.MeshStandardMaterial => {
-      if (!grassMat) {
-        grassMat = new THREE.MeshStandardMaterial({
-          color: srgbColor(GRASS_COLOR),
+    const getGrassMat = (color: RgbColor): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = grassMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
           roughness: 0.78,
           metalness: 0,
+          side: THREE.DoubleSide,
         })
-        this.materials.push(grassMat)
+        grassMats.set(key, m)
+        this.materials.push(m)
       }
-      return grassMat
+      return m
     }
 
     const getVineMat = (): THREE.MeshStandardMaterial => {
@@ -2276,7 +2553,7 @@ export class TerrainProps {
         case 'strideCrackle':
           return getStrideCrackleMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6)
         case 'grass':
-          return getGrassMat()
+          return getGrassMat(spec.color ?? GRASS_COLOR)
         case 'vine':
           return getVineMat()
         case 'opening':
@@ -2312,6 +2589,26 @@ export class TerrainProps {
         spec.material === 'stride' ||
         spec.material === 'strideCrackle'
       const material = resolveMaterial(spec, isFlat)
+
+      if (spec.shape === 'glyph') {
+        const glyphGroup = new THREE.Group()
+        glyphGroup.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
+        glyphGroup.rotation.set(spec.rotation[0], spec.rotation[1], spec.rotation[2])
+        glyphGroup.userData.noGBuffer = true
+        const box = getBoxGeom()
+        for (const stroke of spec.strokes ?? []) {
+          const strokeMesh = new THREE.Mesh(box, material)
+          strokeMesh.position.set(stroke.offset[0], stroke.offset[1], stroke.offset[2])
+          strokeMesh.rotation.set(stroke.rotation[0], stroke.rotation[1], stroke.rotation[2])
+          strokeMesh.scale.set(stroke.size[0], stroke.size[1], stroke.size[2])
+          strokeMesh.castShadow = false
+          strokeMesh.receiveShadow = true
+          strokeMesh.userData.noGBuffer = true
+          glyphGroup.add(strokeMesh)
+        }
+        this.group.add(glyphGroup)
+        continue
+      }
 
       let geometry: THREE.BufferGeometry
       let scale: [number, number, number] = [1, 1, 1]
@@ -2399,16 +2696,18 @@ export class TerrainProps {
     }
   }
 
-  /** Free all shared geometries, materials, and lights. */
+  /** Free all shared geometries, materials, textures, and lights. */
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
     this.group.clear()
     for (const g of this.geometries) g.dispose()
     for (const m of this.materials) m.dispose()
+    for (const t of this.textures) t.dispose()
     for (const l of this.lights) l.dispose()
     this.geometries.length = 0
     this.materials.length = 0
+    this.textures.length = 0
     this.lights.length = 0
   }
 }

@@ -531,10 +531,12 @@
     "lanternGlass": [0.95, 0.85, 0.6],
     "lanternGlassGlow": 0.16,
     "rune": [1.0, 0.86, 0.55],
-    "glass": [0.86, 0.92, 0.96],
+    "glass": [0.76, 0.86, 0.94],
     "strideCore": [0.92, 0.94, 1.0],
-    "strideEdge": [0.5, 0.42, 1.0],
+    "strideEdge": [0.34, 0.2, 0.98],
+    "strideRim": [0.13, 0.06, 0.4],
     "grass": [0.72, 0.6, 0.22],
+    "grassDeep": [0.48, 0.39, 0.12],
     "vine": [0.42, 0.45, 0.16],
     "stone": [0.36, 0.41, 0.47]
   },
@@ -624,22 +626,30 @@
       "bandLength": 0.032
     },
     "transit-rune-pair": {
-      "outerRadius": 0.42,
-      "innerRadius": 0.3,
-      "lineWidth": 0.02,
+      "outerRadius": 0.43,
+      "innerRadius": 0.28,
+      "lineWidth": 0.018,
       "glyphs": 10,
-      "glyphSize": 0.045,
-      "glow": 1.3
+      "glyphSize": 0.068,
+      "glow": 1.45,
+      "lightIntensity": 0.45,
+      "lightDistance": 1.6
     },
     "gate-glass-shards": {
       "count": [8, 11],
       "height": [0.18, 0.33],
       "radius": [0.06, 0.1],
       "tilt": [0.2, 0.7],
-      "spread": 0.36
+      "spread": 0.36,
+      "envMapIntensity": 1.4,
+      "opacity": 0.55
     },
     "pool-of-raw-stride-energy": {
-      "radius": 0.42,
+      "radius": 0.365,
+      "rimRadius": 0.415,
+      "rimStones": 9,
+      "rimStoneRadius": 0.06,
+      "rimStoneHeight": [0.04, 0.065],
       "glow": 1.0,
       "crackles": 5,
       "lightIntensity": 0.5,
@@ -648,10 +658,12 @@
     "inverted-overgrowth": {
       "top": 3.2,
       "blades": 140,
-      "bladeLength": [0.25, 0.7],
+      "bladeLength": [0.45, 1.45],
+      "bladeWidth": [0.02, 0.035],
+      "spread": 0.45,
       "vines": 9,
-      "vineLength": [0.8, 1.5],
-      "leavesPerVine": 6,
+      "vineLength": [1.15, 1.58],
+      "leavesPerVine": 10,
       "lowest": 1.6
     }
   },

@@ -1171,7 +1171,7 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
   const pm = (map3d as unknown as Record<string, unknown>).propMaterials as Record<string, unknown> | undefined
   if (!pm || typeof pm !== "object") fail("map-3d.json propMaterials: missing")
   else {
-    for (const key of ["wax", "brass", "chalk", "cable", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "grass", "vine", "stone"]) {
+    for (const key of ["wax", "brass", "chalk", "cable", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "vine", "stone"]) {
       checkColor(`map-3d.json propMaterials.${key}`, pm[key])
     }
     if (!isFiniteNum(pm.chalkGlow) || (pm.chalkGlow as number) < 0) fail("map-3d.json propMaterials.chalkGlow: must be a number >= 0")
@@ -1182,7 +1182,7 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
 }
 
 // 3D terrain feature props (map-3d.json props). Keep in sync with src/map3d/scene/props.ts.
-const PROP_NONNEG_INT_KEYS = new Set(['candles', 'flowers', 'chalkMarks', 'count', 'glyphs', 'crackles', 'blades', 'vines', 'leavesPerVine', 'bandCount'])
+const PROP_NONNEG_INT_KEYS = new Set(['candles', 'flowers', 'chalkMarks', 'count', 'glyphs', 'crackles', 'rimStones', 'blades', 'vines', 'leavesPerVine', 'bandCount'])
 const PROP_INT_KEYS = new Set([...PROP_NONNEG_INT_KEYS, 'rings', 'drums', 'chips', 'fallenStones', 'ropeLoops', 'frayCount'])
 const PROP_SIZE3_KEYS = new Set(['packSize', 'bootSize'])
 const isNonNegScalarKey = (k: string) =>
@@ -1261,6 +1261,51 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
       if (isFiniteNum(maxTilt) && maxTilt > Math.PI * 0.5) {
         fail(`map-3d.json props "collapsed-archway".${tiltKey}: must be <= pi/2`)
       }
+    }
+  }
+  const trp = extra.props['transit-rune-pair'] as Record<string, unknown> | undefined
+  if (trp && typeof trp === 'object') {
+    for (const reqKey of ['glyphSize', 'lightIntensity', 'lightDistance']) {
+      if (!(reqKey in trp)) fail(`map-3d.json props "transit-rune-pair": missing ${reqKey}`)
+    }
+    if (isFiniteNum(trp.glyphSize) && trp.glyphSize < 0.05) {
+      fail('map-3d.json props "transit-rune-pair".glyphSize: must be >= 0.05')
+    }
+  }
+  const ggs = extra.props['gate-glass-shards'] as Record<string, unknown> | undefined
+  if (ggs && typeof ggs === 'object') {
+    for (const reqKey of ['envMapIntensity', 'opacity']) {
+      if (!(reqKey in ggs)) fail(`map-3d.json props "gate-glass-shards": missing ${reqKey}`)
+    }
+    if (isFiniteNum(ggs.opacity) && (ggs.opacity <= 0 || ggs.opacity > 1)) {
+      fail('map-3d.json props "gate-glass-shards".opacity: must be > 0 and <= 1')
+    }
+  }
+  const pool = extra.props['pool-of-raw-stride-energy'] as Record<string, unknown> | undefined
+  if (pool && typeof pool === 'object') {
+    for (const reqKey of ['rimRadius', 'rimStones', 'rimStoneRadius', 'rimStoneHeight']) {
+      if (!(reqKey in pool)) fail(`map-3d.json props "pool-of-raw-stride-energy": missing ${reqKey}`)
+    }
+    if (isFiniteNum(pool.rimStones) && (pool.rimStones < 8 || pool.rimStones > 10)) {
+      fail('map-3d.json props "pool-of-raw-stride-energy".rimStones: must be from 8 to 10')
+    }
+    if (isFiniteNum(pool.rimRadius) && isFiniteNum(pool.rimStoneRadius) && pool.rimRadius + pool.rimStoneRadius > 0.495) {
+      fail('map-3d.json props "pool-of-raw-stride-energy": rimRadius + rimStoneRadius must be <= 0.495')
+    }
+    if (isFiniteNum(pool.radius) && isFiniteNum(pool.rimRadius) && pool.radius >= pool.rimRadius) {
+      fail('map-3d.json props "pool-of-raw-stride-energy": radius must be < rimRadius')
+    }
+  }
+  const io = extra.props['inverted-overgrowth'] as Record<string, unknown> | undefined
+  if (io && typeof io === 'object') {
+    for (const reqKey of ['bladeWidth', 'spread']) {
+      if (!(reqKey in io)) fail(`map-3d.json props "inverted-overgrowth": missing ${reqKey}`)
+    }
+    if (isFiniteNum(io.spread) && io.spread > 0.495) {
+      fail('map-3d.json props "inverted-overgrowth".spread: must be <= 0.495')
+    }
+    if (isFiniteNum(io.top) && isFiniteNum(io.lowest) && io.top <= io.lowest) {
+      fail('map-3d.json props "inverted-overgrowth": top must be > lowest')
     }
   }
 }

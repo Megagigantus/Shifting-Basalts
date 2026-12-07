@@ -330,7 +330,7 @@ function specVerticalHalfSize(spec: PropSpec): number {
 }
 
 function specHorizontalHalfSizes(spec: PropSpec): [number, number] {
-  if (spec.shape === 'box') {
+  if (spec.shape === 'box' || spec.shape === 'glyph') {
     const [ex, , ez] = boxRotatedHalfExtents(spec)
     return [ex, ez]
   }
@@ -691,7 +691,7 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
     }
   })
 
-  it('gives transit-rune-pair two identical runes, one per piece, each with exactly glyphs glyph parts', () => {
+  it('gives transit-rune-pair two identical runes, one per piece, each with glyphs rune groups and one light', () => {
     const cfg = map3dData.props['transit-rune-pair']
     for (let seed = 220; seed <= 223; seed++) {
       const { look, plan } = makePropsRoom(seed, ['transit-rune-pair'])
@@ -707,8 +707,18 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
         const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
         const rings = sqSpecs.filter((s) => s.shape === 'ring')
         const glyphs = sqSpecs.filter((s) => s.part === 'glyph')
+        const lights = sqSpecs.filter((s) => s.shape === 'light')
         expect(rings).toHaveLength(2)
         expect(glyphs).toHaveLength(cfg.glyphs)
+        expect(lights).toHaveLength(1)
+        expect(lights[0].lightIntensity).toBeCloseTo(cfg.lightIntensity, 6)
+        expect(lights[0].lightDistance).toBeCloseTo(cfg.lightDistance, 6)
+        for (const g of glyphs) {
+          expect(g.shape).toBe('glyph')
+          expect(g.strokes?.length).toBeGreaterThanOrEqual(2)
+          expect(g.strokes?.length).toBeLessThanOrEqual(4)
+          expect(g.size[2]).toBeGreaterThanOrEqual(0.05)
+        }
         return sqSpecs.map((s) => ({
           part: s.part,
           shape: s.shape,
@@ -721,6 +731,9 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
           size: s.size,
           rotation: s.rotation,
           innerRadius: s.innerRadius,
+          strokes: s.strokes,
+          lightIntensity: s.lightIntensity,
+          lightDistance: s.lightDistance,
         }))
       })
 
@@ -754,7 +767,7 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
     }
   })
 
-  it('gives pool-of-raw-stride-energy one light, crackles, and its disc at the profile height', () => {
+  it('gives pool-of-raw-stride-energy one light, crackles, rim stones inside 0.495, and its disc at the profile height', () => {
     const cfg = map3dData.props['pool-of-raw-stride-energy']
     const profileHeight = map3dData.profiles['pool-of-raw-stride-energy'].height
     for (let seed = 240; seed <= 245; seed++) {
@@ -763,31 +776,48 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
       const squares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'pool-of-raw-stride-energy')
       expect(squares.length).toBeGreaterThan(0)
 
+      const half = plan.n / 2
       for (const sqPiece of squares) {
         const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+        const cx = sqPiece.x - half + 0.5
+        const cz = sqPiece.y - half + 0.5
         const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
         const lights = sqSpecs.filter((s) => s.shape === 'light')
         const discs = sqSpecs.filter((s) => s.shape === 'disc')
         const crackles = sqSpecs.filter((s) => s.shape === 'tube')
+        const rimParts = sqSpecs.filter((s) => s.part === 'rim')
 
         expect(lights).toHaveLength(1)
         expect(discs).toHaveLength(1)
         expect(crackles).toHaveLength(cfg.crackles)
         expect(discs[0].centre[1]).toBeCloseTo(sq.h + profileHeight + 0.02, 6)
+        expect(rimParts.length).toBeGreaterThanOrEqual(8)
+        expect(rimParts.length).toBeLessThanOrEqual(10)
+        expect(rimParts).toHaveLength(cfg.rimStones)
+        for (const rim of rimParts) {
+          expect(rim.shape).toBe('hexPrism')
+          expect(rim.material).toBe('basalt')
+          const outerEdge = Math.hypot(rim.centre[0] - cx, rim.centre[2] - cz) + rim.size[0] * 0.5
+          expect(outerEdge).toBeLessThanOrEqual(0.495 + 1e-6)
+        }
       }
     }
   })
 
-  it('keeps every inverted-overgrowth piece at or above sq.h + lowest with exact blades and vines', () => {
+  it('keeps every inverted-overgrowth piece at or above sq.h + lowest with exact blades, grassDeep depth, and vines', () => {
     const cfg = map3dData.props['inverted-overgrowth']
+    const deepColor = map3dData.propMaterials.grassDeep
     for (let seed = 250; seed <= 255; seed++) {
       const { look, plan } = makePropsRoom(seed, ['inverted-overgrowth'])
       const specs = propLayout(plan, look, look.seed)
       const squares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'inverted-overgrowth')
       expect(squares.length).toBeGreaterThan(0)
 
+      const half = plan.n / 2
       for (const sqPiece of squares) {
         const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+        const cx = sqPiece.x - half + 0.5
+        const cz = sqPiece.y - half + 0.5
         const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
         const blades = sqSpecs.filter((s) => s.part === 'blade')
         const vines = sqSpecs.filter((s) => s.part === 'vine' && s.shape === 'tube')
@@ -796,6 +826,25 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
         expect(blades).toHaveLength(cfg.blades)
         expect(vines).toHaveLength(cfg.vines)
         expect(leaves).toHaveLength(cfg.vines * cfg.leavesPerVine)
+
+        let deepCount = 0
+        let maxSpread = 0
+        for (const blade of blades) {
+          expect(blade.size[0]).toBeGreaterThanOrEqual(cfg.bladeWidth[0] - 1e-6)
+          expect(blade.size[0]).toBeLessThanOrEqual(cfg.bladeWidth[1] + 1e-6)
+          if (
+            blade.color &&
+            Math.abs(blade.color[0] - deepColor[0]) < 1e-6 &&
+            Math.abs(blade.color[1] - deepColor[1]) < 1e-6 &&
+            Math.abs(blade.color[2] - deepColor[2]) < 1e-6
+          ) {
+            deepCount++
+          }
+          maxSpread = Math.max(maxSpread, Math.abs(blade.centre[0] - cx), Math.abs(blade.centre[2] - cz))
+        }
+        expect(deepCount).toBeGreaterThan(blades.length * 0.15)
+        expect(deepCount).toBeLessThan(blades.length * 0.55)
+        expect(maxSpread).toBeGreaterThanOrEqual(0.35)
 
         for (const spec of sqSpecs) {
           if (spec.shape === 'tube') {
@@ -838,6 +887,26 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
         continue
       }
 
+      if (spec.shape === 'glyph') {
+        const glyphGroup = child as THREE.Group
+        expect(glyphGroup).toBeInstanceOf(THREE.Group)
+        expect(glyphGroup.userData.noGBuffer).toBe(true)
+        expect(glyphGroup.children.length).toBeGreaterThanOrEqual(2)
+        expect(glyphGroup.children.length).toBeLessThanOrEqual(4)
+        for (const strokeChild of glyphGroup.children) {
+          const strokeMesh = strokeChild as THREE.Mesh
+          expect(strokeMesh).toBeInstanceOf(THREE.Mesh)
+          const mat = strokeMesh.material as THREE.MeshStandardMaterial
+          expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial)
+          expect(mat.toneMapped).toBe(true)
+          expect(mat.polygonOffset).toBe(true)
+          expect(mat.envMap).toBeNull()
+          expect(strokeMesh.castShadow).toBe(false)
+          expect(strokeMesh.userData.noGBuffer).toBe(true)
+        }
+        continue
+      }
+
       const mesh = child as THREE.Mesh
       expect(mesh).toBeInstanceOf(THREE.Mesh)
       if (spec.material === 'rune') {
@@ -845,6 +914,7 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
         expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial)
         expect(mat.toneMapped).toBe(true)
         expect(mat.polygonOffset).toBe(true)
+        expect(mat.envMap).toBeNull()
         expect(mesh.castShadow).toBe(false)
         expect(mesh.userData.noGBuffer).toBe(true)
       } else if (spec.material === 'glass') {
@@ -853,7 +923,12 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
         expect(mat.iridescence).toBe(1)
         expect(mat.iridescenceIOR).toBe(1.3)
         expect(mat.transparent).toBe(true)
+        expect(mat.opacity).toBeCloseTo(map3dData.props['gate-glass-shards'].opacity, 6)
         expect(mat.flatShading).toBe(true)
+        expect(mat.envMap).toBeInstanceOf(THREE.DataTexture)
+        expect(mat.envMap?.mapping).toBe(THREE.EquirectangularReflectionMapping)
+        expect(mat.envMap?.colorSpace).toBe(THREE.SRGBColorSpace)
+        expect(mat.envMapIntensity).toBeCloseTo(map3dData.props['gate-glass-shards'].envMapIntensity, 6)
         expect(mat.emissive.r + mat.emissive.g + mat.emissive.b).toBe(0)
         expect(mesh.castShadow).toBe(true)
         expect(mesh.receiveShadow).toBe(true)
@@ -862,6 +937,8 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
         const mat = mesh.material as THREE.ShaderMaterial
         expect(mat).toBeInstanceOf(THREE.ShaderMaterial)
         expect(mat.blending).toBe(THREE.NormalBlending)
+        expect(mat.transparent).toBe(false)
+        expect(mat.uniforms.uRimColor).toBeDefined()
         expect(mat.toneMapped).toBe(true)
         expect(mesh.castShadow).toBe(false)
         expect(mesh.userData.noGBuffer).toBe(true)
@@ -875,6 +952,10 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
       } else {
         const mat = mesh.material as THREE.MeshStandardMaterial
         expect(mat).toBeInstanceOf(THREE.MeshStandardMaterial)
+        expect(mat.envMap).toBeNull()
+        if (spec.material === 'grass') {
+          expect(mat.side).toBe(THREE.DoubleSide)
+        }
         expect(mat.emissive.r + mat.emissive.g + mat.emissive.b).toBe(0)
         expect(mesh.castShadow).toBe(true)
         expect(mesh.receiveShadow).toBe(true)
