@@ -382,7 +382,7 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v16-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v17-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.vertexShader =
       'varying vec3 vSideTan;\n' +
@@ -407,6 +407,7 @@ uniform vec4 uDark[DARK_MAX];
 uniform int uDarkCount;
 uniform float uDarkStone, uDarkGridKeep, uDarkEdge;
 uniform float uFloorRough, uGridWidth, uGridStrength;
+uniform vec3 uWallCapTone;
 uniform vec3 uDarkColor;
 varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying float vRimDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz; varying vec2 vSide; flat varying float vFace; varying vec3 vSideTan;
 float veinLineF; float veinSpecF; float groutF; vec3 veinEmF; float voidFadeF; float voidBlackF; float pitHazeF;
@@ -690,7 +691,7 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   float chipFresh = clamp(vWear.y * (isCham + isSide * 0.5 + isTop * 0.3), 0.0, 1.0);
   col = mix(col, col * 1.18 + vec3(0.02, 0.024, 0.028), chipFresh * 0.75);
   // Walls sit darker than the floor so the walkable stone reads first.
-  col *= mix(vec3(1.0), vec3(0.24, 0.29, 0.36), wallF * (isTop + isCham));
+  col *= mix(vec3(1.0), uWallCapTone, wallF * (isTop + isCham));
 #ifdef DETAIL_GROUT
   float chamGrout = isCham * smoothstep(1.0 - uGroutEdge, 1.0, vGrout);
   float sideGrout = isSide * (1.0 - smoothstep(0.05, max(uGroutDepthFade, 0.06), vRimDepth));
@@ -992,6 +993,7 @@ export class ColumnField {
       uFloorRough: { value: FACES.floorRoughness ?? 0.78 },
       uGridWidth: { value: FACES.gridWidth ?? 0.012 },
       uGridStrength: { value: FACES.gridStrength ?? 0.11 },
+      uWallCapTone: { value: new THREE.Vector3(...(FACES.wallCapTone ?? [0.24, 0.29, 0.36])) },
       uSecondCrackChance: { value: FACES.secondCrackChance ?? 0 },
       uEdgeWear: { value: FACES.edgeWear },
       uToneRange: { value: FACES.toneRange },

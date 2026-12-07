@@ -804,6 +804,9 @@ if (!faces || typeof faces !== 'object') {
   if (!isFiniteNum(faces.edgeVariation) || faces.edgeVariation < 0 || faces.edgeVariation > 0.9) {
     fail('map-3d.json faces.edgeVariation: must be a number from 0 to 0.9')
   }
+  if (!Array.isArray(faces.wallCapTone) || faces.wallCapTone.length !== 3 || !faces.wallCapTone.every((v: unknown) => isFiniteNum(v) && (v as number) >= 0 && (v as number) <= 2)) {
+    fail('map-3d.json faces.wallCapTone: must be three numbers from 0 to 2')
+  }
   if (!isFiniteNum(faces.gridWidth) || faces.gridWidth < 0 || faces.gridWidth > 0.05) {
     fail('map-3d.json faces.gridWidth: must be a number from 0 to 0.05')
   }

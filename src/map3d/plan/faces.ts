@@ -52,6 +52,8 @@ export interface FacesConfig {
   gridWidth?: number
   /** How strongly the grid line tints the stone (0 to 1). */
   gridStrength?: number
+  /** Multiplier on wall column tops and chamfers (linear RGB). */
+  wallCapTone?: [number, number, number]
   secondCrackChance?: number
   sideGrit?: number
   topColor: [number, number, number]
