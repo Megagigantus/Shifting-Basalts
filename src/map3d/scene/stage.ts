@@ -6,6 +6,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
 import { buildStone, type Stone } from '../plan/build'
 import { Doorways, type ExitState } from './doorways'
@@ -64,6 +65,74 @@ function entryDirection(side: Stone['plan']['entrySide']): THREE.Vector3 {
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+}
+
+function makeAbyssMaterial(): THREE.ShaderMaterial {
+  const v = map3dData.void
+  return new THREE.ShaderMaterial({
+    fog: false,
+    uniforms: {
+      uSpeckDensity: { value: v.speckDensity },
+      uSpeckSize: { value: v.speckSize },
+      uSpeckBrightness: { value: v.speckBrightness },
+      uSpeckColor: { value: new THREE.Vector3(v.speckColor[0], v.speckColor[1], v.speckColor[2]) },
+      uSpeckExtent: { value: 5 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vWorldXz;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldXz = wp.xz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uSpeckDensity;
+      uniform float uSpeckSize;
+      uniform float uSpeckBrightness;
+      uniform vec3 uSpeckColor;
+      uniform float uSpeckExtent;
+      varying vec2 vWorldXz;
+
+      vec3 hash32(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        p3 += dot(p3, p3.yxz + 33.33);
+        return fract((p3.xxy + p3.yzz) * p3.zyx);
+      }
+
+      void main() {
+        if (uSpeckDensity <= 0.0 || uSpeckSize <= 0.0 || uSpeckBrightness <= 0.0) {
+          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+          return;
+        }
+        float cellSize = 1.0 / sqrt(uSpeckDensity);
+        vec2 cell = floor(vWorldXz / cellSize);
+        vec2 fw = fwidth(vWorldXz);
+        float px = max(max(fw.x, fw.y), 1e-5);
+        float diamPx = (2.0 * uSpeckSize) / px;
+        float pxFade = smoothstep(0.5, 1.5, diamPx);
+        float aa = max(px * 0.75, 1e-4);
+
+        float speck = 0.0;
+        for (int dy = -1; dy <= 1; dy++) {
+          for (int dx = -1; dx <= 1; dx++) {
+            vec2 nb = cell + vec2(float(dx), float(dy));
+            vec3 h = hash32(nb + vec2(17.3, 31.7));
+            if (h.z < 0.35) {
+              vec2 pt = (nb + h.xy) * cellSize;
+              float d = length(vWorldXz - pt);
+              float dotF = 1.0 - smoothstep(uSpeckSize * 0.15, uSpeckSize + aa, d);
+              speck = max(speck, dotF);
+            }
+          }
+        }
+
+        float inRoom = 1.0 - step(uSpeckExtent, max(abs(vWorldXz.x), abs(vWorldXz.y)));
+        vec3 col = uSpeckColor * uSpeckBrightness * speck * pxFade * inRoom;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  })
 }
 
 /** Owns the WebGLRenderer, scene, lights, cameras, and active ColumnField for a container element. */
@@ -157,12 +226,10 @@ export class Stage {
     this.rim.position.set(8, 5, 10)
     this.scene.add(this.rim)
 
-    this.abyss = new THREE.Mesh(
-      new THREE.PlaneGeometry(200, 200),
-      new THREE.MeshBasicMaterial({ color: 0x000000, fog: false }),
-    )
+    this.abyss = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), makeAbyssMaterial())
     this.abyss.rotation.x = -Math.PI / 2
-    this.abyss.position.y = -7
+    this.abyss.position.y = map3dData.heights.voidDepth + 2
+    this.abyss.userData.noGBuffer = true
     this.scene.add(this.abyss)
 
     this.plainNormalMaterial = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
@@ -238,6 +305,7 @@ export class Stage {
 
     this.uniforms.uHalf.value = (n / 2) % 1
     this.uniforms.uHalfN.value = n / 2
+    ;(this.abyss.material as THREE.ShaderMaterial).uniforms.uSpeckExtent.value = n / 2
 
     this.rebuildField(stone, qualityTier(this.quality).detail)
     this.rebuildDoorways(stone, look)

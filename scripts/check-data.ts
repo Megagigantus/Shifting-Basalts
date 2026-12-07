@@ -791,6 +791,7 @@ const extra = map3d as unknown as {
   grout?: Record<string, unknown>
   gold?: Record<string, unknown>
   doorways?: Record<string, unknown>
+  void?: Record<string, unknown>
 }
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
@@ -821,6 +822,28 @@ if (!extra.gold || typeof extra.gold !== 'object') {
   }
   if (![512, 1024, 2048, 4096].includes(g.textureSize as number)) fail('map-3d.json gold.textureSize: must be 512, 1024, 2048 or 4096')
   checkColor('map-3d.json gold.color', g.color)
+}
+
+// 3D void, pit depth fade, specks, and column foot contact darkness (map-3d.json void).
+if (!extra.void || typeof extra.void !== 'object' || Array.isArray(extra.void)) {
+  fail('map-3d.json: missing void section')
+} else {
+  const v = extra.void
+  for (const key of ['visibleDepth', 'speckSize', 'speckBrightness', 'contactHeight']) {
+    if (!isFiniteNum(v[key]) || (v[key] as number) < 0) {
+      fail(`map-3d.json void.${key}: must be a number >= 0`)
+    }
+  }
+  if (!isFiniteNum(v.fadeDepth) || (v.fadeDepth as number) <= 0) {
+    fail('map-3d.json void.fadeDepth: must be a number > 0')
+  }
+  for (const key of ['hazeShare', 'speckDensity', 'contactStrength']) {
+    if (!isFiniteNum(v[key]) || (v[key] as number) < 0 || (v[key] as number) > 1) {
+      fail(`map-3d.json void.${key}: must be a number from 0 to 1`)
+    }
+  }
+  checkColor('map-3d.json void.hazeColor', v.hazeColor)
+  checkColor('map-3d.json void.speckColor', v.speckColor)
 }
 
 // 3D exit doorways (map-3d.json doorways). Keep in sync with src/map3d/scene/doorways.ts.
