@@ -270,6 +270,7 @@
     "chamfer": [0.03, 0.075],
     "chamferDrop": [0.035, 0.07],
     "ringSegments": 2,
+    "rimVariation": 0.1,
     "topTilt": 0.035,
     "floorTilt": 0.006,
     "lean": 0.012,
