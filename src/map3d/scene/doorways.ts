@@ -1,5 +1,5 @@
-// Exit doorways for the 3D basalt map: deterministic lintel/corbelled-arch layout,
-// carved rune inscriptions, warm threshold lamps, and player-safe exit state.
+// Exit doorways for the 3D basalt map: deterministic lintel/arch-ring layout,
+// carved rune inscriptions, warm threshold lamps, exit floor spill, and player-safe state.
 import * as THREE from 'three'
 import map3dData from '../../data/map-3d.json'
 import type { Door, Plan } from '../plan/layout'
@@ -13,6 +13,7 @@ export type Vec3Tuple = [number, number, number]
 export interface DoorwayBox {
   centre: Vec3Tuple
   size: Vec3Tuple
+  roll?: number
 }
 
 export interface DoorwaySpec {
@@ -25,7 +26,9 @@ export interface DoorwaySpec {
   arch: boolean
   brokenSide: -1 | 0 | 1
   lintel: DoorwayBox
-  corbels: DoorwayBox[]
+  stones: DoorwayBox[]
+  spandrels: DoorwayBox[]
+  jambs: DoorwayBox[]
   inscription: string
 }
 
@@ -35,9 +38,13 @@ interface DoorwaysConfig {
   lintelDepth: number
   lintelOverhang: number
   archChance: number
-  corbelSteps: number
-  corbelStep: number
+  archSegments: number
+  archRise: number
+  archRing: number
   brokenSideChance: number
+  brokenStones: number
+  jambWidth: number
+  jambProud: number
   inscriptionTexture: [number, number]
   inscriptionStroke: number
   inscriptionGlow: number
@@ -48,6 +55,8 @@ interface DoorwaysConfig {
   trueExitColor: Vec3Tuple
   trueExitGlow: number
   trueExitLampBoost: number
+  trueExitSpill: number
+  spillLength: number
   dmMarkerColor: Vec3Tuple
   dmMarkerGlow: number
 }
@@ -62,10 +71,14 @@ const LAMP_HEIGHT_FACTOR = 0.35
 const REVEAL_WALL_INSET = 0.15
 const REVEAL_CENTRE_OFFSET = -(INNER_WALL_OFFSET - REVEAL_WALL_INSET)
 const REVEAL_GLOW_SCALE = 0.35
-const CORBEL_HEIGHT_FACTOR = 0.65
-const CORBEL_MAX_HEIGHT = 0.34
-const CORBEL_DEPTH_FACTOR = 0.88
-const CORBEL_OVERHANG_FACTOR = 0.85
+const SPILL_FLOOR_OFFSET = 0.02
+const ARCH_HALF_WIDTH = 0.5
+const ARCH_SAMPLES = 128
+const ARCH_STONE_OVERLAP = 1.2
+const ARCH_DEPTH_FACTOR = 0.88
+const SPANDREL_DEPTH_FACTOR = 0.7
+const SPANDREL_SPLIT_X = 0.42
+const SPANDREL_INNER_X = 0.22
 
 const BASALT_DARKEN = 0.75
 const BASALT_NOISE_SCALE = 1.8
@@ -123,7 +136,145 @@ function linearColor(rgb: Vec3Tuple): THREE.Color {
   return new THREE.Color(rgb[0], rgb[1], rgb[2])
 }
 
-/** Pure, deterministic layout of lintels, corbels, and rune inscriptions for every exit door in a plan. */
+function taylorSin(x: number): number {
+  const x2 = x * x
+  return x * (1 - (x2 / 6) * (1 - (x2 / 20) * (1 - (x2 / 42) * (1 - (x2 / 72) * (1 - x2 / 110)))))
+}
+
+function taylorCos(x: number): number {
+  const x2 = x * x
+  return 1 - (x2 / 2) * (1 - (x2 / 12) * (1 - (x2 / 30) * (1 - (x2 / 56) * (1 - (x2 / 90) * (1 - x2 / 132)))))
+}
+
+/** Deterministic sine and cosine on [0, PI] via quarter-turn reduction. */
+function sinCosHalfTurn(theta: number): [number, number] {
+  const halfPi = Math.PI * 0.5
+  const quarterPi = Math.PI * 0.25
+  if (theta <= halfPi) {
+    if (theta <= quarterPi) return [taylorSin(theta), taylorCos(theta)]
+    const phi = halfPi - theta
+    return [taylorCos(phi), taylorSin(phi)]
+  }
+  const alpha = Math.PI - theta
+  if (alpha <= quarterPi) return [taylorSin(alpha), -taylorCos(alpha)]
+  const phi = halfPi - alpha
+  return [taylorCos(phi), -taylorSin(phi)]
+}
+
+function buildArchStones(
+  cx: number,
+  cz: number,
+  lintelBottom: number,
+  axis: Vec2Tuple,
+  normal: Vec2Tuple,
+  brokenSide: -1 | 0 | 1,
+): DoorwayBox[] {
+  const segments = DOORWAYS.archSegments
+  const ring = DOORWAYS.archRing
+  const rise = DOORWAYS.archRise
+  const rx = ARCH_HALF_WIDTH
+  const ry = Math.max(0.02, rise - ring * 0.5)
+  const springY = lintelBottom - rise
+  const depth = DOORWAYS.lintelDepth * ARCH_DEPTH_FACTOR
+
+  const px = new Float64Array(ARCH_SAMPLES + 1)
+  const py = new Float64Array(ARCH_SAMPLES + 1)
+  const arc = new Float64Array(ARCH_SAMPLES + 1)
+
+  for (let k = 0; k <= ARCH_SAMPLES; k++) {
+    const t = (k / ARCH_SAMPLES) * Math.PI
+    const [s, c] = sinCosHalfTurn(t)
+    px[k] = -rx * c
+    py[k] = springY + ry * s
+    if (k > 0) {
+      const dx = px[k] - px[k - 1]
+      const dy = py[k] - py[k - 1]
+      arc[k] = arc[k - 1] + Math.sqrt(dx * dx + dy * dy)
+    }
+  }
+
+  const totalArc = arc[ARCH_SAMPLES]
+  const stoneLen = (totalArc / segments) * ARCH_STONE_OVERLAP
+  const mid = Math.floor(segments / 2)
+  const dropped = new Set<number>()
+  if (brokenSide !== 0) {
+    for (let d = 0; d < DOORWAYS.brokenStones; d++) {
+      const idx = mid + brokenSide * d
+      if (idx >= 0 && idx < segments) dropped.add(idx)
+    }
+  }
+
+  const stones: DoorwayBox[] = []
+  let sampleIdx = 1
+  for (let i = 0; i < segments; i++) {
+    const target = ((i + 0.5) / segments) * totalArc
+    while (sampleIdx < ARCH_SAMPLES && arc[sampleIdx] < target) sampleIdx++
+    if (dropped.has(i)) continue
+
+    const prevArc = arc[sampleIdx - 1]
+    const span = arc[sampleIdx] - prevArc
+    const frac = span > 1e-9 ? (target - prevArc) / span : 0
+    const t = ((sampleIdx - 1 + frac) / ARCH_SAMPLES) * Math.PI
+    const [s, c] = sinCosHalfTurn(t)
+    const along = -rx * c
+    const cy = springY + ry * s
+    const roll = Math.atan2(-ry * c, rx * s)
+
+    stones.push({
+      centre: [cx + axis[0] * along, cy, cz + axis[1] * along],
+      size: worldSize(axis, normal, stoneLen, ring, depth),
+      roll,
+    })
+  }
+  return stones
+}
+
+function buildSpandrels(
+  cx: number,
+  cz: number,
+  lintelBottom: number,
+  axis: Vec2Tuple,
+  normal: Vec2Tuple,
+  brokenSide: -1 | 0 | 1,
+): DoorwayBox[] {
+  const rise = DOORWAYS.archRise
+  const ring = DOORWAYS.archRing
+  const ry = Math.max(0.02, rise - ring * 0.5)
+  const springY = lintelBottom - rise
+  const depth = DOORWAYS.lintelDepth * SPANDREL_DEPTH_FACTOR
+  const spandrels: DoorwayBox[] = []
+
+  const ellipseYAt = (absAlong: number): number => {
+    const u = Math.min(1, absAlong / ARCH_HALF_WIDTH)
+    return springY + ry * Math.sqrt(Math.max(0, 1 - u * u))
+  }
+
+  const pushCornerBox = (side: -1 | 1, innerX: number, outerX: number, bottomY: number) => {
+    const w = outerX - innerX
+    const h = lintelBottom - bottomY
+    if (w <= 0.005 || h <= 0.005) return
+    const along = side * (innerX + w * 0.5)
+    spandrels.push({
+      centre: [cx + axis[0] * along, bottomY + h * 0.5, cz + axis[1] * along],
+      size: worldSize(axis, normal, w, h, depth),
+    })
+  }
+
+  const sideLimit = Math.ceil(DOORWAYS.archSegments / 2)
+  for (const s of [-1, 1] as const) {
+    const isBroken = brokenSide === s
+    if (!isBroken || DOORWAYS.brokenStones < sideLimit) {
+      pushCornerBox(s, SPANDREL_SPLIT_X, ARCH_HALF_WIDTH, ellipseYAt(SPANDREL_SPLIT_X))
+    }
+    if (!isBroken || DOORWAYS.brokenStones <= 1) {
+      const innerBottom = Math.max(springY, ellipseYAt(SPANDREL_INNER_X) - ring * 0.25)
+      pushCornerBox(s, SPANDREL_INNER_X, SPANDREL_SPLIT_X, innerBottom)
+    }
+  }
+  return spandrels
+}
+
+/** Pure, deterministic layout of lintels, arch stones, spandrels, jambs, and rune inscriptions. */
 export function doorwayLayout(plan: Plan, seed: number): DoorwaySpec[] {
   const half = plan.n / 2
   const lintelLength = 1 + 2 * DOORWAYS.lintelOverhang
@@ -138,7 +289,7 @@ export function doorwayLayout(plan: Plan, seed: number): DoorwaySpec[] {
 
     const arch = hashUnit(seed, door.exit, 1) < DOORWAYS.archChance
     let brokenSide: -1 | 0 | 1 = 0
-    if (arch && DOORWAYS.corbelSteps > 0 && hashUnit(seed, door.exit, 2) < DOORWAYS.brokenSideChance) {
+    if (arch && DOORWAYS.brokenStones > 0 && hashUnit(seed, door.exit, 2) < DOORWAYS.brokenSideChance) {
       brokenSide = hashUnit(seed, door.exit, 3) < 0.5 ? -1 : 1
     }
 
@@ -148,28 +299,21 @@ export function doorwayLayout(plan: Plan, seed: number): DoorwaySpec[] {
       size: worldSize(axis, normal, lintelLength, lintelThick, lintelDepth),
     }
 
-    const corbels: DoorwayBox[] = []
-    if (arch && DOORWAYS.corbelSteps > 0) {
-      const steps = DOORWAYS.corbelSteps
-      const blockH = Math.min(lintelThick * CORBEL_HEIGHT_FACTOR, CORBEL_MAX_HEIGHT)
-      const blockDepth = lintelDepth * CORBEL_DEPTH_FACTOR
-      const outerAnchor = 0.5 + DOORWAYS.lintelOverhang * CORBEL_OVERHANG_FACTOR
-      const blockLen = Math.max(0.28, outerAnchor - (0.5 - DOORWAYS.corbelStep))
+    const stones = arch ? buildArchStones(cx, cz, lintelBottom, axis, normal, brokenSide) : []
+    const spandrels = arch ? buildSpandrels(cx, cz, lintelBottom, axis, normal, brokenSide) : []
 
-      for (const s of [-1, 1] as const) {
-        for (let step = 0; step < steps; step++) {
-          if (brokenSide === s && step === steps - 1) continue
-          const innerEdge = Math.max(0.05, 0.5 - (step + 1) * DOORWAYS.corbelStep)
-          const along = s * (innerEdge + blockLen * 0.5)
-          const stepsFromLintel = steps - 1 - step
-          const cy = lintelBottom - blockH * (stepsFromLintel + 0.5)
-          corbels.push({
-            centre: [cx + axis[0] * along, cy, cz + axis[1] * along],
-            size: worldSize(axis, normal, blockLen, blockH, blockDepth),
-          })
-        }
-      }
-    }
+    const jambAlong = 0.5 + DOORWAYS.jambWidth * 0.5
+    const jambCentreY = floor + DOORWAYS.lintelHeight * 0.5
+    const jambOffsetN = -DOORWAYS.jambProud
+    const jambSize = worldSize(axis, normal, DOORWAYS.jambWidth, DOORWAYS.lintelHeight, lintelDepth)
+    const jambs: DoorwayBox[] = ([-1, 1] as const).map((s) => ({
+      centre: [
+        cx + axis[0] * (s * jambAlong) + normal[0] * jambOffsetN,
+        jambCentreY,
+        cz + axis[1] * (s * jambAlong) + normal[1] * jambOffsetN,
+      ],
+      size: jambSize,
+    }))
 
     return {
       exit: door.exit,
@@ -181,7 +325,9 @@ export function doorwayLayout(plan: Plan, seed: number): DoorwaySpec[] {
       arch,
       brokenSide,
       lintel,
-      corbels,
+      stones,
+      spandrels,
+      jambs,
       inscription: inscriptionFor(seed, door.exit),
     }
   })
@@ -190,8 +336,11 @@ export function doorwayLayout(plan: Plan, seed: number): DoorwaySpec[] {
 interface DoorwayEntry {
   spec: DoorwaySpec
   lintelMesh: THREE.Mesh
-  corbelMeshes: THREE.Mesh[]
+  stoneMeshes: THREE.Mesh[]
+  spandrelMeshes: THREE.Mesh[]
+  jambMeshes: THREE.Mesh[]
   revealMesh: THREE.Mesh
+  spillMesh: THREE.Mesh
   lamp: THREE.PointLight
   runeMat: THREE.MeshStandardMaterial
   runeTex: THREE.DataTexture
@@ -342,10 +491,17 @@ varying vec2 vRuneUv;
   return mat
 }
 
-function makeBoxMesh(box: DoorwayBox, material: THREE.Material | THREE.Material[]): THREE.Mesh {
+function makeBoxMesh(
+  box: DoorwayBox,
+  material: THREE.Material | THREE.Material[],
+  normal?: Vec2Tuple,
+): THREE.Mesh {
   const geom = new THREE.BoxGeometry(box.size[0], box.size[1], box.size[2])
   const mesh = new THREE.Mesh(geom, material)
   mesh.position.set(box.centre[0], box.centre[1], box.centre[2])
+  if (box.roll && normal) {
+    mesh.quaternion.setFromAxisAngle(new THREE.Vector3(normal[0], 0, normal[1]), box.roll)
+  }
   mesh.castShadow = true
   mesh.receiveShadow = true
   return mesh
@@ -415,6 +571,58 @@ function buildRevealSheet(
   return mesh
 }
 
+function makeSpillMaterial(color: Vec3Tuple, spill: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: {
+        value: new THREE.Vector3(color[0], color[1], color[2]).multiplyScalar(spill),
+      },
+    },
+    vertexShader: /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`,
+    fragmentShader: /* glsl */ `
+uniform vec3 uColor;
+varying vec2 vUv;
+void main() {
+  float distAlong = 1.0 - vUv.y;
+  float forward = 1.0 - smoothstep(0.0, 1.0, distAlong);
+  float sideDist = abs(vUv.x - 0.5) * 2.0;
+  float across = 1.0 - smoothstep(0.15, 1.0, sideDist);
+  float alpha = forward * forward * across;
+  gl_FragColor = vec4(uColor, alpha);
+}
+`,
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  })
+}
+
+function buildSpillSheet(
+  spec: DoorwaySpec,
+  geometry: THREE.PlaneGeometry,
+  material: THREE.ShaderMaterial,
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometry, material)
+  const centreOffset = -(INNER_WALL_OFFSET + DOORWAYS.spillLength * 0.5)
+  mesh.position.set(
+    spec.centre.x + spec.normal[0] * centreOffset,
+    spec.floor + SPILL_FLOOR_OFFSET,
+    spec.centre.z + spec.normal[1] * centreOffset,
+  )
+  mesh.rotation.y = revealRotationY(spec.side)
+  mesh.userData.noGBuffer = true
+  mesh.visible = false
+  return mesh
+}
+
 /** Three.js doorway meshes, carved runes, warm lamps, and exit-state controls for a Plan. */
 export class Doorways {
   readonly group = new THREE.Group()
@@ -422,15 +630,21 @@ export class Doorways {
   private readonly geometries: THREE.BufferGeometry[] = []
   private readonly basaltMaterial: THREE.MeshStandardMaterial
   private readonly revealMaterial: THREE.ShaderMaterial
+  private readonly spillMaterial: THREE.ShaderMaterial
   private disposed = false
 
   constructor(plan: Plan, seed: number) {
     this.basaltMaterial = makeBasaltMaterial()
 
     this.revealMaterial = makeRevealMaterial(DOORWAYS.trueExitColor, DOORWAYS.trueExitGlow)
+    this.spillMaterial = makeSpillMaterial(DOORWAYS.trueExitColor, DOORWAYS.trueExitSpill)
 
     const revealGeometry = new THREE.PlaneGeometry(1, DOORWAYS.lintelHeight)
     this.geometries.push(revealGeometry)
+
+    const spillGeometry = new THREE.PlaneGeometry(1 + 2 * DOORWAYS.jambWidth, DOORWAYS.spillLength)
+    spillGeometry.rotateX(-Math.PI / 2)
+    this.geometries.push(spillGeometry)
 
     const [texW, texH] = DOORWAYS.inscriptionTexture
     const lintelLength = 1 + 2 * DOORWAYS.lintelOverhang
@@ -479,16 +693,35 @@ export class Doorways {
       this.geometries.push(lintelMesh.geometry)
       this.group.add(lintelMesh)
 
-      const corbelMeshes: THREE.Mesh[] = []
-      for (const corbel of spec.corbels) {
-        const corbelMesh = makeBoxMesh(corbel, this.basaltMaterial)
-        this.geometries.push(corbelMesh.geometry)
-        corbelMeshes.push(corbelMesh)
-        this.group.add(corbelMesh)
+      const stoneMeshes: THREE.Mesh[] = []
+      for (const stone of spec.stones) {
+        const stoneMesh = makeBoxMesh(stone, this.basaltMaterial, spec.normal)
+        this.geometries.push(stoneMesh.geometry)
+        stoneMeshes.push(stoneMesh)
+        this.group.add(stoneMesh)
+      }
+
+      const spandrelMeshes: THREE.Mesh[] = []
+      for (const spandrel of spec.spandrels) {
+        const spandrelMesh = makeBoxMesh(spandrel, this.basaltMaterial)
+        this.geometries.push(spandrelMesh.geometry)
+        spandrelMeshes.push(spandrelMesh)
+        this.group.add(spandrelMesh)
+      }
+
+      const jambMeshes: THREE.Mesh[] = []
+      for (const jamb of spec.jambs) {
+        const jambMesh = makeBoxMesh(jamb, this.basaltMaterial)
+        this.geometries.push(jambMesh.geometry)
+        jambMeshes.push(jambMesh)
+        this.group.add(jambMesh)
       }
 
       const revealMesh = buildRevealSheet(spec, revealGeometry, this.revealMaterial)
       this.group.add(revealMesh)
+
+      const spillMesh = buildSpillSheet(spec, spillGeometry, this.spillMaterial)
+      this.group.add(spillMesh)
 
       const lamp = new THREE.PointLight(
         linearColor(DOORWAYS.lampColor),
@@ -506,8 +739,11 @@ export class Doorways {
       this.entries.push({
         spec,
         lintelMesh,
-        corbelMeshes,
+        stoneMeshes,
+        spandrelMeshes,
+        jambMeshes,
         revealMesh,
+        spillMesh,
         lamp,
         runeMat,
         runeTex,
@@ -572,6 +808,7 @@ export class Doorways {
 
     this.basaltMaterial.dispose()
     this.revealMaterial.dispose()
+    this.spillMaterial.dispose()
 
     for (const entry of this.entries) {
       entry.runeMat.dispose()
@@ -584,7 +821,10 @@ export class Doorways {
   private applyVisibility(entry: DoorwayEntry): void {
     const show = !entry.cutAway
     entry.lintelMesh.visible = show
-    for (const corbel of entry.corbelMeshes) corbel.visible = show
+    for (const stone of entry.stoneMeshes) stone.visible = show
+    for (const spandrel of entry.spandrelMeshes) spandrel.visible = show
+    for (const jamb of entry.jambMeshes) jamb.visible = show
     entry.revealMesh.visible = show && entry.revealActive
+    entry.spillMesh.visible = show && entry.revealActive
   }
 }

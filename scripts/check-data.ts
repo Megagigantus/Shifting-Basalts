@@ -885,8 +885,6 @@ if (!extra.doorways || typeof extra.doorways !== 'object' || Array.isArray(extra
     'lintelDepth',
     'lintelOverhang',
     'archChance',
-    'corbelSteps',
-    'corbelStep',
     'brokenSideChance',
     'inscriptionStroke',
     'inscriptionGlow',
@@ -894,17 +892,30 @@ if (!extra.doorways || typeof extra.doorways !== 'object' || Array.isArray(extra
     'lampDistance',
     'trueExitGlow',
     'trueExitLampBoost',
+    'trueExitSpill',
     'dmMarkerGlow',
   ]) {
     const val = d[key]
     if (!isFiniteNum(val) || val < 0) fail(`map-3d.json doorways.${key}: must be a finite number >= 0`)
   }
+  for (const key of ['archRise', 'archRing', 'jambWidth', 'jambProud', 'spillLength']) {
+    const val = d[key]
+    if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json doorways.${key}: must be a finite number > 0`)
+  }
   for (const key of ['archChance', 'brokenSideChance']) {
     const val = d[key]
     if (isFiniteNum(val) && (val < 0 || val > 1)) fail(`map-3d.json doorways.${key}: must be from 0 to 1`)
   }
-  if (!Number.isInteger(d.corbelSteps) || (d.corbelSteps as number) < 0 || (d.corbelSteps as number) > 4) {
-    fail('map-3d.json doorways.corbelSteps: must be a whole number from 0 to 4')
+  if (
+    !Number.isInteger(d.archSegments) ||
+    (d.archSegments as number) < 3 ||
+    (d.archSegments as number) > 15 ||
+    (d.archSegments as number) % 2 !== 1
+  ) {
+    fail('map-3d.json doorways.archSegments: must be an odd whole number from 3 to 15')
+  }
+  if (!Number.isInteger(d.brokenStones) || (d.brokenStones as number) < 0) {
+    fail('map-3d.json doorways.brokenStones: must be a whole number >= 0')
   }
   const isPow2Tex = (v: unknown): v is number =>
     Number.isInteger(v) && (v as number) >= 32 && (v as number) <= 2048 && (((v as number) & ((v as number) - 1)) === 0)

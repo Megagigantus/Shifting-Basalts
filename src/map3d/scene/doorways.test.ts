@@ -84,53 +84,69 @@ describe('doorwayLayout', () => {
     }
   })
 
-  it('builds corbelSteps corbels per side on arches (minus one on brokenSide) and none on plain lintels', () => {
+  it('builds arch ring stones and jambs, drops keystone on broken arches, and ignores exit state', () => {
     let archCount = 0
     let plainCount = 0
     let brokenCount = 0
     let intactArchCount = 0
 
+    expect(doorwayLayout).toHaveLength(2)
+
     for (let seed = 1; seed <= 30; seed++) {
       const { look, plan } = makeRoomPlan(200 + seed, 1 + (seed % 4))
       const specs = doorwayLayout(plan, look.seed)
+      const specsRepeat = doorwayLayout(plan, look.seed)
+      expect(specs).toEqual(specsRepeat)
 
       for (const spec of specs) {
+        expect('trueExit' in spec).toBe(false)
+        expect('revealed' in spec).toBe(false)
+        expect('dm' in spec).toBe(false)
+
+        expect(spec.jambs).toHaveLength(2)
+        const jambAlongs = spec.jambs.map(
+          (j) => (j.centre[0] - spec.centre.x) * spec.axis[0] + (j.centre[2] - spec.centre.z) * spec.axis[1],
+        )
+        expect(jambAlongs[0] * jambAlongs[1]).toBeLessThan(0)
+        expect(Math.abs(jambAlongs[0])).toBeCloseTo(0.5 + DOORWAYS.jambWidth * 0.5, 6)
+        expect(Math.abs(jambAlongs[1])).toBeCloseTo(0.5 + DOORWAYS.jambWidth * 0.5, 6)
+
         if (!spec.arch) {
           plainCount++
           expect(spec.brokenSide).toBe(0)
-          expect(spec.corbels).toHaveLength(0)
+          expect(spec.stones).toHaveLength(0)
+          expect(spec.spandrels).toHaveLength(0)
           continue
         }
 
         archCount++
-        if (spec.brokenSide === 0) intactArchCount++
-        else brokenCount++
-
-        const expectedCount =
-          spec.brokenSide === 0 ? DOORWAYS.corbelSteps * 2 : DOORWAYS.corbelSteps * 2 - 1
-        expect(spec.corbels).toHaveLength(expectedCount)
-
-        let negCount = 0
-        let posCount = 0
         const lintelBottom = spec.floor + DOORWAYS.lintelHeight
-        for (const corbel of spec.corbels) {
-          expect(corbel.centre[1]).toBeLessThan(lintelBottom)
+        const minStoneY = lintelBottom - DOORWAYS.archRise - DOORWAYS.archRing
+        const maxAlong = 0.5 + DOORWAYS.archRing
+
+        for (const stone of spec.stones) {
+          expect(stone.centre[1]).toBeGreaterThanOrEqual(minStoneY - 1e-6)
+          expect(stone.centre[1]).toBeLessThanOrEqual(lintelBottom + 1e-6)
           const along =
-            (corbel.centre[0] - spec.centre.x) * spec.axis[0] +
-            (corbel.centre[2] - spec.centre.z) * spec.axis[1]
-          if (along < 0) negCount++
-          else posCount++
+            (stone.centre[0] - spec.centre.x) * spec.axis[0] +
+            (stone.centre[2] - spec.centre.z) * spec.axis[1]
+          expect(Math.abs(along)).toBeLessThanOrEqual(maxAlong + 1e-6)
         }
 
         if (spec.brokenSide === 0) {
-          expect(negCount).toBe(DOORWAYS.corbelSteps)
-          expect(posCount).toBe(DOORWAYS.corbelSteps)
-        } else if (spec.brokenSide === -1) {
-          expect(negCount).toBe(DOORWAYS.corbelSteps - 1)
-          expect(posCount).toBe(DOORWAYS.corbelSteps)
+          intactArchCount++
+          expect(spec.stones).toHaveLength(DOORWAYS.archSegments)
         } else {
-          expect(negCount).toBe(DOORWAYS.corbelSteps)
-          expect(posCount).toBe(DOORWAYS.corbelSteps - 1)
+          brokenCount++
+          expect(spec.stones.length).toBeLessThan(DOORWAYS.archSegments)
+          // Keystone sits centred at along === 0 and must be among the missing stones.
+          const hasKeystone = spec.stones.some((stone) => {
+            const along =
+              (stone.centre[0] - spec.centre.x) * spec.axis[0] +
+              (stone.centre[2] - spec.centre.z) * spec.axis[1]
+            return Math.abs(along) < 0.05
+          })
+          expect(hasKeystone).toBe(false)
         }
       }
     }
