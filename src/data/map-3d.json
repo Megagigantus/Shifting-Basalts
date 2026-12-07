@@ -773,5 +773,42 @@
     "fallenStones": [4, 6],
     "stoneSize": [0.08, 0.15],
     "stoneLengthScale": [0.85, 1.15]
+  },
+  "flavor": {
+    "_note": "Rolled room flavor details (proposed; easy to tune). Maps room-flavor.json floor and detail index to what the 3D map draws; draw: null means the detail draws nothing.",
+    "floors": {
+      "1": [
+        { "detail": "wax-flowers", "draw": "wax-flowers" },
+        { "detail": "faint-hymns", "draw": null },
+        { "detail": "chalk-arrows", "draw": "chalk-arrows" },
+        { "detail": "warm-basalt", "draw": null },
+        { "detail": "swallowed-placard", "draw": "swallowed-placard" },
+        { "detail": "clicking-tiles", "draw": null }
+      ],
+      "2": [
+        { "detail": "survey-beacon", "draw": "survey-beacon" },
+        { "detail": "lodge-tag", "draw": "lodge-tag" },
+        { "detail": "flickering-strider", "draw": "flickering-strider" },
+        { "detail": "abandoned-gear", "draw": "abandoned-gear" },
+        { "detail": "corner-voices", "draw": null },
+        { "detail": "scratched-tallies", "draw": "scratched-tallies" }
+      ],
+      "3": [
+        { "detail": "breathing-runes", "draw": "breathing-runes" },
+        { "detail": "aching-hum", "draw": null },
+        { "detail": "hanging-glass", "draw": "hanging-glass" },
+        { "detail": "quantum-veins", "draw": "quantum-veins" },
+        { "detail": "riveted-struts", "draw": "riveted-struts" },
+        { "detail": "static-sparks", "draw": "static-sparks" }
+      ],
+      "4": [
+        { "detail": "golden-light", "draw": null, "lighting": "golden-light" },
+        { "detail": "folding-flowers", "draw": "folding-flowers" },
+        { "detail": "backward-birdsong", "draw": null },
+        { "detail": "rain-and-honey", "draw": null },
+        { "detail": "ceiling-grass", "draw": "ceiling-grass" },
+        { "detail": "peeling-meadow", "draw": "peeling-meadow" }
+      ]
+    }
   }
 }

@@ -7,6 +7,7 @@ import { TERRAIN, type RoomView } from './rooms'
 export interface RoomLook {
   seed: number
   floor: number
+  flavorFloor: number
   room: number
   kind: RoomView['kind']
   shape: string
@@ -21,6 +22,7 @@ export interface RoomLook {
   exits: { exit: number; x: number; y: number }[]
   structure: { kind: 'terrain' | 'object'; id: string; x: number; y: number; w: number; h: number }[]
   areas: { kind: string; x: number; y: number; w: number; h: number; phase?: number }[]
+  flavor: number[]
 }
 
 const HIDDEN_TERRAIN = new Set(TERRAIN.filter((t) => t.hidden).map((t) => t.id))
@@ -83,6 +85,7 @@ export function roomLook(view: RoomView, runId: string): RoomLook | null {
   const look: RoomLook = {
     seed: roomSeed(runId, view.floor, view.room),
     floor: view.floor,
+    flavorFloor: Math.min(view.floor, 4),
     room: view.room,
     kind: view.kind,
     shape: view.shape,
@@ -94,6 +97,7 @@ export function roomLook(view: RoomView, runId: string): RoomLook | null {
     exits,
     structure,
     areas,
+    flavor: [...view.flavor].sort((a, b) => a - b),
   }
 
   if (map.door) look.door = { x: map.door.x, y: map.door.y, w: map.door.w, h: map.door.h }

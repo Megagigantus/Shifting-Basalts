@@ -805,6 +805,7 @@ const extra = map3d as unknown as {
   props?: Record<string, unknown>
   standees?: Record<string, unknown>
   falseWall?: Record<string, unknown>
+  flavor?: Record<string, unknown>
 }
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
@@ -1533,6 +1534,61 @@ if (!extra.falseWall || typeof extra.falseWall !== 'object' || Array.isArray(ext
         fail(`map-3d.json falseWall.${key}: range entries must be whole numbers`)
       } else if (key === 'jambSegments' && r[0] < 2) {
         fail('map-3d.json falseWall.jambSegments: min must be >= 2')
+      }
+    }
+  }
+}
+
+// 3D rolled flavor detail table (map-3d.json flavor). Keep in sync with src/map3d/scene/flavorLook.ts.
+const roomFlavor = loadObject<{
+  floors: { floor: number; details: string[] }[]
+}>('room-flavor.json')
+if (!extra.flavor || typeof extra.flavor !== 'object' || Array.isArray(extra.flavor)) {
+  fail('map-3d.json: missing flavor section')
+} else {
+  const floors = extra.flavor.floors
+  if (!floors || typeof floors !== 'object' || Array.isArray(floors)) {
+    fail('map-3d.json flavor: missing floors object')
+  } else {
+    const floorMap = floors as Record<string, unknown>
+    for (const key of Object.keys(floorMap)) {
+      if (!['1', '2', '3', '4'].includes(key)) {
+        fail(`map-3d.json flavor.floors "${key}": floor key must be 1 to 4`)
+      }
+    }
+    for (const f of [1, 2, 3, 4]) {
+      const list = floorMap[String(f)]
+      const expectedCount = roomFlavor.floors.find((rf) => rf.floor === f)?.details.length
+      if (!Array.isArray(list)) {
+        fail(`map-3d.json flavor.floors "${f}": must be an array`)
+        continue
+      }
+      if (expectedCount === undefined) {
+        fail(`room-flavor.json: missing floor ${f}`)
+        continue
+      }
+      if (list.length !== expectedCount) {
+        fail(`map-3d.json flavor.floors "${f}": expected ${expectedCount} entries to match room-flavor.json, found ${list.length}`)
+      }
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i]
+        const where = `map-3d.json flavor.floors "${f}"[${i}]`
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          fail(`${where}: must be an object`)
+          continue
+        }
+        const e = entry as Record<string, unknown>
+        if (typeof e.detail !== 'string' || !e.detail.trim()) {
+          fail(`${where}.detail: must be a non-empty string`)
+        }
+        if (e.draw !== null && (typeof e.draw !== 'string' || !e.draw.trim())) {
+          fail(`${where}.draw: must be a non-empty string or null`)
+        }
+        if ('lighting' in e && e.lighting !== undefined) {
+          if (typeof e.lighting !== 'string' || !lightingIds.has(e.lighting)) {
+            fail(`${where}.lighting: unknown lighting id "${String(e.lighting)}"`)
+          }
+        }
       }
     }
   }
