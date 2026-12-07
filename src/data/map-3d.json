@@ -170,6 +170,19 @@
     "dmMarkerColor": [0.3, 0.85, 0.6],
     "dmMarkerGlow": 0.8
   },
+  "void": {
+    "_note": "The void, pit and chasm depths, and contact darkness (proposed; easy to tune). Units: 1 = one 5 ft square, measured down from the lowest walkable floor.",
+    "visibleDepth": 0.8,
+    "fadeDepth": 2.4,
+    "hazeColor": [0.016, 0.024, 0.05],
+    "hazeShare": 0.55,
+    "speckDensity": 0.5,
+    "speckSize": 0.035,
+    "speckBrightness": 0.22,
+    "speckColor": [0.55, 0.62, 0.85],
+    "contactHeight": 0.5,
+    "contactStrength": 0.55
+  },
   "heights": {
     "_note": "Column height and edge-limit parameters (proposed; easy to tune). Units: 1 = one 5 ft square.",
     "voidDepth": -12,
