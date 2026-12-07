@@ -13,7 +13,8 @@
     "sync-rules": "node scripts/sync-rules.ts",
     "test": "vitest run src",
     "test:rules": "firebase emulators:exec --only firestore --project demo-shifting-basalts \"vitest run tests\"",
-    "compress-art": "node scripts/compress-art.ts"
+    "compress-art": "node scripts/compress-art.ts",
+    "review-shots": "node scripts/review-shots.ts"
   },
   "dependencies": {
     "canvas-confetti": "^1.9.4",

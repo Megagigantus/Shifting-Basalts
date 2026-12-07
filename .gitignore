@@ -176,3 +176,6 @@ ui-debug.log
 
 # Private lore: never commit (seed deck, banned terms)
 /private/
+
+# 3D map review shots (npm run review-shots)
+/review-shots/
