@@ -1,0 +1,318 @@
+import { describe, expect, it } from 'vitest'
+import { reviewLook } from '../review/room'
+import { REVIEW_SHOTS } from '../review/shots'
+import { buildStone, type Stone } from './build'
+import { GAP } from './faces'
+import type { Cell } from './lattice'
+import { GOLD, veinDistanceField, veinNetwork, type VeinSegment } from './veins'
+import veinsText from './veins.ts?raw'
+
+function makeStone(
+  seed: number,
+  shape = 'column-forest',
+  size = 'medium',
+  elevation = 2,
+  floor = 2,
+): Stone {
+  return buildStone(
+    reviewLook({
+      seed,
+      floor,
+      shape,
+      size,
+      elevation,
+      lighting: 'dim-seam-light',
+    }),
+  )
+}
+
+function segLength(s: VeinSegment): number {
+  const dx = s.x1 - s.x0
+  const dz = s.z1 - s.z0
+  return Math.sqrt(dx * dx + dz * dz)
+}
+
+function nearestCell(x: number, z: number, cells: Cell[]): Cell {
+  let best = cells[0]
+  let bestD2 = Infinity
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i]
+    const dx = c.x - x
+    const dz = c.z - z
+    const d2 = dx * dx + dz * dz
+    if (d2 < bestD2) {
+      bestD2 = d2
+      best = c
+    }
+  }
+  return best
+}
+
+function distToPolyEdge(x: number, z: number, poly: [number, number][]): number {
+  let best = Infinity
+  const m = poly.length
+  for (let i = 0; i < m; i++) {
+    const [ax, az] = poly[i]
+    const [bx, bz] = poly[(i + 1) % m]
+    const dx = bx - ax
+    const dz = bz - az
+    const len2 = dx * dx + dz * dz
+    const px = x - ax
+    const pz = z - az
+    let t = len2 > 1e-12 ? (px * dx + pz * dz) / len2 : 0
+    if (t < 0) t = 0
+    else if (t > 1) t = 1
+    const cx = px - t * dx
+    const cz = pz - t * dz
+    const d = Math.sqrt(cx * cx + cz * cz)
+    if (d < best) best = d
+  }
+  return best
+}
+
+describe('veinNetwork & veinDistanceField', () => {
+  const mediumForest = makeStone(101, 'column-forest', 'medium', 2, 2)
+  const largeVault = makeStone(202, 'twisted-vault', 'large', 1, 3)
+  const splitRoom = makeStone(303, 'split-chamber', 'medium', 1, 2)
+  const ringRoom = makeStone(404, 'ring', 'large', 1, 2)
+
+  it('is deterministic: same stone produces identical segments and distance-field bytes', () => {
+    const segA = veinNetwork(mediumForest)
+    const segB = veinNetwork(mediumForest)
+    expect(segA).toEqual(segB)
+
+    const smallCfg = { ...GOLD, textureSize: 256 }
+    const dfA = veinDistanceField(segA, mediumForest.plan.n, smallCfg)
+    const dfB = veinDistanceField(segB, mediumForest.plan.n, smallCfg)
+    expect(dfA.size).toBe(dfB.size)
+    expect(dfA.extent).toBe(dfB.extent)
+    expect(dfA.data).toEqual(dfB.data)
+  })
+
+  it('produces different networks for different room seeds', () => {
+    const other = makeStone(999, 'column-forest', 'medium', 2, 2)
+    const segA = veinNetwork(mediumForest)
+    const segB = veinNetwork(other)
+    expect(segA.length).toBeGreaterThan(0)
+    expect(segB.length).toBeGreaterThan(0)
+    expect(segA).not.toEqual(segB)
+  })
+
+  it('scales network count with density, keeps segments inside extent, and avoids void squares', () => {
+    expect(veinNetwork(mediumForest, { ...GOLD, density: 0 })).toEqual([])
+
+    const lowSegs = veinNetwork(largeVault, { ...GOLD, density: 1.0, branchChance: 0 })
+    const highSegs = veinNetwork(largeVault, { ...GOLD, density: 4.0, branchChance: 0 })
+    expect(lowSegs.length).toBeGreaterThan(0)
+    expect(highSegs.length).toBeGreaterThan(lowSegs.length)
+
+    for (const stone of [mediumForest, largeVault, splitRoom, ringRoom]) {
+      const segs = veinNetwork(stone)
+      const n = stone.plan.n
+      const halfN = n * 0.5
+      const extent = halfN + GOLD.margin
+      expect(segs.length).toBeGreaterThan(0)
+
+      for (const s of segs) {
+        expect(Math.abs(s.x0)).toBeLessThanOrEqual(extent + 1e-6)
+        expect(Math.abs(s.z0)).toBeLessThanOrEqual(extent + 1e-6)
+        expect(Math.abs(s.x1)).toBeLessThanOrEqual(extent + 1e-6)
+        expect(Math.abs(s.z1)).toBeLessThanOrEqual(extent + 1e-6)
+        expect(s.w).toBeGreaterThan(0)
+
+        for (const [x, z] of [
+          [s.x0, s.z0],
+          [s.x1, s.z1],
+        ]) {
+          const sx = Math.floor(x + halfN)
+          const sy = Math.floor(z + halfN)
+          if (sx >= 0 && sy >= 0 && sx < n && sy < n) {
+            expect(stone.plan.sq[sy * n + sx].kind).not.toBe('void')
+          }
+        }
+      }
+    }
+  })
+
+  it('grows long main cracks within cfg.length and crosses at least 3 cells per network on average', () => {
+    const noBranch = { ...GOLD, branchChance: 0 }
+    let totalNets = 0
+    let totalCellsCrossed = 0
+
+    for (const stone of [mediumForest, largeVault, splitRoom, ringRoom]) {
+      const n = stone.plan.n
+      const netCount = Math.max(1, Math.round((noBranch.density * n * n) / 100))
+      const segs = veinNetwork(stone, noBranch)
+      let totalLen = 0
+      const touched = new Set<number>()
+
+      for (const s of segs) {
+        totalLen += segLength(s)
+        const c = nearestCell((s.x0 + s.x1) * 0.5, (s.z0 + s.z1) * 0.5, stone.cells)
+        touched.add(c.i)
+      }
+
+      expect(totalLen).toBeGreaterThan(0)
+      expect(totalLen).toBeLessThanOrEqual(netCount * (noBranch.length[1] + 1e-3))
+
+      totalNets += netCount
+      totalCellsCrossed += touched.size
+    }
+
+    expect(totalCellsCrossed / totalNets).toBeGreaterThanOrEqual(3)
+  })
+
+  it('places a reasonable share of segment midpoints along grout seams', () => {
+    let totalMidpoints = 0
+    let nearSeam = 0
+    const threshold = GAP * 4
+
+    for (const stone of [mediumForest, largeVault, splitRoom, ringRoom]) {
+      const segs = veinNetwork(stone)
+      for (const s of segs) {
+        const mx = (s.x0 + s.x1) * 0.5
+        const mz = (s.z0 + s.z1) * 0.5
+        const c = nearestCell(mx, mz, stone.cells)
+        let d = distToPolyEdge(mx, mz, c.poly)
+        for (const nbIdx of c.nb) {
+          const nb = stone.cells[nbIdx]
+          if (!nb) continue
+          const dn = distToPolyEdge(mx, mz, nb.poly)
+          if (dn < d) d = dn
+        }
+        totalMidpoints++
+        if (d <= threshold) nearSeam++
+      }
+    }
+
+    expect(totalMidpoints).toBeGreaterThan(0)
+    const share = nearSeam / totalMidpoints
+    expect(share).toBeGreaterThanOrEqual(0.25)
+    expect(share).toBeLessThanOrEqual(0.85)
+  })
+
+  it('grows full-length main cracks and networks across all REVIEW_SHOTS', () => {
+    const noBranch = { ...GOLD, branchChance: 0 }
+    const minCrackLen = 0.6 * GOLD.length[0]
+
+    for (const shot of REVIEW_SHOTS) {
+      const stone = buildStone(reviewLook(shot.room))
+      const n = stone.plan.n
+      const expectedNetworkCount = Math.max(1, Math.round((GOLD.density * n * n) / 100))
+
+      const mainSegs = veinNetwork(stone, noBranch)
+      const chainLengths: number[] = []
+      for (let i = 0; i < mainSegs.length; i++) {
+        const s = mainSegs[i]
+        const prev = i > 0 ? mainSegs[i - 1] : null
+        const cont =
+          prev !== null &&
+          (s.x0 - prev.x1) * (s.x0 - prev.x1) + (s.z0 - prev.z1) * (s.z0 - prev.z1) <= 1e-8
+        if (!cont) {
+          chainLengths.push(0)
+        }
+        chainLengths[chainLengths.length - 1] += segLength(s)
+      }
+
+      expect(chainLengths.length, `${shot.id} main crack count`).toBe(expectedNetworkCount)
+      for (const len of chainLengths) {
+        expect(len, `${shot.id} main crack length`).toBeGreaterThanOrEqual(minCrackLen - 1e-6)
+      }
+
+      const fullSegs = veinNetwork(stone, GOLD)
+      let totalLen = 0
+      for (const s of fullSegs) totalLen += segLength(s)
+      expect(totalLen, `${shot.id} total segment length`).toBeGreaterThanOrEqual(
+        minCrackLen * expectedNetworkCount - 1e-6,
+      )
+    }
+  })
+
+  it('stays sparse: fewer than 45% of in-room columns in a medium room contain a segment midpoint', () => {
+    const stone = mediumForest
+    const n = stone.plan.n
+    const inRoomIds = new Set<number>()
+    for (const c of stone.cells) {
+      if (c.sx >= 0 && c.sy >= 0 && c.sx < n && c.sy < n && stone.plan.sq[c.sy * n + c.sx].kind !== 'void') {
+        inRoomIds.add(c.i)
+      }
+    }
+
+    const segs = veinNetwork(stone)
+    const hitInRoom = new Set<number>()
+    for (const s of segs) {
+      const c = nearestCell((s.x0 + s.x1) * 0.5, (s.z0 + s.z1) * 0.5, stone.cells)
+      if (inRoomIds.has(c.i)) hitInRoom.add(c.i)
+    }
+
+    expect(inRoomIds.size).toBeGreaterThan(0)
+    expect(hitInRoom.size / inRoomIds.size).toBeLessThan(0.45)
+  })
+
+  it('rasterises a distance field with zeros along segments, 255 far away, and size matching textureSize', () => {
+    const segs = veinNetwork(mediumForest)
+    const df = veinDistanceField(segs, mediumForest.plan.n, GOLD)
+    expect(df.size).toBe(GOLD.textureSize)
+    expect(df.extent).toBeCloseTo(mediumForest.plan.n * 0.5 + GOLD.margin, 9)
+    expect(df.data.length).toBe(GOLD.textureSize * GOLD.textureSize)
+
+    const span = df.extent * 2
+    const texel = span / df.size
+    let nearCount = 0
+    for (const s of segs) {
+      const mx = (s.x0 + s.x1) * 0.5
+      const mz = (s.z0 + s.z1) * 0.5
+      const ix = Math.max(0, Math.min(df.size - 1, Math.floor(((mx + df.extent) / span) * df.size)))
+      const iz = Math.max(0, Math.min(df.size - 1, Math.floor(((mz + df.extent) / span) * df.size)))
+      const maxExpected = Math.ceil((GOLD.width - s.w + texel) * (255 / GOLD.halo)) + 1
+      expect(df.data[iz * df.size + ix]).toBeLessThanOrEqual(maxExpected)
+      nearCount++
+    }
+    expect(nearCount).toBeGreaterThan(0)
+
+    let farCount = 0
+    for (let i = 0; i < df.data.length; i += 257) {
+      if (df.data[i] === 255) farCount++
+    }
+    expect(farCount).toBeGreaterThan(0)
+
+    const empty = veinDistanceField([], mediumForest.plan.n, { ...GOLD, textureSize: 64 })
+    expect(empty.data.every((v) => v === 255)).toBe(true)
+  })
+
+  it('stores 0 on a main-width centerline and (width - branchWidth) * 255 / halo on a narrower branch centerline', () => {
+    const cfg = { ...GOLD, textureSize: 256 }
+    const n = 8
+    const extent = n * 0.5 + cfg.margin
+    const span = extent * 2
+    const texel = span / cfg.textureSize
+
+    const mainIx = 80
+    const mainIz = 128
+    const mainX = -extent + (mainIx + 0.5) * texel
+    const mainZ = -extent + (mainIz + 0.5) * texel
+
+    const branchIx = 176
+    const branchIz = 128
+    const branchX = -extent + (branchIx + 0.5) * texel
+    const branchZ = -extent + (branchIz + 0.5) * texel
+
+    const segs: VeinSegment[] = [
+      { x0: mainX - 0.5, z0: mainZ, x1: mainX + 0.5, z1: mainZ, w: cfg.width },
+      { x0: branchX - 0.5, z0: branchZ, x1: branchX + 0.5, z1: branchZ, w: cfg.branchWidth },
+    ]
+    const df = veinDistanceField(segs, n, cfg)
+
+    expect(df.data[mainIz * df.size + mainIx]).toBe(0)
+    const branchVal = df.data[branchIz * df.size + branchIx]
+    const expected = ((cfg.width - cfg.branchWidth) * 255) / cfg.halo
+    expect(branchVal).toBeGreaterThan(0)
+    expect(Math.abs(branchVal - expected)).toBeLessThanOrEqual(1)
+  })
+
+  it('contains no banned Math calls or rendering imports in veins.ts', () => {
+    const bannedMath = /\bMath\.(random|sin|cos|tan|pow|exp|log|hypot)\b/
+    expect(veinsText).not.toMatch(bannedMath)
+    expect(veinsText).not.toMatch(/concepts\/|['"]three['"]|['"]react['"]|['"]react-dom['"]/)
+  })
+})

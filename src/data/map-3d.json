@@ -264,5 +264,103 @@
       "raise": 0.3,
       "limit": 0.32
     }
+  },
+  "faces": {
+    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height.",
+    "chamfer": [0.008, 0.032],
+    "chamferDrop": [0.02, 0.045],
+    "ringSegments": 2,
+    "rimVariation": 0.25,
+    "topTilt": 0.015,
+    "floorTilt": 0.006,
+    "lean": 0.012,
+    "chipChance": 0.2,
+    "floorChipChance": 0.2,
+    "chipDrop": [0.025, 0.08],
+    "chipInset": [0.02, 0.05],
+    "toneRange": 0.15,
+    "toneMinStep": 0.04,
+    "lowerDarken": 0.13,
+    "banding": 0.6,
+    "grit": 0.2,
+    "fracture": 0.9,
+    "edgeWear": 0.1,
+    "mottle": 0.3,
+    "hueMottle": 0.08,
+    "edgeVariation": 0.5,
+    "wearRange": [0.25, 1.2],
+    "topCrackChance": 0.6,
+    "secondCrackChance": 0.3,
+    "sideGrit": 0.4,
+    "topColor": [0.08, 0.112, 0.13],
+    "sideColor": [0.135, 0.142, 0.152],
+    "outsideFade": 1.6,
+    "outsideColor": [0.012, 0.018, 0.034]
+  },
+  "grout": {
+    "_note": "Grout between column tops (proposed; easy to tune). gap is the half-gap each column is shrunk by, in squares. color is the grout's linear RGB (dark charcoal-navy, never pure black). edge is how far up the chamfer the grout darkening reaches (0 to 1).",
+    "gap": 0.009,
+    "color": [0.05, 0.058, 0.068],
+    "edge": 0.45,
+    "depthFade": 0.15
+  },
+  "gold": {
+    "_note": "Gold vein network (proposed; easy to tune). density = vein networks per 100 squares of room. Lengths and widths in squares. seamShare = chance a step follows the grout seams instead of crossing a top. color is linear RGB. restGlow is the faint resting emissive; flareGlow is added when the dungeon acts (uniform 0 to 1).",
+    "density": 2.2,
+    "length": [3, 8],
+    "step": 0.14,
+    "jitterDeg": 26,
+    "seamShare": 0.3,
+    "branchChance": 0.3,
+    "branchLength": [0.4, 1.4],
+    "branchAngleDeg": [25, 60],
+    "width": 0.006,
+    "widthVariation": 0.45,
+    "branchWidth": 0.005,
+    "color": [0.76, 0.6, 0.3],
+    "restGlow": 0.07,
+    "flareGlow": 5,
+    "halo": 0.12,
+    "textureSize": 4096,
+    "margin": 1
+  },
+  "quality": {
+    "_note": "Render quality tiers (proposed; easy to tune). pixelRatio caps the device pixel ratio. ao: gtao = screen-space ambient occlusion pass, baked = neighbor contact darkening only. detail switches stone shader features on or off.",
+    "default": "high",
+    "tiers": {
+      "high": {
+        "pixelRatio": 2,
+        "antialias": true,
+        "shadows": true,
+        "shadowMapSize": 2048,
+        "ao": "gtao",
+        "aoRadius": 0.6,
+        "aoIntensity": 1,
+        "bloom": { "enabled": true, "strength": 0.35, "radius": 0.4, "threshold": 0.9 },
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true }
+      },
+      "medium": {
+        "pixelRatio": 1.5,
+        "antialias": true,
+        "shadows": true,
+        "shadowMapSize": 1024,
+        "ao": "baked",
+        "aoRadius": 0.6,
+        "aoIntensity": 1,
+        "bloom": { "enabled": true, "strength": 0.3, "radius": 0.35, "threshold": 0.9 },
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true }
+      },
+      "low": {
+        "pixelRatio": 1,
+        "antialias": false,
+        "shadows": true,
+        "shadowMapSize": 1024,
+        "ao": "baked",
+        "aoRadius": 0.6,
+        "aoIntensity": 1,
+        "bloom": { "enabled": false, "strength": 0, "radius": 0, "threshold": 1 },
+        "detail": { "surface": false, "chips": true, "grout": true, "gold": true }
+      }
+    }
   }
 }

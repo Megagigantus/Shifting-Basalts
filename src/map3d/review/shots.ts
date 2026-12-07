@@ -1,0 +1,80 @@
+// Review shots R1 to R5 for the 3D battle map (docs/3d-art-bible.md "Review shots").
+// Dev tooling only: read by the review page and `npm run review-shots`, never by the app.
+// Each shot has a fixed seed so every render shows the same room. Once a shot's
+// framing matches its reference art, freeze it by filling in `pose`.
+import type { ReviewRoomOpts } from './room'
+
+export type ReviewCamera = 'play' | 'top' | 'low'
+
+export interface CameraPose {
+  pos: [number, number, number]
+  target: [number, number, number]
+  fov: number
+}
+
+export interface ReviewShot {
+  id: string
+  title: string
+  /** Reference images in src/art/ this shot is judged against. */
+  refs: string[]
+  room: ReviewRoomOpts
+  camera: ReviewCamera
+  /** Frozen framing; when set it overrides the camera preset. */
+  pose?: CameraPose
+  /** Virtual clock time in seconds when the frame is taken. */
+  time?: number
+}
+
+export const REVIEW_SHOTS: ReviewShot[] = [
+  {
+    id: 'r1',
+    title: 'R1 Column forest',
+    refs: ['shapes/column-forest.webp', 'maps/column-forest.webp', 'shapes/twisted-vault.webp'],
+    room: { seed: 101, floor: 1, shape: 'column-forest', size: 'medium', elevation: 1, lighting: 'dim-seam-light', terrain: [] },
+    camera: 'play',
+  },
+  {
+    id: 'r2',
+    title: 'R2 Split chamber',
+    refs: ['shapes/split-chamber.webp', 'maps/split-chamber.webp'],
+    room: { seed: 202, floor: 1, shape: 'split-chamber', size: 'medium', elevation: 1, lighting: 'bright-rune-light', terrain: [] },
+    camera: 'top',
+  },
+  {
+    id: 'r3',
+    title: 'R3 Tiered stair',
+    refs: ['lore/arr-shift.webp', 'shapes/tiered-stair.webp'],
+    room: { seed: 303, floor: 2, shape: 'tiered-stair', size: 'medium', elevation: 1, lighting: 'dim-seam-light', terrain: [] },
+    camera: 'low',
+    // Frozen Dec 6, 2026: from the foot of the stair, looking up the climb like arr-shift.
+    pose: { pos: [0, 1.2, 6.2], target: [0, 2.2, -2], fov: 42 },
+  },
+  {
+    id: 'r4',
+    title: 'R4 Pit trap',
+    refs: ['objects/pit.webp', 'shapes/ring.webp', 'shapes/column-forest.webp'],
+    room: { seed: 404, floor: 1, shape: 'column-forest', size: 'large', elevation: 4, lighting: 'dim-seam-light', terrain: [] },
+    camera: 'play',
+  },
+  {
+    id: 'r5',
+    title: 'R5 Hall interior',
+    refs: ['rooms/basalts-int.webp', 'lore/thils-shrine.webp', 'shapes/hex-hall.webp'],
+    room: {
+      seed: 505,
+      floor: 1,
+      shape: 'hex-hall',
+      size: 'large',
+      elevation: 1,
+      lighting: 'magical-darkness',
+      terrain: ['shrine-to-thils'],
+      objects: [
+        { art: 'darkness', x: 3, y: 4, w: 2, h: 2 },
+        { art: 'darkness', x: 9, y: 6, w: 2, h: 2 },
+      ],
+    },
+    camera: 'low',
+  },
+]
+
+export const shotById = (id: string): ReviewShot | undefined => REVIEW_SHOTS.find((s) => s.id === id)

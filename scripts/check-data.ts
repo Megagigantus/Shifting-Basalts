@@ -702,6 +702,124 @@ if (!map3d.profiles || typeof map3d.profiles !== 'object') {
   }
 }
 
+// 3D column face detail (map-3d.json faces). Keep in sync with src/map3d/plan/faces.ts.
+const faces = (map3d as unknown as { faces?: Record<string, unknown> }).faces
+if (!faces || typeof faces !== 'object') {
+  fail('map-3d.json: missing faces section')
+} else {
+  for (const key of ['chamfer', 'chamferDrop', 'chipDrop', 'chipInset']) {
+    checkRange(`map-3d.json faces.${key}`, faces[key])
+    const r = faces[key] as number[]
+    if (Array.isArray(r) && r[0] < 0) fail(`map-3d.json faces.${key}: values must be >= 0`)
+  }
+  checkRange('map-3d.json faces.wearRange', faces.wearRange)
+  const wearRange = faces.wearRange as number[]
+  if (Array.isArray(wearRange) && wearRange.length === 2 && (wearRange[0] < 0 || wearRange[1] > 3)) {
+    fail('map-3d.json faces.wearRange: values must be from 0 to 3')
+  }
+  if (!Number.isInteger(faces.ringSegments) || (faces.ringSegments as number) < 1 || (faces.ringSegments as number) > 4) {
+    fail('map-3d.json faces.ringSegments: must be a whole number from 1 to 4')
+  }
+  for (const key of ['chipChance', 'floorChipChance', 'topCrackChance', 'secondCrackChance']) {
+    const v = faces[key]
+    if (!isFiniteNum(v) || v < 0 || v > 1) fail(`map-3d.json faces.${key}: must be a number from 0 to 1`)
+  }
+  if (!isFiniteNum(faces.hueMottle) || faces.hueMottle < 0 || faces.hueMottle > 0.5) {
+    fail('map-3d.json faces.hueMottle: must be a number from 0 to 0.5')
+  }
+  if (!isFiniteNum(faces.edgeVariation) || faces.edgeVariation < 0 || faces.edgeVariation > 0.9) {
+    fail('map-3d.json faces.edgeVariation: must be a number from 0 to 0.9')
+  }
+  if (!isFiniteNum(faces.sideGrit) || faces.sideGrit < 0 || faces.sideGrit > 2) {
+    fail('map-3d.json faces.sideGrit: must be a number from 0 to 2')
+  }
+  for (const key of ['rimVariation', 'topTilt', 'floorTilt', 'lean', 'toneRange', 'toneMinStep', 'lowerDarken', 'banding', 'grit', 'fracture', 'edgeWear', 'outsideFade', 'mottle']) {
+    const v = faces[key]
+    if (!isFiniteNum(v) || v < 0) fail(`map-3d.json faces.${key}: must be a number >= 0`)
+  }
+}
+
+for (const key of ['topColor', 'sideColor', 'outsideColor']) {
+  const c = (map3d as unknown as { faces?: Record<string, unknown> }).faces?.[key]
+  if (!Array.isArray(c) || c.length !== 3 || !c.every((v) => isFiniteNum(v) && v >= 0 && v <= 1)) fail(`map-3d.json faces.${key}: must be [r, g, b] with values from 0 to 1`)
+}
+
+// 3D grout and gold veins (map-3d.json grout, gold). Keep in sync with src/map3d/plan/veins.ts and field.ts.
+const checkColor = (where: string, c: unknown) => {
+  if (!Array.isArray(c) || c.length !== 3 || !c.every((v) => isFiniteNum(v) && v >= 0 && v <= 1)) {
+    fail(`${where}: must be [r, g, b] with values from 0 to 1`)
+  }
+}
+const extra = map3d as unknown as { grout?: Record<string, unknown>; gold?: Record<string, unknown> }
+if (!extra.grout || typeof extra.grout !== 'object') {
+  fail('map-3d.json: missing grout section')
+} else {
+  const g = extra.grout
+  if (!isFiniteNum(g.gap) || g.gap <= 0 || g.gap > 0.1) fail('map-3d.json grout.gap: must be a number above 0 and at most 0.1')
+  checkColor('map-3d.json grout.color', g.color)
+  for (const key of ['edge', 'depthFade']) {
+    if (!isFiniteNum(g[key]) || (g[key] as number) < 0) fail(`map-3d.json grout.${key}: must be a number >= 0`)
+  }
+}
+if (!extra.gold || typeof extra.gold !== 'object') {
+  fail('map-3d.json: missing gold section')
+} else {
+  const g = extra.gold
+  for (const key of ['length', 'branchLength', 'branchAngleDeg']) checkRange(`map-3d.json gold.${key}`, g[key])
+  for (const key of ['seamShare', 'branchChance']) {
+    if (!isFiniteNum(g[key]) || (g[key] as number) < 0 || (g[key] as number) > 1) fail(`map-3d.json gold.${key}: must be a number from 0 to 1`)
+  }
+  for (const key of ['density', 'jitterDeg', 'restGlow', 'flareGlow', 'halo', 'margin']) {
+    if (!isFiniteNum(g[key]) || (g[key] as number) < 0) fail(`map-3d.json gold.${key}: must be a number >= 0`)
+  }
+  for (const key of ['step', 'width', 'branchWidth']) {
+    if (!isFiniteNum(g[key]) || (g[key] as number) <= 0) fail(`map-3d.json gold.${key}: must be a number > 0`)
+  }
+  if (!isFiniteNum(g.widthVariation) || (g.widthVariation as number) < 0 || (g.widthVariation as number) > 0.9) {
+    fail('map-3d.json gold.widthVariation: must be a number from 0 to 0.9')
+  }
+  if (![512, 1024, 2048, 4096].includes(g.textureSize as number)) fail('map-3d.json gold.textureSize: must be 512, 1024, 2048 or 4096')
+  checkColor('map-3d.json gold.color', g.color)
+}
+
+// 3D render quality tiers (map-3d.json quality). Keep in sync with src/map3d/scene/quality.ts.
+const MAP3D_QUALITY_TIERS = ['high', 'medium', 'low']
+const quality = (map3d as unknown as { quality?: { default?: unknown; tiers?: Record<string, Record<string, unknown>> } })
+  .quality
+if (!quality || typeof quality !== 'object') {
+  fail('map-3d.json: missing quality section')
+} else {
+  if (typeof quality.default !== 'string' || !MAP3D_QUALITY_TIERS.includes(quality.default)) {
+    fail('map-3d.json quality.default: must be high, medium or low')
+  }
+  for (const tier of MAP3D_QUALITY_TIERS) {
+    const t = quality.tiers?.[tier]
+    const where = `map-3d.json quality.tiers.${tier}`
+    if (!t) {
+      fail(`${where}: missing`)
+      continue
+    }
+    if (!isFiniteNum(t.pixelRatio) || t.pixelRatio <= 0) fail(`${where}.pixelRatio: must be a number > 0`)
+    if (!isFiniteNum(t.shadowMapSize) || t.shadowMapSize < 256) fail(`${where}.shadowMapSize: must be >= 256`)
+    for (const k of ['antialias', 'shadows']) {
+      if (typeof t[k] !== 'boolean') fail(`${where}.${k}: must be true or false`)
+    }
+    if (t.ao !== 'gtao' && t.ao !== 'baked') fail(`${where}.ao: must be "gtao" or "baked"`)
+    for (const k of ['aoRadius', 'aoIntensity']) {
+      if (!isFiniteNum(t[k]) || (t[k] as number) < 0) fail(`${where}.${k}: must be a number >= 0`)
+    }
+    const bloom = t.bloom as Record<string, unknown> | undefined
+    if (!bloom || typeof bloom.enabled !== 'boolean') fail(`${where}.bloom.enabled: must be true or false`)
+    for (const k of ['strength', 'radius', 'threshold']) {
+      if (!isFiniteNum(bloom?.[k]) || (bloom?.[k] as number) < 0) fail(`${where}.bloom.${k}: must be a number >= 0`)
+    }
+    const detail = t.detail as Record<string, unknown> | undefined
+    for (const k of ['surface', 'chips', 'grout', 'gold']) {
+      if (typeof detail?.[k] !== 'boolean') fail(`${where}.detail.${k}: must be true or false`)
+    }
+  }
+}
+
 // Loot (Phase 6).
 const lootRolls = loadObject<{
   rarities: { id: string }[]

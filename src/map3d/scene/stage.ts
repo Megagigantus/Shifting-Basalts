@@ -1,15 +1,32 @@
 // Three.js scene stage for the static 3D basalt map: renderer, lighting,
 // fog, play/top cameras, container resize handling, demand-driven loop, and cleanup.
 import * as THREE from 'three'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import type { RoomLook } from '../../rules/map3dLook'
 import { buildStone, type Stone } from '../plan/build'
 import { ColumnField } from './field'
+import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
 
-export type CameraMode = 'play' | 'top'
+export type CameraMode = 'play' | 'top' | 'low'
+
+/** Explicit camera world pose used by the review harness and frozen shots. */
+export interface StagePose {
+  pos: [number, number, number]
+  target: [number, number, number]
+  fov: number
+}
 
 const PLAY_FOV = 38
 const TOP_FOV = 24
+const LOW_FOV = 40
 const PLAY_TILT_RAD = THREE.MathUtils.degToRad(55)
+const LOW_HEIGHT = 1.6
+const LOW_INSET = 1.5
+const LOW_PITCH_RAD = THREE.MathUtils.degToRad(14)
 const CAMERA_EASE_MS = 650
 
 interface CameraPose {
@@ -58,6 +75,9 @@ export class Stage {
   private readonly key: THREE.DirectionalLight
   private readonly rim: THREE.DirectionalLight
   private readonly abyss: THREE.Mesh
+  private readonly plainNormalMaterial: THREE.MeshNormalMaterial
+  private readonly drawingSize = new THREE.Vector2()
+  private readonly savedClearColor = new THREE.Color()
   private readonly resizeObserver: ResizeObserver
   private readonly uniforms: {
     uCam: THREE.IUniform<THREE.Vector2>
@@ -72,24 +92,32 @@ export class Stage {
     uSeam: THREE.IUniform<number>
   }
 
+  private quality: QualityLevel
+  private composer: EffectComposer | null = null
+  private gbufferTarget: THREE.WebGLRenderTarget | null = null
   private stone: Stone | null = null
   private isBoss = false
   private field: ColumnField | null = null
   private cameraMode: CameraMode = 'play'
+  private manualPose: StagePose | null = null
   private transition: CameraTransition | null = null
   private baseFogDensity = 0.03
   private width = 0
   private height = 0
+  private clockSeconds = 0
+  private clockScale = 1
+  private live = false
+  private lastFrameMs: number | null = null
   private needsRender = false
   private rafId: number | null = null
   private disposed = false
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, opts: { quality?: QualityLevel } = {}) {
     this.container = container
 
     let renderer: THREE.WebGLRenderer
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+      renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
     } catch (err) {
       throw err instanceof Error ? err : new Error('WebGL is unavailable')
     }
@@ -97,7 +125,6 @@ export class Stage {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.AgXToneMapping
     this.renderer.toneMappingExposure = 0.88
-    this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
 
     const canvas = this.renderer.domElement
@@ -117,8 +144,6 @@ export class Stage {
 
     this.key = new THREE.DirectionalLight(0xffe3c0, 2.2)
     this.key.position.set(-5, 18, -3.5)
-    this.key.castShadow = true
-    this.key.shadow.mapSize.set(2048, 2048)
     this.key.shadow.bias = -0.001
     this.key.shadow.normalBias = 0.08
     this.scene.add(this.key, this.key.target)
@@ -134,6 +159,8 @@ export class Stage {
     this.abyss.rotation.x = -Math.PI / 2
     this.abyss.position.y = -7
     this.scene.add(this.abyss)
+
+    this.plainNormalMaterial = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
 
     this.uniforms = {
       uCam: { value: new THREE.Vector2(0, 1) },
@@ -154,18 +181,50 @@ export class Stage {
     this.resizeObserver.observe(container)
     document.addEventListener('visibilitychange', this.onVisibilityChange)
 
+    this.quality = opts.quality ?? defaultQuality()
+    this.setQuality(this.quality)
     this.handleResize()
+  }
+
+  /** Return the active render quality tier. */
+  getQuality(): QualityLevel {
+    return this.quality
+  }
+
+  /** Apply a render quality tier, updating pixel ratio, shadows, post-processing, and field detail. */
+  setQuality(level: QualityLevel): void {
+    if (this.disposed) return
+    this.quality = level
+    const tier = qualityTier(level)
+    const dpr = Math.min(window.devicePixelRatio || 1, tier.pixelRatio)
+
+    this.renderer.setPixelRatio(dpr)
+    if (this.width > 0 && this.height > 0) {
+      this.renderer.setSize(this.width, this.height, false)
+    }
+
+    this.renderer.shadowMap.enabled = tier.shadows
+    this.key.castShadow = tier.shadows
+    if (this.key.shadow.mapSize.x !== tier.shadowMapSize || this.key.shadow.mapSize.y !== tier.shadowMapSize) {
+      this.key.shadow.mapSize.set(tier.shadowMapSize, tier.shadowMapSize)
+      if (this.key.shadow.map) {
+        this.key.shadow.map.dispose()
+        this.key.shadow.map = null
+      }
+    }
+
+    this.rebuildComposer(tier, dpr)
+
+    if (this.stone) {
+      this.rebuildField(this.stone, tier.detail)
+    }
+
+    this.requestRender()
   }
 
   /** Build and display a room's static stone field from its public RoomLook. */
   setRoom(look: RoomLook): void {
     if (this.disposed) return
-
-    if (this.field) {
-      this.scene.remove(this.field.mesh)
-      this.field.dispose()
-      this.field = null
-    }
 
     const stone = buildStone(look)
     this.stone = stone
@@ -175,10 +234,7 @@ export class Stage {
     this.uniforms.uHalf.value = (n / 2) % 1
     this.uniforms.uHalfN.value = n / 2
 
-    const field = new ColumnField(stone, this.uniforms)
-    field.snap(stone.tops)
-    this.field = field
-    this.scene.add(field.mesh)
+    this.rebuildField(stone, qualityTier(this.quality).detail)
 
     this.applyLighting(look.lighting)
 
@@ -196,15 +252,95 @@ export class Stage {
     this.requestRender()
   }
 
-  /** Frame the room in either the 55-degree tactical play view or straight-down top view. */
+  /** Frame the room in the play, top, or low reveal view, clearing any manual pose override. */
   setCamera(mode: CameraMode, instant = false): void {
     if (this.disposed) return
+    const hadManual = this.manualPose !== null
+    this.manualPose = null
     const changed = mode !== this.cameraMode
     this.cameraMode = mode
     if (!this.stone) return
-    if (!changed && !this.transition && !instant) return
+    if (!changed && !hadManual && !this.transition && !instant) return
     this.applyCameraPose(mode, instant || prefersReducedMotion())
     this.requestRender()
+  }
+
+  /** Override the camera with an exact world pose (instant), or pass null to return to the active preset. */
+  setCameraPose(pose: StagePose | null): void {
+    if (this.disposed) return
+    if (!pose) {
+      this.manualPose = null
+      if (this.stone) {
+        this.applyCameraPose(this.cameraMode, true)
+        this.requestRender()
+      }
+      return
+    }
+    this.manualPose = {
+      pos: [pose.pos[0], pose.pos[1], pose.pos[2]],
+      target: [pose.target[0], pose.target[1], pose.target[2]],
+      fov: pose.fov,
+    }
+    this.applyDirectPose(this.manualPose)
+    this.requestRender()
+  }
+
+  /** Return the camera's current world position, target, and vertical field of view. */
+  getCameraPose(): StagePose {
+    return {
+      pos: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      target: [this.cameraTarget.x, this.cameraTarget.y, this.cameraTarget.z],
+      fov: this.camera.fov,
+    }
+  }
+
+  /** Flare the gold veins: 0 is the faint resting glow, 1 is full flare (when the dungeon acts). */
+  setVeinFlare(v: number): void {
+    if (this.disposed) return
+    this.uniforms.uPulse.value = Number.isFinite(v) ? Math.max(0, v) : 0
+    this.requestRender()
+  }
+
+  /** Set the virtual clock time (seconds) driving uTime and request a render. */
+  setTime(seconds: number): void {
+    if (this.disposed) return
+    this.clockSeconds = Number.isFinite(seconds) ? seconds : 0
+    this.uniforms.uTime.value = this.clockSeconds
+    this.lastFrameMs = null
+    this.requestRender()
+  }
+
+  /** Set the virtual clock speed multiplier (0 freezes time). */
+  setTimeScale(v: number): void {
+    if (this.disposed) return
+    this.clockScale = Number.isFinite(v) ? v : 0
+  }
+
+  /** Toggle continuous frame-by-frame rendering and virtual clock advancement. */
+  setLive(on: boolean): void {
+    if (this.disposed) return
+    if (this.live === on) return
+    this.live = on
+    this.lastFrameMs = null
+    if (on) {
+      this.scheduleFrame()
+    }
+  }
+
+  /** Finish any active camera transition and render one frame synchronously. */
+  renderNow(): void {
+    if (this.disposed) return
+    if (this.transition) {
+      const { toPos, toTarget, toFov } = this.transition
+      this.transition = null
+      this.camera.position.copy(toPos)
+      this.cameraTarget.copy(toTarget)
+      this.camera.fov = toFov
+      this.camera.lookAt(this.cameraTarget)
+      this.camera.updateProjectionMatrix()
+      this.updateFogForDistance()
+    }
+    this.renderFrame()
   }
 
   /** Stop the render loop, disconnect observers, and release all GPU and DOM resources. */
@@ -224,12 +360,141 @@ export class Stage {
       this.field.dispose()
       this.field = null
     }
+    this.disposeComposer()
+    this.plainNormalMaterial.dispose()
     this.abyss.geometry.dispose()
     ;(this.abyss.material as THREE.Material).dispose()
     this.key.shadow.map?.dispose()
 
     this.renderer.dispose()
     this.renderer.domElement.remove()
+  }
+
+  private rebuildField(stone: Stone, detail: QualitySettings['detail']): void {
+    if (this.field) {
+      this.scene.remove(this.field.mesh)
+      this.field.dispose()
+      this.field = null
+    }
+    const field = new ColumnField(stone, this.uniforms, detail)
+    field.snap(stone.tops)
+    this.field = field
+    this.scene.add(field.mesh)
+  }
+
+  private disposeComposer(): void {
+    if (this.composer) {
+      for (const pass of this.composer.passes) {
+        if (pass instanceof GTAOPass) {
+          pass.gtaoMaterial.dispose()
+          pass.blendMaterial.dispose()
+        }
+        pass.dispose()
+      }
+      this.composer.dispose()
+      this.composer = null
+    }
+    if (this.gbufferTarget) {
+      this.gbufferTarget.depthTexture?.dispose()
+      this.gbufferTarget.dispose()
+      this.gbufferTarget = null
+    }
+  }
+
+  private rebuildComposer(tier: QualitySettings, dpr: number): void {
+    this.disposeComposer()
+
+    const lw = Math.max(1, this.width)
+    const lh = Math.max(1, this.height)
+    let dbW = 1
+    let dbH = 1
+    if (this.width > 0 && this.height > 0) {
+      this.renderer.getDrawingBufferSize(this.drawingSize)
+      dbW = Math.max(1, this.drawingSize.x)
+      dbH = Math.max(1, this.drawingSize.y)
+    }
+
+    const composerTarget = new THREE.WebGLRenderTarget(lw, lh, {
+      type: THREE.HalfFloatType,
+      samples: tier.antialias ? 4 : 0,
+    })
+    const composer = new EffectComposer(this.renderer, composerTarget)
+
+    composer.addPass(new RenderPass(this.scene, this.camera))
+
+    if (tier.ao === 'gtao') {
+      const depthTexture = new THREE.DepthTexture(dbW, dbH)
+      depthTexture.format = THREE.DepthStencilFormat
+      depthTexture.type = THREE.UnsignedInt248Type
+      const gbufferTarget = new THREE.WebGLRenderTarget(dbW, dbH, {
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+        type: THREE.HalfFloatType,
+        depthTexture,
+      })
+      this.gbufferTarget = gbufferTarget
+
+      const gtaoPass = new GTAOPass(this.scene, this.camera, dbW, dbH)
+      gtaoPass.setGBuffer(depthTexture, gbufferTarget.texture)
+      gtaoPass.updateGtaoMaterial({ radius: tier.aoRadius })
+      gtaoPass.blendIntensity = tier.aoIntensity
+      composer.addPass(gtaoPass)
+    }
+
+    if (tier.bloom.enabled) {
+      composer.addPass(
+        new UnrealBloomPass(
+          new THREE.Vector2(dbW, dbH),
+          tier.bloom.strength,
+          tier.bloom.radius,
+          tier.bloom.threshold,
+        ),
+      )
+    }
+
+    composer.addPass(new OutputPass())
+    composer.setPixelRatio(dpr)
+    composer.setSize(lw, lh)
+    this.composer = composer
+  }
+
+  private renderGBuffer(): void {
+    if (!this.gbufferTarget) return
+    const saved: [THREE.Mesh, THREE.Material | THREE.Material[]][] = []
+    this.scene.traverseVisible((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return
+      saved.push([obj, obj.material])
+      obj.material = this.field && obj === this.field.mesh ? this.field.normalMaterial : this.plainNormalMaterial
+    })
+
+    const prevTarget = this.renderer.getRenderTarget()
+    const prevFog = this.scene.fog
+    const prevBg = this.scene.background
+    const prevAutoClear = this.renderer.autoClear
+    const prevShadowEnabled = this.renderer.shadowMap.enabled
+    this.renderer.getClearColor(this.savedClearColor)
+    const prevClearAlpha = this.renderer.getClearAlpha()
+
+    try {
+      this.scene.fog = null
+      this.scene.background = null
+      this.renderer.shadowMap.enabled = false
+      this.renderer.setRenderTarget(this.gbufferTarget)
+      this.renderer.autoClear = false
+      this.renderer.setClearColor(0x7777ff, 1)
+      this.renderer.clear()
+      this.renderer.render(this.scene, this.camera)
+    } finally {
+      this.renderer.setRenderTarget(prevTarget)
+      this.renderer.autoClear = prevAutoClear
+      this.renderer.shadowMap.enabled = prevShadowEnabled
+      this.renderer.setClearColor(this.savedClearColor, prevClearAlpha)
+      this.scene.fog = prevFog
+      this.scene.background = prevBg
+      for (const [mesh, mat] of saved) {
+        mesh.material = mat
+      }
+    }
   }
 
   private applyLighting(lighting: string): void {
@@ -264,6 +529,16 @@ export class Stage {
       }
     }
 
+    if (mode === 'low') {
+      const pos = dir
+        .clone()
+        .multiplyScalar(n / 2 - LOW_INSET)
+        .setY(LOW_HEIGHT)
+      const horizDist = LOW_HEIGHT / Math.tan(LOW_PITCH_RAD)
+      const target = pos.clone().addScaledVector(dir, -horizDist).setY(0)
+      return { pos, target, fov: LOW_FOV }
+    }
+
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(PLAY_FOV) / 2)
     const fitDist = halfSpan / (tanHalf * Math.min(1, aspect)) + (n / 2) * Math.cos(PLAY_TILT_RAD)
     const d = Math.max(n * 1.25 + 5, fitDist)
@@ -279,7 +554,21 @@ export class Stage {
     return { pos, target, fov: PLAY_FOV }
   }
 
+  private applyDirectPose(pose: StagePose): void {
+    this.transition = null
+    this.camera.position.set(pose.pos[0], pose.pos[1], pose.pos[2])
+    this.cameraTarget.set(pose.target[0], pose.target[1], pose.target[2])
+    this.camera.fov = pose.fov
+    this.camera.lookAt(this.cameraTarget)
+    this.camera.updateProjectionMatrix()
+    this.updateFogForDistance()
+  }
+
   private applyCameraPose(mode: CameraMode, instant: boolean): void {
+    if (this.manualPose) {
+      this.applyDirectPose(this.manualPose)
+      return
+    }
     if (!this.stone) return
     const next = this.computePose(mode, this.stone)
 
@@ -334,12 +623,22 @@ export class Stage {
 
     this.width = w
     this.height = h
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const dpr = Math.min(window.devicePixelRatio || 1, qualityTier(this.quality).pixelRatio)
     this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(w, h, false)
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr)
+      this.composer.setSize(w, h)
+    }
+    if (this.gbufferTarget) {
+      this.renderer.getDrawingBufferSize(this.drawingSize)
+      this.gbufferTarget.setSize(Math.max(1, this.drawingSize.x), Math.max(1, this.drawingSize.y))
+    }
     this.camera.aspect = w / h
 
-    if (this.stone) {
+    if (this.manualPose) {
+      this.applyDirectPose(this.manualPose)
+    } else if (this.stone) {
       if (this.transition) {
         const next = this.computePose(this.cameraMode, this.stone)
         this.transition.toPos.copy(next.pos)
@@ -357,13 +656,14 @@ export class Stage {
 
   private onVisibilityChange = (): void => {
     if (document.hidden) {
+      this.lastFrameMs = null
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId)
         this.rafId = null
       }
       return
     }
-    if (this.needsRender || this.transition !== null) {
+    if (this.live || this.needsRender || this.transition !== null) {
       this.scheduleFrame()
     }
   }
@@ -378,9 +678,31 @@ export class Stage {
     this.rafId = requestAnimationFrame(this.tick)
   }
 
+  private renderFrame(): void {
+    if (this.width <= 0 || this.height <= 0 || !this.composer) return
+    this.needsRender = false
+    this.updateCameraUniforms()
+    if (this.gbufferTarget) {
+      this.renderGBuffer()
+    }
+    this.composer.render()
+  }
+
   private tick = (nowMs: number): void => {
     this.rafId = null
     if (this.disposed || document.hidden) return
+
+    if (this.live) {
+      if (this.lastFrameMs !== null && this.clockScale !== 0) {
+        const dtSec = Math.max(0, (nowMs - this.lastFrameMs) / 1000)
+        this.clockSeconds += dtSec * this.clockScale
+        this.uniforms.uTime.value = this.clockSeconds
+      }
+      this.lastFrameMs = nowMs
+      this.needsRender = true
+    } else {
+      this.lastFrameMs = null
+    }
 
     let animating = false
     if (this.transition) {
@@ -401,13 +723,11 @@ export class Stage {
       this.needsRender = true
     }
 
-    if (this.needsRender && this.width > 0 && this.height > 0) {
-      this.needsRender = false
-      this.updateCameraUniforms()
-      this.renderer.render(this.scene, this.camera)
+    if (this.needsRender) {
+      this.renderFrame()
     }
 
-    if (animating) {
+    if (animating || this.live) {
       this.scheduleFrame()
     }
   }
