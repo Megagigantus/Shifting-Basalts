@@ -382,7 +382,7 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v14-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v15-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.vertexShader =
       'varying vec3 vSideTan;\n' +
@@ -406,6 +406,7 @@ uniform sampler2D uVeinTex;
 uniform vec4 uDark[DARK_MAX];
 uniform int uDarkCount;
 uniform float uDarkStone, uDarkGridKeep, uDarkEdge;
+uniform vec3 uDarkColor;
 varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying float vRimDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz; varying vec2 vSide; flat varying float vFace; varying vec3 vSideTan;
 float veinLineF; float veinSpecF; float groutF; vec3 veinEmF; float voidFadeF; float voidBlackF; float pitHazeF;
 float isTopF; float isChamF; float isSideF; float bevelMaskF; float bevelCornerSignF;
@@ -830,7 +831,8 @@ if (bevelMaskF > 0.001) {
         )
         .replace(
           '#include <opaque_fragment>',
-          'outgoingLight *= 1.0 - voidBlackF;\n#include <opaque_fragment>',
+          // Magical darkness: light stops, leaving cool navy-black; the grid stays faintly readable.
+          'outgoingLight *= 1.0 - voidBlackF;\noutgoingLight = mix(outgoingLight, uDarkColor, inside * uDarkStone * (1.0 - min(gridA * 3.0, 1.0)));\n#include <opaque_fragment>',
         )
         .replace(
           '#include <fog_fragment>',
@@ -952,6 +954,12 @@ export class ColumnField {
       uDarkStone: { value: DARKNESS.stoneDarken },
       uDarkGridKeep: { value: DARKNESS.gridKeep },
       uDarkEdge: { value: DARKNESS.edgeWidth },
+      uDarkColor: {
+        value: (() => {
+          const c = new THREE.Color().setRGB(DARKNESS.color[0], DARKNESS.color[1], DARKNESS.color[2], THREE.SRGBColorSpace)
+          return new THREE.Vector3(c.r, c.g, c.b)
+        })(),
+      },
       ...uniforms,
       uCellA: { value: this.texA },
       uCellB: { value: this.texB },

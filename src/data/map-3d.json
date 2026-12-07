@@ -485,8 +485,8 @@
     "maxPatches": 8,
     "height": 1.2,
     "opacity": 0,
-    "color": [0.01, 0.012, 0.02],
-    "stoneDarken": 0.94,
+    "color": [0.02, 0.03, 0.065],
+    "stoneDarken": 0.97,
     "gridKeep": 0.35,
     "edgeWidth": 0.02
   },
