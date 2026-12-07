@@ -1,14 +1,17 @@
 // Static basalt column field mesh: one merged BufferGeometry with per-column
 // state stored in two float DataTextures read via texelFetch in custom shaders.
 import * as THREE from 'three'
+import map3dData from '../../data/map-3d.json'
 import type { Stone } from '../plan/build'
 import { columnFaces, FACES, type ColumnFace } from '../plan/faces'
 import type { Cell } from '../plan/lattice'
+import { GOLD, veinDistanceField, veinNetwork } from '../plan/veins'
 import type { QualitySettings } from './quality'
 
 export const CHAMFER = 0.045
 const TEXW = 1024
 const BOTTOM = 9
+const GROUT = map3dData.grout
 
 const DEFAULT_DETAIL: QualitySettings['detail'] = {
   surface: true,
@@ -34,7 +37,7 @@ vec4 m=max(.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.);m=m*m;return
 const VERT_HEAD = /* glsl */ `
 uniform sampler2D uCellA; uniform sampler2D uCellB; uniform float uTime; uniform vec2 uCam; uniform float uCut; uniform float uHalfN;
 attribute float aK; attribute float aCell; attribute vec2 aCtr; attribute float aDy; attribute vec2 aLean; attribute float aTone; attribute vec2 aWear;
-varying vec4 vA; varying vec4 vB; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec2 vWear;
+varying vec4 vA; varying vec4 vB; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec2 vWear; varying float vGrout; varying vec2 vTopXz;
 `
 
 const VERT_BODY = /* glsl */ `
@@ -49,10 +52,11 @@ const VERT_BODY = /* glsl */ `
   float cut = isWall * uCut * smoothstep(uHalfN - 1.6, uHalfN - 0.6, along);
   float topY = mix(A.x, min(A.x, 0.55 + fract(sin(aCell * 12.9898) * 43758.5) * 0.35), cut);
   transformed.y = topY + off;
-  transformed.xz += aLean * (topY - transformed.y);
   if (A.z > 0.5) transformed.xz += vec2(sin(uTime * 61.0 + aCell), cos(uTime * 53.0 + aCell * 1.7)) * 0.025;
+  vTopXz = transformed.xz;
+  transformed.xz += aLean * (topY - transformed.y);
   vA = A; vB = B; vDepth = max(0.0, -off); vCtr = aCtr; vCut = cut; vSeed = fract(sin(aCell * 0.1731 + 1.3) * 43758.5453);
-  vTone = aTone; vWear = aWear;
+  vTone = aTone; vWear = aWear; vGrout = clamp(aK, 0.0, 1.0);
   vWp = transformed; vNo = normal;
 `
 
@@ -256,13 +260,17 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v2-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v3-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
-uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uFracture, uEdgeWear; uniform vec4 uDark[4];
-varying vec4 vA; varying vec4 vB; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec2 vWear;
-float veinLineF; vec3 veinEmF;
+uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uFracture, uEdgeWear;
+uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
+uniform vec3 uGroutColor, uGoldColor;
+uniform sampler2D uVeinTex;
+uniform vec4 uDark[4];
+varying vec4 vA; varying vec4 vB; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec2 vWear; varying float vGrout; varying vec2 vTopXz;
+float veinLineF; float veinSpecF; float groutF; vec3 veinEmF;
 #ifdef DETAIL_SURFACE
 ${NOISE_GLSL}
 vec3 triWeights(vec3 n) {
@@ -282,6 +290,8 @@ float triNoise(vec3 p, vec3 w) {
           '#include <color_fragment>',
           /* glsl */ `#include <color_fragment>
   veinLineF = 0.0;
+  veinSpecF = 0.0;
+  groutF = 0.0;
   veinEmF = vec3(0.0);
   float isTop = step(0.95, vNo.y);
   float isCham = step(0.08, vNo.y) * (1.0 - isTop);
@@ -331,6 +341,12 @@ float triNoise(vec3 p, vec3 w) {
   col = mix(col, col * 1.18 + vec3(0.02, 0.024, 0.028), chipFresh * 0.75);
   // Walls sit darker than the floor so the walkable stone reads first.
   col *= mix(1.0, 0.3, wallF * (isTop + isCham));
+#ifdef DETAIL_GROUT
+  float chamGrout = isCham * smoothstep(1.0 - uGroutEdge, 1.0, vGrout);
+  float sideGrout = isSide * (1.0 - smoothstep(0.05, max(uGroutDepthFade, 0.06), vDepth));
+  groutF = clamp(chamGrout + sideGrout, 0.0, 1.0);
+  col = mix(col, uGroutColor, groutF);
+#endif
   // Beyond the room the stone falls away into darkness.
   float outD = max(abs(vCtr.x), abs(vCtr.y)) - uHalfN;
   col *= max(0.05, exp(-max(outD, 0.0) * 0.95));
@@ -339,6 +355,25 @@ float triNoise(vec3 p, vec3 w) {
   col *= mix(1.0, vB.x, isTop + isCham * 0.7);
   col *= mix(0.22, 1.0, smoothstep(-2.2, -0.2, vA.x));
   float rimD = length(vWp.xz - vCtr);
+#ifdef DETAIL_GOLD
+  vec2 veinXz = mix(vWp.xz, vTopXz, isSide);
+  vec2 veinUv = (veinXz + uVeinExtent) / (2.0 * uVeinExtent);
+  float vd = texture2D(uVeinTex, veinUv).r * uGoldHalo;
+  float vaa = max(fwidth(vd), 1e-4);
+  vec2 vFw = fwidth(veinXz);
+  float vPx = max(max(vFw.x, vFw.y), 1e-5);
+  float vCov = clamp((2.0 * uGoldWidth) / vPx, 0.0, 1.0);
+  float vLine = (1.0 - smoothstep(0.0, vaa * 1.5, vd)) * vCov;
+  float vSurf = clamp(isTop + isCham + isSide * (1.0 - smoothstep(0.0, max(uGroutDepthFade, 1e-4), vDepth)), 0.0, 1.0);
+  float vInExt = 1.0 - smoothstep(uVeinExtent - 0.15, uVeinExtent, max(abs(veinXz.x), abs(veinXz.y)));
+  float vRoom = 1.0 - smoothstep(0.0, max(uGoldMargin, 0.1), outD);
+  float vMask = vSurf * vInExt * vRoom * step(-8.0, vA.x);
+  veinLineF = vLine * uVein * vMask;
+  veinSpecF = veinLineF * vCov;
+  col = mix(col, uGoldColor, veinLineF);
+  float vHalo = (1.0 - smoothstep(0.0, max(uGoldHalo, 1e-4), vd)) * uPulse * 0.15 * uVein * vMask;
+  veinEmF += uGoldColor * (veinLineF * (uGoldRestGlow * uSeam * 0.3 + uPulse * uGoldFlareGlow) + vHalo);
+#endif
   // Magical darkness: inside a patch, light simply stops.
   float dark = 0.0;
   for (int k = 0; k < 4; k++) { vec4 d = uDark[k]; dark = max(dark, d.w * (1.0 - step(d.z, length(vWp.xz - d.xy)))); }
@@ -357,11 +392,11 @@ float triNoise(vec3 p, vec3 w) {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.35, veinLineF); roughnessFactor = mix(roughnessFactor, 1.0, dark);',
+          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, dark);',
         )
         .replace(
           '#include <metalnessmap_fragment>',
-          '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.85, veinLineF);',
+          '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.9, veinSpecF);',
         )
         .replace(
           '#include <emissivemap_fragment>',
@@ -394,6 +429,7 @@ export class ColumnField {
   private readonly dataB: Float32Array
   private readonly texA: THREE.DataTexture
   private readonly texB: THREE.DataTexture
+  private readonly texVein: THREE.DataTexture
   private readonly geometry: THREE.BufferGeometry
   private readonly material: THREE.MeshStandardMaterial
   private readonly depthMaterial: THREE.MeshDepthMaterial
@@ -426,15 +462,43 @@ export class ColumnField {
 
     this.initLook(stone)
 
+    let veinExtent = stone.plan.n * 0.5 + GOLD.margin
+    if (this.detail.gold) {
+      const segs = veinNetwork(stone, GOLD)
+      const df = veinDistanceField(segs, stone.plan.n, GOLD)
+      veinExtent = df.extent
+      this.texVein = new THREE.DataTexture(df.data, df.size, df.size, THREE.RedFormat, THREE.UnsignedByteType)
+    } else {
+      this.texVein = new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType)
+    }
+    this.texVein.minFilter = THREE.LinearFilter
+    this.texVein.magFilter = THREE.LinearFilter
+    this.texVein.generateMipmaps = false
+    this.texVein.wrapS = THREE.ClampToEdgeWrapping
+    this.texVein.wrapT = THREE.ClampToEdgeWrapping
+    this.texVein.flipY = false
+    this.texVein.needsUpdate = true
+
     const fieldUniforms: Record<string, THREE.IUniform> = {
       ...uniforms,
       uCellA: { value: this.texA },
       uCellB: { value: this.texB },
+      uVeinTex: { value: this.texVein },
+      uVeinExtent: { value: veinExtent },
       uLowerDarken: { value: FACES.lowerDarken },
       uBanding: { value: FACES.banding },
       uGrit: { value: FACES.grit },
       uFracture: { value: FACES.fracture },
       uEdgeWear: { value: FACES.edgeWear },
+      uGroutColor: { value: new THREE.Vector3(GROUT.color[0], GROUT.color[1], GROUT.color[2]) },
+      uGroutEdge: { value: GROUT.edge },
+      uGroutDepthFade: { value: GROUT.depthFade },
+      uGoldColor: { value: new THREE.Vector3(GOLD.color[0], GOLD.color[1], GOLD.color[2]) },
+      uGoldWidth: { value: GOLD.width },
+      uGoldRestGlow: { value: GOLD.restGlow },
+      uGoldFlareGlow: { value: GOLD.flareGlow },
+      uGoldHalo: { value: GOLD.halo },
+      uGoldMargin: { value: GOLD.margin },
     }
     const faces = columnFaces(stone.cells, (c) => isPlayableCell(c, stone.plan), FACES, this.detail.chips)
     this.geometry = buildGeometry(stone.cells, faces)
@@ -474,6 +538,7 @@ export class ColumnField {
     this.normalMaterial.dispose()
     this.texA.dispose()
     this.texB.dispose()
+    this.texVein.dispose()
   }
 
   private initLook(stone: Stone): void {

@@ -87,7 +87,7 @@ describe('review harness production isolation', () => {
     expect(entries.length).toBeGreaterThan(0)
 
     for (const [path, code] of entries) {
-      if (path.startsWith('/src/map3d/review/')) continue
+      if (path.startsWith('/src/map3d/review/') || /\.test\.tsx?$/.test(path)) continue // tests may use review helpers; they never ship
       for (const match of code.matchAll(IMPORT_SPEC_RE)) {
         const spec = match[1]
         const touchesReview =
