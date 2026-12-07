@@ -15,6 +15,7 @@ import { ColumnField } from './field'
 import { propLayout, TerrainProps } from './props'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
+import { standeeLayout, Standees } from './standees'
 
 export type { ExitState } from './doorways'
 
@@ -271,6 +272,7 @@ export class Stage {
   private darkness: DarknessVolumes | null = null
   private shafts: LightShafts | null = null
   private props: TerrainProps | null = null
+  private standees: Standees | null = null
   private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
   private manualPose: StagePose | null = null
@@ -446,6 +448,7 @@ export class Stage {
     this.rebuildDarkness(stone, look)
     this.rebuildShafts(stone, look)
     this.rebuildProps(stone, look)
+    this.rebuildStandees(stone, look)
 
     this.applyLighting(look.lighting, this.floor)
 
@@ -609,6 +612,11 @@ export class Stage {
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.resizeObserver.disconnect()
 
+    if (this.standees) {
+      this.scene.remove(this.standees.group)
+      this.standees.dispose()
+      this.standees = null
+    }
     if (this.props) {
       this.scene.remove(this.props.group)
       this.props.dispose()
@@ -727,6 +735,19 @@ export class Stage {
     const props = new TerrainProps(specs)
     this.props = props
     this.scene.add(props.group)
+  }
+
+  private rebuildStandees(stone: Stone, look: RoomLook): void {
+    if (this.standees) {
+      this.scene.remove(this.standees.group)
+      this.standees.dispose()
+      this.standees = null
+    }
+    const specs = standeeLayout(stone.plan, look)
+    if (specs.length === 0) return
+    const standees = new Standees(specs, { onLoad: () => this.requestRender() })
+    this.standees = standees
+    this.scene.add(standees.group)
   }
 
   private disposeComposer(): void {

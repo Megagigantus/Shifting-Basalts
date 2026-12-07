@@ -803,6 +803,7 @@ const extra = map3d as unknown as {
   shafts?: Record<string, unknown>
   atmosphere?: Record<string, unknown>
   props?: Record<string, unknown>
+  standees?: Record<string, unknown>
 }
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
@@ -1231,6 +1232,38 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
       } else {
         fail(`${field}: must be a number, range, colour, or size vector`)
       }
+    }
+  }
+}
+
+// 3D object standees (map-3d.json standees). Keep in sync with src/map3d/scene/standees.ts.
+if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra.standees)) {
+  fail('map-3d.json: missing standees section')
+} else {
+  const s = extra.standees
+  if (!Array.isArray(s.skip) || !s.skip.every((id): id is string => typeof id === 'string')) {
+    fail('map-3d.json standees.skip: must be an array of strings')
+  } else {
+    for (const id of s.skip) {
+      if (!paletteArts.has(id)) {
+        fail(`map-3d.json standees.skip: "${id}" is not a palette art name in arenas.json`)
+      }
+    }
+  }
+  for (const reqKey of ['floorLift', 'floorInset', 'floorEmissive', 'baseRadius', 'baseHeight', 'cardHeight', 'cardTint']) {
+    if (!(reqKey in s)) fail(`map-3d.json standees: missing ${reqKey}`)
+  }
+  for (const [k, v] of Object.entries(s)) {
+    if (k === '_note' || k === 'skip') continue
+    const field = `map-3d.json standees.${k}`
+    if (!isFiniteNum(v)) {
+      fail(`${field}: must be a finite number`)
+    } else if (k === 'floorEmissive') {
+      if (v < 0) fail(`${field}: must be >= 0`)
+    } else if (k === 'cardTint') {
+      if (v <= 0 || v > 1) fail(`${field}: must be > 0 and <= 1`)
+    } else if (v <= 0) {
+      fail(`${field}: must be > 0`)
     }
   }
 }

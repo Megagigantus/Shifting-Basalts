@@ -626,5 +626,16 @@
       "leavesPerVine": 6,
       "lowest": 1.6
     }
+  },
+  "standees": {
+    "_note": "Object standees from icon art (proposed). Sizes in squares. floorLift is above heights.floorJitter. skip: objects drawn another way.",
+    "skip": ["darkness", "tall-column"],
+    "floorLift": 0.02,
+    "floorInset": 0.04,
+    "floorEmissive": 0.25,
+    "baseRadius": 0.38,
+    "baseHeight": 0.07,
+    "cardHeight": 0.9,
+    "cardTint": 0.85
   }
 }
