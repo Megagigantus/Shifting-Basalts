@@ -150,7 +150,7 @@
   "doorways": {
     "_note": "Exit doorways (proposed; easy to tune). Units: 1 = one 5 ft square. Heights are above the doorway floor.",
     "lintelHeight": 2.6,
-    "lintelThickness": 0.5,
+    "lintelThickness": 0.6,
     "lintelDepth": 0.8,
     "lintelOverhang": 0.45,
     "archChance": 0.5,
