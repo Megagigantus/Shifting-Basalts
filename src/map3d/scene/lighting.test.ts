@@ -95,6 +95,28 @@ describe('lightingFor', () => {
       expect(cfg.uplightHeight).toBeGreaterThan(0)
     }
   })
+
+  it('gives every lighting preset valid shaft values, none for golden light, fainter for dim than bright', () => {
+    // Golden light comes from below, so it never gets shafts from above.
+    expect(lightingFor('golden-light').shaftCount).toBe(0)
+    // Dim rooms get fainter shafts than bright rooms.
+    expect(lightingFor('dim-seam-light').shaftStrength).toBeLessThan(lightingFor('bright-rune-light').shaftStrength)
+
+    const allIds = [
+      'unknown',
+      ...Object.keys(map3dData.lighting.rooms),
+      ...roomLayouts.lighting.map((l) => l.id),
+      roomLayouts.floor4GoldenLight.id,
+    ]
+    for (const id of allIds) {
+      const cfg = lightingFor(id)
+      expect(typeof cfg.shaftCount).toBe('number')
+      expect(Number.isInteger(cfg.shaftCount)).toBe(true)
+      expect(cfg.shaftCount).toBeGreaterThanOrEqual(0)
+      expect(typeof cfg.shaftStrength).toBe('number')
+      expect(cfg.shaftStrength).toBeGreaterThanOrEqual(0)
+    }
+  })
 })
 
 describe('flickerMultiplier', () => {

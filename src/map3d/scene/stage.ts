@@ -13,6 +13,7 @@ import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
 import { ColumnField } from './field'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
+import { LightShafts, SHAFTS, shaftLayout } from './shafts'
 
 export type { ExitState } from './doorways'
 
@@ -43,7 +44,18 @@ export interface RoomLighting {
   uplight: number
   uplightColor: RgbColor
   uplightHeight: number
+  shaftCount: number
+  shaftStrength: number
   flicker?: FlickerConfig
+}
+
+const ATMOSPHERE = map3dData.atmosphere as unknown as {
+  background: RgbColor
+  fogColor: RgbColor
+  fogDensityScale: number
+  islandStart: number
+  islandFade: number
+  islandColor: RgbColor
 }
 
 const lightingData = map3dData.lighting as unknown as {
@@ -227,6 +239,9 @@ export class Stage {
     uUplight: THREE.IUniform<number>
     uUplightColor: THREE.IUniform<THREE.Vector3>
     uUplightHeight: THREE.IUniform<number>
+    uIslandStart: THREE.IUniform<number>
+    uIslandFade: THREE.IUniform<number>
+    uIslandColor: THREE.IUniform<THREE.Vector3>
   }
 
   private quality: QualityLevel
@@ -237,6 +252,7 @@ export class Stage {
   private field: ColumnField | null = null
   private doorways: Doorways | null = null
   private darkness: DarknessVolumes | null = null
+  private shafts: LightShafts | null = null
   private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
   private manualPose: StagePose | null = null
@@ -276,8 +292,20 @@ export class Stage {
     canvas.style.height = '100%'
 
     this.scene = new THREE.Scene()
-    this.scene.background = new THREE.Color(0x090c11)
-    this.fog = new THREE.FogExp2(0x090c11, this.baseFogDensity)
+    const bgColor = new THREE.Color().setRGB(
+      ATMOSPHERE.background[0],
+      ATMOSPHERE.background[1],
+      ATMOSPHERE.background[2],
+      THREE.SRGBColorSpace,
+    )
+    const fogColor = new THREE.Color().setRGB(
+      ATMOSPHERE.fogColor[0],
+      ATMOSPHERE.fogColor[1],
+      ATMOSPHERE.fogColor[2],
+      THREE.SRGBColorSpace,
+    )
+    this.scene.background = bgColor
+    this.fog = new THREE.FogExp2(fogColor, this.baseFogDensity)
     this.scene.fog = this.fog
 
     this.camera = new THREE.PerspectiveCamera(PLAY_FOV, 1, 0.1, 200)
@@ -302,6 +330,12 @@ export class Stage {
 
     this.plainNormalMaterial = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
 
+    const islandColor = new THREE.Color().setRGB(
+      ATMOSPHERE.islandColor[0],
+      ATMOSPHERE.islandColor[1],
+      ATMOSPHERE.islandColor[2],
+      THREE.SRGBColorSpace,
+    )
     this.uniforms = {
       uCam: { value: new THREE.Vector2(0, 1) },
       uCut: { value: 1 },
@@ -319,6 +353,9 @@ export class Stage {
       uUplight: { value: 0 },
       uUplightColor: { value: new THREE.Vector3() },
       uUplightHeight: { value: 1.4 },
+      uIslandStart: { value: ATMOSPHERE.islandStart },
+      uIslandFade: { value: ATMOSPHERE.islandFade },
+      uIslandColor: { value: new THREE.Vector3(islandColor.r, islandColor.g, islandColor.b) },
     }
     this.applyLightingValues(this.lighting, this.currentMultiplier)
 
@@ -348,6 +385,8 @@ export class Stage {
     this.renderer.setPixelRatio(dpr)
     if (this.width > 0 && this.height > 0) {
       this.renderer.setSize(this.width, this.height, false)
+      this.renderer.getDrawingBufferSize(this.drawingSize)
+      this.shafts?.setPixelScale(this.drawingSize.y * 0.5)
     }
 
     this.renderer.shadowMap.enabled = tier.shadows
@@ -385,6 +424,7 @@ export class Stage {
     this.rebuildField(stone, qualityTier(this.quality).detail)
     this.rebuildDoorways(stone, look)
     this.rebuildDarkness(stone, look)
+    this.rebuildShafts(stone, look)
 
     this.applyLighting(look.lighting)
 
@@ -397,7 +437,7 @@ export class Stage {
     this.key.shadow.camera.far = 60
     this.key.shadow.camera.updateProjectionMatrix()
 
-    this.baseFogDensity = 0.42 / (n + 4)
+    this.baseFogDensity = ATMOSPHERE.fogDensityScale / (n + 4)
     this.applyCameraPose(this.cameraMode, true)
     this.updateCameraUniforms()
     this.requestRender()
@@ -548,6 +588,11 @@ export class Stage {
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.resizeObserver.disconnect()
 
+    if (this.shafts) {
+      this.scene.remove(this.shafts.group)
+      this.shafts.dispose()
+      this.shafts = null
+    }
     if (this.darkness) {
       this.scene.remove(this.darkness.group)
       this.darkness.dispose()
@@ -619,6 +664,29 @@ export class Stage {
     const darkness = new DarknessVolumes(rects, stone.plan)
     this.darkness = darkness
     this.scene.add(darkness.group)
+  }
+
+  private rebuildShafts(stone: Stone, look: RoomLook): void {
+    if (this.shafts) {
+      this.scene.remove(this.shafts.group)
+      this.shafts.dispose()
+      this.shafts = null
+    }
+    const lighting = lightingFor(look.lighting)
+    const layout = shaftLayout(stone.plan, stone.seed, lighting.shaftCount)
+    if (layout.length === 0) return
+    const keyDir = new THREE.Vector3(
+      lighting.keyPosition[0],
+      lighting.keyPosition[1],
+      lighting.keyPosition[2],
+    ).normalize()
+    const shafts = new LightShafts(layout, keyDir, SHAFTS, this.uniforms.uTime, stone.seed)
+    if (this.width > 0 && this.height > 0) {
+      this.renderer.getDrawingBufferSize(this.drawingSize)
+      shafts.setPixelScale(this.drawingSize.y * 0.5)
+    }
+    this.shafts = shafts
+    this.scene.add(shafts.group)
   }
 
   private disposeComposer(): void {
@@ -700,14 +768,14 @@ export class Stage {
   private renderGBuffer(): void {
     if (!this.gbufferTarget) return
     const saved: [THREE.Mesh, THREE.Material | THREE.Material[]][] = []
-    const hidden: THREE.Mesh[] = []
+    const hidden: THREE.Object3D[] = []
     this.scene.traverseVisible((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return
       if (obj.userData.noGBuffer === true) {
         hidden.push(obj)
         obj.visible = false
         return
       }
+      if (!(obj instanceof THREE.Mesh)) return
       saved.push([obj, obj.material])
       obj.material = this.field && obj === this.field.mesh ? this.field.normalMaterial : this.plainNormalMaterial
     })
@@ -788,6 +856,7 @@ export class Stage {
     this.rim.intensity = this.lighting.rimIntensity * mult
     this.uniforms.uSeam.value = this.lighting.seam * mult
     this.uniforms.uUplight.value = this.lighting.uplight * mult
+    this.shafts?.setStrength(this.lighting.shaftStrength * mult)
   }
 
   private updateFlicker(): void {
@@ -917,12 +986,13 @@ export class Stage {
     const dpr = Math.min(window.devicePixelRatio || 1, qualityTier(this.quality).pixelRatio)
     this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(w, h, false)
+    this.renderer.getDrawingBufferSize(this.drawingSize)
+    this.shafts?.setPixelScale(this.drawingSize.y * 0.5)
     if (this.composer) {
       this.composer.setPixelRatio(dpr)
       this.composer.setSize(w, h)
     }
     if (this.gbufferTarget) {
-      this.renderer.getDrawingBufferSize(this.drawingSize)
       this.gbufferTarget.setSize(Math.max(1, this.drawingSize.x), Math.max(1, this.drawingSize.y))
     }
     this.camera.aspect = w / h

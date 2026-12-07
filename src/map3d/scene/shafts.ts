@@ -1,0 +1,431 @@
+// Raking overhead light shafts, soft floor light pools, and drifting dust motes
+// confined strictly inside each shaft volume. All tunable values live in map-3d.json.
+import * as THREE from 'three'
+import map3dData from '../../data/map-3d.json'
+import type { Plan } from '../plan/layout'
+import { seeded } from '../plan/seeded'
+
+export interface ShaftsDustConfig {
+  perShaft: number
+  size: number
+  brightness: number
+  drift: number
+  sway: number
+}
+
+export interface ShaftsConfig {
+  maxShafts: number
+  radius: [number, number]
+  length: number
+  color: [number, number, number]
+  opacity: number
+  edgeSoftness: number
+  topFade: number
+  floorPool: number
+  minSpacing: number
+  dust: ShaftsDustConfig
+}
+
+export const SHAFTS = map3dData.shafts as unknown as ShaftsConfig
+
+export interface ShaftPlacement {
+  x: number
+  z: number
+  floor: number
+  radius: number
+}
+
+const SHAFT_LAYOUT_SALT = 0x51a7f3c9
+const SHAFT_DUST_SALT = 0x2d4e8b17
+const SHAFT_RADIAL_SEGMENTS = 24
+const SHAFT_TOP_FLARE = 1.3
+const FLOOR_POOL_RADIUS_SCALE = 1.3
+const FLOOR_POOL_LIFT = 0.02
+const DUST_MAX_START_FRAC = 0.85
+const SHAFT_RENDER_ORDER = 2
+
+const UP = new THREE.Vector3(0, 1, 0)
+
+function isWalkableKind(kind: Plan['sq'][number]['kind']): boolean {
+  return kind === 'floor' || kind === 'entry' || kind === 'door'
+}
+
+/** Deterministically pick up to min(count, maxShafts) spaced walkable squares for overhead shafts. */
+export function shaftLayout(plan: Plan, seed: number, count: number): ShaftPlacement[] {
+  const target = Math.min(Math.max(0, Math.floor(count)), SHAFTS.maxShafts)
+  if (target <= 0) return []
+
+  const { n, sq } = plan
+  const candidates: { gx: number; gy: number; h: number }[] = []
+  for (let gy = 0; gy < n; gy++) {
+    for (let gx = 0; gx < n; gx++) {
+      const s = sq[gy * n + gx]
+      if (s && isWalkableKind(s.kind)) {
+        candidates.push({ gx, gy, h: s.h })
+      }
+    }
+  }
+  if (candidates.length === 0) return []
+
+  const rand = seeded((seed ^ SHAFT_LAYOUT_SALT) >>> 0)
+  for (let i = candidates.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1))
+    const tmp = candidates[i]
+    candidates[i] = candidates[j]
+    candidates[j] = tmp
+  }
+
+  const picked: { gx: number; gy: number; h: number }[] = []
+  const minSpacing = SHAFTS.minSpacing
+  for (const c of candidates) {
+    let spaced = true
+    for (const p of picked) {
+      if (Math.max(Math.abs(c.gx - p.gx), Math.abs(c.gy - p.gy)) < minSpacing) {
+        spaced = false
+        break
+      }
+    }
+    if (!spaced) continue
+    picked.push(c)
+    if (picked.length >= target) break
+  }
+
+  const half = n / 2
+  const [rMin, rMax] = SHAFTS.radius
+  return picked.map((p) => ({
+    x: p.gx - half + 0.5,
+    z: p.gy - half + 0.5,
+    floor: p.h,
+    radius: rMin + rand() * (rMax - rMin),
+  }))
+}
+
+function srgbToLinearVec3(c: [number, number, number]): THREE.Vector3 {
+  const col = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)
+  return new THREE.Vector3(col.r, col.g, col.b)
+}
+
+function makeBeamMaterial(
+  color: THREE.Vector3,
+  data: ShaftsConfig,
+  uStrength: THREE.IUniform<number>,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    uniforms: {
+      uColor: { value: color.clone() },
+      uOpacity: { value: data.opacity },
+      uStrength,
+      uEdgeSoftness: { value: data.edgeSoftness },
+      uTopFade: { value: data.topFade },
+      uLength: { value: data.length },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uLength;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying float vHeight;
+      varying float vHeightFrac;
+
+      void main() {
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPosition.xyz);
+        vHeight = position.y;
+        vHeightFrac = position.y / max(uLength, 1e-4);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uStrength;
+      uniform float uEdgeSoftness;
+      uniform float uTopFade;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying float vHeight;
+      varying float vHeightFrac;
+
+      void main() {
+        float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+        float k = 1.0 + uEdgeSoftness * 2.5;
+        float edge = pow(ndotv, k);
+        float bottomFade = smoothstep(0.0, 0.3, vHeight);
+        float topStart = 1.0 - clamp(uTopFade, 0.001, 1.0);
+        float topFade = 1.0 - smoothstep(topStart, 1.0, vHeightFrac);
+        float fade = bottomFade * topFade;
+        vec3 col = uColor * (uOpacity * uStrength * edge * fade);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  })
+}
+
+function makeFloorPoolMaterial(
+  color: THREE.Vector3,
+  data: ShaftsConfig,
+  uStrength: THREE.IUniform<number>,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uColor: { value: color.clone() },
+      uFloorPool: { value: data.floorPool },
+      uStrength,
+    },
+    vertexShader: /* glsl */ `
+      varying float vRadial;
+
+      void main() {
+        vRadial = length(position.xy);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uFloorPool;
+      uniform float uStrength;
+      varying float vRadial;
+
+      void main() {
+        float falloff = 1.0 - smoothstep(0.0, 1.0, vRadial);
+        falloff *= falloff;
+        vec3 col = uColor * (uFloorPool * uStrength * falloff);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  })
+}
+
+function makeDustMaterial(
+  color: THREE.Vector3,
+  data: ShaftsConfig,
+  radiusBottom: number,
+  radiusTop: number,
+  uStrength: THREE.IUniform<number>,
+  uTime: THREE.IUniform<number>,
+  uPixelScale: THREE.IUniform<number>,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uColor: { value: color.clone() },
+      uBrightness: { value: data.dust.brightness },
+      uStrength,
+      uTime,
+      uLength: { value: data.length },
+      uTopFade: { value: data.topFade },
+      uRadiusBottom: { value: radiusBottom },
+      uRadiusTop: { value: radiusTop },
+      uDrift: { value: data.dust.drift },
+      uSway: { value: data.dust.sway },
+      uSize: { value: data.dust.size },
+      uPixelScale,
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uLength;
+      uniform float uTopFade;
+      uniform float uRadiusBottom;
+      uniform float uRadiusTop;
+      uniform float uDrift;
+      uniform float uSway;
+      uniform float uSize;
+      uniform float uPixelScale;
+      attribute vec3 aStart;
+      attribute vec2 aPhase;
+      varying float vFade;
+
+      void main() {
+        float y = mod(aStart.x * uLength - uDrift * uTime, uLength);
+        float t = y / max(uLength, 1e-4);
+        float localR = mix(uRadiusBottom, uRadiusTop, t);
+        float baseR = aStart.y * localR;
+        vec2 baseXz = vec2(cos(aStart.z), sin(aStart.z)) * baseR;
+        vec2 swayOff = vec2(sin(uTime * 0.45 + aPhase.x), cos(uTime * 0.37 + aPhase.y)) * uSway;
+        vec2 xz = baseXz + swayOff;
+        float maxR = localR * 0.92;
+        float rLen = length(xz);
+        if (rLen > maxR && rLen > 1e-5) {
+          xz *= maxR / rLen;
+        }
+
+        vec3 localPos = vec3(xz.x, y, xz.y);
+        float bottomFade = smoothstep(0.0, 0.3, y);
+        float topStart = 1.0 - clamp(uTopFade, 0.001, 1.0);
+        float topFade = 1.0 - smoothstep(topStart, 1.0, t);
+        vFade = bottomFade * topFade;
+
+        vec4 mvPosition = modelViewMatrix * vec4(localPos, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        float dist = max(-mvPosition.z, 0.1);
+        gl_PointSize = clamp(uSize * projectionMatrix[1][1] * uPixelScale / dist, 1.5, 24.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uBrightness;
+      uniform float uStrength;
+      varying float vFade;
+
+      void main() {
+        float d = length(gl_PointCoord - vec2(0.5));
+        if (d > 0.5) discard;
+        float alpha = 1.0 - smoothstep(0.15, 0.5, d);
+        vec3 col = uColor * (uBrightness * uStrength * vFade * alpha);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  })
+}
+
+function buildDustGeometry(
+  count: number,
+  radiusBottom: number,
+  radiusTop: number,
+  length: number,
+  seed: number,
+): THREE.BufferGeometry {
+  const rand = seeded(seed)
+  const positions = new Float32Array(count * 3)
+  const starts = new Float32Array(count * 3)
+  const phases = new Float32Array(count * 2)
+
+  for (let i = 0; i < count; i++) {
+    const hFrac = rand()
+    const rFrac = Math.sqrt(rand()) * DUST_MAX_START_FRAC
+    const angle = rand() * Math.PI * 2
+    const phaseX = rand() * Math.PI * 2
+    const phaseY = rand() * Math.PI * 2
+
+    const y = hFrac * length
+    const r = (radiusBottom + (radiusTop - radiusBottom) * hFrac) * rFrac
+    positions[i * 3] = Math.cos(angle) * r
+    positions[i * 3 + 1] = y
+    positions[i * 3 + 2] = Math.sin(angle) * r
+
+    starts[i * 3] = hFrac
+    starts[i * 3 + 1] = rFrac
+    starts[i * 3 + 2] = angle
+
+    phases[i * 2] = phaseX
+    phases[i * 2 + 1] = phaseY
+  }
+
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geom.setAttribute('aStart', new THREE.BufferAttribute(starts, 3))
+  geom.setAttribute('aPhase', new THREE.BufferAttribute(phases, 2))
+  return geom
+}
+
+/** Raking overhead light shafts with soft floor pools and seeded dust motes. */
+export class LightShafts {
+  readonly group = new THREE.Group()
+  private readonly uStrength: THREE.IUniform<number> = { value: 1 }
+  private readonly uPixelScale: THREE.IUniform<number> = { value: 400 }
+  private readonly geometries: THREE.BufferGeometry[] = []
+  private readonly materials: THREE.ShaderMaterial[] = []
+  private disposed = false
+
+  constructor(
+    layout: readonly ShaftPlacement[],
+    keyDir: THREE.Vector3,
+    data: ShaftsConfig = SHAFTS,
+    uTime: THREE.IUniform<number> = { value: 0 },
+    seed = 0,
+  ) {
+    if (layout.length === 0) return
+
+    const axis = keyDir.clone()
+    if (axis.lengthSq() < 1e-6 || axis.y <= 0.05) {
+      axis.copy(UP)
+    } else {
+      axis.normalize()
+    }
+    const quat = new THREE.Quaternion().setFromUnitVectors(UP, axis)
+
+    const color = srgbToLinearVec3(data.color)
+    const beamMat = makeBeamMaterial(color, data, this.uStrength)
+    const poolMat = makeFloorPoolMaterial(color, data, this.uStrength)
+    const poolGeom = new THREE.CircleGeometry(1, 32)
+    this.materials.push(beamMat, poolMat)
+    this.geometries.push(poolGeom)
+
+    for (let i = 0; i < layout.length; i++) {
+      const s = layout[i]
+      const rBottom = s.radius
+      const rTop = s.radius * SHAFT_TOP_FLARE
+
+      const beamGeom = new THREE.CylinderGeometry(rTop, rBottom, data.length, SHAFT_RADIAL_SEGMENTS, 1, true)
+      beamGeom.translate(0, data.length * 0.5, 0)
+      this.geometries.push(beamGeom)
+
+      const beam = new THREE.Mesh(beamGeom, beamMat)
+      beam.position.set(s.x, s.floor, s.z)
+      beam.quaternion.copy(quat)
+      beam.renderOrder = SHAFT_RENDER_ORDER
+      beam.userData.noGBuffer = true
+      this.group.add(beam)
+
+      const pool = new THREE.Mesh(poolGeom, poolMat)
+      pool.position.set(s.x, s.floor + FLOOR_POOL_LIFT, s.z)
+      pool.rotation.x = -Math.PI / 2
+      pool.scale.setScalar(rBottom * FLOOR_POOL_RADIUS_SCALE)
+      pool.renderOrder = SHAFT_RENDER_ORDER
+      pool.userData.noGBuffer = true
+      this.group.add(pool)
+
+      const dustCount = Math.max(0, Math.floor(data.dust.perShaft))
+      if (dustCount > 0) {
+        const dustSeed = (seed ^ SHAFT_DUST_SALT ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0
+        const dustGeom = buildDustGeometry(dustCount, rBottom, rTop, data.length, dustSeed)
+        const dustMat = makeDustMaterial(color, data, rBottom, rTop, this.uStrength, uTime, this.uPixelScale)
+        this.geometries.push(dustGeom)
+        this.materials.push(dustMat)
+
+        const points = new THREE.Points(dustGeom, dustMat)
+        points.position.set(s.x, s.floor, s.z)
+        points.quaternion.copy(quat)
+        points.renderOrder = SHAFT_RENDER_ORDER
+        points.userData.noGBuffer = true
+        points.frustumCulled = false
+        this.group.add(points)
+      }
+    }
+  }
+
+  /** Scale beam, floor pool, and dust brightness (shaftStrength * flicker multiplier). */
+  setStrength(s: number): void {
+    this.uStrength.value = Number.isFinite(s) ? Math.max(0, s) : 0
+  }
+
+  /** Update viewport half-height in drawing-buffer pixels for world-unit dust attenuation. */
+  setPixelScale(halfHeightPx: number): void {
+    if (Number.isFinite(halfHeightPx) && halfHeightPx > 0) {
+      this.uPixelScale.value = halfHeightPx
+    }
+  }
+
+  /** Free all GPU geometries and materials owned by these shafts. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.group.clear()
+    for (const g of this.geometries) g.dispose()
+    for (const m of this.materials) m.dispose()
+    this.geometries.length = 0
+    this.materials.length = 0
+  }
+}

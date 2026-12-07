@@ -14,6 +14,7 @@ const TEXW = 1024
 const BOTTOM = 9
 const GROUT = map3dData.grout
 const VOID = map3dData.void
+const ATMOSPHERE = map3dData.atmosphere
 
 /** Lowest walkable floor height in a room plan (ignoring void, wall, and block squares). */
 export function voidLine(plan: Stone['plan']): number {
@@ -276,14 +277,15 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v8-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v9-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
 uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uSideGrit, uFracture, uEdgeWear, uOutsideFade, uMottle, uHueMottle, uTopCrackChance, uSecondCrackChance;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldWidthVar, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
 uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength, uUplight, uUplightHeight;
-uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor, uHazeColor, uUplightColor;
+uniform float uIslandStart, uIslandFade;
+uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor, uHazeColor, uUplightColor, uIslandColor;
 uniform sampler2D uVeinTex;
 uniform vec4 uDark[DARK_MAX];
 uniform int uDarkCount;
@@ -521,7 +523,11 @@ float topChordDist(vec2 tp, float s) {
         )
         .replace(
           '#include <fog_fragment>',
-          '#include <fog_fragment>\ngl_FragColor.rgb *= 1.0 - voidBlackF;\nif (voidFadeF >= 1.0) discard;',
+          /* glsl */ `float islandOutside = max(abs(vWp.x), abs(vWp.z)) - (uHalfN + uIslandStart);
+gl_FragColor.rgb = mix(gl_FragColor.rgb, uIslandColor, smoothstep(0.0, max(uIslandFade, 1e-4), islandOutside));
+#include <fog_fragment>
+gl_FragColor.rgb *= 1.0 - voidBlackF;
+if (voidFadeF >= 1.0) discard;`,
         )
   })
   return mat
@@ -604,10 +610,19 @@ export class ColumnField {
     this.texVein.flipY = false
     this.texVein.needsUpdate = true
 
+    const islandCol = new THREE.Color().setRGB(
+      ATMOSPHERE.islandColor[0],
+      ATMOSPHERE.islandColor[1],
+      ATMOSPHERE.islandColor[2],
+      THREE.SRGBColorSpace,
+    )
     const fieldUniforms: Record<string, THREE.IUniform> = {
       uUplight: { value: 0 },
       uUplightColor: { value: new THREE.Vector3(1, 0.48, 0.07) },
       uUplightHeight: { value: 1.4 },
+      uIslandStart: { value: ATMOSPHERE.islandStart },
+      uIslandFade: { value: ATMOSPHERE.islandFade },
+      uIslandColor: { value: new THREE.Vector3(islandCol.r, islandCol.g, islandCol.b) },
       uDark: { value: Array.from({ length: DARKNESS.maxPatches }, () => new THREE.Vector4(0, 0, 0, 0)) },
       uDarkCount: { value: 0 },
       uDarkStone: { value: DARKNESS.stoneDarken },

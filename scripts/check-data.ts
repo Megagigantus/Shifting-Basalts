@@ -800,6 +800,8 @@ const extra = map3d as unknown as {
   void?: Record<string, unknown>
   lighting?: Record<string, unknown>
   darkness?: Record<string, unknown>
+  shafts?: Record<string, unknown>
+  atmosphere?: Record<string, unknown>
 }
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
@@ -988,13 +990,73 @@ if (!extra.darkness || typeof extra.darkness !== "object") {
   checkColor("map-3d.json darkness.color", d.color)
 }
 
+// 3D overhead light shafts and dust (map-3d.json shafts). Keep in sync with src/map3d/scene/shafts.ts.
+if (!extra.shafts || typeof extra.shafts !== 'object' || Array.isArray(extra.shafts)) {
+  fail('map-3d.json: missing shafts section')
+} else {
+  const s = extra.shafts
+  if (!Number.isInteger(s.maxShafts) || (s.maxShafts as number) < 0) {
+    fail('map-3d.json shafts.maxShafts: must be a whole number >= 0')
+  }
+  checkRange('map-3d.json shafts.radius', s.radius)
+  const rad = s.radius as number[]
+  if (Array.isArray(rad) && rad.length === 2 && isFiniteNum(rad[0]) && rad[0] <= 0) {
+    fail('map-3d.json shafts.radius: values must be > 0')
+  }
+  for (const key of ['length', 'edgeSoftness', 'topFade', 'minSpacing']) {
+    const val = s[key]
+    if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json shafts.${key}: must be a number > 0`)
+  }
+  for (const key of ['opacity', 'floorPool']) {
+    const val = s[key]
+    if (!isFiniteNum(val) || val < 0) fail(`map-3d.json shafts.${key}: must be a number >= 0`)
+  }
+  checkColor('map-3d.json shafts.color', s.color)
+  const dust = s.dust as Record<string, unknown> | undefined
+  if (!dust || typeof dust !== 'object' || Array.isArray(dust)) {
+    fail('map-3d.json shafts: missing dust object')
+  } else {
+    if (!Number.isInteger(dust.perShaft) || (dust.perShaft as number) < 0) {
+      fail('map-3d.json shafts.dust.perShaft: must be a whole number >= 0')
+    }
+    for (const key of ['size', 'brightness', 'drift', 'sway']) {
+      const val = dust[key]
+      if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json shafts.dust.${key}: must be a number > 0`)
+    }
+  }
+}
+
+// 3D room atmosphere, fog, and island-of-light falloff (map-3d.json atmosphere).
+if (!extra.atmosphere || typeof extra.atmosphere !== 'object' || Array.isArray(extra.atmosphere)) {
+  fail('map-3d.json: missing atmosphere section')
+} else {
+  const a = extra.atmosphere
+  for (const key of ['background', 'fogColor', 'islandColor']) {
+    checkColor(`map-3d.json atmosphere.${key}`, a[key])
+  }
+  for (const key of ['fogDensityScale', 'islandStart', 'islandFade']) {
+    const val = a[key]
+    if (!isFiniteNum(val) || val < 0) fail(`map-3d.json atmosphere.${key}: must be a number >= 0`)
+  }
+}
+
 // 3D per-room lighting (map-3d.json lighting). Keep in sync with src/map3d/scene/stage.ts.
 const LIGHTING_COLOR_KEYS = ['keyColor', 'hemiSky', 'hemiGround', 'rimColor', 'uplightColor'] as const
-const LIGHTING_NONNEG_KEYS = ['keyIntensity', 'hemiIntensity', 'rimIntensity', 'seam', 'exposure', 'uplight', 'uplightHeight'] as const
+const LIGHTING_NONNEG_KEYS = [
+  'keyIntensity',
+  'hemiIntensity',
+  'rimIntensity',
+  'seam',
+  'exposure',
+  'uplight',
+  'uplightHeight',
+  'shaftStrength',
+] as const
 const LIGHTING_ALLOWED_KEYS = new Set<string>([
   ...LIGHTING_COLOR_KEYS,
   ...LIGHTING_NONNEG_KEYS,
   'keyPosition',
+  'shaftCount',
   'flicker',
 ])
 const lightingIds = new Set([
@@ -1026,6 +1088,14 @@ const checkLightingFields = (where: string, obj: Record<string, unknown>, requir
     }
   } else if (requireAll) {
     fail(`${where}: missing keyPosition`)
+  }
+  if ('shaftCount' in obj) {
+    const val = obj.shaftCount
+    if (!Number.isInteger(val) || (val as number) < 0) {
+      fail(`${where}.shaftCount: must be a whole number >= 0`)
+    }
+  } else if (requireAll) {
+    fail(`${where}: missing shaftCount`)
   }
   if ('flicker' in obj) {
     const f = obj.flicker
