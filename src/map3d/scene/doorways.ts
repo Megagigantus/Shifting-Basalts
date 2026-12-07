@@ -574,7 +574,7 @@ interface PlaqueEntry {
   cutAway: boolean
 }
 
-function makeRuneTexture(text: string, [texW, texH]: [number, number], stroke: number): THREE.DataTexture {
+export function makeRuneTexture(text: string, [texW, texH]: [number, number], stroke: number): THREE.DataTexture {
   const mask = runeMask(text, texW, texH, stroke)
   const tex = new THREE.DataTexture(mask, texW, texH, THREE.RedFormat, THREE.UnsignedByteType)
   tex.minFilter = THREE.LinearFilter

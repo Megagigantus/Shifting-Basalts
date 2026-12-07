@@ -1945,6 +1945,26 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   }
 }
 
+// 3D rune bands on wall pilasters (map-3d.json runeBands). Keep in sync with src/map3d/scene/runeBands.ts.
+{
+  const rb = (map3d as unknown as { runeBands?: Record<string, unknown> }).runeBands
+  if (!rb || typeof rb !== 'object') {
+    fail('map-3d.json: missing runeBands section')
+  } else {
+    const size = rb.size
+    if (!Array.isArray(size) || size.length !== 2 || !size.every((v) => isFiniteNum(v) && v > 0)) {
+      fail('map-3d.json runeBands.size: must be [width, height] of 2 numbers > 0')
+    }
+    for (const key of ['centreHeight', 'proud', 'stroke', 'glow', 'lightIntensity', 'lightDistance']) {
+      if (!isFiniteNum(rb[key]) || (rb[key] as number) < 0) fail(`map-3d.json runeBands.${key}: must be a number >= 0`)
+    }
+    for (const key of ['salt', 'lights']) {
+      if (!Number.isInteger(rb[key]) || (rb[key] as number) < 0) fail(`map-3d.json runeBands.${key}: must be a whole number >= 0`)
+    }
+    for (const key of ['color', 'lightColor']) checkColor(`map-3d.json runeBands.${key}`, rb[key])
+  }
+}
+
 // 3D lintel inscriptions and rune alphabet (rune-alphabet.json, lintel-inscriptions.json).
 const runeAlphabet = loadObject<{
   cell?: unknown

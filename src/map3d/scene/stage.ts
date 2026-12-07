@@ -17,6 +17,7 @@ import { flavorLighting } from './flavorLook'
 import { flavorLayout } from './flavorProps'
 import { propLayout, TerrainProps } from './props'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
+import { RuneBands } from './runeBands'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
 import { standeeLayout, Standees } from './standees'
 
@@ -274,6 +275,7 @@ export class Stage {
   private isBoss = false
   private field: ColumnField | null = null
   private doorways: Doorways | null = null
+  private runeBands: RuneBands | null = null
   private darkness: DarknessVolumes | null = null
   private shafts: LightShafts | null = null
   private props: TerrainProps | null = null
@@ -661,6 +663,11 @@ export class Stage {
       this.darkness.dispose()
       this.darkness = null
     }
+    if (this.runeBands) {
+      this.scene.remove(this.runeBands.group)
+      this.runeBands.dispose()
+      this.runeBands = null
+    }
     if (this.doorways) {
       this.scene.remove(this.doorways.group)
       this.doorways.dispose()
@@ -699,12 +706,22 @@ export class Stage {
       this.doorways.dispose()
       this.doorways = null
     }
+    if (this.runeBands) {
+      this.scene.remove(this.runeBands.group)
+      this.runeBands.dispose()
+      this.runeBands = null
+    }
     if (look.arena && stone.plan.doors.length === 0) return
     const doorways = new Doorways(stone.plan, stone.seed)
     doorways.setExitState(this.exitState)
     doorways.setRuneLight((this.lighting.runeGlow ?? 0) * this.currentMultiplier)
     this.doorways = doorways
     this.scene.add(doorways.group)
+
+    const runeBands = new RuneBands(stone.plan, stone.seed)
+    runeBands.setRuneLight((this.lighting.runeGlow ?? 0) * this.currentMultiplier)
+    this.runeBands = runeBands
+    this.scene.add(runeBands.group)
   }
 
   private rebuildDarkness(stone: Stone, look: RoomLook): void {
@@ -963,6 +980,7 @@ export class Stage {
     this.rim.intensity = this.lighting.rimIntensity * mult
     this.uniforms.uSeam.value = this.lighting.seam * mult
     this.doorways?.setRuneLight((this.lighting.runeGlow ?? 0) * mult)
+    this.runeBands?.setRuneLight((this.lighting.runeGlow ?? 0) * mult)
     this.uniforms.uUplight.value = this.lighting.uplight * mult
     this.shafts?.setStrength(this.lighting.shaftStrength * mult)
   }
@@ -1098,6 +1116,7 @@ export class Stage {
     }
     this.uniforms.uCut.value = pitch > 1.25 ? 0 : 1
     this.doorways?.updateCutaway(this.uniforms.uCam.value, this.uniforms.uCut.value, this.uniforms.uHalfN.value)
+    this.runeBands?.updateCutaway(this.uniforms.uCam.value, this.uniforms.uCut.value, this.uniforms.uHalfN.value)
   }
 
   private handleResize = (): void => {

@@ -208,6 +208,21 @@
     "lightDistance": 2.5,
     "lightOffset": 0.45
   },
+  "runeBands": {
+    "_note": "Glowing carved rune bands on room-facing wall pilasters in bright rune-light rooms (proposed; easy to tune). Units: 1 = one 5 ft square. size is [width along the wall, height]; centreHeight is above the inward neighbour floor; color and lightColor are linear RGB.",
+    "size": [0.3, 1.4],
+    "centreHeight": 1.25,
+    "proud": 0.015,
+    "texture": [512, 64],
+    "stroke": 0.07,
+    "color": [0.72, 0.86, 1.0],
+    "glow": 1.2,
+    "salt": 211,
+    "lights": 6,
+    "lightColor": [0.7, 0.82, 1.0],
+    "lightIntensity": 1.6,
+    "lightDistance": 3.2
+  },
   "void": {
     "_note": "The void, pit and chasm depths, and contact darkness (proposed; easy to tune). Units: 1 = one 5 ft square, measured down from the lowest walkable floor.",
     "visibleDepth": 0.8,
