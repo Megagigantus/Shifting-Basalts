@@ -46,6 +46,12 @@ export interface FacesConfig {
   edgeVariation?: number
   wearRange?: [number, number]
   topCrackChance?: number
+  /** Walkable floor top roughness (lower = glossier). */
+  floorRoughness?: number
+  /** 5 ft grid line half-width in squares. */
+  gridWidth?: number
+  /** How strongly the grid line tints the stone (0 to 1). */
+  gridStrength?: number
   secondCrackChance?: number
   sideGrit?: number
   topColor: [number, number, number]

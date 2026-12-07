@@ -393,7 +393,7 @@
     }
   },
   "faces": {
-    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters.",
+    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters. floorRoughness is the walkable floor top roughness (lower = glossier); gridWidth is the 5 ft grid line half-width in squares and gridStrength how strongly it tints the stone.",
     "chamfer": [0.008, 0.032],
     "chamferDrop": [0.02, 0.045],
     "ringSegments": 2,
@@ -432,7 +432,10 @@
     "topCrackChance": 0.6,
     "secondCrackChance": 0.3,
     "sideGrit": 0.4,
-    "topColor": [0.08, 0.112, 0.13],
+    "topColor": [0.06, 0.086, 0.104],
+    "floorRoughness": 0.6,
+    "gridWidth": 0.008,
+    "gridStrength": 0.07,
     "sideColor": [0.1, 0.122, 0.16],
     "outsideFade": 1.6,
     "outsideColor": [0.012, 0.018, 0.034]

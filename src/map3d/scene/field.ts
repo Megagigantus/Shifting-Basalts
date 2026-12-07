@@ -382,7 +382,7 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v15-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v16-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.vertexShader =
       'varying vec3 vSideTan;\n' +
@@ -406,6 +406,7 @@ uniform sampler2D uVeinTex;
 uniform vec4 uDark[DARK_MAX];
 uniform int uDarkCount;
 uniform float uDarkStone, uDarkGridKeep, uDarkEdge;
+uniform float uFloorRough, uGridWidth, uGridStrength;
 uniform vec3 uDarkColor;
 varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying float vRimDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz; varying vec2 vSide; flat varying float vFace; varying vec3 vSideTan;
 float veinLineF; float veinSpecF; float groutF; vec3 veinEmF; float voidFadeF; float voidBlackF; float pitHazeF;
@@ -794,10 +795,10 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   // The 5 ft grid, lying on the column tops inside the room only.
   vec2 g = abs(fract(vWp.xz + 0.5 + uHalf) - 0.5);
   vec2 gw = fwidth(vWp.xz) * 1.1;
-  float gl = max(1.0 - smoothstep(0.012, 0.012 + gw.x, g.x), 1.0 - smoothstep(0.012, 0.012 + gw.y, g.y));
+  float gl = max(1.0 - smoothstep(uGridWidth, uGridWidth + gw.x, g.x), 1.0 - smoothstep(uGridWidth, uGridWidth + gw.y, g.y));
   float pitGridScale = mix(1.0, max(1.0 - pitHazeF, uPitGridKeep), uPitActive * isDrop * step(0.0, pitBelow));
   float gridA = gl * (isTop + isCham * 0.6) * uGrid * floorF * (1.0 - outFade) * mix(1.0, uDarkGridKeep, inside) * pitGridScale;
-  col = mix(col, vec3(0.92, 0.88, 0.74), gridA * 0.11);
+  col = mix(col, vec3(0.92, 0.88, 0.74), gridA * uGridStrength);
   veinEmF += vec3(0.4, 0.35, 0.25) * gridA * 0.02;
   // Highlight (route, telegraph): a warm rim on the top.
   veinEmF += vec3(1.0, 0.74, 0.32) * vA.w * (0.25 + 0.75 * smoothstep(0.15, 0.4, rimD)) * (isTop + isCham);
@@ -810,7 +811,7 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, isTopF * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, isChamF); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * isTopF); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, max(max(max(inside, outFade), voidFadeF), pitHazeF));',
+          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, uFloorRough, isTopF * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, isChamF); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * isTopF); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, max(max(max(inside, outFade), voidFadeF), pitHazeF));',
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -988,6 +989,9 @@ export class ColumnField {
       uSideGrit: { value: FACES.sideGrit ?? 1 },
       uFracture: { value: FACES.fracture },
       uTopCrackChance: { value: FACES.topCrackChance ?? 0.35 },
+      uFloorRough: { value: FACES.floorRoughness ?? 0.78 },
+      uGridWidth: { value: FACES.gridWidth ?? 0.012 },
+      uGridStrength: { value: FACES.gridStrength ?? 0.11 },
       uSecondCrackChance: { value: FACES.secondCrackChance ?? 0 },
       uEdgeWear: { value: FACES.edgeWear },
       uToneRange: { value: FACES.toneRange },

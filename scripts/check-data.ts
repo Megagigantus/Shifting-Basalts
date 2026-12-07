@@ -794,7 +794,7 @@ if (!faces || typeof faces !== 'object') {
   if (!Number.isInteger(faces.ringSegments) || (faces.ringSegments as number) < 1 || (faces.ringSegments as number) > 4) {
     fail('map-3d.json faces.ringSegments: must be a whole number from 1 to 4')
   }
-  for (const key of ['chipChance', 'floorChipChance', 'topCrackChance', 'secondCrackChance', 'brokenTopChance', 'sideChipChance']) {
+  for (const key of ['chipChance', 'floorChipChance', 'topCrackChance', 'secondCrackChance', 'brokenTopChance', 'sideChipChance', 'floorRoughness', 'gridStrength']) {
     const v = faces[key]
     if (!isFiniteNum(v) || v < 0 || v > 1) fail(`map-3d.json faces.${key}: must be a number from 0 to 1`)
   }
@@ -803,6 +803,9 @@ if (!faces || typeof faces !== 'object') {
   }
   if (!isFiniteNum(faces.edgeVariation) || faces.edgeVariation < 0 || faces.edgeVariation > 0.9) {
     fail('map-3d.json faces.edgeVariation: must be a number from 0 to 0.9')
+  }
+  if (!isFiniteNum(faces.gridWidth) || faces.gridWidth < 0 || faces.gridWidth > 0.05) {
+    fail('map-3d.json faces.gridWidth: must be a number from 0 to 0.05')
   }
   if (!isFiniteNum(faces.sideGrit) || faces.sideGrit < 0 || faces.sideGrit > 2) {
     fail('map-3d.json faces.sideGrit: must be a number from 0 to 2')
