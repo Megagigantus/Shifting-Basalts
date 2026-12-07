@@ -59,8 +59,8 @@ export const REVIEW_SHOTS: ReviewShot[] = [
     refs: ['objects/pit.webp', 'shapes/ring.webp', 'shapes/column-forest.webp'],
     room: { seed: 404, floor: 1, shape: 'column-forest', size: 'large', elevation: 4, lighting: 'dim-seam-light', terrain: [] },
     camera: 'play',
-    // P1f: tighter than the play preset so the room and pit fill the frame and the rubble outside is cropped.
-    pose: { pos: [0, 18.4, 13.4], target: [0, 0.3, 0.4], fov: 34 },
+    // P1f: aimed at the 3x3 pit (west of centre) so the trap is the subject, with the column forest around it.
+    pose: { pos: [-1.4, 13.2, 5.6], target: [-1.5, -0.4, -0.7], fov: 38 },
   },
   {
     id: 'r5',
