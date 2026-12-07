@@ -702,6 +702,29 @@ if (!map3d.profiles || typeof map3d.profiles !== 'object') {
   }
 }
 
+// 3D column face detail (map-3d.json faces). Keep in sync with src/map3d/plan/faces.ts.
+const faces = (map3d as unknown as { faces?: Record<string, unknown> }).faces
+if (!faces || typeof faces !== 'object') {
+  fail('map-3d.json: missing faces section')
+} else {
+  for (const key of ['chamfer', 'chamferDrop', 'chipDrop', 'chipInset']) {
+    checkRange(`map-3d.json faces.${key}`, faces[key])
+    const r = faces[key] as number[]
+    if (Array.isArray(r) && r[0] < 0) fail(`map-3d.json faces.${key}: values must be >= 0`)
+  }
+  if (!Number.isInteger(faces.ringSegments) || (faces.ringSegments as number) < 1 || (faces.ringSegments as number) > 4) {
+    fail('map-3d.json faces.ringSegments: must be a whole number from 1 to 4')
+  }
+  for (const key of ['chipChance', 'floorChipChance']) {
+    const v = faces[key]
+    if (!isFiniteNum(v) || v < 0 || v > 1) fail(`map-3d.json faces.${key}: must be a number from 0 to 1`)
+  }
+  for (const key of ['topTilt', 'floorTilt', 'lean', 'toneRange', 'toneMinStep', 'lowerDarken', 'banding', 'grit', 'fracture', 'edgeWear']) {
+    const v = faces[key]
+    if (!isFiniteNum(v) || v < 0) fail(`map-3d.json faces.${key}: must be a number >= 0`)
+  }
+}
+
 // 3D render quality tiers (map-3d.json quality). Keep in sync with src/map3d/scene/quality.ts.
 const MAP3D_QUALITY_TIERS = ['high', 'medium', 'low']
 const quality = (map3d as unknown as { quality?: { default?: unknown; tiers?: Record<string, Record<string, unknown>> } })
