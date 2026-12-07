@@ -1797,6 +1797,7 @@ function layoutShrineToThils(
 
   const maxPropTop = floorY + cfg.maxHeight - 0.015
   const ledgeCandleCount = Math.min(stoneCount - 1, Math.ceil(cfg.candles * 0.6))
+  let skippedLedgeCandles = 0
   for (let i = 0; i < ledgeCandleCount; i++) {
     const lower = stones[i]
     const upper = stones[i + 1]
@@ -1823,13 +1824,18 @@ function layoutShrineToThils(
         bestForward = candForward
       }
     }
+    // A candle tucked under the next stone up would show only its flame, so skip ledges with no clear room.
+    if (bestClearance < cfg.candleRadius) {
+      skippedLedgeCandles++
+      continue
+    }
     const [rawCOx, rawCOz] = toOffset(bestAlong, bestForward)
     const [cOx, cOz] = clampOffset(rawCOx, rawCOz, Math.max(cfg.candleRadius, dripOuterR))
     const cY = Math.max(floorY + 0.01, stoneTopY(lower, cOx, cOz) - 0.003)
     addCandle(cOx, cY, cOz, maxPropTop)
   }
 
-  const footCandleCount = Math.max(0, cfg.candles - ledgeCandleCount)
+  const footCandleCount = Math.max(0, cfg.candles - ledgeCandleCount) + skippedLedgeCandles
   const footCandleBaseAngle = rnd() * Math.PI * 2
   for (let i = 0; i < footCandleCount; i++) {
     let placed = false

@@ -235,7 +235,7 @@
     "pitFadeDepth": 1.6,
     "pitWallHaze": 0.92,
     "pitFloorHaze": 0.65,
-    "pitGridKeep": 0.6,
+    "pitGridKeep": 0,
     "speckDensity": 0.8,
     "speckSize": 0.05,
     "speckBrightness": 0.24,
@@ -244,7 +244,7 @@
     "contactStrength": 0.45,
     "rim": {
       "_note": "Broken stepped ledges just inside chasm and pit edges (proposed). Width in squares from the walkable edge; drops measured down from the neighbouring floor. voidLedges: whether void squares (the chasm, the ring pit) get ledges too; false keeps chasms one clean sheer trench, while trap pit holes always get them. Void squares use the narrower chasmRim band so the trench stays one straight cut with a broken stepped lip.",
-      "voidLedges": true,
+      "voidLedges": false,
       "width": 0.5,
       "drops": [[0.45, 0.9], [1.1, 1.9]],
       "gapChance": 0.25
@@ -257,10 +257,10 @@
     },
     "dropRim": {
       "_note": "Broken stepped hex ledges inside elevation drop pits and chipped floor columns along the walkable rim (proposed). width: how far inside a drop square ledges reach from the edge; drops: [inner, outer] ranges measured down from the rim floor; clearRadius: columns this close to a drop square centre stay open pit floor so a token always has floor; gapChance: chance a rim column stays at pit floor height; lipWidth/lipChance/lipDrop: chipped walkable floor columns along the pit rim.",
-      "width": 0.42,
+      "width": 0.3,
       "clearRadius": 0.2,
       "drops": [[0.06, 0.3], [0.45, 1.1]],
-      "gapChance": 0.2,
+      "gapChance": 0.35,
       "lipWidth": 0.22,
       "lipChance": 0.45,
       "lipDrop": [0.03, 0.085]
@@ -724,7 +724,7 @@
     },
     "shrine-to-thils": {
       "cairnStones": [4, 6],
-      "cairnRadius": [0.1, 0.34],
+      "cairnRadius": [0.09, 0.27],
       "cairnStoneHeight": [0.1, 0.16],
       "cairnOffset": [0.05, 0.09],
       "cairnTilt": [7, 14],
