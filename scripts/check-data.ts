@@ -1171,7 +1171,7 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
   const pm = (map3d as unknown as Record<string, unknown>).propMaterials as Record<string, unknown> | undefined
   if (!pm || typeof pm !== "object") fail("map-3d.json propMaterials: missing")
   else {
-    for (const key of ["wax", "brass", "placardInset", "chalk", "cable", "iron", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "rootMat", "vine", "flowerLeaf", "stone", "stoneCut"]) {
+    for (const key of ["wax", "brass", "placardInset", "chalk", "cable", "iron", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "rootMat", "vine", "flowerLeaf", "stone", "stoneCut", "shrineStone"]) {
       checkColor(`map-3d.json propMaterials.${key}`, pm[key])
     }
     if (!isFiniteNum(pm.chalkGlow) || (pm.chalkGlow as number) < 0) fail("map-3d.json propMaterials.chalkGlow: must be a number >= 0")
@@ -1240,7 +1240,7 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
   }
   const shrine = extra.props['shrine-to-thils'] as Record<string, unknown> | undefined
   if (shrine && typeof shrine === 'object') {
-    for (const reqKey of ['spiralGlow', 'spiralRoughness', 'lightLift', 'flowerSize', 'placardSize', 'placardTilt', 'dripRuns', 'dripRunRadius', 'dripPoolRadius', 'dripPoolHeight']) {
+    for (const reqKey of ['spiralGlow', 'spiralRoughness', 'lightLift', 'flowerSize', 'placardSize', 'placardTilt', 'dripRuns', 'dripRunRadius', 'dripPoolRadius', 'dripPoolHeight', 'flickerAmount', 'flickerSpeed']) {
       if (!(reqKey in shrine)) fail(`map-3d.json props "shrine-to-thils": missing ${reqKey}`)
     }
     if (isFiniteNum(shrine.spiralGlow) && shrine.spiralGlow > 0.12) {
@@ -1251,6 +1251,9 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
     }
     if (isFiniteNum(shrine.placardTilt) && shrine.placardTilt > Math.PI * 0.5) {
       fail('map-3d.json props "shrine-to-thils".placardTilt: must be <= pi/2')
+    }
+    if (isFiniteNum(shrine.flickerAmount) && shrine.flickerAmount > 1) {
+      fail('map-3d.json props "shrine-to-thils".flickerAmount: must be <= 1')
     }
   }
   const remains = extra.props['strider-remains'] as Record<string, unknown> | undefined

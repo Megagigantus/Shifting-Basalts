@@ -179,6 +179,8 @@ interface ShrineToThilsConfig {
   flameGlow: number
   lightIntensity: number
   lightDistance: number
+  flickerAmount: number
+  flickerSpeed: number
   flowers: number
   flowerSize: Range
   flowerColors: RgbColor[]
@@ -333,6 +335,7 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   flowerLeaf: RgbColor
   stone: RgbColor
   stoneCut: RgbColor
+  shrineStone: RgbColor
 }
 const WAX_COLOR = PROP_MATERIALS.wax
 const BRASS_COLOR = PROP_MATERIALS.brass
@@ -356,6 +359,7 @@ const ROOT_MAT_COLOR = PROP_MATERIALS.rootMat
 const VINE_COLOR = PROP_MATERIALS.vine
 const FLOWER_LEAF_COLOR = PROP_MATERIALS.flowerLeaf
 const STONE_CUT_COLOR = PROP_MATERIALS.stoneCut
+const SHRINE_STONE_COLOR = PROP_MATERIALS.shrineStone
 const OPENING_COLOR = map3dData.falseWall.openingColor as RgbColor
 
 function pieceSeed(roomSeed: number, id: string, x: number, y: number): number {
@@ -1149,6 +1153,7 @@ function layoutShrineToThils(
     size: [cfg.baseRadius * 2, cfg.baseHeight, cfg.baseRadius * 2],
     rotation: [0, octYaw, 0],
     material: 'basalt',
+    color: SHRINE_STONE_COLOR,
     square,
   })
 
@@ -1160,6 +1165,7 @@ function layoutShrineToThils(
     size: [cfg.topRadius * 2, cfg.topHeight, cfg.topRadius * 2],
     rotation: [0, octYaw, 0],
     material: 'basalt',
+    color: SHRINE_STONE_COLOR,
     square,
   })
 
@@ -2886,6 +2892,42 @@ function makeRibbonGeometry(
   return geom
 }
 
+const SHRINE_FLICKER_MIN_FACTOR = 0.6
+const SHRINE_FLAME_FLICKER_SCALE = 1 / 3
+const SHRINE_FLICKER_BANDS: readonly [Range, number][] = [
+  [[3.1, 4.8], 0.5],
+  [[5.1, 6.8], 0.3],
+  [[7.2, 9.0], 0.2],
+]
+
+interface FlickerTerm {
+  freq: number
+  phase: number
+  weight: number
+}
+
+interface ShrineFlicker {
+  terms: readonly FlickerTerm[]
+}
+
+function makeShrineFlicker(square: readonly [number, number]): ShrineFlicker {
+  const rnd = seeded(pieceSeed(0, 'shrine-to-thils', square[0], square[1]))
+  const terms = SHRINE_FLICKER_BANDS.map(([freqRange, weight]) => ({
+    freq: randRange(rnd, freqRange),
+    phase: rnd() * Math.PI * 2,
+    weight,
+  }))
+  return { terms }
+}
+
+function sampleShrineFlicker(flicker: ShrineFlicker, speed: number, timeSec: number): number {
+  let sum = 0
+  for (const term of flicker.terms) {
+    sum += term.weight * Math.sin(2 * Math.PI * term.freq * speed * timeSec + term.phase)
+  }
+  return sum
+}
+
 /** Three.js meshes and lights for terrain feature props, sharing geometries and materials and disposing all GPU resources. */
 export class TerrainProps {
   readonly group = new THREE.Group()
@@ -2893,6 +2935,8 @@ export class TerrainProps {
   private readonly materials: THREE.Material[] = []
   private readonly textures: THREE.Texture[] = []
   private readonly lights: THREE.Light[] = []
+  private readonly shrineLights: { light: THREE.PointLight; baseIntensity: number; flicker: ShrineFlicker }[] = []
+  private readonly shrineFlames: { mesh: THREE.Mesh; baseScaleY: number; baseY: number; flicker: ShrineFlicker }[] = []
   private disposed = false
 
   constructor(specs: readonly PropSpec[]) {
@@ -2929,6 +2973,17 @@ export class TerrainProps {
     const openingMats = new Map<string, THREE.MeshBasicMaterial>()
     const stoneCutMats = new Map<string, THREE.MeshStandardMaterial>()
     const passageFloorMats = new Map<string, THREE.MeshStandardMaterial>()
+    const shrineFlickers = new Map<string, ShrineFlicker>()
+
+    const getShrineFlicker = (square: readonly [number, number]): ShrineFlicker => {
+      const key = `${square[0]}:${square[1]}`
+      let f = shrineFlickers.get(key)
+      if (!f) {
+        f = makeShrineFlicker(square)
+        shrineFlickers.set(key, f)
+      }
+      return f
+    }
 
     const getHexGeom = (): THREE.CylinderGeometry => {
       if (!hexGeom) {
@@ -3474,6 +3529,13 @@ export class TerrainProps {
         light.castShadow = false
         light.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
         this.lights.push(light)
+        if (spec.id === 'shrine-to-thils') {
+          this.shrineLights.push({
+            light,
+            baseIntensity: light.intensity,
+            flicker: getShrineFlicker(spec.square),
+          })
+        }
         this.group.add(light)
         continue
       }
@@ -3607,8 +3669,40 @@ export class TerrainProps {
         mesh.receiveShadow = true
       }
 
+      if (spec.id === 'shrine-to-thils' && spec.material === 'flame' && spec.shape === 'cone') {
+        this.shrineFlames.push({
+          mesh,
+          baseScaleY: scale[1],
+          baseY: spec.centre[1],
+          flicker: getShrineFlicker(spec.square),
+        })
+      }
+
       this.group.add(mesh)
     }
+  }
+
+  /** Advance animated prop state (shrine candle flicker); returns true when anything animates. */
+  update(timeSec: number): boolean {
+    if (this.disposed) return false
+    if (this.shrineLights.length === 0 && this.shrineFlames.length === 0) return false
+    const shrineCfg = PROPS['shrine-to-thils']
+    const amount = shrineCfg?.flickerAmount ?? 0.18
+    const speed = shrineCfg?.flickerSpeed ?? 1.0
+    if (amount <= 0) return false
+
+    for (const entry of this.shrineLights) {
+      const wave = sampleShrineFlicker(entry.flicker, speed, timeSec)
+      const factor = Math.max(SHRINE_FLICKER_MIN_FACTOR, 1 + amount * wave)
+      entry.light.intensity = entry.baseIntensity * factor
+    }
+    for (const entry of this.shrineFlames) {
+      const wave = sampleShrineFlicker(entry.flicker, speed, timeSec)
+      const factor = Math.max(SHRINE_FLICKER_MIN_FACTOR, 1 + amount * SHRINE_FLAME_FLICKER_SCALE * wave)
+      entry.mesh.scale.y = entry.baseScaleY * factor
+      entry.mesh.position.y = entry.baseY + (factor - 1) * entry.baseScaleY * 0.5
+    }
+    return true
   }
 
   /** Free all shared geometries, materials, textures, and lights. */
@@ -3624,5 +3718,7 @@ export class TerrainProps {
     this.materials.length = 0
     this.textures.length = 0
     this.lights.length = 0
+    this.shrineLights.length = 0
+    this.shrineFlames.length = 0
   }
 }

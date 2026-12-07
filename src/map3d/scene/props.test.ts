@@ -659,6 +659,13 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
         expect(placards[0].centre[2]).toBeGreaterThan(cz)
         expect(insets[0].centre[2]).toBeGreaterThan(placards[0].centre[2])
 
+        const baseTier = sqSpecs.find((s) => s.part === 'base-tier')!
+        const topTier = sqSpecs.find((s) => s.part === 'top-tier')!
+        expect(baseTier.material).toBe('basalt')
+        expect(topTier.material).toBe('basalt')
+        expect(baseTier.color).toEqual(map3dData.propMaterials.shrineStone)
+        expect(topTier.color).toEqual(map3dData.propMaterials.shrineStone)
+
         for (const spec of sqSpecs) {
           if (spec.shape === 'tube') {
             const r = spec.tubeRadius ?? 0
@@ -702,6 +709,90 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
         expect(inset.centre[0]).toBeLessThan(placard.centre[0])
       }
     }
+
+    // Shrine tiers use a cached basalt material in shrineStone colour while other basalt props keep stone.
+    const { look: mixedLook, plan: mixedPlan } = makePropsRoom(136, ['shrine-to-thils', 'collapsed-archway'])
+    const mixedSpecs = propLayout(mixedPlan, mixedLook, mixedLook.seed)
+    const mixedProps = new TerrainProps(mixedSpecs)
+    const baseIdx = mixedSpecs.findIndex((s) => s.id === 'shrine-to-thils' && s.part === 'base-tier')
+    const topIdx = mixedSpecs.findIndex((s) => s.id === 'shrine-to-thils' && s.part === 'top-tier')
+    const pierIdx = mixedSpecs.findIndex((s) => s.id === 'collapsed-archway' && s.material === 'basalt')
+    expect(baseIdx).toBeGreaterThanOrEqual(0)
+    expect(topIdx).toBeGreaterThanOrEqual(0)
+    expect(pierIdx).toBeGreaterThanOrEqual(0)
+
+    const baseMat = (mixedProps.group.children[baseIdx] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    const topMat = (mixedProps.group.children[topIdx] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    const pierMat = (mixedProps.group.children[pierIdx] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    const expectedShrine = new THREE.Color().setRGB(
+      map3dData.propMaterials.shrineStone[0],
+      map3dData.propMaterials.shrineStone[1],
+      map3dData.propMaterials.shrineStone[2],
+      THREE.SRGBColorSpace,
+    )
+    const expectedStone = new THREE.Color().setRGB(
+      map3dData.propMaterials.stone[0],
+      map3dData.propMaterials.stone[1],
+      map3dData.propMaterials.stone[2],
+      THREE.SRGBColorSpace,
+    )
+    expect(baseMat).toBe(topMat)
+    expect(baseMat).not.toBe(pierMat)
+    expect(baseMat.color.r).toBeCloseTo(expectedShrine.r, 5)
+    expect(baseMat.color.g).toBeCloseTo(expectedShrine.g, 5)
+    expect(baseMat.color.b).toBeCloseTo(expectedShrine.b, 5)
+    expect(pierMat.color.r).toBeCloseTo(expectedStone.r, 5)
+    expect(pierMat.color.g).toBeCloseTo(expectedStone.g, 5)
+    expect(pierMat.color.b).toBeCloseTo(expectedStone.b, 5)
+    mixedProps.dispose()
+  })
+
+  it('flickers shrine candle light and flames deterministically within bounds and returns false without a shrine', () => {
+    const cfg = map3dData.props['shrine-to-thils']
+    const { look, plan } = makePropsRoom(137, ['shrine-to-thils'])
+    const specs = propLayout(plan, look, look.seed)
+    const lightIdx = specs.findIndex((s) => s.id === 'shrine-to-thils' && s.shape === 'light')
+    const flameIdx = specs.findIndex((s) => s.id === 'shrine-to-thils' && s.material === 'flame' && s.shape === 'cone')
+    expect(lightIdx).toBeGreaterThanOrEqual(0)
+    expect(flameIdx).toBeGreaterThanOrEqual(0)
+
+    const propsA = new TerrainProps(specs)
+    const propsB = new TerrainProps(specs)
+    const lightA = propsA.group.children[lightIdx] as THREE.PointLight
+    const lightB = propsB.group.children[lightIdx] as THREE.PointLight
+    const flameA = propsA.group.children[flameIdx] as THREE.Mesh
+    const flameB = propsB.group.children[flameIdx] as THREE.Mesh
+    const baseIntensity = specs[lightIdx].lightIntensity ?? cfg.lightIntensity
+
+    expect(propsA.update(0.1)).toBe(true)
+    const intensityT1 = lightA.intensity
+    const flameScaleT1 = flameA.scale.y
+    expect(propsA.update(0.27)).toBe(true)
+    expect(lightA.intensity).not.toBeCloseTo(intensityT1, 6)
+    expect(flameA.scale.y).not.toBeCloseTo(flameScaleT1, 6)
+
+    for (let i = 0; i < 200; i++) {
+      const t = i * 0.037
+      expect(propsA.update(t)).toBe(true)
+      expect(propsB.update(t)).toBe(true)
+      expect(lightA.intensity).toBeGreaterThanOrEqual(baseIntensity * 0.6 - 1e-6)
+      expect(lightA.intensity).toBeLessThanOrEqual(baseIntensity * (1 + cfg.flickerAmount) + 1e-6)
+      expect(lightA.intensity).toBe(lightB.intensity)
+      expect(flameA.scale.y).toBe(flameB.scale.y)
+    }
+
+    propsA.dispose()
+    propsB.dispose()
+
+    const emptyProps = new TerrainProps([])
+    expect(emptyProps.update(0.5)).toBe(false)
+    emptyProps.dispose()
+
+    const { look: otherLook, plan: otherPlan } = makePropsRoom(138, ['echoing-chamber', 'transit-rune-pair'])
+    const otherSpecs = propLayout(otherPlan, otherLook, otherLook.seed)
+    const otherProps = new TerrainProps(otherSpecs)
+    expect(otherProps.update(0.5)).toBe(false)
+    otherProps.dispose()
   })
 
   it('gives hanging-cables an iron anchor bracket, strut, brass collars, and count braided swaying cables with ferrules, bands, and fray tips', () => {

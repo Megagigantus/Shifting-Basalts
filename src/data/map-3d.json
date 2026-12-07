@@ -543,7 +543,8 @@
     "vine": [0.42, 0.45, 0.16],
     "flowerLeaf": [0.36, 0.44, 0.36],
     "stone": [0.36, 0.41, 0.47],
-    "stoneCut": [0.5, 0.55, 0.6]
+    "stoneCut": [0.5, 0.55, 0.6],
+    "shrineStone": [0.5, 0.54, 0.6]
   },
   "props": {
     "_note": "Terrain feature 3D props (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max].",
@@ -628,6 +629,8 @@
       "flameGlow": 2.2,
       "lightIntensity": 1.1,
       "lightDistance": 2.2,
+      "flickerAmount": 0.18,
+      "flickerSpeed": 1.0,
       "flowers": 9,
       "flowerSize": [0.08, 0.11],
       "flowerColors": [[0.72, 0.16, 0.14], [0.92, 0.86, 0.72], [0.55, 0.36, 0.7]],
