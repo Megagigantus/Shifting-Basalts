@@ -6,7 +6,10 @@ import type { RunState } from '../model/run'
 import { moveToken, roomKeyOf, useTokens } from '../runStore'
 import { artUrl } from '../art'
 import { inPhase, mapPhase } from '../rules/battleMap'
-import { BattleBoard } from './BattleBoard'
+import { roomLook } from '../rules/map3dLook'
+import { LazyMap3D, MapViewSwitch } from '../map3d/switch'
+import { useMapView } from '../map3d/mapView'
+import { BattleBoard, type BattleBoardProps } from './BattleBoard'
 import { playerPieces, roomPieces, spotAfterMove, tokenOwner, useLooks } from './mapPieces'
 import { Grid3x3 } from 'lucide-react'
 import { Panel } from '../ui/Panel'
@@ -30,6 +33,7 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
   const view = run.roomView
   const tokens = useTokens(run.id)
   const looks = useLooks()
+  const mapView = useMapView()
   const map = view?.map ?? null
   if (!view || !map) return null
 
@@ -52,6 +56,30 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
     ...playerPieces(state.players, looks, map, tokens, roomKey, (id) => !readOnly && mine(id), mine),
   ]
 
+  const showSwitch = readOnly && mapView.enabled
+  const is3d = readOnly && mapView.view === '3d'
+
+  const boardProps: BattleBoardProps = {
+    squares: map.squares,
+    entrance: map.entrance,
+    door: map.door,
+    areas: (map.areas ?? []).filter((a) => inPhase(a, phase)),
+    mapArt,
+    flipArt: Boolean(map.flipped),
+    lighting: view.lighting,
+    labels,
+    pieces,
+    templates: view.templates ?? [],
+    busy: false,
+    ringWidth: view.ring?.width ?? 0,
+    style: boardMaxWidth ? { maxWidth: boardMaxWidth } : undefined,
+    onMove: (key, x, y) => {
+      const owner = tokenOwner(key)
+      if (readOnly || !owner || !mine(owner)) return
+      moveToken(run.id, owner, spotAfterMove(pieces, key, x, y), roomKey).catch((e) => console.error('Could not move your token', e))
+    },
+  }
+
   return (
     <Panel
       tone={map.arena ? 'rose' : 'sky'}
@@ -66,27 +94,9 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
           {view.ring && view.ring.width > 0 && <Pill tone="rose">Ring {view.ring.width * 5} ft</Pill>}
         </>
       }
+      actions={showSwitch ? <MapViewSwitch view={mapView.view} onChange={mapView.setView} /> : undefined}
     >
-      <BattleBoard
-        squares={map.squares}
-        entrance={map.entrance}
-        door={map.door}
-        areas={(map.areas ?? []).filter((a) => inPhase(a, phase))}
-        mapArt={mapArt}
-        flipArt={Boolean(map.flipped)}
-        lighting={view.lighting}
-        labels={labels}
-        pieces={pieces}
-        templates={view.templates ?? []}
-        busy={false}
-        ringWidth={view.ring?.width ?? 0}
-        style={boardMaxWidth ? { maxWidth: boardMaxWidth } : undefined}
-        onMove={(key, x, y) => {
-          const owner = tokenOwner(key)
-          if (readOnly || !owner || !mine(owner)) return
-          moveToken(run.id, owner, spotAfterMove(pieces, key, x, y), roomKey).catch((e) => console.error('Could not move your token', e))
-        }}
-      />
+      {is3d ? <LazyMap3D {...boardProps} look={roomLook(view, run.id)} /> : <BattleBoard {...boardProps} />}
       {showNote && (
         <p className="m-0 text-[0.6875rem] text-stone-500">
           {readOnly

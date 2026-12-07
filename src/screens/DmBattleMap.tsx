@@ -5,7 +5,8 @@
 // phase 2 art and pieces when the boss is Bloodied.
 import { useState } from 'react'
 import type { RunState } from '../model/run'
-import type { Room } from '../rules/rooms'
+import { playerView, type Room } from '../rules/rooms'
+import { roomLook } from '../rules/map3dLook'
 import { bossBloodied, hpTrackers } from '../rules/hp'
 import { ringOf } from '../rules/closingRing'
 import { arenaOf, currentForm, inPhase, mapPhase, PALETTE, type MapPiece } from '../rules/battleMap'
@@ -13,7 +14,9 @@ import { dropMapObject, layOutMap, moveMapPiece, removeMapObject, swapBossForm }
 import { addTemplate, clearTemplates, moveTemplate, removeTemplate, rotateTemplate } from '../rules/templates'
 import { moveToken, roomKeyOf, useTokens } from '../runStore'
 import { artUrl } from '../art'
-import { BattleBoard } from './BattleBoard'
+import { LazyMap3D, MapViewSwitch } from '../map3d/switch'
+import { useMapView } from '../map3d/mapView'
+import { BattleBoard, type BattleBoardProps } from './BattleBoard'
 import { TemplateTool } from './TemplateTool'
 import { playerPieces, roomPieces, spotAfterMove, tokenOwner, useLooks } from './mapPieces'
 import { useMapEffect, useShiftMap } from './useShiftMap'
@@ -39,6 +42,7 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
   const shift = useShiftMap(state, room, act)
   const bloodiedEffect = useMapEffect(state, room, act, 'bloodied')
   const [toDrop, setToDrop] = useState(PALETTE[0]?.art ?? '')
+  const mapView = useMapView()
   const map = room.map ?? null
 
   if (room.kind !== 'combat' && room.kind !== 'elite' && room.kind !== 'boss') return null
@@ -125,6 +129,24 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
     }
   }
 
+  const boardProps: BattleBoardProps = {
+    squares: map.squares,
+    entrance: map.entrance,
+    door: map.door,
+    areas: (map.areas ?? []).filter((a) => inPhase(a, phase)),
+    mapArt,
+    flipArt: Boolean(map.flipped),
+    lighting: room.lighting,
+    labels: true,
+    pieces,
+    templates: room.templates ?? [],
+    busy,
+    ringWidth: ring?.width ?? 0,
+    onMove,
+    onRemove: (key) => act((s) => removeMapObject(s, key)),
+    onTemplateMove: (id, x, y) => act((s) => moveTemplate(s, id, x, y)),
+  }
+
   return (
     <Panel
       tone={map.arena ? 'rose' : 'sky'}
@@ -141,6 +163,7 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
       }
       actions={
         <>
+          {mapView.enabled && <MapViewSwitch view={mapView.view} onChange={mapView.setView} />}
           {form && (
             <button type="button" className={SMALL_BUTTON} disabled={busy} onClick={() => act((s) => swapBossForm(s))}>
               Swap form (now {form === 'vyr' ? 'Vyr' : 'Kaelen'})
@@ -167,23 +190,11 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
         </>
       }
     >
-      <BattleBoard
-        squares={map.squares}
-        entrance={map.entrance}
-        door={map.door}
-        areas={(map.areas ?? []).filter((a) => inPhase(a, phase))}
-        mapArt={mapArt}
-        flipArt={Boolean(map.flipped)}
-        lighting={room.lighting}
-        labels
-        pieces={pieces}
-        templates={room.templates ?? []}
-        busy={busy}
-        ringWidth={ring?.width ?? 0}
-        onMove={onMove}
-        onRemove={(key) => act((s) => removeMapObject(s, key))}
-        onTemplateMove={(id, x, y) => act((s) => moveTemplate(s, id, x, y))}
-      />
+      {mapView.view === '3d' ? (
+        <LazyMap3D {...boardProps} look={roomLook(playerView(room), state.run.id)} />
+      ) : (
+        <BattleBoard {...boardProps} />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2 text-xs text-stone-300">
           Drop an object
