@@ -260,13 +260,13 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v3-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v4-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
-uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uFracture, uEdgeWear;
+uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uFracture, uEdgeWear, uOutsideFade;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
-uniform vec3 uGroutColor, uGoldColor;
+uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor;
 uniform sampler2D uVeinTex;
 uniform vec4 uDark[4];
 varying vec4 vA; varying vec4 vB; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec2 vWear; varying float vGrout; varying vec2 vTopXz;
@@ -283,6 +283,23 @@ float triNoise(vec3 p, vec3 w) {
        + snoise(vec3(p.xz, 13.7)) * w.y
        + snoise(vec3(p.xy, 27.3)) * w.z;
 }
+float hash11(float p) {
+  p = fract(p * 0.1031);
+  p *= p + 33.33;
+  p *= p + p;
+  return fract(p);
+}
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float segDist(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float t = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+  return length(pa - ba * t);
+}
 #endif
 ` +
       s.fragmentShader
@@ -298,18 +315,25 @@ float triNoise(vec3 p, vec3 w) {
   float isSide = 1.0 - isTop - isCham;
   float seed = vSeed;
   float wallF = step(1.5, vB.w);
-  // Blue-teal slate tops, navy-charcoal sides; per-column tone; darker lower down.
-  float tone = 1.0 + vTone;
-  vec3 topC = vec3(0.205, 0.275, 0.305), sideC = vec3(0.15, 0.175, 0.215);
-  vec3 col = mix(sideC, topC, isTop + isCham) * tone;
+  float floorF = step(0.5, vB.w) * (1.0 - wallF);
+  // Slate tops and muted basalt sides; per-column tone; darker lower down.
+  float tone = 1.0 + vTone * 1.5;
+  vec3 col = mix(uSideColor, uTopColor, isTop + isCham) * tone;
   col *= mix(clamp(1.0 - vDepth * uLowerDarken, 0.3, 1.0), 1.0, isTop + isCham);
 #ifdef DETAIL_SURFACE
   vec3 colOff = vec3(seed * 37.1, seed * 19.3, seed * 53.7);
   vec3 tw = triWeights(vNo);
-  // Sides: faint vertical banding (stretched along y).
-  float band = triNoise((vWp + colOff) * vec3(4.5, 0.55, 4.5), tw);
-  col *= mix(1.0, 1.0 + band * uBanding, isSide);
-  col += sideC * band * uBanding * 0.5 * isSide;
+  // Sides: per-facet tone offset plus very fine straight vertical streaks.
+  vec2 sideN = mix(vec2(1.0, 0.0), vNo.xz, isSide);
+  float facetId = floor(atan(sideN.y, sideN.x) * 3.0);
+  float facetTone = hash12(vec2(seed * 97.3, facetId + 17.0)) * 2.0 - 1.0;
+  vec2 sideTan = vec2(-sideN.y, sideN.x) / max(length(sideN), 1e-4);
+  float faceU = dot(vTopXz - vCtr, sideTan);
+  vec2 streakP = vec2(faceU * 22.0 + seed * 31.7 + facetId * 7.3, vWp.y * 0.8 + seed * 13.1);
+  float streakFade = 1.0 - smoothstep(0.3, 1.1, length(fwidth(streakP)));
+  float streak = snoise(vec3(streakP, facetId * 0.37)) * streakFade;
+  float sideBand = facetTone * 0.35 + streak * 0.14;
+  col *= mix(1.0, 1.0 + sideBand * uBanding, isSide);
   // Tops: soft two-octave blotchy mottling.
   vec3 mp = vWp + colOff * 0.15;
   float mott = snoise(vec3(mp.xz * 1.4, seed * 3.0)) * 0.6 + snoise(vec3(mp.xz * 3.6, seed * 7.0 + 4.1)) * 0.3;
@@ -319,23 +343,51 @@ float triNoise(vec3 p, vec3 w) {
   float gFade = 1.0 - smoothstep(0.35, 1.2, length(fwidth(gp)));
   float grit = triNoise(gp, tw) * gFade;
   col *= 1.0 + grit * uGrit;
-  // All faces: sparse hairline fractures (ridged noise, fwidth anti-aliased and distance-faded).
-  vec3 fScale = mix(vec3(2.4, 0.55, 2.4), vec3(1.5, 1.5, 1.5), isTop + isCham);
-  float fn = triNoise((vWp + colOff * 0.37) * fScale, tw);
-  float fDist = abs(fn);
-  float fw = max(fwidth(fn), 1e-4);
-  float fFade = 1.0 - smoothstep(0.08, 0.28, fw);
-  float fMask = smoothstep(0.1, 0.45, triNoise((vWp + colOff * 0.23) * 0.55 + 11.3, tw));
-  float outerLine = (1.0 - smoothstep(0.015, 0.015 + fw * 1.4 + 0.018, fDist)) * fMask * fFade;
-  float coreLine = (1.0 - smoothstep(0.0, fw * 0.9 + 0.008, fDist)) * fMask * fFade;
+  // Sides: near-vertical jagged cracks from 1D cells along faceU with y-wobble.
+  float uScaled = faceU * 6.0;
+  float uCell = floor(uScaled);
+  float uLocal = fract(uScaled);
+  float sHash = hash12(vec2(uCell + facetId * 13.0, seed * 71.3));
+  float crackPos = 0.25 + 0.5 * hash12(vec2(uCell * 5.7 + facetId * 19.0, seed * 43.1));
+  float yStep = vWp.y * 2.2 + sHash * 19.7;
+  float yi = floor(yStep);
+  float yf = fract(yStep);
+  float w0 = hash12(vec2(yi, uCell * 3.1 + seed * 53.0)) - 0.5;
+  float w1 = hash12(vec2(yi + 1.0, uCell * 3.1 + seed * 53.0)) - 0.5;
+  float wobble = mix(w0, w1, yf) * 0.22;
+  float sDist = abs(uLocal - (crackPos + wobble));
+  float sFw = max(fwidth(uScaled), 1e-4);
+  float sFade = (1.0 - smoothstep(0.18, 0.65, sFw)) * step(0.62, sHash);
+  float sOuter = (1.0 - smoothstep(0.025, 0.025 + sFw * 1.4 + 0.025, sDist)) * sFade;
+  float sCore = (1.0 - smoothstep(0.0, sFw * 0.9 + 0.014, sDist)) * sFade;
+  // Tops: short polyline chord across ~15% of tops.
+  vec2 tp = vWp.xz - vCtr;
+  float hasTopCrack = step(0.85, hash11(seed * 41.3 + 3.7));
+  float a1 = hash11(seed * 73.1 + 1.9) * 6.2831853;
+  float a2 = a1 + 1.4 + hash11(seed * 89.7 + 5.3) * 3.48;
+  float r1 = 0.22 + 0.16 * hash11(seed * 59.3 + 2.1);
+  float r2 = 0.22 + 0.16 * hash11(seed * 67.9 + 8.4);
+  vec2 pA = vec2(cos(a1), sin(a1)) * r1;
+  vec2 pB = vec2(cos(a2), sin(a2)) * r2;
+  vec2 ab = pB - pA;
+  vec2 perp = vec2(-ab.y, ab.x) / max(length(ab), 1e-4);
+  float midOff = (hash11(seed * 113.7 + 9.1) * 2.0 - 1.0) * length(ab) * 0.18;
+  vec2 pM = (pA + pB) * 0.5 + perp * midOff;
+  float tDist = min(segDist(tp, pA, pM), segDist(tp, pM, pB));
+  float tFw = max(length(fwidth(tp)), 1e-4);
+  float tFade = (1.0 - smoothstep(0.015, 0.055, tFw)) * hasTopCrack;
+  float tOuter = (1.0 - smoothstep(0.005, 0.005 + tFw * 1.4 + 0.005, tDist)) * tFade;
+  float tCore = (1.0 - smoothstep(0.0, tFw * 0.9 + 0.0025, tDist)) * tFade;
+  float outerLine = sOuter * isSide + tOuter * isTop;
+  float coreLine = sCore * isSide + tCore * isTop;
   float paleEdge = max(0.0, outerLine - coreLine);
-  col = mix(col, col * 1.32 + vec3(0.035, 0.04, 0.045), paleEdge * uFracture);
-  col = mix(col, col * 0.55, coreLine * uFracture * 0.9);
+  col = mix(col, col * 1.18 + vec3(0.018, 0.022, 0.025), paleEdge * uFracture * 0.75);
+  col = mix(col, col * 0.68, coreLine * uFracture * 0.75);
 #endif
   col = mix(col, col * vec3(0.9, 1.03, 1.05), vB.y * isTop);
-  // Edge wear (always on): pale worn chamfer and top outer rim, plus paler freshly broken chips.
-  float topRim = (1.0 - smoothstep(0.0, 1.0, vWear.x)) * isTop;
-  float rimWear = clamp(isCham + topRim * 0.75, 0.0, 1.0);
+  // Edge wear (always on): pale worn chamfer and tight top outer rim, plus paler freshly broken chips.
+  float topRim = (1.0 - smoothstep(0.0, 0.5, vWear.x)) * isTop;
+  float rimWear = clamp(isCham + topRim * 0.75, 0.0, 1.0) * mix(1.0, 0.5, floorF * (isTop + isCham));
   col = mix(col, col * (1.0 + uEdgeWear * 1.35) + vec3(0.04, 0.048, 0.052) * uEdgeWear, rimWear);
   float chipFresh = clamp(vWear.y * (isCham + isSide * 0.5 + isTop * 0.3), 0.0, 1.0);
   col = mix(col, col * 1.18 + vec3(0.02, 0.024, 0.028), chipFresh * 0.75);
@@ -349,14 +401,15 @@ float triNoise(vec3 p, vec3 w) {
 #endif
   // Beyond the room the stone falls away into darkness.
   float outD = max(abs(vCtr.x), abs(vCtr.y)) - uHalfN;
-  col *= max(0.05, exp(-max(outD, 0.0) * 0.95));
+  float outFade = smoothstep(0.0, uOutsideFade, outD);
+  col = mix(col, uOutsideColor, outFade);
   col *= 1.0 - 0.6 * vCut;
   // Contact shading, and sunken floors sit in shadow.
   col *= mix(1.0, vB.x, isTop + isCham * 0.7);
   col *= mix(0.22, 1.0, smoothstep(-2.2, -0.2, vA.x));
   float rimD = length(vWp.xz - vCtr);
 #ifdef DETAIL_GOLD
-  vec2 veinXz = mix(vWp.xz, vTopXz, isSide);
+  vec2 veinXz = vWp.xz;
   vec2 veinUv = (veinXz + uVeinExtent) / (2.0 * uVeinExtent);
   float vd = texture2D(uVeinTex, veinUv).r * uGoldHalo;
   float vaa = max(fwidth(vd), 1e-4);
@@ -364,7 +417,7 @@ float triNoise(vec3 p, vec3 w) {
   float vPx = max(max(vFw.x, vFw.y), 1e-5);
   float vCov = clamp((2.0 * uGoldWidth) / vPx, 0.0, 1.0);
   float vLine = (1.0 - smoothstep(0.0, vaa * 1.5, vd)) * vCov;
-  float vSurf = clamp(isTop + isCham + isSide * (1.0 - smoothstep(0.0, max(uGroutDepthFade, 1e-4), vDepth)), 0.0, 1.0);
+  float vSurf = clamp(isTop + isCham, 0.0, 1.0);
   float vInExt = 1.0 - smoothstep(uVeinExtent - 0.15, uVeinExtent, max(abs(veinXz.x), abs(veinXz.y)));
   float vRoom = 1.0 - smoothstep(0.0, max(uGoldMargin, 0.1), outD);
   float vMask = vSurf * vInExt * vRoom * step(-8.0, vA.x);
@@ -372,7 +425,8 @@ float triNoise(vec3 p, vec3 w) {
   veinSpecF = veinLineF * vCov;
   col = mix(col, uGoldColor, veinLineF);
   float vHalo = (1.0 - smoothstep(0.0, max(uGoldHalo, 1e-4), vd)) * uPulse * 0.15 * uVein * vMask;
-  veinEmF += uGoldColor * (veinLineF * (uGoldRestGlow * uSeam * 0.3 + uPulse * uGoldFlareGlow) + vHalo);
+  float goldEmScale = mix(1.0, 0.5, wallF);
+  veinEmF += uGoldColor * (veinLineF * (uGoldRestGlow * uSeam * 0.3 + uPulse * uGoldFlareGlow) + vHalo) * goldEmScale;
 #endif
   // Magical darkness: inside a patch, light simply stops.
   float dark = 0.0;
@@ -383,16 +437,17 @@ float triNoise(vec3 p, vec3 w) {
   vec2 g = abs(fract(vWp.xz + 0.5 + uHalf) - 0.5);
   vec2 gw = fwidth(vWp.xz) * 1.1;
   float gl = max(1.0 - smoothstep(0.012, 0.012 + gw.x, g.x), 1.0 - smoothstep(0.012, 0.012 + gw.y, g.y));
-  float gridA = gl * (isTop + isCham * 0.6) * uGrid * step(0.5, vB.w) * (1.0 - step(1.5, vB.w));
+  float gridA = gl * (isTop + isCham * 0.6) * uGrid * floorF * (1.0 - outFade);
   col = mix(col, vec3(0.9, 0.84, 0.68), gridA * 0.3);
   veinEmF += vec3(0.4, 0.35, 0.25) * gridA * 0.06 * (1.0 - dark);
   // Highlight (route, telegraph): a warm rim on the top.
   veinEmF += vec3(1.0, 0.74, 0.32) * vA.w * (0.25 + 0.75 * smoothstep(0.15, 0.4, rimD)) * (isTop + isCham);
-  diffuseColor.rgb = col;`,
+  veinEmF *= 1.0 - outFade;
+  diffuseColor.rgb = col * mix(1.0, 0.15, outFade);`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, dark);',
+          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, max(dark, outFade));',
         )
         .replace(
           '#include <metalnessmap_fragment>',
@@ -490,6 +545,10 @@ export class ColumnField {
       uGrit: { value: FACES.grit },
       uFracture: { value: FACES.fracture },
       uEdgeWear: { value: FACES.edgeWear },
+      uTopColor: { value: new THREE.Vector3(FACES.topColor[0], FACES.topColor[1], FACES.topColor[2]) },
+      uSideColor: { value: new THREE.Vector3(FACES.sideColor[0], FACES.sideColor[1], FACES.sideColor[2]) },
+      uOutsideColor: { value: new THREE.Vector3(FACES.outsideColor[0], FACES.outsideColor[1], FACES.outsideColor[2]) },
+      uOutsideFade: { value: FACES.outsideFade },
       uGroutColor: { value: new THREE.Vector3(GROUT.color[0], GROUT.color[1], GROUT.color[2]) },
       uGroutEdge: { value: GROUT.edge },
       uGroutDepthFade: { value: GROUT.depthFade },

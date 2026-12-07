@@ -24,6 +24,10 @@ export interface FacesConfig {
   grit: number
   fracture: number
   edgeWear: number
+  topColor: [number, number, number]
+  sideColor: [number, number, number]
+  outsideColor: [number, number, number]
+  outsideFade: number
 }
 
 /** One vertex on a column's subdivided outer chamfer ring. */
