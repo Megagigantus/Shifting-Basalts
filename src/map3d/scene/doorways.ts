@@ -92,6 +92,12 @@ interface PlaqueConfig {
   runeStroke: number
   glow: number
   color: Vec3Tuple
+  plateColor: Vec3Tuple
+  plateMetalness: number
+  plateRoughness: number
+  frameColor: Vec3Tuple
+  frameMetalness: number
+  frameRoughness: number
   lightColor: Vec3Tuple
   lightIntensity: number
   lightDistance: number
@@ -560,6 +566,7 @@ interface PlaqueEntry {
   borderMeshes: THREE.Mesh[]
   light: THREE.PointLight
   runeMat: THREE.MeshStandardMaterial
+  frameMat: THREE.MeshStandardMaterial
   runeTex: THREE.DataTexture
   cutAway: boolean
 }
@@ -1005,6 +1012,15 @@ export class Doorways {
         runeColorUniform,
         runeGlowUniform,
       )
+      // Brass-gold plate so the plaque stands apart from the basalt doorway lintels.
+      runeMat.color = linearColor(PLAQUE.plateColor)
+      runeMat.metalness = PLAQUE.plateMetalness
+      runeMat.roughness = PLAQUE.plateRoughness
+      const frameMat = new THREE.MeshStandardMaterial({
+        color: linearColor(PLAQUE.frameColor),
+        metalness: PLAQUE.frameMetalness,
+        roughness: PLAQUE.frameRoughness,
+      })
 
       const slabMats: THREE.Material[] = [
         this.basaltMaterial,
@@ -1022,7 +1038,7 @@ export class Doorways {
 
       const borderMeshes: THREE.Mesh[] = []
       for (const border of plaqueSpec.borders) {
-        const borderMesh = makeBoxMesh(border, this.basaltMaterial)
+        const borderMesh = makeBoxMesh(border, frameMat)
         this.geometries.push(borderMesh.geometry)
         borderMeshes.push(borderMesh)
         this.group.add(borderMesh)
@@ -1043,6 +1059,7 @@ export class Doorways {
         borderMeshes,
         light,
         runeMat,
+        frameMat,
         runeTex,
         cutAway: false,
       }
@@ -1121,6 +1138,7 @@ export class Doorways {
 
     if (this.plaque) {
       this.plaque.runeMat.dispose()
+      this.plaque.frameMat.dispose()
       this.plaque.runeTex.dispose()
       this.plaque.light.dispose()
       this.plaque = null

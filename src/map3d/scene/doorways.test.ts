@@ -378,9 +378,13 @@ describe('plaqueLayout and Doorways plaque', () => {
 
       const borderMeshes = plaqueSpec.borders.map((b) => findMeshAt(b.centre)!)
       expect(borderMeshes).toHaveLength(4)
+      // The border is a polished brass frame shared by all four sides, not basalt.
+      const frameMat = borderMeshes[0].material as THREE.MeshStandardMaterial
+      expect(frameMat).not.toBe(basaltMat)
+      expect(frameMat.metalness).toBeCloseTo(PLAQUE.frameMetalness, 6)
       for (const bm of borderMeshes) {
         expect(bm).toBeDefined()
-        expect(bm.material).toBe(basaltMat)
+        expect(bm.material).toBe(frameMat)
       }
 
       const plaqueLight = doorways.group.children.find(
@@ -399,6 +403,7 @@ describe('plaqueLayout and Doorways plaque', () => {
       const borderGeomDisposes = borderMeshes.map((m) => vi.spyOn(m.geometry, 'dispose'))
       const runeMatDispose = vi.spyOn(runeMat, 'dispose')
       const basaltMatDispose = vi.spyOn(basaltMat, 'dispose')
+      const frameMatDispose = vi.spyOn(frameMat, 'dispose')
       const lightDispose = vi.spyOn(plaqueLight, 'dispose')
 
       doorways.dispose()
@@ -408,6 +413,7 @@ describe('plaqueLayout and Doorways plaque', () => {
       for (const spy of borderGeomDisposes) expect(spy).toHaveBeenCalledTimes(1)
       expect(runeMatDispose).toHaveBeenCalledTimes(1)
       expect(basaltMatDispose).toHaveBeenCalledTimes(1)
+      expect(frameMatDispose).toHaveBeenCalledTimes(1)
       expect(lightDispose).toHaveBeenCalledTimes(1)
       expect(texDispose).toHaveBeenCalledTimes(doorSpecs.length + 1)
       expect(doorways.group.children).toHaveLength(0)

@@ -1028,8 +1028,12 @@ if (!extra.plaque || typeof extra.plaque !== 'object' || Array.isArray(extra.pla
   if (!Array.isArray(p.runeTexture) || p.runeTexture.length !== 2 || !p.runeTexture.every(isPow2Tex)) {
     fail('map-3d.json plaque.runeTexture: must be two whole powers of two from 32 to 2048')
   }
-  for (const key of ['color', 'lightColor']) {
+  for (const key of ['color', 'lightColor', 'plateColor', 'frameColor']) {
     checkColor(`map-3d.json plaque.${key}`, p[key])
+  }
+  for (const key of ['plateMetalness', 'plateRoughness', 'frameMetalness', 'frameRoughness']) {
+    const val = p[key]
+    if (!isFiniteNum(val) || val < 0 || val > 1) fail(`map-3d.json plaque.${key}: must be a number from 0 to 1`)
   }
 }
 
