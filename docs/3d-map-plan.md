@@ -2,7 +2,7 @@
 
 The 3D Basalts: the battle map drawn as a living field of basalt columns in three.js, built entirely in code, with code-made sound. It sits beside the 2D `BattleBoard` as a switchable view.
 
-Status: **plan, not built.** Two concepts exist (Concept 2 is in `concepts/3d-concept-2/`). Each phase below is its own branch and PR.
+Status: **P0 built** on `feature/3d-map-p0-toggle` (switch behind the dev flag; stone at sketch quality). Two concepts exist (Concept 2 is in `concepts/3d-concept-2/`). Each phase below is its own branch and PR.
 
 - **Look and sound authority:** `docs/3d-art-bible.md`. When code and the bible disagree, the bible wins. When the bible and the painted art disagree, ask Brian.
 - **Rules authority:** `docs/design-bible.md`, as always. The 3D map draws what the rules and the room generator decide; it never invents layout, tricks or rules.
@@ -22,6 +22,8 @@ Status: **plan, not built.** Two concepts exist (Concept 2 is in `concepts/3d-co
 | Switch before P1 | Until P1 passes review, the 2D/3D switch shows only in local dev or with a `?map3d=1` URL flag. Default stays 2D |
 | Room seed | Derived from run id + floor + room number. No new synced field |
 | Sprung tricks (P3) | A separate DM-written `sprung` flag: "Spring" plays the animation and sound and leaves the result; "Show" just makes the trick appear |
+| Stone inputs (P0 build) | The stone is raised only from the public room look (`src/rules/map3dLook.ts`): exits, visible terrain, objects, areas. Tricks, the false wall and enemies never move a column, so every device builds the same room and the stone hints at nothing hidden. They are drawn as overlays (later phases) |
+| Height seams (P0 build) | Wherever two squares differ in height (walls, ledges, pits, chasm), columns are cut along the square edge, so no column ever spans two heights. Open floor stays irregular. Revisit in P1 if it reads too tidy against the art |
 
 ## The quality bar
 
