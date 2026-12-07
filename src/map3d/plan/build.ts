@@ -23,16 +23,23 @@ export function buildStone(look: RoomLook, dynamic: Partial<Pick<HeightCtx, 'rai
   const limit = sizeLimit(plan)
   const n = plan.n
   const half = n / 2
-  const paver = (x: number, z: number): boolean => {
+  const squareAt = (x: number, z: number) => {
     const sx = Math.floor(x + half)
     const sy = Math.floor(z + half)
-    if (sx < 0 || sy < 0 || sx >= n || sy >= n) return false
-    const s = plan.sq[sy * n + sx]
-    if (s.kind !== 'floor' && s.kind !== 'door' && s.kind !== 'entry') return false
+    if (sx < 0 || sy < 0 || sx >= n || sy >= n) return null
+    return plan.sq[sy * n + sx]
+  }
+  const paver = (x: number, z: number): boolean => {
+    const s = squareAt(x, z)
+    if (!s || (s.kind !== 'floor' && s.kind !== 'door' && s.kind !== 'entry')) return false
     if (s.feature || s.stair) return false
     return limit(x, z) >= PAVERS.across
   }
-  const cells = makeCells(look.squares, look.seed, { limit, seams: heightSeams(plan), paver })
+  const pillar = (x: number, z: number): boolean => {
+    const s = squareAt(x, z)
+    return !!s && s.kind === 'block' && !s.wallish && !s.feature
+  }
+  const cells = makeCells(look.squares, look.seed, { limit, seams: heightSeams(plan), paver, pillar })
   const ctx: HeightCtx = { plan, raise: dynamic.raise ?? new Map(), holes: dynamic.holes ?? new Set() }
   const tops = new Float32Array(cells.length)
   for (let i = 0; i < cells.length; i++) tops[i] = cellTop(cells[i], ctx)

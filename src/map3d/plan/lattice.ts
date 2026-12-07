@@ -52,6 +52,8 @@ type BBox = [number, number, number, number]
 
 const LATTICE = map3dData.lattice
 const PAVERS = map3dData.pavers
+const PAVER_SALT = 0x517cc1b7
+const PILLAR_SALT = 0x3c6ef372
 const SQRT3 = Math.sqrt(3)
 const DEGENERATE_AREA = 1e-9
 
@@ -61,11 +63,17 @@ const DEGENERATE_AREA = 1e-9
  * sampled via variable-radius Bridson Poisson-disk placement and Lloyd-relaxed.
  * Optional `opts.seams` pre-seeds mirrored fixed pairs and clips cells along each seam.
  * Optional `opts.paver` seeds a jittered hex lattice as fixed points inside walkable floor areas.
+ * Optional `opts.pillar` seeds a jittered hex lattice as fixed points inside plain obstacle block areas.
  */
 export function makeCells(
   n: number,
   seed: number,
-  opts?: { limit?: (x: number, z: number) => number; seams?: Seam[]; paver?: (x: number, z: number) => boolean },
+  opts?: {
+    limit?: (x: number, z: number) => number
+    seams?: Seam[]
+    paver?: (x: number, z: number) => boolean
+    pillar?: (x: number, z: number) => boolean
+  },
 ): Cell[] {
   const rnd = seeded(seed ^ 0x9e3779b9)
   const noiseSalt = (seed ^ 0x85ebca6b) | 0
@@ -92,25 +100,22 @@ export function makeCells(
   const seams = rawSeams && rawSeams.length > 0 ? prepareSeams(mergeSeams(rawSeams)) : []
   const fixedPts = seams.length > 0 ? seedSeamPoints(seams, bound, targetRadius) : []
   const paver = opts?.paver
-  let insidePaver: ((x: number, z: number) => boolean) | undefined
-  if (paver) {
-    const m = PAVERS.margin
-    const md = m * Math.SQRT1_2
-    insidePaver = (x: number, z: number): boolean =>
-      Math.abs(x) <= halfN &&
-      Math.abs(z) <= halfN &&
-      paver(x, z) &&
-      paver(x + m, z) &&
-      paver(x - m, z) &&
-      paver(x, z + m) &&
-      paver(x, z - m) &&
-      paver(x + md, z + md) &&
-      paver(x - md, z + md) &&
-      paver(x + md, z - md) &&
-      paver(x - md, z - md)
-    fixedPts.push(...generatePaverPoints(halfN, seed, insidePaver))
+  const pillar = opts?.pillar
+  const insidePaver = paver ? withMargin(paver, halfN) : undefined
+  const insidePillar = pillar ? withMargin(pillar, halfN) : undefined
+  if (insidePaver) {
+    fixedPts.push(...generatePaverPoints(halfN, seed, insidePaver, PAVERS.across, PAVERS.jitter, PAVER_SALT))
   }
-  const sampled = samplePoissonDisk(bound, targetRadius, rnd, fixedPts, insidePaver)
+  if (insidePillar) {
+    fixedPts.push(
+      ...generatePaverPoints(halfN, seed, insidePillar, PAVERS.blockAcross, PAVERS.blockJitter, PILLAR_SALT),
+    )
+  }
+  const insideFixed =
+    insidePaver && insidePillar
+      ? (x: number, z: number): boolean => insidePaver(x, z) || insidePillar(x, z)
+      : insidePaver ?? insidePillar
+  const sampled = samplePoissonDisk(bound, targetRadius, rnd, fixedPts, insideFixed)
   let xy = sampled.pts
   const fixedCount = sampled.fixedCount
   const bounds: [number, number, number, number] = [-bound, -bound, bound, bound]
@@ -263,7 +268,7 @@ function samplePoissonDisk(
   targetRadius: (x: number, z: number) => number,
   rnd: () => number,
   fixedPts: FixedPoint[] = [],
-  insidePaver?: (x: number, z: number) => boolean,
+  insideFixed?: (x: number, z: number) => boolean,
 ): { pts: [number, number][]; fixedCount: number } {
   const spanSize = bound * 2
   const cellSize = LATTICE.maxAcross * LATTICE.spacingFactor * 0.5
@@ -279,7 +284,7 @@ function samplePoissonDisk(
 
   const fits = (x: number, z: number, r: number): boolean => {
     if (x < -bound || x > bound || z < -bound || z > bound) return false
-    if (insidePaver && insidePaver(x, z)) return false
+    if (insideFixed && insideFixed(x, z)) return false
     const reach = Math.ceil((0.5 * (r + maxR)) / cellSize)
     const cx = cellCoord(x)
     const cz = cellCoord(z)
@@ -414,17 +419,38 @@ function randomUnitDir(rnd: () => number): [number, number] {
   }
 }
 
-/** Seeded jittered hex lattice points covering [-halfN, halfN]^2 inside the paver region. */
+/** Shrinks a region predicate by `PAVERS.margin` inside [-halfN, halfN]^2 using a 9-point check. */
+function withMargin(pred: (x: number, z: number) => boolean, halfN: number): (x: number, z: number) => boolean {
+  const m = PAVERS.margin
+  const md = m * Math.SQRT1_2
+  return (x: number, z: number): boolean =>
+    Math.abs(x) <= halfN &&
+    Math.abs(z) <= halfN &&
+    pred(x, z) &&
+    pred(x + m, z) &&
+    pred(x - m, z) &&
+    pred(x, z + m) &&
+    pred(x, z - m) &&
+    pred(x + md, z + md) &&
+    pred(x - md, z + md) &&
+    pred(x + md, z - md) &&
+    pred(x - md, z - md)
+}
+
+/** Seeded jittered hex lattice points covering [-halfN, halfN]^2 inside a region. */
 function generatePaverPoints(
   halfN: number,
   seed: number,
-  insidePaver: (x: number, z: number) => boolean,
+  inside: (x: number, z: number) => boolean,
+  across: number,
+  jitter: number,
+  salt: number,
 ): FixedPoint[] {
-  const paverRnd = seeded((seed ^ 0x517cc1b7) | 0)
+  const paverRnd = seeded((seed ^ salt) | 0)
   const driftSaltX = (seed ^ 0x2c1b3c6d) | 0
   const driftSaltZ = (seed ^ 0x7f4a7c15) | 0
   const [ux, uz] = randomUnitDir(paverRnd)
-  const a = PAVERS.across
+  const a = across
   const rowStep = a * SQRT3 * 0.5
   const amp = PAVERS.drift / (2 * PAVERS.driftScale)
   const coverR = halfN * Math.SQRT2 + a * 2 + amp
@@ -456,11 +482,11 @@ function generatePaverPoints(
       const sp = a * scale
 
       const [jx, jz] = randomUnitDir(paverRnd)
-      const jDist = paverRnd() * PAVERS.jitter * sp
+      const jDist = paverRnd() * jitter * sp
       const px = wx + jx * jDist
       const pz = wz + jz * jDist
 
-      if (!insidePaver(px, pz)) continue
+      if (!inside(px, pz)) continue
       pts.push({ x: px, z: pz, r: sp * LATTICE.spacingFactor })
     }
   }

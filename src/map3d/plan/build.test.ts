@@ -40,4 +40,26 @@ describe('buildStone', () => {
     const base = buildStone(l)
     for (const { c, t } of inHole) expect(t).toBeLessThan(base.tops[c.i])
   })
+
+  it('covers every plain block square with at least one cell and stays deterministic', () => {
+    const l = { ...look(5), shape: 'column-forest', squares: 10 }
+    const a = buildStone(l)
+    const b = buildStone(l)
+    expect(a.cells).toEqual(b.cells)
+    expect(Array.from(a.tops)).toEqual(Array.from(b.tops))
+
+    const plainBlocks: { sx: number; sy: number }[] = []
+    for (let sy = 0; sy < a.plan.n; sy++) {
+      for (let sx = 0; sx < a.plan.n; sx++) {
+        const sq = a.plan.sq[sy * a.plan.n + sx]
+        if (sq.kind === 'block' && !sq.wallish && !sq.feature) {
+          plainBlocks.push({ sx, sy })
+        }
+      }
+    }
+    expect(plainBlocks.length).toBeGreaterThan(0)
+    for (const { sx, sy } of plainBlocks) {
+      expect(a.cells.some((c) => c.sx === sx && c.sy === sy)).toBe(true)
+    }
+  })
 })

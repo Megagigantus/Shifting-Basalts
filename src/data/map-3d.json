@@ -136,12 +136,14 @@
     "minPieceArea": 0.004
   },
   "pavers": {
-    "_note": "Walkable floor hex paver lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square.",
+    "_note": "Walkable floor hex paver lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square. blockAcross and blockJitter are the hex lattice spacing and jitter (in squares) for plain obstacle block squares.",
     "across": 0.5,
     "drift": 0.12,
     "driftScale": 0.35,
     "jitter": 0.1,
-    "margin": 0.15
+    "margin": 0.15,
+    "blockAcross": 0.62,
+    "blockJitter": 0.12
   },
   "walls": {
     "_note": "Wall shaping (proposed; easy to tune). Units: 1 = one 5 ft square. Steps are measured from the wall face that meets the floor.",
@@ -266,7 +268,7 @@
     "doorSideRaise": 2.2,
     "blockEdgeStart": 0.25,
     "blockEdgeSlope": 0.9,
-    "clusterSteps": [0.55, 0.78, 1],
+    "clusterSteps": [0.7, 0.86, 1],
     "clusterBase": 0.75,
     "clusterRoundScale": 0.25,
     "dropJitter": 0.15,

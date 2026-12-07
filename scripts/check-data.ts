@@ -643,6 +643,12 @@ if (!map3d.pavers || typeof map3d.pavers !== 'object' || Array.isArray(map3d.pav
     const val = p[key]
     if (isFiniteNum(val) && val >= 0.4) fail(`map-3d.json pavers.${key}: must be below 0.4`)
   }
+  if (!isFiniteNum(p.blockAcross) || p.blockAcross < 0.3 || p.blockAcross > 1.2) {
+    fail('map-3d.json pavers.blockAcross: must be a number from 0.3 to 1.2')
+  }
+  if (!isFiniteNum(p.blockJitter) || p.blockJitter < 0 || p.blockJitter > 0.4) {
+    fail('map-3d.json pavers.blockJitter: must be a number from 0 to 0.4')
+  }
 }
 
 if (!map3d.walls || typeof map3d.walls !== 'object' || Array.isArray(map3d.walls)) {
