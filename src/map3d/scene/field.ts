@@ -65,8 +65,8 @@ vec4 m=max(.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.);m=m*m;return
 
 const VERT_HEAD = /* glsl */ `
 uniform sampler2D uCellA; uniform sampler2D uCellB; uniform sampler2D uCellC; uniform float uTime; uniform vec2 uCam; uniform float uCut; uniform float uHalfN;
-attribute float aK; attribute float aCell; attribute vec2 aCtr; attribute float aDy; attribute vec2 aLean; attribute float aTone; attribute vec3 aWear;
-varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz;
+attribute float aK; attribute float aCell; attribute vec2 aCtr; attribute float aDy; attribute vec2 aLean; attribute float aTone; attribute vec3 aWear; attribute vec2 aSide; attribute float aFace;
+varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying float vRimDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz; varying vec2 vSide; flat varying float vFace;
 `
 
 const VERT_BODY = /* glsl */ `
@@ -85,10 +85,12 @@ const VERT_BODY = /* glsl */ `
   if (A.z > 0.5) transformed.xz += vec2(sin(uTime * 61.0 + aCell), cos(uTime * 53.0 + aCell * 1.7)) * 0.025;
   vTopXz = transformed.xz;
   transformed.xz += aLean * (topY - transformed.y);
-  vA = A; vB = B; vC = C; vDepth = max(0.0, -off); vCtr = aCtr; vCut = cut; vSeed = fract(sin(aCell * 0.1731 + 1.3) * 43758.5453);
-  vTone = aTone; vWear = aWear; vGrout = clamp(aK, 0.0, 1.0);
+  vA = A; vB = B; vC = C; vDepth = max(0.0, -off); vRimDepth = max(0.0, topY + aDy - transformed.y); vCtr = aCtr; vCut = cut; vSeed = fract(sin(aCell * 0.1731 + 1.3) * 43758.5453);
+  vTone = aTone; vWear = aWear; vGrout = clamp(aK, 0.0, 1.0); vSide = aSide; vFace = aFace;
   vWp = transformed; vNo = normal;
 `
+
+const COS_20_DEG = 0.93969262
 
 interface VertexSpec {
   x: number
@@ -97,6 +99,8 @@ interface VertexSpec {
   dy: number
   rim: number
   chip: number
+  sideU: number
+  sideW: number
 }
 
 function isPlayableCell(c: Cell, plan: Stone['plan']): boolean {
@@ -124,6 +128,8 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
   const leanAttr: number[] = []
   const toneAttr: number[] = []
   const wearAttr: number[] = []
+  const sideAttr: number[] = []
+  const faceAttr: number[] = []
 
   // Compute face normal from real local positions and ensure front-facing winding along the hint normal.
   const tri = (
@@ -135,6 +141,7 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
     hz: number,
     c: Cell,
     face: ColumnFace,
+    faceKind: number,
   ) => {
     const lx = face.lean[0]
     const lz = face.lean[1]
@@ -182,6 +189,8 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
       leanAttr.push(lx, lz)
       toneAttr.push(face.tone)
       wearAttr.push(v.rim, v.chip, face.wear)
+      sideAttr.push(v.sideU, v.sideW)
+      faceAttr.push(faceKind)
     }
   }
 
@@ -213,9 +222,66 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
       const dyCham = tx * dx + tz * dz - rv.drop
       const chip = Math.max(0, Math.min(1, (rv.drop - plainDropLimit) / 0.08))
 
-      inner[i] = { x: ix, z: iz, k: 0, dy: dyTop, rim: 0, chip: chip * 0.65 }
-      outerTop[i] = { x: rv.x, z: rv.z, k: 1, dy: dyCham, rim: 0, chip }
-      outerBot[i] = { x: rv.x, z: rv.z, k: 2, dy: 0, rim: 0, chip: 0 }
+      inner[i] = { x: ix, z: iz, k: 0, dy: dyTop, rim: 0, chip: chip * 0.65, sideU: 0, sideW: 0 }
+      outerTop[i] = { x: rv.x, z: rv.z, k: 1, dy: dyCham, rim: 0, chip, sideU: 0, sideW: 0 }
+      outerBot[i] = { x: rv.x, z: rv.z, k: 2, dy: dyCham, rim: 0, chip: 0, sideU: 0, sideW: 0 }
+    }
+
+    const edgeLen = new Float64Array(m)
+    const edgeDx = new Float64Array(m)
+    const edgeDz = new Float64Array(m)
+    for (let i = 0; i < m; i++) {
+      const j = (i + 1) % m
+      const dx = ring[j].x - ring[i].x
+      const dz = ring[j].z - ring[i].z
+      const len = Math.sqrt(dx * dx + dz * dz)
+      edgeLen[i] = len
+      if (len > 1e-9) {
+        edgeDx[i] = dx / len
+        edgeDz[i] = dz / len
+      }
+    }
+
+    const isCorner = new Uint8Array(m)
+    let startCorner = -1
+    for (let i = 0; i < m; i++) {
+      const prev = (i - 1 + m) % m
+      const dot = edgeDx[prev] * edgeDx[i] + edgeDz[prev] * edgeDz[i]
+      if (dot < COS_20_DEG) {
+        isCorner[i] = 1
+        if (startCorner < 0) startCorner = i
+      }
+    }
+    if (startCorner < 0) {
+      isCorner[0] = 1
+      startCorner = 0
+    }
+
+    const uStart = new Float64Array(m)
+    const uEnd = new Float64Array(m)
+    const sideW = new Float64Array(m)
+    let cur = startCorner
+    let visited = 0
+    while (visited < m) {
+      let sideLen = 0
+      let segCount = 0
+      while (segCount < m) {
+        const seg = (cur + segCount) % m
+        sideLen += edgeLen[seg]
+        segCount++
+        const nextV = (cur + segCount) % m
+        if (isCorner[nextV]) break
+      }
+      let accum = 0
+      for (let s = 0; s < segCount; s++) {
+        const seg = (cur + s) % m
+        uStart[seg] = accum
+        accum += edgeLen[seg]
+        uEnd[seg] = accum
+        sideW[seg] = sideLen
+      }
+      cur = (cur + segCount) % m
+      visited += segCount
     }
 
     const rAvg = rSum / m
@@ -226,11 +292,13 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
       dy: 0,
       rim: rAvg / Math.max(face.chamfer, 1e-4),
       chip: 0,
+      sideU: 0,
+      sideW: 0,
     }
 
     for (let i = 0; i < m; i++) {
       const j = (i + 1) % m
-      tri(centerV, inner[i], inner[j], 0, 1, 0, c, face)
+      tri(centerV, inner[i], inner[j], 0, 1, 0, c, face, 0)
 
       const ex = ring[j].x - ring[i].x
       const ez = ring[j].z - ring[i].z
@@ -243,10 +311,16 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
         ox = -ox
         oz = -oz
       }
-      tri(inner[i], outerTop[i], outerTop[j], ox, 1, oz, c, face)
-      tri(inner[i], outerTop[j], inner[j], ox, 1, oz, c, face)
-      tri(outerTop[i], outerBot[i], outerBot[j], ox, 0, oz, c, face)
-      tri(outerTop[i], outerBot[j], outerTop[j], ox, 0, oz, c, face)
+      tri(inner[i], outerTop[i], outerTop[j], ox, 1, oz, c, face, 1)
+      tri(inner[i], outerTop[j], inner[j], ox, 1, oz, c, face, 1)
+
+      const sideFace = ex * -oz + ez * ox >= 0 ? 2 : -2
+      const sTopI: VertexSpec = { ...outerTop[i], sideU: uStart[i], sideW: sideW[i] }
+      const sBotI: VertexSpec = { ...outerBot[i], sideU: uStart[i], sideW: sideW[i] }
+      const sTopJ: VertexSpec = { ...outerTop[j], sideU: uEnd[i], sideW: sideW[i] }
+      const sBotJ: VertexSpec = { ...outerBot[j], sideU: uEnd[i], sideW: sideW[i] }
+      tri(sTopI, sBotI, sBotJ, ox, 0, oz, c, face, sideFace)
+      tri(sTopI, sBotJ, sTopJ, ox, 0, oz, c, face, sideFace)
     }
   }
 
@@ -260,6 +334,8 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
   g.setAttribute('aLean', new THREE.Float32BufferAttribute(leanAttr, 2))
   g.setAttribute('aTone', new THREE.Float32BufferAttribute(toneAttr, 1))
   g.setAttribute('aWear', new THREE.Float32BufferAttribute(wearAttr, 3))
+  g.setAttribute('aSide', new THREE.Float32BufferAttribute(sideAttr, 2))
+  g.setAttribute('aFace', new THREE.Float32BufferAttribute(faceAttr, 1))
   return g
 }
 
@@ -292,11 +368,19 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v12-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v13-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
+    s.vertexShader =
+      'varying vec3 vSideTan;\n' +
+      s.vertexShader.replace(
+        '#include <defaultnormal_vertex>',
+        '#include <defaultnormal_vertex>\nvSideTan = normalMatrix * (vec3(-normal.z, 0.0, normal.x) * (aFace < 0.0 ? -1.0 : 1.0));',
+      )
     s.fragmentShader =
       /* glsl */ `
 uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uSideGrit, uFracture, uEdgeWear, uOutsideFade, uMottle, uHueMottle, uTopCrackChance, uSecondCrackChance;
+uniform float uToneRange, uSideToneRange, uSideChipChance, uJointWidth, uJointDarkness, uJointWobble;
+uniform vec2 uSideBevel, uSideChipSize, uJointCount, uJointDepth;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldWidthVar, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
 uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength, uUplight, uUplightHeight;
 uniform float uPitRimLine, uPitActive, uPitVisibleDepth, uPitFadeDepth, uPitWallHaze, uPitFloorHaze, uPitGridKeep;
@@ -306,20 +390,10 @@ uniform sampler2D uVeinTex;
 uniform vec4 uDark[DARK_MAX];
 uniform int uDarkCount;
 uniform float uDarkStone, uDarkGridKeep, uDarkEdge;
-varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz;
+varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying float vRimDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz; varying vec2 vSide; flat varying float vFace; varying vec3 vSideTan;
 float veinLineF; float veinSpecF; float groutF; vec3 veinEmF; float voidFadeF; float voidBlackF; float pitHazeF;
+float isTopF; float isChamF; float isSideF; float bevelMaskF; float bevelCornerSignF;
 ${NOISE_GLSL}
-#ifdef DETAIL_SURFACE
-vec3 triWeights(vec3 n) {
-  vec3 w = abs(n);
-  w = max(w - 0.2, 0.0);
-  return w / max(w.x + w.y + w.z, 1e-4);
-}
-float triNoise(vec3 p, vec3 w) {
-  return snoise(vec3(p.yz, 0.0)) * w.x
-       + snoise(vec3(p.xz, 13.7)) * w.y
-       + snoise(vec3(p.xy, 27.3)) * w.z;
-}
 float hash11(float p) {
   p = fract(p * 0.1031);
   p *= p + 33.33;
@@ -330,6 +404,27 @@ float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+    mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+#ifdef DETAIL_SURFACE
+vec3 triWeights(vec3 n) {
+  vec3 w = abs(n);
+  w = max(w - 0.2, 0.0);
+  return w / max(w.x + w.y + w.z, 1e-4);
+}
+float triNoise(vec3 p, vec3 w) {
+  return snoise(vec3(p.yz, 0.0)) * w.x
+       + snoise(vec3(p.xz, 13.7)) * w.y
+       + snoise(vec3(p.xy, 27.3)) * w.z;
 }
 float segDist(vec2 p, vec2 a, vec2 b) {
   vec2 pa = p - a;
@@ -364,16 +459,26 @@ float topChordDist(vec2 tp, float s) {
   voidFadeF = smoothstep(uVisibleDepth, uVisibleDepth + max(uFadeDepth, 1e-4), below);
   float voidHazeF = smoothstep(0.0, max(uHazeShare, 1e-4), voidFadeF);
   voidBlackF = smoothstep(min(uHazeShare, 0.9999), 1.0, voidFadeF);
-  float isTop = step(0.95, vNo.y);
-  float isCham = step(0.08, vNo.y) * (1.0 - isTop);
-  float isSide = 1.0 - isTop - isCham;
+  float absFace = abs(vFace);
+  isTopF = 1.0 - step(0.5, absFace);
+  isChamF = step(0.5, absFace) * (1.0 - step(1.5, absFace));
+  isSideF = step(1.5, absFace);
+  float isTop = isTopF;
+  float isCham = isChamF;
+  float isSide = isSideF;
+  bevelMaskF = 0.0;
+  bevelCornerSignF = 1.0;
   float seed = vSeed;
   float wallF = step(1.5, vB.w);
   float floorF = step(0.5, vB.w) * (1.0 - wallF);
   // Slate tops and muted basalt sides; per-column tone; darker lower down.
-  float tone = 1.0 + vTone * 2.2;
+  float topTone = 1.0 + vTone * 2.2;
+  float normTone = uToneRange > 1e-4 ? vTone / uToneRange : 0.0;
+  float sideTone = 1.0 + normTone * uSideToneRange;
+  float tone = mix(sideTone, topTone, isTop + isCham);
   vec3 col = mix(uSideColor, uTopColor, isTop + isCham) * tone;
-  col *= mix(clamp(1.0 - vDepth * uLowerDarken, 0.3, 1.0), 1.0, isTop + isCham);
+  float lowerT = smoothstep(0.0, 3.0, vDepth) * clamp(uLowerDarken * 7.0, 0.0, 1.0);
+  col = mix(col, uSideColor * 0.35, lowerT * isSide);
 #ifdef DETAIL_SURFACE
   vec3 colOff = vec3(seed * 37.1, seed * 19.3, seed * 53.7);
   vec3 tw = triWeights(vNo);
@@ -434,8 +539,77 @@ float topChordDist(vec2 tp, float s) {
   float paleEdge = max(0.0, outerLine - coreLine);
   col = mix(col, col * 1.18 + vec3(0.018, 0.022, 0.025), paleEdge * uFracture);
   col = mix(col, col * 0.68, coreLine * uFracture);
+  // Sides: 1 to 3 thin, slightly wavy horizontal cross joints with faint pale upper lip, fading with fwidth.
+  float jCountF = floor(mix(uJointCount.x, uJointCount.y + 0.999, hash11(seed * 31.7 + 2.3)));
+  float jFw = max(fwidth(vDepth), 1e-4);
+  float jFade = (1.0 - smoothstep(0.03, 0.1, jFw)) * isSide;
+  float jLineAcc = 0.0;
+  float jLipAcc = 0.0;
+  for (int ji = 0; ji < 6; ji++) {
+    if (float(ji) + 0.5 > jCountF) break;
+    float jDepth = mix(uJointDepth.x, uJointDepth.y, hash12(vec2(seed * 47.3, float(ji) * 13.7 + 5.1)));
+    float jStep = (hash12(vec2(seed * 61.1 + float(ji) * 9.3, facetId + 23.0)) - 0.5) * 0.08;
+    float jWave = (vnoise(vec2(vSide.x * 7.5 + float(ji) * 19.3, seed * 37.0 + facetId * 5.7)) - 0.5) * 2.0 * uJointWobble;
+    jWave += (vnoise(vec2(vSide.x * 19.0 + float(ji) * 7.1, seed * 53.0 + facetId * 11.3)) - 0.5) * 0.7 * uJointWobble;
+    float signedD = vDepth - (jDepth + jStep + jWave);
+    float jDist = abs(signedD);
+    float hw = uJointWidth * 0.5;
+    float jLine = (1.0 - smoothstep(hw, hw + jFw * 1.1, jDist)) * jFade;
+    float lipDist = abs(signedD + uJointWidth * 1.4);
+    float jLip = (1.0 - smoothstep(uJointWidth * 0.7, uJointWidth * 0.7 + jFw * 1.2, lipDist)) * step(signedD, 0.0) * jFade;
+    jLineAcc = max(jLineAcc, jLine);
+    jLipAcc = max(jLipAcc, jLip);
+  }
+  col = mix(col, col * 1.16 + vec3(0.015, 0.018, 0.022), jLipAcc * 0.65);
+  vec3 jointCol = max(col * (1.0 - uJointDarkness), uSideColor * 0.18 + vec3(0.005, 0.008, 0.014));
+  col = mix(col, jointCol, jLineAcc);
 #endif
   col = mix(col, col * vec3(0.9, 1.03, 1.05), vB.y * isTop);
+  // Worn vertical edges (side bevel, always on): rounded corner normal bend + subtle worn stone lightening.
+  float sideEdgeDist = min(vSide.x, max(vSide.y - vSide.x, 0.0));
+  bevelCornerSignF = vSide.x < vSide.y * 0.5 ? -1.0 : 1.0;
+  float bevelBase = mix(uSideBevel.x, uSideBevel.y, hash11(seed * 29.3 + 4.7));
+  float bevelNoise = vnoise(vec2(vWp.y * 5.5, (vWp.x * 1.7 + vWp.z * 2.3) * 3.0)) * 0.65
+                   + vnoise(vec2(vWp.y * 13.0 + 7.1, (vWp.x * 1.7 + vWp.z * 2.3) * 3.0)) * 0.35;
+  float bevelW = bevelBase * mix(0.4, 1.6, bevelNoise);
+  float bevelFw = max(fwidth(vSide.x), 1e-4);
+  float bevelDistFade = 1.0 - smoothstep(0.03, 0.11, bevelFw);
+  bevelMaskF = (1.0 - smoothstep(0.0, max(bevelW, 1e-4), sideEdgeDist)) * isSide * bevelDistFade;
+  float sideBevelWear = bevelMaskF * (0.35 + 0.4 * vWear.z);
+  col = mix(col, col * 1.15 + vec3(0.014, 0.017, 0.020), sideBevelWear * clamp(uEdgeWear * 5.0, 0.3, 1.0));
+#ifdef DETAIL_CHIPS
+  // Irregular chip notches along vertical edges and the top rim of side faces.
+  vec2 chipSideN = mix(vec2(1.0, 0.0), vNo.xz, isSide);
+  float chipFacet = floor(atan(chipSideN.y, chipSideN.x) * 3.0);
+  float chipFw = max(max(fwidth(vSide.x), fwidth(vDepth)), 1e-4);
+  float chipFade = (1.0 - smoothstep(0.025, 0.065, chipFw)) * isSide;
+  float slotH = 0.55;
+  float vSlot = floor(vDepth / slotH);
+  float vLocal = vDepth - vSlot * slotH;
+  float cornerId = vSide.x < vSide.y * 0.5 ? 0.0 : 1.0;
+  float vKey = vSlot * 31.0 + chipFacet * 7.3 + cornerId * 13.7;
+  float hasVChip = step(1.0 - uSideChipChance, hash12(vec2(vKey, seed * 83.1)));
+  float vChipSize = mix(uSideChipSize.x, uSideChipSize.y, hash12(vec2(vKey + 3.1, seed * 41.7)));
+  float vCenterY = mix(0.2, 0.8, hash12(vec2(vKey + 7.9, seed * 67.3))) * slotH;
+  vec2 vD = vec2(sideEdgeDist / max(vChipSize, 1e-4), (vLocal - vCenterY) / max(vChipSize * 1.4, 1e-4));
+  float vWarp = (vnoise(vec2(vWp.y * 24.0 + vKey, sideEdgeDist * 26.0)) - 0.5) * 0.55;
+  float vRad = mix(9.0, length(vD) + vWarp, hasVChip);
+  float slotU = 0.28;
+  float hSlot = floor(vSide.x / slotU);
+  float hLocal = vSide.x - hSlot * slotU;
+  float hKey = hSlot * 29.0 + chipFacet * 19.0 + 100.0;
+  float hasHChip = step(1.0 - uSideChipChance * 0.8, hash12(vec2(hKey, seed * 73.7)));
+  float hChipSize = mix(uSideChipSize.x, uSideChipSize.y, hash12(vec2(hKey + 5.3, seed * 47.9)));
+  float hCenterU = mix(0.22, 0.78, hash12(vec2(hKey + 11.1, seed * 61.3))) * slotU;
+  vec2 hD = vec2((hLocal - hCenterU) / max(hChipSize * 1.3, 1e-4), vRimDepth / max(hChipSize, 1e-4));
+  float hWarp = (vnoise(vec2(vSide.x * 26.0 + hKey, vRimDepth * 26.0)) - 0.5) * 0.55;
+  float hRad = mix(9.0, length(hD) + hWarp, hasHChip);
+  float cRad = min(vRad, hRad);
+  float cInner = (1.0 - smoothstep(0.65, 0.78, cRad)) * chipFade;
+  float cRim = smoothstep(0.65, 0.78, cRad) * (1.0 - smoothstep(0.92, 1.1, cRad)) * chipFade;
+  col = mix(col, max(col * 0.62, uSideColor * 0.24), cInner);
+  col = mix(col, col * 1.24 + vec3(0.022, 0.026, 0.03), cRim * 0.8);
+#endif
   // Edge wear (always on): pale worn chamfer and tight top outer rim, modulated per column and along the rim, plus paler freshly broken chips.
   float wearNoise = mix(0.4, 1.0, clamp(snoise(vec3(vWp.xz * 3.0, 23.1)) * 0.5 + 0.5, 0.0, 1.0));
   float wearAmt = uEdgeWear * vWear.z * wearNoise;
@@ -448,7 +622,7 @@ float topChordDist(vec2 tp, float s) {
   col *= mix(vec3(1.0), vec3(0.24, 0.29, 0.36), wallF * (isTop + isCham));
 #ifdef DETAIL_GROUT
   float chamGrout = isCham * smoothstep(1.0 - uGroutEdge, 1.0, vGrout);
-  float sideGrout = isSide * (1.0 - smoothstep(0.05, max(uGroutDepthFade, 0.06), vDepth));
+  float sideGrout = isSide * (1.0 - smoothstep(0.05, max(uGroutDepthFade, 0.06), vRimDepth));
   groutF = clamp(chamGrout + sideGrout, 0.0, 1.0);
   col = mix(col, uGroutColor, groutF);
 #endif
@@ -536,7 +710,16 @@ float topChordDist(vec2 tp, float s) {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, max(max(max(inside, outFade), voidFadeF), pitHazeF));',
+          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, isTopF * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, isChamF); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * isTopF); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, max(max(max(inside, outFade), voidFadeF), pitHazeF));',
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          /* glsl */ `#include <normal_fragment_maps>
+if (bevelMaskF > 0.001) {
+  float bendAng = bevelMaskF * 0.785398;
+  vec3 tanV = vSideTan / max(length(vSideTan), 1e-4);
+  normal = normalize(normal * cos(bendAng) + tanV * (bevelCornerSignF * sin(bendAng)));
+}`,
         )
         .replace(
           '#include <metalnessmap_fragment>',
@@ -564,13 +747,13 @@ if (voidFadeF >= 1.0) discard;`,
 
 function makeDepthMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshDepthMaterial {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-  injectFieldVertex(m, 'basalt-field-depth-v4', uniforms)
+  injectFieldVertex(m, 'basalt-field-depth-v5', uniforms)
   return m
 }
 
 function makeNormalMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshNormalMaterial {
   const m = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
-  injectFieldVertex(m, 'basalt-field-normal-v4', uniforms)
+  injectFieldVertex(m, 'basalt-field-normal-v5', uniforms)
   return m
 }
 
@@ -646,6 +829,15 @@ export class ColumnField {
       THREE.SRGBColorSpace,
     )
     const rimLine = pitRimLine(stone.plan)
+    const sideBevel = FACES.sideBevel ?? [0.02, 0.04]
+    const sideChipSize = FACES.sideChipSize ?? [0.03, 0.08]
+    const sideJoints = FACES.sideJoints ?? {
+      count: [1, 3] as [number, number],
+      depth: [0.35, 3.0] as [number, number],
+      width: 0.01,
+      darkness: 0.5,
+      wobble: 0.02,
+    }
     const fieldUniforms: Record<string, THREE.IUniform> = {
       uUplight: { value: 0 },
       uUplightColor: { value: new THREE.Vector3(1, 0.48, 0.07) },
@@ -688,6 +880,16 @@ export class ColumnField {
       uTopCrackChance: { value: FACES.topCrackChance ?? 0.35 },
       uSecondCrackChance: { value: FACES.secondCrackChance ?? 0 },
       uEdgeWear: { value: FACES.edgeWear },
+      uToneRange: { value: FACES.toneRange },
+      uSideToneRange: { value: FACES.sideToneRange ?? 0.15 },
+      uSideBevel: { value: new THREE.Vector2(sideBevel[0], sideBevel[1]) },
+      uSideChipChance: { value: FACES.sideChipChance ?? 0.35 },
+      uSideChipSize: { value: new THREE.Vector2(sideChipSize[0], sideChipSize[1]) },
+      uJointCount: { value: new THREE.Vector2(sideJoints.count[0], sideJoints.count[1]) },
+      uJointDepth: { value: new THREE.Vector2(sideJoints.depth[0], sideJoints.depth[1]) },
+      uJointWidth: { value: sideJoints.width },
+      uJointDarkness: { value: sideJoints.darkness },
+      uJointWobble: { value: sideJoints.wobble },
       uTopColor: { value: new THREE.Vector3(FACES.topColor[0], FACES.topColor[1], FACES.topColor[2]) },
       uSideColor: { value: new THREE.Vector3(FACES.sideColor[0], FACES.sideColor[1], FACES.sideColor[2]) },
       uOutsideColor: { value: new THREE.Vector3(FACES.outsideColor[0], FACES.outsideColor[1], FACES.outsideColor[2]) },

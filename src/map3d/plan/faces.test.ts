@@ -61,7 +61,9 @@ describe('columnFaces', () => {
       expect(f.drop).toBeLessThanOrEqual(FACES.chamferDrop[1] * s + 1e-9)
 
       const tiltSlope = Math.sqrt(f.tilt[0] * f.tilt[0] + f.tilt[1] * f.tilt[1])
-      expect(tiltSlope).toBeLessThanOrEqual((isW ? FACES.floorTilt : FACES.topTilt) + 1e-9)
+      const maxWallTilt =
+        (FACES.brokenTopChance ?? 0) > 0 ? Math.max(FACES.topTilt, FACES.brokenTopTilt?.[1] ?? 0) : FACES.topTilt
+      expect(tiltSlope).toBeLessThanOrEqual((isW ? FACES.floorTilt : maxWallTilt) + 1e-9)
 
       const leanMag = Math.sqrt(f.lean[0] * f.lean[0] + f.lean[1] * f.lean[1])
       expect(leanMag).toBeLessThanOrEqual(FACES.lean + 1e-9)
@@ -184,5 +186,66 @@ describe('columnFaces', () => {
       }
     }
     expect(variedColumns).toBeGreaterThan(0)
+  })
+
+  it('gives broken tops only to non-walkable columns while walkable columns stay within floorTilt', () => {
+    const brokenAllCfg = {
+      ...FACES,
+      brokenTopChance: 1,
+      brokenTopTilt: [0.18, 0.45] as [number, number],
+    }
+    const faces = columnFaces(stone.cells, walk, brokenAllCfg)
+    let walkCount = 0
+    let nonWalkCount = 0
+
+    for (let i = 0; i < stone.cells.length; i++) {
+      const f = faces[i]
+      const slope = Math.sqrt(f.tilt[0] * f.tilt[0] + f.tilt[1] * f.tilt[1])
+      if (walk(stone.cells[i])) {
+        walkCount++
+        expect(slope).toBeLessThanOrEqual(brokenAllCfg.floorTilt + 1e-9)
+      } else {
+        nonWalkCount++
+        expect(slope).toBeGreaterThanOrEqual(brokenAllCfg.brokenTopTilt[0] - 1e-9)
+        expect(slope).toBeLessThanOrEqual(brokenAllCfg.brokenTopTilt[1] + 1e-9)
+      }
+    }
+
+    expect(walkCount).toBeGreaterThan(0)
+    expect(nonWalkCount).toBeGreaterThan(0)
+  })
+
+  it('applies broken tops to roughly brokenTopChance of wall columns deterministically across a large sample', () => {
+    const chance = FACES.brokenTopChance ?? 0.3
+    const tiltRange = FACES.brokenTopTilt ?? [0.18, 0.45]
+    let nonWalkTotal = 0
+    let brokenTotal = 0
+
+    for (const seed of [5, 11, 23]) {
+      const s = buildStone(look(seed))
+      const w = (c: Cell) => isWalkable(c, s.plan)
+      const facesA = columnFaces(s.cells, w, FACES)
+      const facesB = columnFaces(s.cells, w, FACES)
+      expect(facesA).toEqual(facesB)
+
+      for (let i = 0; i < s.cells.length; i++) {
+        const slope = Math.sqrt(facesA[i].tilt[0] * facesA[i].tilt[0] + facesA[i].tilt[1] * facesA[i].tilt[1])
+        if (w(s.cells[i])) {
+          expect(slope).toBeLessThanOrEqual(FACES.floorTilt + 1e-9)
+        } else {
+          nonWalkTotal++
+          if (slope > FACES.topTilt + 1e-6) {
+            brokenTotal++
+            expect(slope).toBeGreaterThanOrEqual(tiltRange[0] - 1e-9)
+            expect(slope).toBeLessThanOrEqual(tiltRange[1] + 1e-9)
+          }
+        }
+      }
+    }
+
+    expect(nonWalkTotal).toBeGreaterThan(200)
+    const rate = brokenTotal / nonWalkTotal
+    expect(rate).toBeGreaterThanOrEqual(chance - 0.08)
+    expect(rate).toBeLessThanOrEqual(chance + 0.08)
   })
 })

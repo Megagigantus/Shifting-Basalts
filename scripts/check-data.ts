@@ -750,7 +750,7 @@ const faces = (map3d as unknown as { faces?: Record<string, unknown> }).faces
 if (!faces || typeof faces !== 'object') {
   fail('map-3d.json: missing faces section')
 } else {
-  for (const key of ['chamfer', 'chamferDrop', 'chipDrop', 'chipInset']) {
+  for (const key of ['chamfer', 'chamferDrop', 'chipDrop', 'chipInset', 'brokenTopTilt', 'sideBevel', 'sideChipSize']) {
     checkRange(`map-3d.json faces.${key}`, faces[key])
     const r = faces[key] as number[]
     if (Array.isArray(r) && r[0] < 0) fail(`map-3d.json faces.${key}: values must be >= 0`)
@@ -763,7 +763,7 @@ if (!faces || typeof faces !== 'object') {
   if (!Number.isInteger(faces.ringSegments) || (faces.ringSegments as number) < 1 || (faces.ringSegments as number) > 4) {
     fail('map-3d.json faces.ringSegments: must be a whole number from 1 to 4')
   }
-  for (const key of ['chipChance', 'floorChipChance', 'topCrackChance', 'secondCrackChance']) {
+  for (const key of ['chipChance', 'floorChipChance', 'topCrackChance', 'secondCrackChance', 'brokenTopChance', 'sideChipChance']) {
     const v = faces[key]
     if (!isFiniteNum(v) || v < 0 || v > 1) fail(`map-3d.json faces.${key}: must be a number from 0 to 1`)
   }
@@ -776,9 +776,27 @@ if (!faces || typeof faces !== 'object') {
   if (!isFiniteNum(faces.sideGrit) || faces.sideGrit < 0 || faces.sideGrit > 2) {
     fail('map-3d.json faces.sideGrit: must be a number from 0 to 2')
   }
-  for (const key of ['rimVariation', 'topTilt', 'floorTilt', 'lean', 'toneRange', 'toneMinStep', 'lowerDarken', 'banding', 'grit', 'fracture', 'edgeWear', 'outsideFade', 'mottle']) {
+  for (const key of ['rimVariation', 'topTilt', 'floorTilt', 'lean', 'toneRange', 'toneMinStep', 'sideToneRange', 'lowerDarken', 'banding', 'grit', 'fracture', 'edgeWear', 'outsideFade', 'mottle']) {
     const v = faces[key]
     if (!isFiniteNum(v) || v < 0) fail(`map-3d.json faces.${key}: must be a number >= 0`)
+  }
+  const sj = faces.sideJoints as Record<string, unknown> | undefined
+  if (!sj || typeof sj !== 'object' || Array.isArray(sj)) {
+    fail('map-3d.json faces.sideJoints: must be an object')
+  } else {
+    checkRange('map-3d.json faces.sideJoints.count', sj.count)
+    const count = sj.count as number[]
+    if (Array.isArray(count) && count.length === 2 && (!Number.isInteger(count[0]) || !Number.isInteger(count[1]) || count[0] < 0)) {
+      fail('map-3d.json faces.sideJoints.count: values must be whole numbers >= 0')
+    }
+    checkRange('map-3d.json faces.sideJoints.depth', sj.depth)
+    const depth = sj.depth as number[]
+    if (Array.isArray(depth) && depth[0] < 0) fail('map-3d.json faces.sideJoints.depth: values must be >= 0')
+    if (!isFiniteNum(sj.width) || sj.width <= 0) fail('map-3d.json faces.sideJoints.width: must be a number > 0')
+    if (!isFiniteNum(sj.darkness) || sj.darkness < 0 || sj.darkness > 1) {
+      fail('map-3d.json faces.sideJoints.darkness: must be a number from 0 to 1')
+    }
+    if (!isFiniteNum(sj.wobble) || sj.wobble < 0) fail('map-3d.json faces.sideJoints.wobble: must be a number >= 0')
   }
 }
 
