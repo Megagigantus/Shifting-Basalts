@@ -41,6 +41,7 @@ const PROFILES = map3dData.profiles as unknown as Record<string, ProfileConfig>
 const FISSURE_NOISE_SALT = 0x2c1b3c6d
 const OUTSIDE_NOISE_SALT = 0x517cc1b7
 const WALL_BREAK_SALT = 0x7f4a7c15
+const STAIR_EDGE_MARGIN = 0.02
 
 const dist = (dx: number, dz: number): number => Math.sqrt(dx * dx + dz * dz)
 
@@ -210,7 +211,90 @@ export function heightSeams(plan: Plan): { x0: number; z0: number; x1: number; z
     if (b.voidMaxZ || b.voidMaxX) addPost(b.maxX - ps, b.maxZ - ps, b.maxX, b.maxZ)
   }
 
+  addStairTreadSeams(plan, seams)
+
   return seams
+}
+
+/** World positions inside (c0 + 0.02, c1 - 0.02) where a clamped-linear rise crosses (k + 0.5) * stairTread. */
+function stairTreadCrossings(sample: (c: number) => number | null, c0: number, c1: number): number[] {
+  const v0 = sample(c0)
+  const v1 = sample(c1)
+  if (v0 === null || v1 === null || Math.abs(v1 - v0) < 1e-9) return []
+
+  const vm = sample((c0 + c1) * 0.5)
+  if (vm === null) return []
+
+  let refC = c0
+  let refV = v0
+  let slope = v1 - v0
+  if (Math.abs(vm - (v0 + v1) * 0.5) >= 1e-9) {
+    // One end of the square is clamped; measure the linear slope from the unclamped end.
+    if (Math.abs(v1 - vm) > Math.abs(vm - v0)) {
+      const vNear = sample(c1 - STAIR_EDGE_MARGIN)
+      if (vNear === null || Math.abs(vNear - v0) < 1e-9) return []
+      refC = c1
+      refV = v1
+      slope = (v1 - vNear) / STAIR_EDGE_MARGIN
+    } else {
+      const vNear = sample(c0 + STAIR_EDGE_MARGIN)
+      if (vNear === null || Math.abs(vNear - v1) < 1e-9) return []
+      slope = (vNear - v0) / STAIR_EDGE_MARGIN
+    }
+  }
+  if (Math.abs(slope) < 1e-9) return []
+
+  const step = HEIGHTS.stairTread
+  const lo = Math.min(v0, v1)
+  const hi = Math.max(v0, v1)
+  const kMin = Math.floor(lo / step - 0.5)
+  const kMax = Math.ceil(hi / step - 0.5)
+  const crossings: number[] = []
+  for (let k = kMin; k <= kMax; k++) {
+    const target = (k + 0.5) * step
+    if (target <= lo || target >= hi) continue
+    const c = refC + (target - refV) / slope
+    if (c - c0 > STAIR_EDGE_MARGIN && c1 - c > STAIR_EDGE_MARGIN) {
+      crossings.push(c)
+    }
+  }
+  return crossings
+}
+
+/** Axis-aligned tread boundary seams across each maximal run of stair squares. */
+function addStairTreadSeams(plan: Plan, seams: { x0: number; z0: number; x1: number; z1: number }[]): void {
+  const rise = plan.stairRise
+  if (!rise) return
+  const { n, sq } = plan
+  const half = n / 2
+  const climbZ = plan.entrySide === 'north' || plan.entrySide === 'south'
+
+  for (let climb = 0; climb < n; climb++) {
+    const c0 = climb - half
+    const c1 = c0 + 1
+    let across = 0
+    while (across < n) {
+      const idx = climbZ ? climb * n + across : across * n + climb
+      if (!sq[idx].stair) {
+        across++
+        continue
+      }
+      const runStart = across
+      while (across < n) {
+        const cur = climbZ ? climb * n + across : across * n + climb
+        if (!sq[cur].stair) break
+        across++
+      }
+      const a0 = runStart - half
+      const a1 = across - half
+      const aMid = a0 + 0.5
+      const sample = climbZ ? (c: number) => rise(aMid, c) : (c: number) => rise(c, aMid)
+      for (const pos of stairTreadCrossings(sample, c0, c1)) {
+        if (climbZ) seams.push({ x0: a0, z0: pos, x1: a1, z1: pos })
+        else seams.push({ x0: pos, z0: a0, x1: pos, z1: a1 })
+      }
+    }
+  }
 }
 
 /** Column width limit at a world point so large columns never hide height edges or features. */

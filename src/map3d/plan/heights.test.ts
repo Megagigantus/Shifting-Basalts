@@ -1027,4 +1027,134 @@ describe('heights', () => {
     expect(chippedCount).toBeGreaterThan(0)
     expect(farFloorCount).toBeGreaterThan(0)
   })
+
+  it('keeps tiered-stair treads on clean rounded steps without partial jagged neighbours', () => {
+    const look = reviewLook({
+      seed: 303,
+      floor: 2,
+      shape: 'tiered-stair',
+      size: 'medium',
+      elevation: 1,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const { plan, cells, tops } = buildStone(look)
+    expect(plan.stairRise).toBeDefined()
+
+    const { stairTread, stairJitter } = map3dData.heights
+    let stairCells = 0
+    let stairNbPairs = 0
+
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]
+      if (c.sx < 0) continue
+      const sq = plan.sq[c.sy * plan.n + c.sx]
+      if (!sq.stair) continue
+
+      stairCells++
+      const top = tops[i]
+      const nearestMultiple = Math.round(top / stairTread) * stairTread
+      expect(Math.abs(top - nearestMultiple)).toBeLessThanOrEqual(stairJitter + 1e-6)
+
+      const cellBin = Math.round(plan.stairRise!(c.x, c.z)! / stairTread)
+      for (const [vx, vz] of c.poly) {
+        const px = vx + (c.x - vx) * 0.02
+        const pz = vz + (c.z - vz) * 0.02
+        expect(Math.round(plan.stairRise!(px, pz)! / stairTread)).toBe(cellBin)
+      }
+
+      for (const j of c.nb) {
+        const nb = cells[j]
+        if (nb.sx < 0) continue
+        const nbSq = plan.sq[nb.sy * plan.n + nb.sx]
+        if (!nbSq.stair) continue
+
+        stairNbPairs++
+        const diff = Math.abs(top - tops[j])
+        const sameTread = diff <= 2 * stairJitter + 1e-6
+        const fullStep = diff >= stairTread - 2 * stairJitter - 1e-6
+        expect(sameTread || fullStep).toBe(true)
+      }
+    }
+
+    expect(stairCells).toBeGreaterThan(0)
+    expect(stairNbPairs).toBeGreaterThan(0)
+  })
+
+  it('adds no interior-square seams for non-stair, non-causeway rooms like hex-hall', () => {
+    const look = reviewLook({
+      seed: 240,
+      floor: 1,
+      shape: 'hex-hall',
+      size: 'large',
+      elevation: 1,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const plan = makePlan(look)
+    expect(plan.stairRise).toBeUndefined()
+
+    const seams = heightSeams(plan)
+    expect(seams.length).toBeGreaterThan(0)
+    const half = plan.n / 2
+    for (const s of seams) {
+      for (const v of [s.x0, s.z0, s.x1, s.z1]) {
+        expect(Math.abs(v + half - Math.round(v + half))).toBeLessThanOrEqual(1e-9)
+      }
+    }
+  })
+
+  it('orients tread seams across the climb axis and handles clamped ends accurately', () => {
+    const n = 4
+    const makeStairPlan = (
+      entrySide: Plan['entrySide'],
+      stairAt: (x: number, y: number) => boolean,
+      stairRise: Plan['stairRise'],
+    ): Plan => ({
+      n,
+      sq: Array.from({ length: n * n }, (_, k) => ({
+        kind: 'floor',
+        h: 0,
+        top: 0,
+        arch: false,
+        stair: stairAt(k % n, (k / n) | 0),
+      })),
+      doors: [],
+      entry: [],
+      entrySide,
+      routes: {},
+      unreachable: [],
+      carved: 0,
+      hanging: [],
+      stairRise,
+    })
+
+    const nsPlan = makeStairPlan(
+      'north',
+      (x, y) => (x === 1 || x === 2) && y >= 0,
+      (_wx, wz) => Math.max(0, Math.min(2, wz + 0.5)),
+    )
+    const nsInterior = heightSeams(nsPlan).filter((s) => Math.abs(s.z0 + 2 - Math.round(s.z0 + 2)) > 1e-9)
+    expect(nsInterior.length).toBe(5)
+    for (const s of nsInterior) {
+      expect(s.z0).toBe(s.z1)
+      expect(s.x0).toBe(-1)
+      expect(s.x1).toBe(1)
+    }
+    expect(nsInterior.map((s) => Number(s.z0.toFixed(6)))).toEqual([-0.3, 0.1, 0.5, 0.9, 1.3])
+
+    const ewPlan = makeStairPlan(
+      'east',
+      (x, y) => x === 1 && (y === 1 || y === 2),
+      (wx) => Math.max(0, Math.min(2, 0.5 - wx)),
+    )
+    const ewInterior = heightSeams(ewPlan).filter((s) => Math.abs(s.x0 + 2 - Math.round(s.x0 + 2)) > 1e-9)
+    expect(ewInterior.length).toBe(3)
+    for (const s of ewInterior) {
+      expect(s.x0).toBe(s.x1)
+      expect(s.z0).toBe(-1)
+      expect(s.z1).toBe(1)
+    }
+    expect(ewInterior.map((s) => Number(s.x0.toFixed(6))).sort((a, b) => a - b)).toEqual([-0.9, -0.5, -0.1])
+  })
 })
