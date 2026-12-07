@@ -317,7 +317,7 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   float wallF = step(1.5, vB.w);
   float floorF = step(0.5, vB.w) * (1.0 - wallF);
   // Slate tops and muted basalt sides; per-column tone; darker lower down.
-  float tone = 1.0 + vTone * 1.5;
+  float tone = 1.0 + vTone * 2.2;
   vec3 col = mix(uSideColor, uTopColor, isTop + isCham) * tone;
   col *= mix(clamp(1.0 - vDepth * uLowerDarken, 0.3, 1.0), 1.0, isTop + isCham);
 #ifdef DETAIL_SURFACE
@@ -381,8 +381,8 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   float outerLine = sOuter * isSide + tOuter * isTop;
   float coreLine = sCore * isSide + tCore * isTop;
   float paleEdge = max(0.0, outerLine - coreLine);
-  col = mix(col, col * 1.18 + vec3(0.018, 0.022, 0.025), paleEdge * uFracture * 0.75);
-  col = mix(col, col * 0.68, coreLine * uFracture * 0.75);
+  col = mix(col, col * 1.18 + vec3(0.018, 0.022, 0.025), paleEdge * uFracture);
+  col = mix(col, col * 0.68, coreLine * uFracture);
 #endif
   col = mix(col, col * vec3(0.9, 1.03, 1.05), vB.y * isTop);
   // Edge wear (always on): pale worn chamfer and tight top outer rim, plus paler freshly broken chips.
@@ -392,7 +392,7 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   float chipFresh = clamp(vWear.y * (isCham + isSide * 0.5 + isTop * 0.3), 0.0, 1.0);
   col = mix(col, col * 1.18 + vec3(0.02, 0.024, 0.028), chipFresh * 0.75);
   // Walls sit darker than the floor so the walkable stone reads first.
-  col *= mix(vec3(1.0), vec3(0.28, 0.31, 0.34), wallF * (isTop + isCham));
+  col *= mix(vec3(1.0), vec3(0.24, 0.29, 0.36), wallF * (isTop + isCham));
 #ifdef DETAIL_GROUT
   float chamGrout = isCham * smoothstep(1.0 - uGroutEdge, 1.0, vGrout);
   float sideGrout = isSide * (1.0 - smoothstep(0.05, max(uGroutDepthFade, 0.06), vDepth));
@@ -417,7 +417,7 @@ float segDist(vec2 p, vec2 a, vec2 b) {
   float vPx = max(max(vFw.x, vFw.y), 1e-5);
   float vCov = clamp((2.0 * uGoldWidth) / vPx, 0.0, 1.0);
   float vLine = (1.0 - smoothstep(0.0, vaa * 1.5, vd)) * vCov;
-  float vSurf = clamp(isTop + isCham * (1.0 - wallF), 0.0, 1.0);
+  float vSurf = clamp(isTop + isCham, 0.0, 1.0) * (1.0 - wallF);
   float vInExt = 1.0 - smoothstep(uVeinExtent - 0.15, uVeinExtent, max(abs(veinXz.x), abs(veinXz.y)));
   float vRoom = 1.0 - smoothstep(0.0, max(uGoldMargin, 0.1), outD);
   float vMask = vSurf * vInExt * vRoom * step(-8.0, vA.x);
