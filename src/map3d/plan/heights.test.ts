@@ -6,6 +6,8 @@ import { placeMap } from '../../rules/battleMap'
 import { generateEncounter } from '../../rules/encounters'
 import { roomLook } from '../../rules/map3dLook'
 import { generateRoom, playerView, type Room } from '../../rules/rooms'
+import { reviewLook } from '../review/room'
+import { buildStone } from './build'
 import { cellTop, heightSeams, sizeLimit, wallFaceDepth, type HeightCtx } from './heights'
 import { makeCells } from './lattice'
 import { makePlan, type Plan, type Sq } from './layout'
@@ -49,6 +51,42 @@ function floorAroundSq(plan: Plan, x: number, y: number): number {
     best = Math.max(best, s.kind === 'void' ? 0 : s.h)
   }
   return best
+}
+
+function nearestWalkable(
+  plan: Plan,
+  x: number,
+  z: number,
+  sx: number,
+  sy: number,
+  holes: Set<string>,
+): { dist: number; h: number } {
+  const n = plan.n
+  const half = n / 2
+  let best = Infinity
+  let bestH = 0
+  for (let dy = -2; dy <= 2; dy++) {
+    const ny = sy + dy
+    if (ny < 0 || ny >= n) continue
+    for (let dx = -2; dx <= 2; dx++) {
+      if (dx === 0 && dy === 0) continue
+      const nx = sx + dx
+      if (nx < 0 || nx >= n) continue
+      if (holes.has(`${nx},${ny}`)) continue
+      const nb = plan.sq[ny * n + nx]
+      if (nb.kind !== 'floor' && nb.kind !== 'door' && nb.kind !== 'entry' && nb.kind !== 'drop') continue
+      const rx = nx - half
+      const rz = ny - half
+      const cx = x < rx ? rx - x : x > rx + 1 ? x - (rx + 1) : 0
+      const cz = z < rz ? rz - z : z > rz + 1 ? z - (rz + 1) : 0
+      const d = Math.sqrt(cx * cx + cz * cz)
+      if (d < best) {
+        best = d
+        bestH = nb.h
+      }
+    }
+  }
+  return { dist: best, h: bestH }
 }
 
 function isDoorNear(plan: Plan, sx: number, sy: number): boolean {
@@ -443,7 +481,14 @@ describe('heights', () => {
       const key = `${c.sx},${c.sy}`
       if (key === holeKey) {
         holeChecked++
-        expect(cellTop(c, ctx)).toBe(map3dData.heights.holeDepth)
+        const top = cellTop(c, ctx)
+        const near = nearestWalkable(splitPlan, c.x, c.z, c.sx, c.sy, ctx.holes)
+        if (near.dist >= map3dData.void.rim.width) {
+          expect(top).toBe(map3dData.heights.holeDepth)
+        } else {
+          const isLedge = top >= near.h - 1.9 - 1e-9 && top <= near.h - 0.45 + 1e-9
+          expect(isLedge || top === map3dData.heights.holeDepth).toBe(true)
+        }
       } else if (key === raiseKey) {
         raiseChecked++
         const h = cellTop(c, ctx)
@@ -451,7 +496,14 @@ describe('heights', () => {
         expect(h).toBeLessThanOrEqual(s.h + raiseAmount + map3dData.heights.raiseJitter + 1e-9)
       } else if (s.kind === 'void') {
         voidChecked++
-        expect(cellTop(c, ctx)).toBeLessThanOrEqual(-10)
+        const top = cellTop(c, ctx)
+        const near = nearestWalkable(splitPlan, c.x, c.z, c.sx, c.sy, ctx.holes)
+        if (near.dist >= map3dData.void.rim.width) {
+          expect(top).toBeLessThanOrEqual(-10)
+        } else {
+          const isLedge = top >= near.h - 1.9 - 1e-9 && top <= near.h - 0.45 + 1e-9
+          expect(isLedge || top <= -10).toBe(true)
+        }
       }
     }
     expect(voidChecked).toBeGreaterThan(0)
@@ -537,6 +589,106 @@ describe('heights', () => {
         }
       }
     }
+  })
+
+  it('adds broken rim ledges along split-chamber void edges while keeping most void columns at voidDepth', () => {
+    const look = reviewLook({
+      seed: 120,
+      floor: 1,
+      shape: 'split-chamber',
+      size: 'large',
+      elevation: 1,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const stone = buildStone(look)
+    const { plan, cells, tops } = stone
+
+    let lowestFloor = Infinity
+    for (const sq of plan.sq) {
+      if (sq.kind === 'floor' || sq.kind === 'door' || sq.kind === 'entry' || sq.kind === 'drop') {
+        if (sq.h < lowestFloor) lowestFloor = sq.h
+      }
+    }
+    expect(lowestFloor).toBeLessThan(Infinity)
+
+    const emptyHoles = new Set<string>()
+    let ledges = 0
+    let atVoidDepth = 0
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]
+      if (c.sx < 0) continue
+      const sq = plan.sq[c.sy * plan.n + c.sx]
+      if (sq.kind !== 'void') continue
+      const top = tops[i]
+      expect(top).toBeLessThanOrEqual(lowestFloor - 0.45)
+      if (top === map3dData.heights.voidDepth) {
+        atVoidDepth++
+      } else {
+        const near = nearestWalkable(plan, c.x, c.z, c.sx, c.sy, emptyHoles)
+        expect(near.dist).toBeLessThan(map3dData.void.rim.width)
+        expect(top).toBeGreaterThanOrEqual(near.h - 1.9 - 1e-9)
+        expect(top).toBeLessThanOrEqual(near.h - 0.45 + 1e-9)
+        ledges++
+      }
+    }
+
+    expect(ledges).toBeGreaterThan(0)
+    expect(atVoidDepth).toBeGreaterThan(ledges)
+  })
+
+  it('gives a pit hole broken ledge columns near its edge and keeps holeDepth in the middle', () => {
+    const look = reviewLook({
+      seed: 240,
+      floor: 1,
+      shape: 'hex-hall',
+      size: 'large',
+      elevation: 1,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const probePlan = makePlan(look)
+    const holes = new Set<string>()
+    for (let y = 1; y <= probePlan.n - 4 && holes.size === 0; y++) {
+      for (let x = 1; x <= probePlan.n - 4 && holes.size === 0; x++) {
+        let allFloor = true
+        for (let dy = 0; dy < 3 && allFloor; dy++) {
+          for (let dx = 0; dx < 3 && allFloor; dx++) {
+            const sq = probePlan.sq[(y + dy) * probePlan.n + (x + dx)]
+            if (sq.kind !== 'floor' || sq.feature || sq.stair) allFloor = false
+          }
+        }
+        if (allFloor) {
+          for (let dy = 0; dy < 3; dy++) {
+            for (let dx = 0; dx < 3; dx++) holes.add(`${x + dx},${y + dy}`)
+          }
+        }
+      }
+    }
+    expect(holes.size).toBe(9)
+
+    const stone = buildStone(look, { holes })
+    const { plan, cells, tops } = stone
+    let edgeLedges = 0
+    let middleDepths = 0
+
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]
+      if (c.sx < 0 || !holes.has(`${c.sx},${c.sy}`)) continue
+      const top = tops[i]
+      const near = nearestWalkable(plan, c.x, c.z, c.sx, c.sy, holes)
+      if (near.dist >= map3dData.void.rim.width) {
+        middleDepths++
+        expect(top).toBe(map3dData.heights.holeDepth)
+      } else if (top !== map3dData.heights.holeDepth) {
+        edgeLedges++
+        expect(top).toBeGreaterThanOrEqual(near.h - 1.9 - 1e-9)
+        expect(top).toBeLessThanOrEqual(near.h - 0.45 + 1e-9)
+      }
+    }
+
+    expect(edgeLedges).toBeGreaterThan(0)
+    expect(middleDepths).toBeGreaterThan(0)
   })
 
   it('contains no banned Math calls, rendering imports, or hardcoded terrain/tag id literals', () => {

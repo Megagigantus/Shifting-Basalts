@@ -25,6 +25,7 @@ type ProfileConfig =
 
 const HEIGHTS = map3dData.heights
 const WALLS = map3dData.walls
+const RIM = map3dData.void.rim
 const PROFILES = map3dData.profiles as unknown as Record<string, ProfileConfig>
 
 const FISSURE_NOISE_SALT = 0x2c1b3c6d
@@ -51,7 +52,7 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
   const half = n / 2
   const s = plan.sq[c.sy * n + c.sx]
   const key = `${c.sx},${c.sy}`
-  if (ctx.holes.has(key)) return HEIGHTS.holeDepth
+  if (ctx.holes.has(key)) return rimLedge(c, plan, ctx.holes) ?? HEIGHTS.holeDepth
 
   const j = (k: number) => (c.r1 - 0.5) * k
   const lx = c.x - (c.sx - half + 0.5)
@@ -84,7 +85,7 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
       break
     }
     case 'void':
-      h = HEIGHTS.voidDepth
+      h = rimLedge(c, plan, ctx.holes) ?? HEIGHTS.voidDepth
       break
     case 'drop':
       h = s.h + j(HEIGHTS.dropJitter)
@@ -257,11 +258,19 @@ function causewayMidZ(plan: Plan, featureId: string): number {
   return minRow <= maxRow ? (minRow + maxRow + 1) / 2 - plan.n / 2 : 0
 }
 
-/** Distance from a world point on square (sx, sy) to the nearest edge of a floor-like square within 2 squares. */
-export function wallFaceDepth(plan: Plan, x: number, z: number, sx: number, sy: number): number {
+/** Distance and floor height of the nearest non-hole floor-like square within 2 squares. */
+function nearestFloorFace(
+  plan: Plan,
+  x: number,
+  z: number,
+  sx: number,
+  sy: number,
+  holes?: Set<string>,
+): { dist: number; h: number } {
   const n = plan.n
   const half = n / 2
   let best = Infinity
+  let bestH = 0
   for (let dy = -2; dy <= 2; dy++) {
     const ny = sy + dy
     if (ny < 0 || ny >= n) continue
@@ -269,16 +278,35 @@ export function wallFaceDepth(plan: Plan, x: number, z: number, sx: number, sy: 
       if (dx === 0 && dy === 0) continue
       const nx = sx + dx
       if (nx < 0 || nx >= n) continue
-      if (!isFloorLike(plan.sq[ny * n + nx])) continue
+      if (holes?.has(`${nx},${ny}`)) continue
+      const nb = plan.sq[ny * n + nx]
+      if (!isFloorLike(nb)) continue
       const rx = nx - half
       const rz = ny - half
       const cx = x < rx ? rx - x : x > rx + 1 ? x - (rx + 1) : 0
       const cz = z < rz ? rz - z : z > rz + 1 ? z - (rz + 1) : 0
       const d = dist(cx, cz)
-      if (d < best) best = d
+      if (d < best) {
+        best = d
+        bestH = nb.h
+      }
     }
   }
-  return best
+  return { dist: best, h: bestH }
+}
+
+/** Broken stepped ledge height near a walkable edge of a void or pit hole, or null for a sheer drop. */
+function rimLedge(c: Cell, plan: Plan, holes: Set<string>): number | null {
+  const { dist: d, h: ref } = nearestFloorFace(plan, c.x, c.z, c.sx, c.sy, holes)
+  if (d >= RIM.width || c.r2 < RIM.gapChance) return null
+  const [lo, hi] = d < RIM.width / 2 || RIM.drops.length < 2 ? RIM.drops[0] : RIM.drops[1]
+  const top = ref - (lo + (hi - lo) * c.r1)
+  return Math.min(top, ref - RIM.drops[0][0])
+}
+
+/** Distance from a world point on square (sx, sy) to the nearest edge of a floor-like square within 2 squares. */
+export function wallFaceDepth(plan: Plan, x: number, z: number, sx: number, sy: number): number {
+  return nearestFloorFace(plan, x, z, sx, sy).dist
 }
 
 function wallHeight(c: Cell, s: Sq, lx: number, lz: number, plan: Plan): number {

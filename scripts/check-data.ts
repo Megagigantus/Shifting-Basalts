@@ -844,6 +844,34 @@ if (!extra.void || typeof extra.void !== 'object' || Array.isArray(extra.void)) 
   }
   checkColor('map-3d.json void.hazeColor', v.hazeColor)
   checkColor('map-3d.json void.speckColor', v.speckColor)
+  const rim = v.rim as Record<string, unknown> | undefined
+  if (!rim || typeof rim !== 'object' || Array.isArray(rim)) {
+    fail('map-3d.json void: missing rim object')
+  } else {
+    if (!isFiniteNum(rim.width) || rim.width < 0 || rim.width > 1) {
+      fail('map-3d.json void.rim.width: must be a number from 0 to 1')
+    }
+    if (!isFiniteNum(rim.gapChance) || rim.gapChance < 0 || rim.gapChance > 1) {
+      fail('map-3d.json void.rim.gapChance: must be a number from 0 to 1')
+    }
+    if (!Array.isArray(rim.drops) || rim.drops.length === 0) {
+      fail('map-3d.json void.rim.drops: must be a non-empty array of [lo, hi] pairs')
+    } else {
+      for (let i = 0; i < rim.drops.length; i++) {
+        const pair = rim.drops[i]
+        if (
+          !Array.isArray(pair) ||
+          pair.length !== 2 ||
+          !isFiniteNum(pair[0]) ||
+          !isFiniteNum(pair[1]) ||
+          pair[0] <= 0 ||
+          pair[0] > pair[1]
+        ) {
+          fail(`map-3d.json void.rim.drops[${i}]: expected [lo, hi] with 0 < lo <= hi`)
+        }
+      }
+    }
+  }
 }
 
 // 3D exit doorways (map-3d.json doorways). Keep in sync with src/map3d/scene/doorways.ts.

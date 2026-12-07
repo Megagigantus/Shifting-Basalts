@@ -181,7 +181,13 @@
     "speckBrightness": 0.16,
     "speckColor": [0.55, 0.62, 0.85],
     "contactHeight": 0.9,
-    "contactStrength": 0.65
+    "contactStrength": 0.65,
+    "rim": {
+      "_note": "Broken stepped ledges just inside chasm and pit edges (proposed). Width in squares from the walkable edge; drops measured down from the neighbouring floor.",
+      "width": 0.5,
+      "drops": [[0.45, 0.9], [1.1, 1.9]],
+      "gapChance": 0.25
+    }
   },
   "heights": {
     "_note": "Column height and edge-limit parameters (proposed; easy to tune). Units: 1 = one 5 ft square.",
