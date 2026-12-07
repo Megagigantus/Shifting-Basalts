@@ -310,7 +310,13 @@ const battleMap = loadObject<{
   avoid?: Record<string, { x: number; y: number; w: number; h: number }[]>
   trickTerrain: Record<string, { floor: number; shapes: string[]; features: string[]; avoidShapes?: string[] }>
 }>('battle-map.json')
-const mapLayouts = loadObject<{ shapes: { id: string }[]; sizes: { id: string }[]; terrain: { id: string }[] }>('room-layouts.json')
+const mapLayouts = loadObject<{
+  shapes: { id: string }[]
+  sizes: { id: string }[]
+  terrain: { id: string }[]
+  lighting: { id: string }[]
+  floor4GoldenLight: { id: string }
+}>('room-layouts.json')
 const mapTricks = loadObject<{ tricks: { id: string; floor: number }[] }>('room-tricks.json').tricks
 const SIDES = ['north', 'south', 'east', 'west']
 const shapeIds = new Set(mapLayouts.shapes.map((s) => s.id))
@@ -792,6 +798,7 @@ const extra = map3d as unknown as {
   gold?: Record<string, unknown>
   doorways?: Record<string, unknown>
   void?: Record<string, unknown>
+  lighting?: Record<string, unknown>
 }
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
@@ -961,6 +968,88 @@ if (!quality || typeof quality !== 'object') {
     const detail = t.detail as Record<string, unknown> | undefined
     for (const k of ['surface', 'chips', 'grout', 'gold']) {
       if (typeof detail?.[k] !== 'boolean') fail(`${where}.detail.${k}: must be true or false`)
+    }
+  }
+}
+
+// 3D per-room lighting (map-3d.json lighting). Keep in sync with src/map3d/scene/stage.ts.
+const LIGHTING_COLOR_KEYS = ['keyColor', 'hemiSky', 'hemiGround', 'rimColor'] as const
+const LIGHTING_NONNEG_KEYS = ['keyIntensity', 'hemiIntensity', 'rimIntensity', 'seam', 'exposure'] as const
+const LIGHTING_ALLOWED_KEYS = new Set<string>([
+  ...LIGHTING_COLOR_KEYS,
+  ...LIGHTING_NONNEG_KEYS,
+  'keyPosition',
+  'flicker',
+])
+const lightingIds = new Set([
+  ...mapLayouts.lighting.map((l) => l.id),
+  mapLayouts.floor4GoldenLight.id,
+])
+const checkLightingFields = (where: string, obj: Record<string, unknown>, requireAll: boolean) => {
+  for (const key of Object.keys(obj)) {
+    if (key !== '_note' && !LIGHTING_ALLOWED_KEYS.has(key)) {
+      fail(`${where}: unknown lighting field "${key}"`)
+    }
+  }
+  for (const key of LIGHTING_COLOR_KEYS) {
+    if (key in obj) checkColor(`${where}.${key}`, obj[key])
+    else if (requireAll) fail(`${where}: missing ${key}`)
+  }
+  for (const key of LIGHTING_NONNEG_KEYS) {
+    if (key in obj) {
+      const val = obj[key]
+      if (!isFiniteNum(val) || val < 0) fail(`${where}.${key}: must be a number >= 0`)
+    } else if (requireAll) {
+      fail(`${where}: missing ${key}`)
+    }
+  }
+  if ('keyPosition' in obj) {
+    const pos = obj.keyPosition
+    if (!Array.isArray(pos) || pos.length !== 3 || !pos.every(isFiniteNum)) {
+      fail(`${where}.keyPosition: must be [x, y, z] of 3 numbers`)
+    }
+  } else if (requireAll) {
+    fail(`${where}: missing keyPosition`)
+  }
+  if ('flicker' in obj) {
+    const f = obj.flicker
+    if (!f || typeof f !== 'object' || Array.isArray(f)) {
+      fail(`${where}.flicker: must be an object`)
+    } else {
+      const flicker = f as Record<string, unknown>
+      for (const k of ['dim', 'dark']) {
+        const val = flicker[k]
+        if (!isFiniteNum(val) || val < 0 || val > 1) {
+          fail(`${where}.flicker.${k}: must be a number from 0 to 1`)
+        }
+      }
+      if (!isFiniteNum(flicker.swellSeconds) || flicker.swellSeconds <= 0) {
+        fail(`${where}.flicker.swellSeconds: must be a number > 0`)
+      }
+    }
+  }
+}
+if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra.lighting)) {
+  fail('map-3d.json: missing lighting section')
+} else {
+  const def = extra.lighting.default
+  if (!def || typeof def !== 'object' || Array.isArray(def)) {
+    fail('map-3d.json lighting: missing default object')
+  } else {
+    checkLightingFields('map-3d.json lighting.default', def as Record<string, unknown>, true)
+  }
+  const rooms = extra.lighting.rooms
+  if (!rooms || typeof rooms !== 'object' || Array.isArray(rooms)) {
+    fail('map-3d.json lighting: missing rooms object')
+  } else {
+    for (const [id, cfg] of Object.entries(rooms as Record<string, unknown>)) {
+      const where = `map-3d.json lighting.rooms "${id}"`
+      if (!lightingIds.has(id)) fail(`${where}: unknown lighting id`)
+      if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      checkLightingFields(where, cfg as Record<string, unknown>, false)
     }
   }
 }

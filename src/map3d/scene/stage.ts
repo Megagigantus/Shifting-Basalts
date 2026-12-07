@@ -17,6 +17,54 @@ export type { ExitState } from './doorways'
 
 export type CameraMode = 'play' | 'top' | 'low'
 
+/** [r, g, b] sRGB colour channels in [0, 1]. */
+export type RgbColor = [number, number, number]
+
+/** Per-round flicker settings for a room lighting preset. */
+export interface FlickerConfig {
+  dim: number
+  dark: number
+  swellSeconds: number
+}
+
+/** Resolved per-room lighting parameters from src/data/map-3d.json. */
+export interface RoomLighting {
+  keyColor: RgbColor
+  keyIntensity: number
+  keyPosition: [number, number, number]
+  hemiSky: RgbColor
+  hemiGround: RgbColor
+  hemiIntensity: number
+  rimColor: RgbColor
+  rimIntensity: number
+  seam: number
+  exposure: number
+  flicker?: FlickerConfig
+}
+
+const lightingData = map3dData.lighting as unknown as {
+  default: RoomLighting
+  rooms: Record<string, Partial<RoomLighting>>
+}
+
+/** Return the resolved lighting configuration for a room lighting id, falling back to default. */
+export function lightingFor(id: string): RoomLighting {
+  const base = lightingData.default
+  const override = Object.hasOwn(lightingData.rooms, id) ? lightingData.rooms[id] : undefined
+  if (!override) return { ...base }
+  return {
+    ...base,
+    ...override,
+  }
+}
+
+/** Return the target lighting multiplier for a room lighting config and combat round (null counts as 1). */
+export function flickerMultiplier(lighting: RoomLighting, round: number | null = 1): number {
+  if (!lighting.flicker) return 1
+  const normalized = round !== null && Number.isFinite(round) ? Math.max(1, Math.floor(round)) : 1
+  return normalized % 2 === 1 ? lighting.flicker.dim : lighting.flicker.dark
+}
+
 /** Explicit camera world pose used by the review harness and frozen shots. */
 export interface StagePose {
   pos: [number, number, number]
@@ -48,6 +96,13 @@ interface CameraTransition {
   toFov: number
   startMs: number
   durationMs: number
+}
+
+interface FlickerEase {
+  from: number
+  to: number
+  startSec: number
+  durationSec: number
 }
 
 function entryDirection(side: Stone['plan']['entrySide']): THREE.Vector3 {
@@ -176,6 +231,10 @@ export class Stage {
   private manualPose: StagePose | null = null
   private transition: CameraTransition | null = null
   private baseFogDensity = 0.03
+  private lighting: RoomLighting = lightingFor('')
+  private round: number | null = null
+  private currentMultiplier = 1
+  private flickerEase: FlickerEase | null = null
   private width = 0
   private height = 0
   private clockSeconds = 0
@@ -198,7 +257,6 @@ export class Stage {
     this.renderer = renderer
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.AgXToneMapping
-    this.renderer.toneMappingExposure = 0.88
     this.renderer.shadowMap.type = THREE.PCFShadowMap
 
     const canvas = this.renderer.domElement
@@ -213,16 +271,15 @@ export class Stage {
 
     this.camera = new THREE.PerspectiveCamera(PLAY_FOV, 1, 0.1, 200)
 
-    this.hemi = new THREE.HemisphereLight(0x96a2b4, 0x16171b, 0.9)
+    this.hemi = new THREE.HemisphereLight()
     this.scene.add(this.hemi)
 
-    this.key = new THREE.DirectionalLight(0xffe3c0, 2.2)
-    this.key.position.set(-5, 18, -3.5)
+    this.key = new THREE.DirectionalLight()
     this.key.shadow.bias = -0.001
     this.key.shadow.normalBias = 0.08
     this.scene.add(this.key, this.key.target)
 
-    this.rim = new THREE.DirectionalLight(0x7f93b8, 0.35)
+    this.rim = new THREE.DirectionalLight()
     this.rim.position.set(8, 5, 10)
     this.scene.add(this.rim)
 
@@ -244,8 +301,9 @@ export class Stage {
       uGrid: { value: 1 },
       uHalf: { value: 0 },
       uVein: { value: 1 },
-      uSeam: { value: 1 },
+      uSeam: { value: 0 },
     }
+    this.applyLightingValues(this.lighting, this.currentMultiplier)
 
     container.appendChild(canvas)
 
@@ -384,12 +442,41 @@ export class Stage {
     this.requestRender()
   }
 
+  /** Set the current combat round (null counts as round 1), easing flickering room lights smoothly. */
+  setRound(round: number | null): void {
+    if (this.disposed) return
+    this.round = round
+    if (!this.stone || !this.lighting.flicker) return
+
+    const target = flickerMultiplier(this.lighting, round)
+    const activeTarget = this.flickerEase ? this.flickerEase.to : this.currentMultiplier
+    if (Math.abs(target - activeTarget) < 1e-9) return
+
+    const durationSec = this.lighting.flicker.swellSeconds
+    if (durationSec <= 0) {
+      this.flickerEase = null
+      this.currentMultiplier = target
+      this.applyLightingMultiplier(target)
+      this.requestRender()
+      return
+    }
+
+    this.flickerEase = {
+      from: this.currentMultiplier,
+      to: target,
+      startSec: this.clockSeconds,
+      durationSec,
+    }
+    this.requestRender()
+  }
+
   /** Set the virtual clock time (seconds) driving uTime and request a render. */
   setTime(seconds: number): void {
     if (this.disposed) return
     this.clockSeconds = Number.isFinite(seconds) ? seconds : 0
     this.uniforms.uTime.value = this.clockSeconds
     this.lastFrameMs = null
+    this.updateFlicker()
     this.requestRender()
   }
 
@@ -397,6 +484,9 @@ export class Stage {
   setTimeScale(v: number): void {
     if (this.disposed) return
     this.clockScale = Number.isFinite(v) ? v : 0
+    if (this.flickerEase && this.clockScale > 0) {
+      this.scheduleFrame()
+    }
   }
 
   /** Toggle continuous frame-by-frame rendering and virtual clock advancement. */
@@ -423,6 +513,7 @@ export class Stage {
       this.camera.updateProjectionMatrix()
       this.updateFogForDistance()
     }
+    this.updateFlicker()
     this.renderFrame()
   }
 
@@ -430,6 +521,7 @@ export class Stage {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.flickerEase = null
 
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId)
@@ -607,20 +699,52 @@ export class Stage {
     }
   }
 
-  private applyLighting(lighting: string): void {
-    this.key.intensity =
-      lighting === 'dim-seam-light'
-        ? 1.5
-        : lighting === 'bright-rune-light'
-          ? 3.2
-          : lighting === 'golden-light'
-            ? 0.8
-            : lighting === 'magical-darkness'
-              ? 1.8
-              : 2.2
-    this.hemi.intensity = lighting === 'bright-rune-light' ? 1.3 : lighting === 'dim-seam-light' ? 0.7 : 0.9
-    this.hemi.groundColor.set(lighting === 'golden-light' ? 0x8a5a18 : 0x14161b)
-    this.uniforms.uSeam.value = lighting === 'dim-seam-light' ? 2.2 : lighting === 'golden-light' ? 2.4 : 1
+  private applyLighting(lightingId: string): void {
+    const lighting = lightingFor(lightingId)
+    this.lighting = lighting
+    this.flickerEase = null
+    const mult = flickerMultiplier(lighting, this.round)
+    this.currentMultiplier = mult
+    this.applyLightingValues(lighting, mult)
+  }
+
+  private applyLightingValues(lighting: RoomLighting, mult: number): void {
+    this.key.color.setRGB(lighting.keyColor[0], lighting.keyColor[1], lighting.keyColor[2], THREE.SRGBColorSpace)
+    this.key.position.set(lighting.keyPosition[0], lighting.keyPosition[1], lighting.keyPosition[2])
+    this.key.target.position.set(0, 0, 0)
+
+    this.hemi.color.setRGB(lighting.hemiSky[0], lighting.hemiSky[1], lighting.hemiSky[2], THREE.SRGBColorSpace)
+    this.hemi.groundColor.setRGB(
+      lighting.hemiGround[0],
+      lighting.hemiGround[1],
+      lighting.hemiGround[2],
+      THREE.SRGBColorSpace,
+    )
+
+    this.rim.color.setRGB(lighting.rimColor[0], lighting.rimColor[1], lighting.rimColor[2], THREE.SRGBColorSpace)
+
+    this.renderer.toneMappingExposure = lighting.exposure
+    this.applyLightingMultiplier(mult)
+  }
+
+  private applyLightingMultiplier(mult: number): void {
+    this.key.intensity = this.lighting.keyIntensity * mult
+    this.hemi.intensity = this.lighting.hemiIntensity * mult
+    this.rim.intensity = this.lighting.rimIntensity * mult
+    this.uniforms.uSeam.value = this.lighting.seam * mult
+  }
+
+  private updateFlicker(): void {
+    if (!this.flickerEase) return
+    const { from, to, startSec, durationSec } = this.flickerEase
+    const raw = durationSec > 0 ? Math.min(1, Math.max(0, (this.clockSeconds - startSec) / durationSec)) : 1
+    const smooth = raw * raw * (3 - 2 * raw)
+    const mult = from + (to - from) * smooth
+    this.currentMultiplier = mult
+    this.applyLightingMultiplier(mult)
+    if (raw >= 1) {
+      this.flickerEase = null
+    }
   }
 
   private computePose(mode: CameraMode, stone: Stone): CameraPose {
@@ -774,7 +898,7 @@ export class Stage {
       }
       return
     }
-    if (this.live || this.needsRender || this.transition !== null) {
+    if (this.live || this.needsRender || this.transition !== null || (this.flickerEase !== null && this.clockScale > 0)) {
       this.scheduleFrame()
     }
   }
@@ -803,19 +927,29 @@ export class Stage {
     this.rafId = null
     if (this.disposed || document.hidden) return
 
-    if (this.live) {
+    const advancingClock = this.live || (this.flickerEase !== null && this.clockScale > 0)
+    if (advancingClock) {
       if (this.lastFrameMs !== null && this.clockScale !== 0) {
         const dtSec = Math.max(0, (nowMs - this.lastFrameMs) / 1000)
         this.clockSeconds += dtSec * this.clockScale
         this.uniforms.uTime.value = this.clockSeconds
       }
       this.lastFrameMs = nowMs
-      this.needsRender = true
+      if (this.live) {
+        this.needsRender = true
+      }
     } else {
       this.lastFrameMs = null
     }
 
     let animating = false
+    if (this.flickerEase) {
+      this.updateFlicker()
+      this.needsRender = true
+      if (this.flickerEase !== null && this.clockScale > 0) {
+        animating = true
+      }
+    }
     if (this.transition) {
       const { fromPos, toPos, fromTarget, toTarget, fromFov, toFov, startMs, durationMs } = this.transition
       const raw = durationMs > 0 ? Math.min(1, (nowMs - startMs) / durationMs) : 1

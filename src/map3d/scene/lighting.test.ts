@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import map3dData from '../../data/map-3d.json'
+import roomLayouts from '../../data/room-layouts.json'
+import { flickerMultiplier, lightingFor } from './stage'
+
+describe('lightingFor', () => {
+  it('returns the default lighting for an unknown id', () => {
+    const def = map3dData.lighting.default
+    expect(lightingFor('unknown-lighting-id')).toEqual(def)
+    expect(lightingFor('toString')).toEqual(def)
+  })
+
+  it('returns exact expected values for each configured lighting id', () => {
+    const def = lightingFor('unknown')
+    expect(def.keyColor).toEqual([1, 0.89, 0.753])
+    expect(def.keyIntensity).toBe(2.2)
+    expect(def.keyPosition).toEqual([-5, 18, -3.5])
+    expect(def.hemiSky).toEqual([0.588, 0.635, 0.706])
+    expect(def.hemiGround).toEqual([0.078, 0.086, 0.106])
+    expect(def.hemiIntensity).toBe(0.9)
+    expect(def.rimColor).toEqual([0.498, 0.576, 0.722])
+    expect(def.rimIntensity).toBe(0.35)
+    expect(def.seam).toBe(1)
+    expect(def.exposure).toBe(0.88)
+    expect(def.flicker).toBeUndefined()
+
+    const dim = lightingFor('dim-seam-light')
+    expect(dim.keyIntensity).toBe(1.5)
+    expect(dim.hemiIntensity).toBe(0.7)
+    expect(dim.seam).toBe(2.2)
+    expect(dim.hemiGround).toEqual(def.hemiGround)
+
+    const bright = lightingFor('bright-rune-light')
+    expect(bright.keyIntensity).toBe(3.2)
+    expect(bright.hemiIntensity).toBe(1.3)
+    expect(bright.seam).toBe(1)
+
+    const golden = lightingFor('golden-light')
+    expect(golden.keyIntensity).toBe(0.8)
+    expect(golden.hemiGround).toEqual([0.541, 0.353, 0.094])
+    expect(golden.seam).toBe(2.4)
+    expect(golden.hemiIntensity).toBe(0.9)
+
+    const darkness = lightingFor('magical-darkness')
+    expect(darkness.keyIntensity).toBe(1.8)
+    expect(darkness.hemiIntensity).toBe(0.9)
+    expect(darkness.seam).toBe(1)
+
+    const flickering = lightingFor('flickering')
+    expect(flickering.keyIntensity).toBe(def.keyIntensity)
+    expect(flickering.hemiIntensity).toBe(def.hemiIntensity)
+    expect(flickering.seam).toBe(def.seam)
+    expect(flickering.flicker).toEqual({ dim: 1.0, dark: 0.28, swellSeconds: 1.2 })
+  })
+
+  it('has an entry or clean fallback for every lighting id in room-layouts.json', () => {
+    const layoutIds = [
+      ...roomLayouts.lighting.map((l) => l.id),
+      roomLayouts.floor4GoldenLight.id,
+    ]
+    const rooms = map3dData.lighting.rooms as Record<string, unknown>
+
+    for (const id of layoutIds) {
+      expect(Object.hasOwn(rooms, id)).toBe(true)
+      const cfg = lightingFor(id)
+      expect(cfg.keyIntensity).toBeGreaterThanOrEqual(0)
+      expect(cfg.hemiIntensity).toBeGreaterThanOrEqual(0)
+      expect(cfg.rimIntensity).toBeGreaterThanOrEqual(0)
+      expect(cfg.seam).toBeGreaterThanOrEqual(0)
+      expect(cfg.exposure).toBeGreaterThanOrEqual(0)
+      expect(cfg.keyPosition).toHaveLength(3)
+    }
+  })
+})
+
+describe('flickerMultiplier', () => {
+  it('alternates dim on odd rounds and dark on even rounds for flickering, with null as round 1', () => {
+    const flickering = lightingFor('flickering')
+    const { dim, dark } = flickering.flicker!
+
+    expect(flickerMultiplier(flickering, 1)).toBe(dim)
+    expect(flickerMultiplier(flickering, 2)).toBe(dark)
+    expect(flickerMultiplier(flickering, 3)).toBe(dim)
+    expect(flickerMultiplier(flickering, 4)).toBe(dark)
+    expect(flickerMultiplier(flickering, null)).toBe(dim)
+    expect(flickerMultiplier(flickering)).toBe(dim)
+  })
+
+  it('returns 1 for any round on non-flicker lighting presets', () => {
+    for (const id of ['dim-seam-light', 'bright-rune-light', 'golden-light', 'magical-darkness', 'unknown']) {
+      const cfg = lightingFor(id)
+      for (const round of [null, 1, 2, 3, 4]) {
+        expect(flickerMultiplier(cfg, round)).toBe(1)
+      }
+    }
+  })
+})
