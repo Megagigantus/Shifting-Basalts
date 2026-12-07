@@ -799,6 +799,7 @@ const extra = map3d as unknown as {
   doorways?: Record<string, unknown>
   void?: Record<string, unknown>
   lighting?: Record<string, unknown>
+  darkness?: Record<string, unknown>
 }
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
@@ -970,6 +971,21 @@ if (!quality || typeof quality !== 'object') {
       if (typeof detail?.[k] !== 'boolean') fail(`${where}.detail.${k}: must be true or false`)
     }
   }
+}
+
+// 3D magical darkness volumes (map-3d.json darkness).
+if (!extra.darkness || typeof extra.darkness !== "object") {
+  fail("map-3d.json: missing darkness section")
+} else {
+  const d = extra.darkness
+  if (typeof d.objectId !== "string" || !paletteArts.has(d.objectId)) fail("map-3d.json darkness.objectId: must be a palette object art id")
+  if (!Number.isInteger(d.maxPatches) || (d.maxPatches as number) < 1 || (d.maxPatches as number) > 16) fail("map-3d.json darkness.maxPatches: must be a whole number from 1 to 16")
+  if (!isFiniteNum(d.height) || d.height <= 0) fail("map-3d.json darkness.height: must be a number > 0")
+  for (const key of ["opacity", "stoneDarken", "gridKeep"]) {
+    if (!isFiniteNum(d[key]) || (d[key] as number) < 0 || (d[key] as number) > 1) fail(`map-3d.json darkness.${key}: must be a number from 0 to 1`)
+  }
+  if (!isFiniteNum(d.edgeWidth) || d.edgeWidth < 0) fail("map-3d.json darkness.edgeWidth: must be a number >= 0")
+  checkColor("map-3d.json darkness.color", d.color)
 }
 
 // 3D per-room lighting (map-3d.json lighting). Keep in sync with src/map3d/scene/stage.ts.

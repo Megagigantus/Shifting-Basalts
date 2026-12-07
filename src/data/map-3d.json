@@ -423,6 +423,17 @@
       }
     }
   },
+  "darkness": {
+    "_note": "Magical darkness volumes at each palette Magical darkness object the DM drops (proposed; easy to tune). Height in squares; colour sRGB 0 to 1.",
+    "objectId": "darkness",
+    "maxPatches": 8,
+    "height": 3,
+    "opacity": 0.9,
+    "color": [0.01, 0.012, 0.02],
+    "stoneDarken": 0.94,
+    "gridKeep": 0.35,
+    "edgeWidth": 0.02
+  },
   "lighting": {
     "_note": "Per-room lighting (proposed; easy to tune). Colours are [r, g, b] sRGB values from 0 to 1. Rooms override only the fields that differ from default.",
     "default": {
