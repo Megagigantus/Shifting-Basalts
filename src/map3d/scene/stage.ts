@@ -9,6 +9,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
 import { buildStone, type Stone } from '../plan/build'
+import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
 import { ColumnField } from './field'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
@@ -215,6 +216,9 @@ export class Stage {
     uHalfN: THREE.IUniform<number>
     uTime: THREE.IUniform<number>
     uDark: THREE.IUniform<THREE.Vector4[]>
+    uDarkCount: THREE.IUniform<number>
+    uDarkStone: THREE.IUniform<number>
+    uDarkGridKeep: THREE.IUniform<number>
     uPulse: THREE.IUniform<number>
     uGrid: THREE.IUniform<number>
     uHalf: THREE.IUniform<number>
@@ -232,6 +236,7 @@ export class Stage {
   private isBoss = false
   private field: ColumnField | null = null
   private doorways: Doorways | null = null
+  private darkness: DarknessVolumes | null = null
   private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
   private manualPose: StagePose | null = null
@@ -302,7 +307,10 @@ export class Stage {
       uCut: { value: 1 },
       uHalfN: { value: 5 },
       uTime: { value: 0 },
-      uDark: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) },
+      uDark: { value: Array.from({ length: DARKNESS.maxPatches }, () => new THREE.Vector4(0, 0, 0, 0)) },
+      uDarkCount: { value: 0 },
+      uDarkStone: { value: DARKNESS.stoneDarken },
+      uDarkGridKeep: { value: DARKNESS.gridKeep },
       uPulse: { value: 0 },
       uGrid: { value: 1 },
       uHalf: { value: 0 },
@@ -376,6 +384,7 @@ export class Stage {
 
     this.rebuildField(stone, qualityTier(this.quality).detail)
     this.rebuildDoorways(stone, look)
+    this.rebuildDarkness(stone, look)
 
     this.applyLighting(look.lighting)
 
@@ -539,6 +548,11 @@ export class Stage {
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.resizeObserver.disconnect()
 
+    if (this.darkness) {
+      this.scene.remove(this.darkness.group)
+      this.darkness.dispose()
+      this.darkness = null
+    }
     if (this.doorways) {
       this.scene.remove(this.doorways.group)
       this.doorways.dispose()
@@ -582,6 +596,29 @@ export class Stage {
     doorways.setExitState(this.exitState)
     this.doorways = doorways
     this.scene.add(doorways.group)
+  }
+
+  private rebuildDarkness(stone: Stone, look: RoomLook): void {
+    if (this.darkness) {
+      this.scene.remove(this.darkness.group)
+      this.darkness.dispose()
+      this.darkness = null
+    }
+    const rects = darknessRects(look)
+    this.uniforms.uDarkCount.value = rects.length
+    const vecs = this.uniforms.uDark.value
+    for (let i = 0; i < vecs.length; i++) {
+      const r = rects[i]
+      if (r) {
+        vecs[i].set(r.x0, r.z0, r.x1, r.z1)
+      } else {
+        vecs[i].set(0, 0, 0, 0)
+      }
+    }
+    if (rects.length === 0) return
+    const darkness = new DarknessVolumes(rects, stone.plan)
+    this.darkness = darkness
+    this.scene.add(darkness.group)
   }
 
   private disposeComposer(): void {
