@@ -45,6 +45,13 @@ export type PropMaterial =
   | 'opening'
   | 'stoneCut'
   | 'passageFloor'
+  | 'blanket'
+  | 'scratch'
+  | 'beaconLens'
+  | 'paper'
+  | 'quantum'
+  | 'paint'
+  | 'dew'
 
 export type RgbColor = [number, number, number]
 
@@ -90,6 +97,16 @@ export interface PropSpec {
   lightIntensity?: number
   /** PointLight falloff distance (when shape === 'light'). */
   lightDistance?: number
+  /** Optional opacity override for translucent props (e.g. flickering strider). */
+  opacity?: number
+  /** Exclude mesh from the GTAO G-buffer pass. */
+  noGBuffer?: boolean
+  /** World-space pivot/hinge anchor for animated rotation (e.g. flower petals, meadow flaps). */
+  pivot?: [number, number, number]
+  /** World-space horizontal facing vector for animated motion (e.g. flickering strider). */
+  facing?: [number, number, number]
+  /** Vertical [minY, maxY] travel range in world space (e.g. rising dew drops). */
+  heightRange?: [number, number]
 }
 
 type Range = [number, number]
@@ -297,7 +314,25 @@ interface PropsData {
   'inverted-overgrowth'?: InvertedOvergrowthConfig
 }
 
+interface FlavorPropsAnimData {
+  'survey-beacon'?: { blinkPattern?: number[]; blinkStep?: number; blinkOffFactor?: number }
+  'flickering-strider'?: {
+    animPeriod?: number
+    stepDistance?: number
+    invisibleShare?: number
+    fadeShare?: number
+    flickerAmp?: number
+  }
+  'breathing-runes'?: { animPeriod?: number; breathMin?: number; veinLag?: number }
+  'hanging-glass'?: { turnSpeed?: Range; bobAmplitude?: number; bobPeriod?: number }
+  'static-sparks'?: { sparkSlot?: number; sparkChance?: number }
+  'folding-flowers'?: { animPeriod?: number; foldAmplitude?: number }
+  'ceiling-grass'?: { dewHeight?: Range; dewSpeed?: number; dewFadeShare?: number }
+  'peeling-meadow'?: { animPeriod?: number; curl?: number }
+}
+
 const PROPS = map3dData.props as unknown as PropsData
+const FLAVOR_PROPS = map3dData.flavorProps as unknown as FlavorPropsAnimData
 const GOLD_COLOR = map3dData.gold.color as RgbColor
 const SHRINE_BASE_HEIGHT = map3dData.profiles['shrine-to-thils']?.height ?? 0.3
 const POOL_PROFILE_HEIGHT = map3dData.profiles['pool-of-raw-stride-energy']?.height ?? -0.18
@@ -333,9 +368,18 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   rootMat: RgbColor
   vine: RgbColor
   flowerLeaf: RgbColor
+  blanket: RgbColor
+  scratch: RgbColor
+  beaconLens: RgbColor
+  paper: RgbColor
   stone: RgbColor
   stoneCut: RgbColor
   shrineStone: RgbColor
+  quantum: RgbColor
+  quantumGlint: RgbColor
+  quantumGlow: number
+  paint: RgbColor
+  dew: RgbColor
 }
 const WAX_COLOR = PROP_MATERIALS.wax
 const BRASS_COLOR = PROP_MATERIALS.brass
@@ -358,8 +402,17 @@ const GRASS_DEEP_COLOR = PROP_MATERIALS.grassDeep
 const ROOT_MAT_COLOR = PROP_MATERIALS.rootMat
 const VINE_COLOR = PROP_MATERIALS.vine
 const FLOWER_LEAF_COLOR = PROP_MATERIALS.flowerLeaf
+const BLANKET_COLOR = PROP_MATERIALS.blanket
+const SCRATCH_COLOR = PROP_MATERIALS.scratch
+const BEACON_LENS_COLOR = PROP_MATERIALS.beaconLens
+const PAPER_COLOR = PROP_MATERIALS.paper
 const STONE_CUT_COLOR = PROP_MATERIALS.stoneCut
 const SHRINE_STONE_COLOR = PROP_MATERIALS.shrineStone
+const QUANTUM_COLOR = PROP_MATERIALS.quantum
+const QUANTUM_GLINT_COLOR = PROP_MATERIALS.quantumGlint
+const QUANTUM_GLOW = PROP_MATERIALS.quantumGlow
+const PAINT_COLOR = PROP_MATERIALS.paint
+const DEW_COLOR = PROP_MATERIALS.dew
 const OPENING_COLOR = map3dData.falseWall.openingColor as RgbColor
 
 function pieceSeed(roomSeed: number, id: string, x: number, y: number): number {
@@ -2928,6 +2981,79 @@ function sampleShrineFlicker(flicker: ShrineFlicker, speed: number, timeSec: num
   return sum
 }
 
+const WORLD_UP = new THREE.Vector3(0, 1, 0)
+const LOCAL_X = new THREE.Vector3(1, 0, 0)
+const DEFAULT_BEACON_PATTERN: readonly number[] = [1, 0, 1, 0, 1, 1, 1, 0, 0, 0]
+
+function hashSlot(index: number, slot: number): number {
+  let h = (Math.imul(index + 1, 0x9e3779b1) ^ Math.imul(slot + 1, 0x85ebca6b)) >>> 0
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b)
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+
+function smooth01(t: number): number {
+  const c = Math.min(1, Math.max(0, t))
+  return c * c * (3 - 2 * c)
+}
+
+function wrap01(v: number): number {
+  return ((v % 1) + 1) % 1
+}
+
+interface StriderAnim {
+  meshes: THREE.Mesh[]
+  basePositions: [number, number, number][]
+  material: THREE.MeshStandardMaterial
+  baseOpacity: number
+  facingX: number
+  facingZ: number
+}
+
+interface EmissiveAnim {
+  material: THREE.MeshStandardMaterial
+  baseEmissive: THREE.Color
+  lag: number
+}
+
+interface GlassAnim {
+  mesh: THREE.Mesh
+  baseQuat: THREE.Quaternion
+  baseY: number
+  speed: number
+  bobPhase: number
+}
+
+interface DewAnim {
+  mesh: THREE.Mesh
+  minY: number
+  maxY: number
+  startFrac: number
+  baseScaleX: number
+  baseScaleY: number
+  baseScaleZ: number
+}
+
+interface PeelAnim {
+  mesh: THREE.Mesh
+  baseQuat: THREE.Quaternion
+  pivotX: number
+  pivotY: number
+  pivotZ: number
+  offsetFromPivot: THREE.Vector3
+  phase: number
+}
+
+interface PetalAnim {
+  mesh: THREE.Mesh
+  baseQuat: THREE.Quaternion
+  pivotX: number
+  pivotY: number
+  pivotZ: number
+  localOffsetFromPivot: THREE.Vector3
+  phase: number
+}
+
 /** Three.js meshes and lights for terrain feature props, sharing geometries and materials and disposing all GPU resources. */
 export class TerrainProps {
   readonly group = new THREE.Group()
@@ -2937,6 +3063,18 @@ export class TerrainProps {
   private readonly lights: THREE.Light[] = []
   private readonly shrineLights: { light: THREE.PointLight; baseIntensity: number; flicker: ShrineFlicker }[] = []
   private readonly shrineFlames: { mesh: THREE.Mesh; baseScaleY: number; baseY: number; flicker: ShrineFlicker }[] = []
+  private readonly striders: StriderAnim[] = []
+  private readonly beaconLenses: EmissiveAnim[] = []
+  private readonly beaconLights: { light: THREE.PointLight; baseIntensity: number }[] = []
+  private readonly breathingRunes: EmissiveAnim[] = []
+  private readonly glassShards: GlassAnim[] = []
+  private readonly sparks: THREE.Mesh[] = []
+  private readonly sparkLights: { light: THREE.PointLight; baseIntensity: number }[] = []
+  private readonly dewDrops: DewAnim[] = []
+  private readonly meadowPeels: PeelAnim[] = []
+  private readonly flowerPetals: PetalAnim[] = []
+  private readonly scratchQuat = new THREE.Quaternion()
+  private readonly scratchVec = new THREE.Vector3()
   private disposed = false
 
   constructor(specs: readonly PropSpec[]) {
@@ -2973,7 +3111,20 @@ export class TerrainProps {
     const openingMats = new Map<string, THREE.MeshBasicMaterial>()
     const stoneCutMats = new Map<string, THREE.MeshStandardMaterial>()
     const passageFloorMats = new Map<string, THREE.MeshStandardMaterial>()
+    const blanketMats = new Map<string, THREE.MeshStandardMaterial>()
+    const paperMats = new Map<string, THREE.MeshStandardMaterial>()
+    const scratchMats = new Map<string, THREE.MeshStandardMaterial>()
+    const beaconLensMats = new Map<string, THREE.MeshStandardMaterial>()
+    const strideGhostMats = new Map<string, THREE.MeshStandardMaterial>()
+    const quantumMats = new Map<string, THREE.MeshStandardMaterial>()
+    const paintMats = new Map<string, THREE.MeshStandardMaterial>()
+    const dewMats = new Map<string, THREE.MeshStandardMaterial>()
     const shrineFlickers = new Map<string, ShrineFlicker>()
+    const striderGroups = new Map<string, StriderAnim>()
+    const flowerClusters: { sqKey: string; x: number; z: number; phase: number }[] = []
+    const glassCfg = FLAVOR_PROPS['hanging-glass']
+    const runeCfg = FLAVOR_PROPS['breathing-runes']
+    const dewCfg = FLAVOR_PROPS['ceiling-grass']
 
     const getShrineFlicker = (square: readonly [number, number]): ShrineFlicker => {
       const key = `${square[0]}:${square[1]}`
@@ -3362,12 +3513,12 @@ export class TerrainProps {
       return m
     }
 
-    const getStrideCrackleMat = (glow: number): THREE.MeshBasicMaterial => {
-      const key = glow.toFixed(4)
+    const getStrideCrackleMat = (glow: number, color: RgbColor = STRIDE_CORE_COLOR): THREE.MeshBasicMaterial => {
+      const key = `${rgbKey(color)}:${glow.toFixed(4)}`
       let m = strideCrackleMats.get(key)
       if (!m) {
         m = new THREE.MeshBasicMaterial({
-          color: srgbColor(STRIDE_CORE_COLOR).multiplyScalar(glow * 1.15),
+          color: srgbColor(color).multiplyScalar(glow * 1.15),
           blending: THREE.NormalBlending,
           toneMapped: true,
           polygonOffset: true,
@@ -3466,6 +3617,149 @@ export class TerrainProps {
       return m
     }
 
+    const getBlanketMat = (color: RgbColor = BLANKET_COLOR): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = blanketMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.94,
+          metalness: 0,
+        })
+        blanketMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getPaperMat = (color: RgbColor = PAPER_COLOR): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = paperMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.9,
+          metalness: 0,
+        })
+        paperMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getScratchMat = (color: RgbColor = SCRATCH_COLOR): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = scratchMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.88,
+          metalness: 0,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+        scratchMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getBeaconLensMat = (color: RgbColor = BEACON_LENS_COLOR, glow = 1.2): THREE.MeshStandardMaterial => {
+      const key = `${rgbKey(color)}:${glow.toFixed(4)}`
+      let m = beaconLensMats.get(key)
+      if (!m) {
+        const col = srgbColor(color)
+        m = new THREE.MeshStandardMaterial({
+          color: col,
+          emissive: col.clone().multiplyScalar(glow),
+          roughness: 0.2,
+          metalness: 0.1,
+          toneMapped: true,
+        })
+        beaconLensMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getStrideGhostMat = (
+      color: RgbColor = STRIDE_EDGE_COLOR,
+      opacity = 0.18,
+      glow = 0.35,
+    ): THREE.MeshStandardMaterial => {
+      const key = `${rgbKey(color)}:${opacity.toFixed(4)}:${glow.toFixed(4)}`
+      let m = strideGhostMats.get(key)
+      if (!m) {
+        const col = srgbColor(color)
+        m = new THREE.MeshStandardMaterial({
+          color: col,
+          emissive: col.clone().multiplyScalar(glow),
+          roughness: 0.35,
+          metalness: 0,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          toneMapped: true,
+        })
+        strideGhostMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getQuantumMat = (color: RgbColor = QUANTUM_COLOR, glow = QUANTUM_GLOW): THREE.MeshStandardMaterial => {
+      const key = `${rgbKey(color)}:${glow.toFixed(4)}`
+      let m = quantumMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          emissive: srgbColor(QUANTUM_GLINT_COLOR).multiplyScalar(glow),
+          roughness: 0.25,
+          metalness: 0.25,
+          flatShading: true,
+        })
+        quantumMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getPaintMat = (color: RgbColor = PAINT_COLOR, isFlat = false): THREE.MeshStandardMaterial => {
+      const key = `${rgbKey(color)}:${isFlat ? 1 : 0}`
+      let m = paintMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.88,
+          metalness: 0,
+          side: THREE.DoubleSide,
+          ...(isFlat ? { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 } : {}),
+        })
+        paintMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getDewMat = (color: RgbColor = DEW_COLOR): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = dewMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.14,
+          metalness: 0.1,
+          transparent: true,
+          opacity: 0.78,
+        })
+        dewMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
     const resolveMaterial = (spec: PropSpec, isFlat: boolean): THREE.Material => {
       switch (spec.material) {
         case 'gold':
@@ -3497,9 +3791,12 @@ export class TerrainProps {
         case 'glass':
           return getGlassMat()
         case 'stride':
+          if (spec.opacity !== undefined) {
+            return getStrideGhostMat(spec.color ?? STRIDE_EDGE_COLOR, spec.opacity, spec.glow ?? 0.35)
+          }
           return getStrideMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6)
         case 'strideCrackle':
-          return getStrideCrackleMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6)
+          return getStrideCrackleMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6, spec.color ?? STRIDE_CORE_COLOR)
         case 'grass':
           return getGrassMat(spec.color ?? GRASS_COLOR, spec.shape === 'ribbon')
         case 'rootMat':
@@ -3512,6 +3809,20 @@ export class TerrainProps {
           return getStoneCutMat(spec.color ?? STONE_CUT_COLOR, isFlat)
         case 'passageFloor':
           return getPassageFloorMat(spec.color ?? OPENING_COLOR)
+        case 'blanket':
+          return getBlanketMat(spec.color ?? BLANKET_COLOR)
+        case 'paper':
+          return getPaperMat(spec.color ?? PAPER_COLOR)
+        case 'scratch':
+          return getScratchMat(spec.color ?? SCRATCH_COLOR)
+        case 'beaconLens':
+          return getBeaconLensMat(spec.color ?? BEACON_LENS_COLOR, spec.glow ?? 1.2)
+        case 'quantum':
+          return getQuantumMat(spec.color ?? QUANTUM_COLOR, spec.glow ?? QUANTUM_GLOW)
+        case 'paint':
+          return getPaintMat(spec.color ?? PAINT_COLOR, isFlat)
+        case 'dew':
+          return getDewMat(spec.color ?? DEW_COLOR)
         default:
           return getBasaltMat(spec.color ?? PROP_MATERIALS.stone)
       }
@@ -3535,6 +3846,10 @@ export class TerrainProps {
             baseIntensity: light.intensity,
             flicker: getShrineFlicker(spec.square),
           })
+        } else if (spec.id === 'survey-beacon') {
+          this.beaconLights.push({ light, baseIntensity: light.intensity })
+        } else if (spec.id === 'static-sparks') {
+          this.sparkLights.push({ light, baseIntensity: light.intensity })
         }
         this.group.add(light)
         continue
@@ -3548,17 +3863,84 @@ export class TerrainProps {
       const isGlow =
         spec.material === 'flame' ||
         spec.material === 'stride' ||
-        spec.material === 'strideCrackle'
-      const material = resolveMaterial(spec, isFlat)
+        spec.material === 'strideCrackle' ||
+        spec.material === 'beaconLens'
+      const resolvedMaterial = resolveMaterial(spec, isFlat)
+      let meshMaterial = resolvedMaterial
+      let striderEntry: StriderAnim | null = null
+
+      if (spec.part === 'strider-body') {
+        const sqKey = `${spec.square[0]}:${spec.square[1]}`
+        striderEntry = striderGroups.get(sqKey) ?? null
+        if (!striderEntry) {
+          const cloned = resolvedMaterial.clone()
+          this.materials.push(cloned)
+          if (cloned instanceof THREE.MeshStandardMaterial) {
+            let fx = 0
+            let fz = 1
+            if (spec.facing) {
+              const len = Math.hypot(spec.facing[0], spec.facing[2])
+              if (len > 1e-6) {
+                fx = spec.facing[0] / len
+                fz = spec.facing[2] / len
+              }
+            } else {
+              this.scratchQuat.setFromEuler(new THREE.Euler(spec.rotation[0], spec.rotation[1], spec.rotation[2]))
+              this.scratchVec.set(0, 0, 1).applyQuaternion(this.scratchQuat)
+              const len = Math.hypot(this.scratchVec.x, this.scratchVec.z)
+              if (len > 1e-6) {
+                fx = this.scratchVec.x / len
+                fz = this.scratchVec.z / len
+              }
+            }
+            striderEntry = {
+              meshes: [],
+              basePositions: [],
+              material: cloned,
+              baseOpacity: cloned.opacity,
+              facingX: fx,
+              facingZ: fz,
+            }
+            striderGroups.set(sqKey, striderEntry)
+            this.striders.push(striderEntry)
+          }
+        }
+        if (striderEntry) {
+          meshMaterial = striderEntry.material
+        }
+      } else if (spec.part === 'beacon-lens') {
+        const cloned = resolvedMaterial.clone()
+        this.materials.push(cloned)
+        meshMaterial = cloned
+        if (cloned instanceof THREE.MeshStandardMaterial) {
+          this.beaconLenses.push({
+            material: cloned,
+            baseEmissive: cloned.emissive.clone(),
+            lag: 0,
+          })
+        }
+      } else if (spec.part === 'rune-breath') {
+        const cloned = resolvedMaterial.clone()
+        this.materials.push(cloned)
+        meshMaterial = cloned
+        if (cloned instanceof THREE.MeshStandardMaterial) {
+          this.breathingRunes.push({
+            material: cloned,
+            baseEmissive: cloned.emissive.clone(),
+            lag: spec.shape === 'glyph' ? 0 : (runeCfg?.veinLag ?? 0.45),
+          })
+        }
+      }
 
       if (spec.shape === 'glyph') {
         const glyphGroup = new THREE.Group()
+        glyphGroup.name = spec.part
         glyphGroup.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
         glyphGroup.rotation.set(spec.rotation[0], spec.rotation[1], spec.rotation[2])
         glyphGroup.userData.noGBuffer = true
         const box = getBoxGeom()
         for (const stroke of spec.strokes ?? []) {
-          const strokeMesh = new THREE.Mesh(box, material)
+          const strokeMesh = new THREE.Mesh(box, meshMaterial)
           strokeMesh.position.set(stroke.offset[0], stroke.offset[1], stroke.offset[2])
           strokeMesh.rotation.set(stroke.rotation[0], stroke.rotation[1], stroke.rotation[2])
           strokeMesh.scale.set(stroke.size[0], stroke.size[1], stroke.size[2])
@@ -3646,7 +4028,7 @@ export class TerrainProps {
         }
       }
 
-      const mesh = new THREE.Mesh(geometry, material)
+      const mesh = new THREE.Mesh(geometry, meshMaterial)
       if (spec.shape === 'tube' || spec.shape === 'ribbon') {
         mesh.position.set(0, 0, 0)
         mesh.rotation.set(0, 0, 0)
@@ -3656,7 +4038,8 @@ export class TerrainProps {
       }
       mesh.scale.set(scale[0], scale[1], scale[2])
 
-      if (isGlow || spec.material === 'opening') {
+      mesh.name = spec.part
+      if (isGlow || spec.material === 'opening' || spec.noGBuffer) {
         mesh.castShadow = false
         mesh.receiveShadow = false
         mesh.userData.noGBuffer = true
@@ -3664,6 +4047,9 @@ export class TerrainProps {
         mesh.castShadow = false
         mesh.receiveShadow = true
         mesh.userData.noGBuffer = true
+      } else if (spec.material === 'scratch') {
+        mesh.castShadow = false
+        mesh.receiveShadow = true
       } else {
         mesh.castShadow = true
         mesh.receiveShadow = true
@@ -3678,13 +4064,106 @@ export class TerrainProps {
         })
       }
 
+      if (striderEntry) {
+        striderEntry.meshes.push(mesh)
+        striderEntry.basePositions.push([spec.centre[0], spec.centre[1], spec.centre[2]])
+      } else if (spec.part === 'glass-turn') {
+        const rnd = seeded(pieceSeed(this.glassShards.length, spec.id, spec.square[0], spec.square[1]))
+        const dir = rnd() < 0.5 ? 1 : -1
+        const speed = dir * randRange(rnd, glassCfg?.turnSpeed ?? [0.15, 0.35])
+        this.glassShards.push({
+          mesh,
+          baseQuat: mesh.quaternion.clone(),
+          baseY: spec.centre[1],
+          speed,
+          bobPhase: rnd() * Math.PI * 2,
+        })
+      } else if (spec.part === 'spark') {
+        this.sparks.push(mesh)
+      } else if (spec.part === 'dew') {
+        const hy = spec.size[1] * 0.5
+        const dewRange = dewCfg?.dewHeight ?? [0.3, 1.8]
+        const defaultSpan = Math.max(0.05, dewRange[1] - dewRange[0] - spec.size[1])
+        let minY: number
+        let maxY: number
+        if (spec.heightRange) {
+          minY = spec.heightRange[0]
+          maxY = spec.heightRange[1]
+        } else if (spec.centre[1] >= dewRange[0] + hy && spec.centre[1] <= dewRange[1] - hy) {
+          minY = dewRange[0] + hy
+          maxY = dewRange[1] - hy
+        } else {
+          minY = spec.centre[1] - defaultSpan * 0.5
+          maxY = spec.centre[1] + defaultSpan * 0.5
+        }
+        const span = Math.max(1e-4, maxY - minY)
+        this.dewDrops.push({
+          mesh,
+          minY,
+          maxY,
+          startFrac: Math.min(1, Math.max(0, (spec.centre[1] - minY) / span)),
+          baseScaleX: scale[0],
+          baseScaleY: scale[1],
+          baseScaleZ: scale[2],
+        })
+      } else if (spec.part === 'meadow-peel') {
+        const [px, py, pz] = spec.pivot ?? spec.centre
+        const rnd = seeded(pieceSeed(this.meadowPeels.length, spec.id, spec.square[0], spec.square[1]))
+        this.meadowPeels.push({
+          mesh,
+          baseQuat: mesh.quaternion.clone(),
+          pivotX: px,
+          pivotY: py,
+          pivotZ: pz,
+          offsetFromPivot: new THREE.Vector3(spec.centre[0] - px, spec.centre[1] - py, spec.centre[2] - pz),
+          phase: rnd() * Math.PI * 2,
+        })
+      } else if (spec.part === 'flower-petal') {
+        const [px, py, pz] = spec.pivot ?? spec.centre
+        const sqKey = `${spec.square[0]}:${spec.square[1]}`
+        let cluster = flowerClusters.find((c) => c.sqKey === sqKey && Math.hypot(px - c.x, pz - c.z) < 0.04)
+        if (!cluster) {
+          const rnd = seeded(pieceSeed(flowerClusters.length, spec.id, spec.square[0], spec.square[1]))
+          cluster = { sqKey, x: px, z: pz, phase: rnd() * Math.PI * 2 }
+          flowerClusters.push(cluster)
+        }
+        const baseQuat = mesh.quaternion.clone()
+        const localOffsetFromPivot = new THREE.Vector3(
+          spec.centre[0] - px,
+          spec.centre[1] - py,
+          spec.centre[2] - pz,
+        ).applyQuaternion(this.scratchQuat.copy(baseQuat).invert())
+        this.flowerPetals.push({
+          mesh,
+          baseQuat,
+          pivotX: px,
+          pivotY: py,
+          pivotZ: pz,
+          localOffsetFromPivot,
+          phase: cluster.phase,
+        })
+      }
+
       this.group.add(mesh)
     }
   }
 
-  /** Advance animated prop state (shrine candle flicker); returns true when anything animates. */
+  /** Advance animated prop state (shrine flicker and flavor props); returns true when anything animates. */
   update(timeSec: number): boolean {
     if (this.disposed) return false
+    let animated = this.updateShrine(timeSec)
+    if (this.updateStriders(timeSec)) animated = true
+    if (this.updateBeacon(timeSec)) animated = true
+    if (this.updateBreathingRunes(timeSec)) animated = true
+    if (this.updateGlassShards(timeSec)) animated = true
+    if (this.updateSparks(timeSec)) animated = true
+    if (this.updateDewDrops(timeSec)) animated = true
+    if (this.updateMeadowPeels(timeSec)) animated = true
+    if (this.updateFlowerPetals(timeSec)) animated = true
+    return animated
+  }
+
+  private updateShrine(timeSec: number): boolean {
     if (this.shrineLights.length === 0 && this.shrineFlames.length === 0) return false
     const shrineCfg = PROPS['shrine-to-thils']
     const amount = shrineCfg?.flickerAmount ?? 0.18
@@ -3705,6 +4184,175 @@ export class TerrainProps {
     return true
   }
 
+  private updateStriders(timeSec: number): boolean {
+    if (this.striders.length === 0) return false
+    const cfg = FLAVOR_PROPS['flickering-strider']
+    const period = cfg?.animPeriod ?? 4.5
+    const stepDist = cfg?.stepDistance ?? 0.12
+    const invisShare = cfg?.invisibleShare ?? 0.3
+    const fadeShare = cfg?.fadeShare ?? 0.12
+    const flickerAmp = cfg?.flickerAmp ?? 0.16
+
+    const visibleShare = Math.max(0.05, 1 - invisShare)
+    const u = wrap01(timeSec / period)
+    const uShifted = wrap01(u + fadeShare)
+
+    let env = 0
+    let stepFrac = 0
+    if (uShifted < fadeShare) {
+      env = smooth01(uShifted / fadeShare)
+      stepFrac = 0
+    } else if (uShifted < visibleShare) {
+      const fadeOutStart = Math.max(fadeShare, visibleShare - fadeShare)
+      env = uShifted <= fadeOutStart ? 1 : 1 - smooth01((uShifted - fadeOutStart) / Math.max(1e-4, visibleShare - fadeOutStart))
+      stepFrac = (uShifted - fadeShare) / Math.max(1e-4, visibleShare - fadeShare)
+    }
+
+    const wave =
+      0.6 * Math.sin(2 * Math.PI * 7.3 * timeSec + Math.PI * 0.5) +
+      0.4 * Math.sin(2 * Math.PI * 11.9 * timeSec + Math.PI * 0.5)
+    const flicker = 1 - flickerAmp * 0.5 * (1 - wave)
+    const step = stepDist * stepFrac
+
+    for (const entry of this.striders) {
+      entry.material.opacity = Math.min(entry.baseOpacity, entry.baseOpacity * env * flicker)
+      const dx = entry.facingX * step
+      const dz = entry.facingZ * step
+      for (let i = 0; i < entry.meshes.length; i++) {
+        const base = entry.basePositions[i]
+        entry.meshes[i].position.set(base[0] + dx, base[1], base[2] + dz)
+      }
+    }
+    return true
+  }
+
+  private updateBeacon(timeSec: number): boolean {
+    if (this.beaconLenses.length === 0 && this.beaconLights.length === 0) return false
+    const cfg = FLAVOR_PROPS['survey-beacon']
+    const pattern = cfg?.blinkPattern && cfg.blinkPattern.length > 0 ? cfg.blinkPattern : DEFAULT_BEACON_PATTERN
+    const stepSec = cfg?.blinkStep ?? 0.35
+    const offFactor = cfg?.blinkOffFactor ?? 0.15
+    const rawStep = Math.floor(timeSec / stepSec)
+    const idx = ((rawStep % pattern.length) + pattern.length) % pattern.length
+    const factor = pattern[idx] ? 1 : offFactor
+
+    for (const lens of this.beaconLenses) {
+      lens.material.emissive.copy(lens.baseEmissive).multiplyScalar(factor)
+    }
+    for (const entry of this.beaconLights) {
+      entry.light.intensity = entry.baseIntensity * factor
+    }
+    return true
+  }
+
+  private updateBreathingRunes(timeSec: number): boolean {
+    if (this.breathingRunes.length === 0) return false
+    const cfg = FLAVOR_PROPS['breathing-runes']
+    const period = cfg?.animPeriod ?? 5.0
+    const minFactor = cfg?.breathMin ?? 0.45
+    const omega = (2 * Math.PI) / period
+
+    for (const entry of this.breathingRunes) {
+      const wave = 0.5 + 0.5 * Math.sin(omega * timeSec - entry.lag)
+      const factor = minFactor + (1 - minFactor) * wave
+      entry.material.emissive.copy(entry.baseEmissive).multiplyScalar(factor)
+    }
+    return true
+  }
+
+  private updateGlassShards(timeSec: number): boolean {
+    if (this.glassShards.length === 0) return false
+    const cfg = FLAVOR_PROPS['hanging-glass']
+    const bobAmp = cfg?.bobAmplitude ?? 0.015
+    const bobPeriod = cfg?.bobPeriod ?? 4.2
+    const omega = (2 * Math.PI) / bobPeriod
+
+    for (const entry of this.glassShards) {
+      this.scratchQuat.setFromAxisAngle(WORLD_UP, entry.speed * timeSec)
+      entry.mesh.quaternion.copy(this.scratchQuat).multiply(entry.baseQuat)
+      entry.mesh.position.y = entry.baseY + bobAmp * Math.sin(omega * timeSec + entry.bobPhase)
+    }
+    return true
+  }
+
+  private updateSparks(timeSec: number): boolean {
+    if (this.sparks.length === 0 && this.sparkLights.length === 0) return false
+    const cfg = FLAVOR_PROPS['static-sparks']
+    const slotSec = cfg?.sparkSlot ?? 0.12
+    const chance = cfg?.sparkChance ?? 0.25
+    const slot = Math.floor(timeSec / slotSec)
+
+    let visibleCount = 0
+    for (let i = 0; i < this.sparks.length; i++) {
+      const vis = hashSlot(i, slot) < chance
+      this.sparks[i].visible = vis
+      if (vis) visibleCount++
+    }
+    const share = this.sparks.length > 0 ? visibleCount / this.sparks.length : 0
+    for (const entry of this.sparkLights) {
+      entry.light.intensity = entry.baseIntensity * share
+    }
+    return true
+  }
+
+  private updateDewDrops(timeSec: number): boolean {
+    if (this.dewDrops.length === 0) return false
+    const cfg = FLAVOR_PROPS['ceiling-grass']
+    const speed = cfg?.dewSpeed ?? 0.12
+    const fadeShare = cfg?.dewFadeShare ?? 0.15
+
+    for (const entry of this.dewDrops) {
+      const span = Math.max(1e-4, entry.maxY - entry.minY)
+      const u = wrap01(entry.startFrac + (speed * timeSec) / span)
+      entry.mesh.position.y = entry.minY + u * span
+      const fade = smooth01(u / fadeShare) * smooth01((1 - u) / fadeShare)
+      entry.mesh.scale.set(entry.baseScaleX * fade, entry.baseScaleY * fade, entry.baseScaleZ * fade)
+    }
+    return true
+  }
+
+  private updateMeadowPeels(timeSec: number): boolean {
+    if (this.meadowPeels.length === 0) return false
+    const cfg = FLAVOR_PROPS['peeling-meadow']
+    const period = cfg?.animPeriod ?? 7.0
+    const curl = cfg?.curl ?? 0.25
+    const omega = (2 * Math.PI) / period
+
+    for (const entry of this.meadowPeels) {
+      const angle = curl * Math.sin(omega * timeSec + entry.phase)
+      this.scratchQuat.setFromAxisAngle(WORLD_UP, angle)
+      entry.mesh.quaternion.copy(this.scratchQuat).multiply(entry.baseQuat)
+      this.scratchVec.copy(entry.offsetFromPivot).applyQuaternion(this.scratchQuat)
+      entry.mesh.position.set(
+        entry.pivotX + this.scratchVec.x,
+        entry.pivotY + this.scratchVec.y,
+        entry.pivotZ + this.scratchVec.z,
+      )
+    }
+    return true
+  }
+
+  private updateFlowerPetals(timeSec: number): boolean {
+    if (this.flowerPetals.length === 0) return false
+    const cfg = FLAVOR_PROPS['folding-flowers']
+    const period = cfg?.animPeriod ?? 9.0
+    const foldAmp = cfg?.foldAmplitude ?? 0.3
+    const omega = (2 * Math.PI) / period
+
+    for (const entry of this.flowerPetals) {
+      const delta = foldAmp * Math.sin(omega * timeSec + entry.phase)
+      this.scratchQuat.setFromAxisAngle(LOCAL_X, delta)
+      entry.mesh.quaternion.copy(entry.baseQuat).multiply(this.scratchQuat)
+      this.scratchVec.copy(entry.localOffsetFromPivot).applyQuaternion(entry.mesh.quaternion)
+      entry.mesh.position.set(
+        entry.pivotX + this.scratchVec.x,
+        entry.pivotY + this.scratchVec.y,
+        entry.pivotZ + this.scratchVec.z,
+      )
+    }
+    return true
+  }
+
   /** Free all shared geometries, materials, textures, and lights. */
   dispose(): void {
     if (this.disposed) return
@@ -3720,5 +4368,15 @@ export class TerrainProps {
     this.lights.length = 0
     this.shrineLights.length = 0
     this.shrineFlames.length = 0
+    this.striders.length = 0
+    this.beaconLenses.length = 0
+    this.beaconLights.length = 0
+    this.breathingRunes.length = 0
+    this.glassShards.length = 0
+    this.sparks.length = 0
+    this.sparkLights.length = 0
+    this.dewDrops.length = 0
+    this.meadowPeels.length = 0
+    this.flowerPetals.length = 0
   }
 }

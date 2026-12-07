@@ -32,6 +32,25 @@ export interface DoorwaySpec {
   inscription: string
 }
 
+export interface PlaqueSpec {
+  side: Door['side']
+  /** Unit XZ direction the plaque faces (into the room, down the climb). */
+  normal: Vec2Tuple
+  /** Unit XZ direction along the wall (left-to-right when viewed from inside the room). */
+  axis: Vec2Tuple
+  floor: number
+  centre: Vec3Tuple
+  slab: DoorwayBox
+  borders: DoorwayBox[]
+  light: {
+    position: Vec3Tuple
+    color: Vec3Tuple
+    intensity: number
+    distance: number
+  }
+  inscription: string
+}
+
 interface DoorwaysConfig {
   lintelHeight: number
   lintelThickness: number
@@ -61,7 +80,26 @@ interface DoorwaysConfig {
   dmMarkerGlow: number
 }
 
+interface PlaqueConfig {
+  size: Vec3Tuple
+  proud: number
+  centreHeight: number
+  doorClearance: number
+  borderWidth: number
+  borderDepth: number
+  plaqueSalt: number
+  runeTexture: [number, number]
+  runeStroke: number
+  glow: number
+  color: Vec3Tuple
+  lightColor: Vec3Tuple
+  lightIntensity: number
+  lightDistance: number
+  lightOffset: number
+}
+
 const DOORWAYS = map3dData.doorways as unknown as DoorwaysConfig
+const PLAQUE = map3dData.plaque as unknown as PlaqueConfig
 const SIDE_COLOR = map3dData.faces.sideColor as Vec3Tuple
 
 const INNER_WALL_OFFSET = 0.5
@@ -90,6 +128,7 @@ const RUNE_GROOVE_THRESHOLD = 0.45
 const RUNE_GROOVE_DARKEN = 0.25
 const RUNE_CORE_THRESHOLD = RUNE_GROOVE_THRESHOLD * 0.4
 const REVEALED_RUNE_GLOW_CAP = 0.9
+const LINTEL_VISIBLE_WIDTH = 1.05
 
 function hashUnit(seed: number, exit: number, salt: number): number {
   let h = (Math.imul(seed | 0, 0x9e3779b1) ^ Math.imul(exit | 0, 0x85ebca77) ^ Math.imul(salt | 0, 0x2c1b3c6d)) | 0
@@ -108,6 +147,19 @@ function sideBasis(side: Door['side']): { normal: Vec2Tuple; axis: Vec2Tuple } {
       return { normal: [1, 0], axis: [0, 1] }
     case 'west':
       return { normal: [-1, 0], axis: [0, -1] }
+  }
+}
+
+function oppositeSide(side: Door['side']): Door['side'] {
+  switch (side) {
+    case 'north':
+      return 'south'
+    case 'south':
+      return 'north'
+    case 'east':
+      return 'west'
+    case 'west':
+      return 'east'
   }
 }
 
@@ -333,6 +385,158 @@ export function doorwayLayout(plan: Plan, seed: number): DoorwaySpec[] {
   })
 }
 
+/** Pure, deterministic layout for the stair-top carved rune plaque, or null if none fits. */
+export function plaqueLayout(plan: Plan, seed: number): PlaqueSpec | null {
+  if (!plan.stairRise || plan.n < 3) return null
+
+  const n = plan.n
+  const half = n / 2
+  const side = oppositeSide(plan.entrySide)
+  const { normal: outNormal, axis } = sideBasis(side)
+  const normal: Vec2Tuple = [-outNormal[0], -outNormal[1]]
+  const isNS = side === 'north' || side === 'south'
+  const wallFixed = side === 'north' || side === 'west' ? 0 : n - 1
+  const floorFixed = side === 'north' || side === 'west' ? 1 : n - 2
+  const faceFixed = side === 'north' || side === 'west' ? -half + 1 : half - 1
+
+  let stairSum = 0
+  let stairCount = 0
+  for (let i = 1; i < n - 1; i++) {
+    const innerSq = isNS ? plan.sq[floorFixed * n + i] : plan.sq[i * n + floorFixed]
+    if (innerSq?.stair) {
+      stairSum += i - half + 0.5
+      stairCount++
+    }
+  }
+  if (stairCount === 0) {
+    for (let gy = 1; gy < n - 1; gy++) {
+      for (let gx = 1; gx < n - 1; gx++) {
+        if (plan.sq[gy * n + gx]?.stair) {
+          stairSum += (isNS ? gx : gy) - half + 0.5
+          stairCount++
+        }
+      }
+    }
+  }
+  const targetU = stairCount > 0 ? stairSum / stairCount : 0
+
+  const [plaqueW, plaqueH, plaqueD] = PLAQUE.size
+  const halfW = plaqueW * 0.5
+  type Span = [number, number]
+
+  const wallSpans: Span[] = []
+  let spanStart: number | null = null
+  for (let i = 1; i < n - 1; i++) {
+    const wallSq = isNS ? plan.sq[wallFixed * n + i] : plan.sq[i * n + wallFixed]
+    const innerSq = isNS ? plan.sq[floorFixed * n + i] : plan.sq[i * n + floorFixed]
+    const ok = wallSq?.kind === 'wall' && innerSq?.kind === 'floor'
+    const lo = i - half
+    if (ok) {
+      if (spanStart === null) spanStart = lo
+    } else if (spanStart !== null) {
+      wallSpans.push([spanStart, lo])
+      spanStart = null
+    }
+  }
+  if (spanStart !== null) wallSpans.push([spanStart, n - 1 - half])
+
+  let centreSpans: Span[] = []
+  for (const [lo, hi] of wallSpans) {
+    const cLo = lo + halfW
+    const cHi = hi - halfW
+    if (cLo <= cHi + 1e-9) centreSpans.push([cLo, cHi])
+  }
+
+  const doorHalfSpan = 0.5 + Math.max(DOORWAYS.lintelOverhang, DOORWAYS.jambWidth)
+  const forbidHalf = doorHalfSpan + halfW + PLAQUE.doorClearance
+  for (const door of plan.doors) {
+    if (door.side !== side) continue
+    const doorU = (isNS ? door.x : door.y) - half + 0.5
+    const exclLo = doorU - forbidHalf
+    const exclHi = doorU + forbidHalf
+    const next: Span[] = []
+    for (const [lo, hi] of centreSpans) {
+      if (exclHi <= lo || exclLo >= hi) {
+        next.push([lo, hi])
+      } else {
+        if (lo < exclLo - 1e-9) next.push([lo, exclLo])
+        if (exclHi < hi - 1e-9) next.push([exclHi, hi])
+      }
+    }
+    centreSpans = next
+  }
+
+  if (centreSpans.length === 0) return null
+
+  let bestU = 0
+  let bestDist = Infinity
+  for (const [lo, hi] of centreSpans) {
+    const candU = Math.max(lo, Math.min(hi, targetU))
+    const dist = Math.abs(candU - targetU)
+    if (dist < bestDist - 1e-9) {
+      bestDist = dist
+      bestU = candU
+    }
+  }
+
+  const iMin = Math.max(1, Math.floor(bestU - halfW + half + 1e-6))
+  const iMax = Math.min(n - 2, Math.floor(bestU + halfW + half - 1e-6))
+  let floor = -Infinity
+  for (let i = iMin; i <= iMax; i++) {
+    const innerSq = isNS ? plan.sq[floorFixed * n + i] : plan.sq[i * n + floorFixed]
+    if (innerSq) floor = Math.max(floor, innerSq.h)
+  }
+  if (!Number.isFinite(floor)) floor = 0
+
+  const faceX = isNS ? bestU : faceFixed
+  const faceZ = isNS ? faceFixed : bestU
+  const cy = floor + PLAQUE.centreHeight
+  const slabOffset = PLAQUE.proud - plaqueD * 0.5
+  const centre: Vec3Tuple = [
+    faceX + normal[0] * slabOffset,
+    cy,
+    faceZ + normal[1] * slabOffset,
+  ]
+
+  const slab: DoorwayBox = {
+    centre,
+    size: worldSize(axis, normal, plaqueW, plaqueH, plaqueD),
+  }
+
+  const bw = PLAQUE.borderWidth
+  const bd = PLAQUE.borderDepth
+  const bx = faceX + normal[0] * PLAQUE.proud
+  const bz = faceZ + normal[1] * PLAQUE.proud
+  const horizSize = worldSize(axis, normal, plaqueW, bw, bd)
+  const vertSize = worldSize(axis, normal, bw, plaqueH - 2 * bw, bd)
+  const yOffset = (plaqueH - bw) * 0.5
+  const xOffset = (plaqueW - bw) * 0.5
+  const borders: DoorwayBox[] = [
+    { centre: [bx, cy + yOffset, bz], size: horizSize },
+    { centre: [bx, cy - yOffset, bz], size: horizSize },
+    { centre: [bx - axis[0] * xOffset, cy, bz - axis[1] * xOffset], size: vertSize },
+    { centre: [bx + axis[0] * xOffset, cy, bz + axis[1] * xOffset], size: vertSize },
+  ]
+
+  const lightOffset = PLAQUE.proud + PLAQUE.lightOffset
+  return {
+    side,
+    normal,
+    axis,
+    floor,
+    centre,
+    slab,
+    borders,
+    light: {
+      position: [faceX + normal[0] * lightOffset, cy, faceZ + normal[1] * lightOffset],
+      color: [...PLAQUE.lightColor],
+      intensity: PLAQUE.lightIntensity,
+      distance: PLAQUE.lightDistance,
+    },
+    inscription: inscriptionFor(seed, PLAQUE.plaqueSalt),
+  }
+}
+
 interface DoorwayEntry {
   spec: DoorwaySpec
   lintelMesh: THREE.Mesh
@@ -348,6 +552,29 @@ interface DoorwayEntry {
   runeGlowUniform: THREE.IUniform<number>
   cutAway: boolean
   revealActive: boolean
+}
+
+interface PlaqueEntry {
+  spec: PlaqueSpec
+  slabMesh: THREE.Mesh
+  borderMeshes: THREE.Mesh[]
+  light: THREE.PointLight
+  runeMat: THREE.MeshStandardMaterial
+  runeTex: THREE.DataTexture
+  cutAway: boolean
+}
+
+function makeRuneTexture(text: string, [texW, texH]: [number, number], stroke: number): THREE.DataTexture {
+  const mask = runeMask(text, texW, texH, stroke)
+  const tex = new THREE.DataTexture(mask, texW, texH, THREE.RedFormat, THREE.UnsignedByteType)
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.flipY = false
+  tex.needsUpdate = true
+  return tex
 }
 
 const BASALT_VERTEX_PREAMBLE = /* glsl */ `
@@ -408,8 +635,11 @@ export function makeBasaltMaterial(color?: THREE.Color): THREE.MeshStandardMater
 function makeRuneMaterial(
   runeTex: THREE.DataTexture,
   axis: Vec2Tuple,
-  lintelLength: number,
-  lintelThickness: number,
+  boxWidth: number,
+  boxHeight: number,
+  visibleWidth: number,
+  visibleHeight: number,
+  borderGrooveScale: number,
   runeColorUniform: THREE.IUniform<THREE.Vector3>,
   runeGlowUniform: THREE.IUniform<number>,
 ): THREE.MeshStandardMaterial {
@@ -422,13 +652,15 @@ function makeRuneMaterial(
   const uniforms: Record<string, THREE.IUniform> = {
     uRuneTex: { value: runeTex },
     uRuneAxis: { value: new THREE.Vector2(axis[0], axis[1]) },
-    uLintelLength: { value: lintelLength },
-    uLintelThickness: { value: lintelThickness },
+    uLintelLength: { value: boxWidth },
+    uLintelThickness: { value: boxHeight },
+    uRuneVisibleSize: { value: new THREE.Vector2(visibleWidth, visibleHeight) },
+    uBorderGrooveScale: { value: borderGrooveScale },
     uRuneColor: runeColorUniform,
     uRuneGlow: runeGlowUniform,
   }
 
-  mat.customProgramCacheKey = () => 'basalt-lintel-rune-v2'
+  mat.customProgramCacheKey = () => 'basalt-lintel-rune-v3'
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms)
     s.vertexShader =
@@ -452,6 +684,8 @@ varying vec2 vRuneUv;
 uniform sampler2D uRuneTex;
 uniform float uLintelLength;
 uniform float uLintelThickness;
+uniform vec2 uRuneVisibleSize;
+uniform float uBorderGrooveScale;
 uniform vec3 uRuneColor;
 uniform float uRuneGlow;
 varying vec2 vRuneUv;
@@ -466,11 +700,14 @@ varying vec2 vRuneUv;
   float borderFw = max(fwidth(borderDist), 1e-4);
   float borderEdge0 = max(0.0, ${LINTEL_BORDER_HALF_WIDTH.toFixed(3)} - borderFw);
   float borderEdge1 = max(borderEdge0 + 1e-4, ${LINTEL_BORDER_HALF_WIDTH.toFixed(3)} + borderFw);
-  float borderGroove = 1.0 - smoothstep(borderEdge0, borderEdge1, abs(borderDist - ${LINTEL_BORDER_INSET.toFixed(2)}));
+  float borderGroove = (1.0 - smoothstep(borderEdge0, borderEdge1, abs(borderDist - ${LINTEL_BORDER_INSET.toFixed(2)}))) * uBorderGrooveScale;
   diffuseColor.rgb *= mix(1.0, ${LINTEL_BORDER_DARKEN.toFixed(2)}, borderGroove);
 
-  // Fit the inscription to the visible opening; the lintel ends sit inside the walls.
-  vec2 runeUv = vec2((vRuneUv.x - 0.5) * uLintelLength / 1.05 + 0.5, vRuneUv.y);
+  // Fit the inscription to the visible opening or framed face.
+  vec2 runeUv = vec2(
+    (vRuneUv.x - 0.5) * uLintelLength / uRuneVisibleSize.x + 0.5,
+    (vRuneUv.y - 0.5) * uLintelThickness / uRuneVisibleSize.y + 0.5
+  );
   float runeDist = texture2D(uRuneTex, clamp(runeUv, 0.0, 1.0)).r;
   float runeFw = max(fwidth(runeDist), 1e-4);
   float runeEdge0 = max(0.0, ${RUNE_GROOVE_THRESHOLD.toFixed(2)} - runeFw);
@@ -624,10 +861,11 @@ function buildSpillSheet(
   return mesh
 }
 
-/** Three.js doorway meshes, carved runes, warm lamps, and exit-state controls for a Plan. */
+/** Three.js doorway meshes, stair rune plaque, carved runes, warm lamps, and exit-state controls for a Plan. */
 export class Doorways {
   readonly group = new THREE.Group()
   private readonly entries: DoorwayEntry[] = []
+  private plaque: PlaqueEntry | null = null
   private readonly geometries: THREE.BufferGeometry[] = []
   private readonly basaltMaterial: THREE.MeshStandardMaterial
   private readonly revealMaterial: THREE.ShaderMaterial
@@ -647,20 +885,11 @@ export class Doorways {
     spillGeometry.rotateX(-Math.PI / 2)
     this.geometries.push(spillGeometry)
 
-    const [texW, texH] = DOORWAYS.inscriptionTexture
     const lintelLength = 1 + 2 * DOORWAYS.lintelOverhang
     const specs = doorwayLayout(plan, seed)
 
     for (const spec of specs) {
-      const mask = runeMask(spec.inscription, texW, texH, DOORWAYS.inscriptionStroke)
-      const runeTex = new THREE.DataTexture(mask, texW, texH, THREE.RedFormat, THREE.UnsignedByteType)
-      runeTex.minFilter = THREE.LinearFilter
-      runeTex.magFilter = THREE.LinearFilter
-      runeTex.generateMipmaps = false
-      runeTex.wrapS = THREE.ClampToEdgeWrapping
-      runeTex.wrapT = THREE.ClampToEdgeWrapping
-      runeTex.flipY = false
-      runeTex.needsUpdate = true
+      const runeTex = makeRuneTexture(spec.inscription, DOORWAYS.inscriptionTexture, DOORWAYS.inscriptionStroke)
 
       const runeColorUniform: THREE.IUniform<THREE.Vector3> = {
         value: new THREE.Vector3(
@@ -676,6 +905,9 @@ export class Doorways {
         spec.axis,
         lintelLength,
         DOORWAYS.lintelThickness,
+        LINTEL_VISIBLE_WIDTH,
+        DOORWAYS.lintelThickness,
+        1.0,
         runeColorUniform,
         runeGlowUniform,
       )
@@ -754,6 +986,67 @@ export class Doorways {
         revealActive: false,
       })
     }
+
+    const plaqueSpec = plaqueLayout(plan, seed)
+    if (plaqueSpec) {
+      const runeTex = makeRuneTexture(plaqueSpec.inscription, PLAQUE.runeTexture, PLAQUE.runeStroke)
+      const runeColorUniform: THREE.IUniform<THREE.Vector3> = {
+        value: new THREE.Vector3(PLAQUE.color[0], PLAQUE.color[1], PLAQUE.color[2]),
+      }
+      const runeGlowUniform: THREE.IUniform<number> = { value: PLAQUE.glow }
+      const runeMat = makeRuneMaterial(
+        runeTex,
+        plaqueSpec.axis,
+        PLAQUE.size[0],
+        PLAQUE.size[1],
+        PLAQUE.size[0] - 2 * PLAQUE.borderWidth,
+        PLAQUE.size[1] - 2 * PLAQUE.borderWidth,
+        0.0,
+        runeColorUniform,
+        runeGlowUniform,
+      )
+
+      const slabMats: THREE.Material[] = [
+        this.basaltMaterial,
+        this.basaltMaterial,
+        this.basaltMaterial,
+        this.basaltMaterial,
+        this.basaltMaterial,
+        this.basaltMaterial,
+      ]
+      slabMats[roomFaceIndex(plaqueSpec.side)] = runeMat
+
+      const slabMesh = makeBoxMesh(plaqueSpec.slab, slabMats)
+      this.geometries.push(slabMesh.geometry)
+      this.group.add(slabMesh)
+
+      const borderMeshes: THREE.Mesh[] = []
+      for (const border of plaqueSpec.borders) {
+        const borderMesh = makeBoxMesh(border, this.basaltMaterial)
+        this.geometries.push(borderMesh.geometry)
+        borderMeshes.push(borderMesh)
+        this.group.add(borderMesh)
+      }
+
+      const light = new THREE.PointLight(
+        linearColor(plaqueSpec.light.color),
+        plaqueSpec.light.intensity,
+        plaqueSpec.light.distance,
+      )
+      light.castShadow = false
+      light.position.set(plaqueSpec.light.position[0], plaqueSpec.light.position[1], plaqueSpec.light.position[2])
+      this.group.add(light)
+
+      this.plaque = {
+        spec: plaqueSpec,
+        slabMesh,
+        borderMeshes,
+        light,
+        runeMat,
+        runeTex,
+        cutAway: false,
+      }
+    }
   }
 
   /** Apply exit reveal or DM-only marker state without leaking hidden data into the public room look. */
@@ -797,9 +1090,17 @@ export class Doorways {
       entry.cutAway = activeCut && along > threshold
       this.applyVisibility(entry)
     }
+
+    if (this.plaque) {
+      const along = this.plaque.spec.centre[0] * camDirXZ.x + this.plaque.spec.centre[2] * camDirXZ.y
+      this.plaque.cutAway = activeCut && along > threshold
+      const show = !this.plaque.cutAway
+      this.plaque.slabMesh.visible = show
+      for (const border of this.plaque.borderMeshes) border.visible = show
+    }
   }
 
-  /** Release all doorway geometries, materials, rune textures, and point lights. */
+  /** Release all doorway and plaque geometries, materials, rune textures, and point lights. */
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
@@ -817,6 +1118,15 @@ export class Doorways {
       entry.lamp.dispose()
     }
     this.entries.length = 0
+
+    if (this.plaque) {
+      this.plaque.runeMat.dispose()
+      this.plaque.runeTex.dispose()
+      this.plaque.light.dispose()
+      this.plaque = null
+    }
+
+    this.group.clear()
   }
 
   private applyVisibility(entry: DoorwayEntry): void {

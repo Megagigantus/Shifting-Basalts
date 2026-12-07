@@ -1,5 +1,6 @@
 // Deterministic room-look builder for the 3D battle map review harness.
 // Always passes through playerView and roomLook so review scenes see only public state.
+import flavorData from '../../data/room-flavor.json'
 import layouts from '../../data/room-layouts.json'
 import { PALETTE, placeMap, type MapPiece } from '../../rules/battleMap'
 import { generateEncounter } from '../../rules/encounters'
@@ -16,6 +17,7 @@ export interface ReviewRoomOpts {
   elevation: number
   lighting: string
   terrain?: string[]
+  flavor?: number[]
   objects?: { art: string; x: number; y: number; w?: number; h?: number }[]
 }
 
@@ -46,6 +48,15 @@ export function reviewLook(o: ReviewRoomOpts): RoomLook {
       }
     }
   }
+  if (o.flavor !== undefined) {
+    const flavorFloor = flavorData.floors.find((f) => f.floor === Math.min(o.floor, 4)) ?? flavorData.floors[0]
+    const detailCount = flavorFloor.details.length
+    for (const idx of o.flavor) {
+      if (!Number.isInteger(idx) || idx < 0 || idx >= detailCount) {
+        throw new Error(`Invalid flavor index ${idx} for floor ${o.floor}: must be an integer from 0 to ${detailCount - 1}`)
+      }
+    }
+  }
   if (o.objects !== undefined) {
     for (const obj of o.objects) {
       if (!VALID_OBJECTS.has(obj.art)) {
@@ -63,6 +74,7 @@ export function reviewLook(o: ReviewRoomOpts): RoomLook {
     elevation: o.elevation,
     lighting: o.lighting,
     ...(o.terrain !== undefined ? { terrain: [...o.terrain] } : {}),
+    ...(o.flavor !== undefined ? { flavor: [...o.flavor] } : {}),
     encounter: generateEncounter(o.floor, false, [6, 6, 6, 6], 6, r),
   }
 

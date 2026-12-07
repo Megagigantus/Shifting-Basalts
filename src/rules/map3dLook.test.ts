@@ -89,7 +89,7 @@ describe('roomLook', () => {
     }
   })
 
-  it('produces the identical look before and after revealing tricks, false wall, true exit, and enemies', () => {
+  it('produces the identical look before and after revealing tricks, false wall, true exit, oddity, condition, and enemies', () => {
     const room = buildCombatRoom(17)
     const before = roomLook(playerView(room), 'run-stable')
 
@@ -100,6 +100,8 @@ describe('roomLook', () => {
         ...room.revealed,
         falseWall: true,
         trueExit: true,
+        oddity: true,
+        condition: true,
       },
       encounter: {
         ...room.encounter!,
@@ -109,6 +111,37 @@ describe('roomLook', () => {
     const after = roomLook(playerView(revealedRoom), 'run-stable')
 
     expect(after).toEqual(before)
+    expect(after!.flavor).toEqual(before!.flavor)
+    expect(after!.flavorFloor).toBe(before!.flavorFloor)
+  })
+
+  it('copies a sorted copy of flavor and clamps flavorFloor to 4 for floor 5 rooms', () => {
+    const room = buildCombatRoom(17)
+    const view = playerView(room)
+    const customView: RoomView = { ...view, floor: 2, flavor: [4, 1] }
+    const look = roomLook(customView, 'run-flavor')!
+
+    expect(look.floor).toBe(2)
+    expect(look.flavorFloor).toBe(2)
+    expect(look.flavor).toEqual([1, 4])
+
+    customView.flavor.push(0)
+    expect(look.flavor).toEqual([1, 4])
+
+    for (let floor = 1; floor <= 5; floor++) {
+      const floorLook = roomLook({ ...view, floor, flavor: [5, 0] }, 'run-flavor')!
+      expect(floorLook.floor).toBe(floor)
+      expect(floorLook.flavorFloor).toBe(Math.min(floor, 4))
+      expect(floorLook.flavor).toEqual([0, 5])
+    }
+
+    const floor5Boss = generateRoom(5, 1, 'boss', seeded(50))
+    floor5Boss.boss = { id: 'general-vane', partySize: 4 }
+    floor5Boss.map = placeArena(floor5Boss)
+    const bossLook = roomLook(playerView(floor5Boss), 'run-flavor')!
+    expect(bossLook.floor).toBe(5)
+    expect(bossLook.flavorFloor).toBe(4)
+    expect(bossLook.flavor).toEqual([...floor5Boss.flavor].sort((a, b) => a - b))
   })
 
   it('keeps structure and exits deterministic regardless of piece input order and computes w/h fallback', () => {

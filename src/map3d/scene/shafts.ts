@@ -17,12 +17,15 @@ export interface ShaftsConfig {
   maxShafts: number
   radius: [number, number]
   length: number
+  tiltDeg: number
   color: [number, number, number]
   opacity: number
   edgeSoftness: number
+  footFade: number
   topFade: number
   floorPool: number
   minSpacing: number
+  wallClearance: number
   dust: ShaftsDustConfig
 }
 
@@ -36,6 +39,7 @@ export interface ShaftPlacement {
 }
 
 const SHAFT_LAYOUT_SALT = 0x51a7f3c9
+const SHAFT_AXIS_SALT = 0x3f8c2a51
 const SHAFT_DUST_SALT = 0x2d4e8b17
 const SHAFT_RADIAL_SEGMENTS = 24
 const SHAFT_TOP_FLARE = 1.3
@@ -50,54 +54,40 @@ function isWalkableKind(kind: Plan['sq'][number]['kind']): boolean {
   return kind === 'floor' || kind === 'entry' || kind === 'door'
 }
 
-/** True when all eight neighbours of a square are walkable at about the same height. */
-function openAround(plan: Plan, gx: number, gy: number): boolean {
+/** True when every square within Chebyshev distance < clearance is walkable (any height). */
+function hasWallClearance(plan: Plan, gx: number, gy: number, clearance: number): boolean {
+  if (clearance <= 0) return true
+  const reach = Math.ceil(clearance) - 1
   const { n, sq } = plan
-  const h = sq[gy * n + gx].h
-  for (let dy = -1; dy <= 1; dy++) {
-    for (let dx = -1; dx <= 1; dx++) {
+  for (let dy = -reach; dy <= reach; dy++) {
+    for (let dx = -reach; dx <= reach; dx++) {
       const x = gx + dx
       const y = gy + dy
       if (x < 0 || y < 0 || x >= n || y >= n) return false
       const s = sq[y * n + x]
-      if (!s || !isWalkableKind(s.kind) || Math.abs(s.h - h) > 1.05) return false
+      if (!s || !isWalkableKind(s.kind)) return false
     }
   }
   return true
 }
 
-/** Deterministically pick up to min(count, maxShafts) spaced walkable squares for overhead shafts. */
-export function shaftLayout(plan: Plan, seed: number, count: number): ShaftPlacement[] {
-  const target = Math.min(Math.max(0, Math.floor(count)), SHAFTS.maxShafts)
-  if (target <= 0) return []
-
-  const { n, sq } = plan
-  const candidates: { gx: number; gy: number; h: number; open: boolean }[] = []
-  for (let gy = 0; gy < n; gy++) {
-    for (let gx = 0; gx < n; gx++) {
-      const s = sq[gy * n + gx]
-      if (s && isWalkableKind(s.kind)) {
-        candidates.push({ gx, gy, h: s.h, open: openAround(plan, gx, gy) })
-      }
-    }
-  }
-  if (candidates.length === 0) return []
-  // Prefer squares with open floor all around, so beams fall through air instead of washing a wall face.
-  if (candidates.some((c) => c.open)) {
-    for (let i = candidates.length - 1; i >= 0; i--) if (!candidates[i].open) candidates.splice(i, 1)
-  }
-
-  const rand = seeded((seed ^ SHAFT_LAYOUT_SALT) >>> 0)
-  for (let i = candidates.length - 1; i > 0; i--) {
+function shuffleInPlace<T>(items: T[], rand: () => number): void {
+  for (let i = items.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1))
-    const tmp = candidates[i]
-    candidates[i] = candidates[j]
-    candidates[j] = tmp
+    const tmp = items[i]
+    items[i] = items[j]
+    items[j] = tmp
   }
+}
 
-  const picked: { gx: number; gy: number; h: number }[] = []
-  const minSpacing = SHAFTS.minSpacing
-  for (const c of candidates) {
+function pickSpaced<T extends { gx: number; gy: number }>(
+  source: readonly T[],
+  picked: T[],
+  target: number,
+  minSpacing: number,
+): void {
+  for (const c of source) {
+    if (picked.length >= target) break
     let spaced = true
     for (const p of picked) {
       if (Math.max(Math.abs(c.gx - p.gx), Math.abs(c.gy - p.gy)) < minSpacing) {
@@ -107,11 +97,44 @@ export function shaftLayout(plan: Plan, seed: number, count: number): ShaftPlace
     }
     if (!spaced) continue
     picked.push(c)
-    if (picked.length >= target) break
+  }
+}
+
+/** Deterministically pick up to min(count, maxShafts) spaced walkable squares for overhead shafts. */
+export function shaftLayout(plan: Plan, seed: number, count: number, data: ShaftsConfig = SHAFTS): ShaftPlacement[] {
+  const target = Math.min(Math.max(0, Math.floor(count)), data.maxShafts)
+  if (target <= 0) return []
+
+  const { n, sq } = plan
+  const candidates: { gx: number; gy: number; h: number; clear: boolean }[] = []
+  for (let gy = 0; gy < n; gy++) {
+    for (let gx = 0; gx < n; gx++) {
+      const s = sq[gy * n + gx]
+      if (s && isWalkableKind(s.kind)) {
+        candidates.push({ gx, gy, h: s.h, clear: hasWallClearance(plan, gx, gy, data.wallClearance) })
+      }
+    }
+  }
+  if (candidates.length === 0) return []
+
+  const rand = seeded((seed ^ SHAFT_LAYOUT_SALT) >>> 0)
+  const cleared = candidates.filter((c) => c.clear)
+  const picked: { gx: number; gy: number; h: number }[] = []
+
+  // Prefer squares well clear of walls/obstacles; fall back only when too few qualify.
+  if (cleared.length >= target) {
+    shuffleInPlace(cleared, rand)
+    pickSpaced(cleared, picked, target, data.minSpacing)
+  } else {
+    const fallback = candidates.filter((c) => !c.clear)
+    shuffleInPlace(cleared, rand)
+    pickSpaced(cleared, picked, target, data.minSpacing)
+    shuffleInPlace(fallback, rand)
+    pickSpaced(fallback, picked, target, data.minSpacing)
   }
 
   const half = n / 2
-  const [rMin, rMax] = SHAFTS.radius
+  const [rMin, rMax] = data.radius
   return picked.map((p) => ({
     x: p.gx - half + 0.5,
     z: p.gy - half + 0.5,
@@ -141,6 +164,7 @@ function makeBeamMaterial(
       uOpacity: { value: data.opacity },
       uStrength,
       uEdgeSoftness: { value: data.edgeSoftness },
+      uFootFade: { value: data.footFade },
       uTopFade: { value: data.topFade },
       uLength: { value: data.length },
     },
@@ -148,14 +172,12 @@ function makeBeamMaterial(
       uniform float uLength;
       varying vec3 vNormalView;
       varying vec3 vViewDir;
-      varying float vHeight;
       varying float vHeightFrac;
 
       void main() {
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         vNormalView = normalize(normalMatrix * normal);
         vViewDir = normalize(-mvPosition.xyz);
-        vHeight = position.y;
         vHeightFrac = position.y / max(uLength, 1e-4);
         gl_Position = projectionMatrix * mvPosition;
       }
@@ -165,21 +187,23 @@ function makeBeamMaterial(
       uniform float uOpacity;
       uniform float uStrength;
       uniform float uEdgeSoftness;
+      uniform float uFootFade;
       uniform float uTopFade;
       varying vec3 vNormalView;
       varying vec3 vViewDir;
-      varying float vHeight;
       varying float vHeightFrac;
 
       void main() {
         float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
         float k = 1.0 + uEdgeSoftness * 2.5;
         float edge = pow(ndotv, k);
-        float bottomFade = smoothstep(0.0, 0.3, vHeight);
+        float core = pow(ndotv, k * 2.2);
+        float profile = mix(edge, core, 0.55);
+        float footFade = smoothstep(0.0, clamp(uFootFade, 0.001, 1.0), vHeightFrac);
         float topStart = 1.0 - clamp(uTopFade, 0.001, 1.0);
         float topFade = 1.0 - smoothstep(topStart, 1.0, vHeightFrac);
-        float fade = bottomFade * topFade;
-        vec3 col = uColor * (uOpacity * uStrength * edge * fade);
+        float fade = footFade * topFade;
+        vec3 col = uColor * (uOpacity * uStrength * profile * fade);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -350,6 +374,23 @@ function buildDustGeometry(
   return geom
 }
 
+function shaftAxis(keyDir: THREE.Vector3, tiltDeg: number, seed: number): THREE.Vector3 {
+  const horiz = new THREE.Vector3(keyDir.x, 0, keyDir.z)
+  if (horiz.lengthSq() > 1e-8) {
+    horiz.normalize()
+  } else {
+    const rand = seeded((seed ^ SHAFT_AXIS_SALT) >>> 0)
+    const angle = rand() * Math.PI * 2
+    horiz.set(Math.cos(angle), 0, Math.sin(angle))
+  }
+  const tiltRad = THREE.MathUtils.degToRad(Math.max(0, Math.min(89, tiltDeg)))
+  return new THREE.Vector3(
+    horiz.x * Math.sin(tiltRad),
+    Math.cos(tiltRad),
+    horiz.z * Math.sin(tiltRad),
+  ).normalize()
+}
+
 /** Raking overhead light shafts with soft floor pools and seeded dust motes. */
 export class LightShafts {
   readonly group = new THREE.Group()
@@ -368,12 +409,7 @@ export class LightShafts {
   ) {
     if (layout.length === 0) return
 
-    const axis = keyDir.clone()
-    if (axis.lengthSq() < 1e-6 || axis.y <= 0.05) {
-      axis.copy(UP)
-    } else {
-      axis.normalize()
-    }
+    const axis = shaftAxis(keyDir, data.tiltDeg, seed)
     const quat = new THREE.Quaternion().setFromUnitVectors(UP, axis)
 
     const color = srgbToLinearVec3(data.color)

@@ -13,6 +13,8 @@ import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
 import { ColumnField } from './field'
 import { falseWallLayout } from './falseWall'
+import { flavorLighting } from './flavorLook'
+import { flavorLayout } from './flavorProps'
 import { propLayout, TerrainProps } from './props'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
@@ -456,7 +458,7 @@ export class Stage {
     this.rebuildFalseWall(stone.plan, this.falseWallSquare)
     this.rebuildStandees(stone, look)
 
-    this.applyLighting(look.lighting, this.floor)
+    this.applyLighting(flavorLighting(look) ?? look.lighting, this.floor)
 
     const lim = n / 2 + 5
     this.key.shadow.camera.left = -lim
@@ -732,7 +734,7 @@ export class Stage {
       this.shafts.dispose()
       this.shafts = null
     }
-    const lighting = lightingFor(look.lighting, look.floor)
+    const lighting = lightingFor(flavorLighting(look) ?? look.lighting, look.floor)
     const layout = shaftLayout(stone.plan, stone.seed, lighting.shaftCount)
     if (layout.length === 0) return
     const keyDir = new THREE.Vector3(
@@ -757,7 +759,7 @@ export class Stage {
     }
     this.propsAnimating = false
     this.propsReducedApplied = false
-    const specs = propLayout(stone.plan, look, stone.seed)
+    const specs = [...propLayout(stone.plan, look, stone.seed), ...flavorLayout(stone.plan, look, stone.seed)]
     if (specs.length === 0) return
     const props = new TerrainProps(specs)
     this.props = props

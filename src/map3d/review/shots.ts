@@ -46,8 +46,8 @@ export const REVIEW_SHOTS: ReviewShot[] = [
     refs: ['lore/arr-shift.webp', 'shapes/tiered-stair.webp'],
     room: { seed: 303, floor: 2, shape: 'tiered-stair', size: 'medium', elevation: 1, lighting: 'dim-seam-light', terrain: [] },
     camera: 'low',
-    // Frozen Dec 6, 2026: from the foot of the stair, looking up the climb like arr-shift.
-    pose: { pos: [0, 1.2, 6.2], target: [0, 2.2, -2], fov: 42 },
+    // Frozen Dec 6, 2026; re-aimed Dec 7 so the top of the climb and its plaque are in frame, like arr-shift.
+    pose: { pos: [0, 1.2, 6.2], target: [0, 4.6, -3], fov: 46 },
   },
   {
     id: 'r4',
@@ -74,6 +74,8 @@ export const REVIEW_SHOTS: ReviewShot[] = [
       ],
     },
     camera: 'low',
+    // Frozen Dec 7, 2026: low across the floor toward the shrine and the north doorway, like basalts-int and thils-shrine.
+    pose: { pos: [1.6, 0.95, 1.4], target: [4.4, 0.35, -2.6], fov: 46 },
   },
 ]
 
