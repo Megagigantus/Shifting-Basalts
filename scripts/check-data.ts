@@ -925,21 +925,23 @@ if (!extra.void || typeof extra.void !== 'object' || Array.isArray(extra.void)) 
   }
   checkColor('map-3d.json void.hazeColor', v.hazeColor)
   checkColor('map-3d.json void.speckColor', v.speckColor)
-  const rim = v.rim as Record<string, unknown> | undefined
-  if (!rim || typeof rim !== 'object' || Array.isArray(rim)) {
-    fail('map-3d.json void: missing rim object')
-  } else {
-    if (!isFiniteNum(rim.width) || rim.width < 0 || rim.width > 1) {
-      fail('map-3d.json void.rim.width: must be a number from 0 to 1')
+  const checkRim = (name: string, obj: unknown): Record<string, unknown> | null => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      fail(`map-3d.json void: missing ${name} object`)
+      return null
     }
-    if (!isFiniteNum(rim.gapChance) || rim.gapChance < 0 || rim.gapChance > 1) {
-      fail('map-3d.json void.rim.gapChance: must be a number from 0 to 1')
+    const r = obj as Record<string, unknown>
+    if (!isFiniteNum(r.width) || r.width < 0 || r.width > 1) {
+      fail(`map-3d.json void.${name}.width: must be a number from 0 to 1`)
     }
-    if (!Array.isArray(rim.drops) || rim.drops.length === 0) {
-      fail('map-3d.json void.rim.drops: must be a non-empty array of [lo, hi] pairs')
+    if (!isFiniteNum(r.gapChance) || r.gapChance < 0 || r.gapChance > 1) {
+      fail(`map-3d.json void.${name}.gapChance: must be a number from 0 to 1`)
+    }
+    if (!Array.isArray(r.drops) || r.drops.length === 0) {
+      fail(`map-3d.json void.${name}.drops: must be a non-empty array of [lo, hi] pairs`)
     } else {
-      for (let i = 0; i < rim.drops.length; i++) {
-        const pair = rim.drops[i]
+      for (let i = 0; i < r.drops.length; i++) {
+        const pair = r.drops[i]
         if (
           !Array.isArray(pair) ||
           pair.length !== 2 ||
@@ -948,9 +950,34 @@ if (!extra.void || typeof extra.void !== 'object' || Array.isArray(extra.void)) 
           pair[0] <= 0 ||
           pair[0] > pair[1]
         ) {
-          fail(`map-3d.json void.rim.drops[${i}]: expected [lo, hi] with 0 < lo <= hi`)
+          fail(`map-3d.json void.${name}.drops[${i}]: expected [lo, hi] with 0 < lo <= hi`)
         }
       }
+    }
+    return r
+  }
+  checkRim('rim', v.rim)
+  const dropRim = checkRim('dropRim', v.dropRim)
+  if (dropRim) {
+    if (!isFiniteNum(dropRim.clearRadius) || dropRim.clearRadius < 0 || dropRim.clearRadius >= 0.5) {
+      fail('map-3d.json void.dropRim.clearRadius: must be a number from 0 up to (not including) 0.5')
+    }
+    if (!isFiniteNum(dropRim.lipWidth) || dropRim.lipWidth < 0 || dropRim.lipWidth > 1) {
+      fail('map-3d.json void.dropRim.lipWidth: must be a number from 0 to 1')
+    }
+    if (!isFiniteNum(dropRim.lipChance) || dropRim.lipChance < 0 || dropRim.lipChance > 1) {
+      fail('map-3d.json void.dropRim.lipChance: must be a number from 0 to 1')
+    }
+    const ld = dropRim.lipDrop
+    if (
+      !Array.isArray(ld) ||
+      ld.length !== 2 ||
+      !isFiniteNum(ld[0]) ||
+      !isFiniteNum(ld[1]) ||
+      ld[0] < 0 ||
+      ld[0] > ld[1]
+    ) {
+      fail('map-3d.json void.dropRim.lipDrop: expected [lo, hi] with 0 <= lo <= hi')
     }
   }
 }

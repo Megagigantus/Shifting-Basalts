@@ -34,6 +34,7 @@ type ProfileConfig =
 const HEIGHTS = map3dData.heights
 const WALLS = map3dData.walls
 const RIM = map3dData.void.rim
+const DROP_RIM = map3dData.void.dropRim
 const PROFILES = map3dData.profiles as unknown as Record<string, ProfileConfig>
 
 const FISSURE_NOISE_SALT = 0x2c1b3c6d
@@ -110,10 +111,10 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
       h = (RIM.voidLedges ? rimLedge(c, plan, ctx.holes) : null) ?? HEIGHTS.voidDepth
       break
     case 'drop':
-      h = s.h + j(HEIGHTS.dropJitter)
+      h = dropLedge(c, s, lx, lz, plan, ctx.holes) ?? s.h + j(HEIGHTS.dropJitter)
       break
     default:
-      h = s.h + c.r1 * HEIGHTS.floorJitter
+      h = s.h + c.r1 * HEIGHTS.floorJitter - dropLip(c, s, plan, ctx.holes)
   }
 
   // Stairs: fine treads that follow the cell's position, not the square.
@@ -382,29 +383,29 @@ function causewayHeight(
   return s.h + extra + c.r1 * HEIGHTS.floorJitter
 }
 
-/** Distance and floor height of the nearest non-hole floor-like square within 2 squares. */
-function nearestFloorFace(
+/** Distance and floor height of the nearest matching neighbour square within `reach` squares. */
+function nearestSquare(
   plan: Plan,
   x: number,
   z: number,
   sx: number,
   sy: number,
-  holes?: Set<string>,
+  reach: number,
+  match: (nb: Sq, nx: number, ny: number) => boolean,
 ): { dist: number; h: number } {
   const n = plan.n
   const half = n / 2
   let best = Infinity
   let bestH = 0
-  for (let dy = -2; dy <= 2; dy++) {
+  for (let dy = -reach; dy <= reach; dy++) {
     const ny = sy + dy
     if (ny < 0 || ny >= n) continue
-    for (let dx = -2; dx <= 2; dx++) {
+    for (let dx = -reach; dx <= reach; dx++) {
       if (dx === 0 && dy === 0) continue
       const nx = sx + dx
       if (nx < 0 || nx >= n) continue
-      if (holes?.has(`${nx},${ny}`)) continue
       const nb = plan.sq[ny * n + nx]
-      if (!isFloorLike(nb)) continue
+      if (!match(nb, nx, ny)) continue
       const rx = nx - half
       const rz = ny - half
       const cx = x < rx ? rx - x : x > rx + 1 ? x - (rx + 1) : 0
@@ -419,13 +420,77 @@ function nearestFloorFace(
   return { dist: best, h: bestH }
 }
 
+/** Distance and floor height of the nearest non-hole floor-like square within 2 squares. */
+function nearestFloorFace(
+  plan: Plan,
+  x: number,
+  z: number,
+  sx: number,
+  sy: number,
+  holes?: Set<string>,
+): { dist: number; h: number } {
+  return nearestSquare(
+    plan,
+    x,
+    z,
+    sx,
+    sy,
+    2,
+    (nb, nx, ny) => !holes?.has(`${nx},${ny}`) && isFloorLike(nb),
+  )
+}
+
+interface RimBandConfig {
+  width: number
+  drops: number[][]
+  gapChance: number
+}
+
+/** Stepped ledge height from a rim band config and distance to the rim floor, or null for a sheer drop. */
+function ledgeFromRim(c: Cell, d: number, ref: number, cfg: RimBandConfig): number | null {
+  if (d >= cfg.width || c.r2 < cfg.gapChance) return null
+  const [lo, hi] = d < cfg.width / 2 || cfg.drops.length < 2 ? cfg.drops[0] : cfg.drops[1]
+  const top = ref - (lo + (hi - lo) * c.r1)
+  return Math.min(top, ref - cfg.drops[0][0])
+}
+
 /** Broken stepped ledge height near a walkable edge of a void or pit hole, or null for a sheer drop. */
 function rimLedge(c: Cell, plan: Plan, holes: Set<string>): number | null {
   const { dist: d, h: ref } = nearestFloorFace(plan, c.x, c.z, c.sx, c.sy, holes)
-  if (d >= RIM.width || c.r2 < RIM.gapChance) return null
-  const [lo, hi] = d < RIM.width / 2 || RIM.drops.length < 2 ? RIM.drops[0] : RIM.drops[1]
-  const top = ref - (lo + (hi - lo) * c.r1)
-  return Math.min(top, ref - RIM.drops[0][0])
+  return ledgeFromRim(c, d, ref, RIM)
+}
+
+/** Broken stepped ledge height inside a drop pit rim while keeping the square centre clear, or null for pit floor. */
+function dropLedge(c: Cell, s: Sq, lx: number, lz: number, plan: Plan, holes: Set<string>): number | null {
+  if (dist(lx, lz) <= DROP_RIM.clearRadius) return null
+  const { dist: d, h: ref } = nearestSquare(
+    plan,
+    c.x,
+    c.z,
+    c.sx,
+    c.sy,
+    1,
+    (nb, nx, ny) => !holes.has(`${nx},${ny}`) && isFloorLike(nb) && nb.kind !== 'drop' && nb.h > s.h,
+  )
+  const top = ledgeFromRim(c, d, ref, DROP_RIM)
+  return top === null ? null : Math.max(s.h, top)
+}
+
+/** Sink distance for a walkable non-drop column chipped along a lower drop pit edge. */
+function dropLip(c: Cell, s: Sq, plan: Plan, holes: Set<string>): number {
+  if (c.r1 >= DROP_RIM.lipChance) return 0
+  const { dist: d } = nearestSquare(
+    plan,
+    c.x,
+    c.z,
+    c.sx,
+    c.sy,
+    1,
+    (nb, nx, ny) => !holes.has(`${nx},${ny}`) && nb.kind === 'drop' && nb.h < s.h,
+  )
+  if (d >= DROP_RIM.lipWidth) return 0
+  const [lo, hi] = DROP_RIM.lipDrop
+  return lo + (hi - lo) * c.r3
 }
 
 /** Distance from a world point on square (sx, sy) to the nearest edge of a floor-like square within 2 squares. */

@@ -521,9 +521,15 @@ describe('heights', () => {
     const ctx: HeightCtx = { plan, raise: new Map(), holes: new Set() }
     const cells = makeCells(look.squares, look.seed, { limit: sizeLimit(plan) })
 
+    // Columns within void.dropRim.width of the pit edge may be broken rim ledges; the rest is the pit floor.
+    const half = plan.n / 2
+    const rimW = map3dData.void.dropRim.width
     let checked = 0
     for (const c of cells) {
       if (c.sx >= pit.x && c.sx < pit.x + pit.w && c.sy >= pit.y && c.sy < pit.y + pit.h) {
+        const inX = Math.min(c.x - (pit.x - half), pit.x + pit.w - half - c.x)
+        const inZ = Math.min(c.z - (pit.y - half), pit.y + pit.h - half - c.z)
+        if (Math.min(inX, inZ) < rimW) continue
         checked++
         expect(Math.abs(cellTop(c, ctx) - -map3dData.pitDepth)).toBeLessThanOrEqual(0.2)
       }
@@ -901,5 +907,118 @@ describe('heights', () => {
       expect(heightsText).not.toContain(`'${id}'`)
       expect(heightsText).not.toContain(`"${id}"`)
     }
+  })
+
+  it('gives R4 elevation drop pit a broken stepped hex rim and chipped floor lip while keeping centres open', () => {
+    const look = reviewLook({
+      seed: 404,
+      floor: 1,
+      shape: 'column-forest',
+      size: 'large',
+      elevation: 4,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const { plan, cells, tops } = buildStone(look)
+    expect(plan.pit).toBeDefined()
+
+    const n = plan.n
+    const half = n / 2
+    const dropRim = map3dData.void.dropRim
+    const { dropJitter, floorJitter } = map3dData.heights
+
+    const nearestMatch = (
+      x: number,
+      z: number,
+      sx: number,
+      sy: number,
+      match: (nb: Sq) => boolean,
+    ): { dist: number; h: number } => {
+      let best = Infinity
+      let bestH = 0
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = sy + dy
+        if (ny < 0 || ny >= n) continue
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue
+          const nx = sx + dx
+          if (nx < 0 || nx >= n) continue
+          const nb = plan.sq[ny * n + nx]
+          if (!match(nb)) continue
+          const rx = nx - half
+          const rz = ny - half
+          const cx = x < rx ? rx - x : x > rx + 1 ? x - (rx + 1) : 0
+          const cz = z < rz ? rz - z : z > rz + 1 ? z - (rz + 1) : 0
+          const d = Math.sqrt(cx * cx + cz * cz)
+          if (d < best) {
+            best = d
+            bestH = nb.h
+          }
+        }
+      }
+      return { dist: best, h: bestH }
+    }
+
+    let ledgeCount = 0
+    let gapCount = 0
+    let chippedCount = 0
+    let farFloorCount = 0
+
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]
+      if (c.sx < 0) continue
+      const sq = plan.sq[c.sy * n + c.sx]
+      const top = tops[i]
+
+      if (sq.kind === 'drop') {
+        const lx = c.x - (c.sx - half + 0.5)
+        const lz = c.z - (c.sy - half + 0.5)
+        const centreDist = Math.sqrt(lx * lx + lz * lz)
+        const near = nearestMatch(
+          c.x,
+          c.z,
+          c.sx,
+          c.sy,
+          (nb) => (nb.kind === 'floor' || nb.kind === 'door' || nb.kind === 'entry') && nb.h > sq.h,
+        )
+
+        if (centreDist <= dropRim.clearRadius) {
+          expect(top).toBeLessThanOrEqual(sq.h + dropJitter + 1e-6)
+          expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
+        } else if (near.dist < dropRim.width) {
+          if (top > sq.h + dropJitter) {
+            ledgeCount++
+            const [lo, hi] = near.dist < dropRim.width / 2 ? dropRim.drops[0] : dropRim.drops[1]
+            expect(top).toBeGreaterThanOrEqual(Math.max(sq.h, near.h - hi) - 1e-5)
+            expect(top).toBeLessThanOrEqual(near.h - Math.max(lo, dropRim.drops[0][0]) + 1e-5)
+          } else {
+            gapCount++
+            expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
+          }
+        } else {
+          expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
+        }
+      } else if ((sq.kind === 'floor' || sq.kind === 'door' || sq.kind === 'entry') && !sq.feature && !sq.stair) {
+        const nearDrop = nearestMatch(c.x, c.z, c.sx, c.sy, (nb) => nb.kind === 'drop' && nb.h < sq.h)
+        if (nearDrop.dist < dropRim.lipWidth) {
+          if (top < sq.h - 1e-5) {
+            chippedCount++
+            expect(sq.h - top).toBeLessThanOrEqual(dropRim.lipDrop[1] + 1e-5)
+          } else {
+            expect(top).toBeGreaterThanOrEqual(sq.h - 1e-6)
+            expect(top).toBeLessThanOrEqual(sq.h + floorJitter + 1e-6)
+          }
+        } else {
+          farFloorCount++
+          expect(top).toBeGreaterThanOrEqual(sq.h - 1e-6)
+          expect(top).toBeLessThanOrEqual(sq.h + floorJitter + 1e-6)
+        }
+      }
+    }
+
+    expect(ledgeCount).toBeGreaterThan(0)
+    expect(gapCount).toBeGreaterThan(0)
+    expect(chippedCount).toBeGreaterThan(0)
+    expect(farFloorCount).toBeGreaterThan(0)
   })
 })
