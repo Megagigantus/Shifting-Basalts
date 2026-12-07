@@ -166,7 +166,7 @@
     "inscriptionGlow": 0.12,
     "inscriptionColor": [0.85, 0.66, 0.34],
     "lampColor": [1.0, 0.86, 0.7],
-    "lampIntensity": 4,
+    "lampIntensity": 1.6,
     "lampDistance": 4.5,
     "trueExitColor": [1.0, 0.82, 0.45],
     "trueExitGlow": 1.1,
@@ -420,6 +420,102 @@
         "aoIntensity": 1,
         "bloom": { "enabled": false, "strength": 0, "radius": 0, "threshold": 1 },
         "detail": { "surface": false, "chips": true, "grout": true, "gold": true }
+      }
+    }
+  },
+  "darkness": {
+    "_note": "Magical darkness volumes at each palette Magical darkness object the DM drops (proposed; easy to tune). Height in squares; colour sRGB 0 to 1.",
+    "objectId": "darkness",
+    "maxPatches": 8,
+    "height": 1.2,
+    "opacity": 0,
+    "color": [0.01, 0.012, 0.02],
+    "stoneDarken": 0.94,
+    "gridKeep": 0.35,
+    "edgeWidth": 0.02
+  },
+  "shafts": {
+    "_note": "Raking overhead light shafts and dust motes (proposed; easy to tune). Units: 1 = one 5 ft square; colour sRGB 0 to 1.",
+    "maxShafts": 3,
+    "radius": [0.7, 1.1],
+    "length": 7,
+    "color": [1.0, 0.9, 0.74],
+    "opacity": 0.028,
+    "edgeSoftness": 0.6,
+    "topFade": 0.6,
+    "floorPool": 0.06,
+    "minSpacing": 3,
+    "dust": { "perShaft": 35, "size": 0.035, "brightness": 0.25, "drift": 0.06, "sway": 0.08 }
+  },
+  "atmosphere": {
+    "_note": "Room atmosphere, distance fog, and island-of-light falloff beyond the walls (proposed; easy to tune). Colours sRGB 0 to 1.",
+    "background": [0.035, 0.047, 0.067],
+    "fogColor": [0.035, 0.047, 0.067],
+    "fogDensityScale": 0.42,
+    "islandStart": 0.5,
+    "islandFade": 3,
+    "islandColor": [0.016, 0.024, 0.05]
+  },
+  "lighting": {
+    "_note": "Per-room lighting (proposed; easy to tune). Colours are [r, g, b] sRGB values from 0 to 1. Rooms override only the fields that differ from default.",
+    "default": {
+      "keyColor": [1, 0.89, 0.753],
+      "keyIntensity": 2.2,
+      "keyPosition": [-5, 18, -3.5],
+      "hemiSky": [0.588, 0.635, 0.706],
+      "hemiGround": [0.078, 0.086, 0.106],
+      "hemiIntensity": 0.9,
+      "rimColor": [0.498, 0.576, 0.722],
+      "rimIntensity": 0.35,
+      "seam": 1,
+      "exposure": 0.88,
+      "uplight": 0,
+      "uplightColor": [1, 0.72, 0.3],
+      "uplightHeight": 0.9,
+      "shaftCount": 2,
+      "shaftStrength": 1
+    },
+    "floors": {
+      "_note": "Per-floor lighting tone overrides (proposed; easy to tune). Sits between default and the room's lighting roll so room rolls still win.",
+      "1": { "keyColor": [1, 0.86, 0.7] },
+      "2": {},
+      "3": { "hemiSky": [0.54, 0.56, 0.7], "rimColor": [0.6, 0.56, 0.8], "rimIntensity": 0.5 },
+      "4": { "hemiGround": [0.2, 0.14, 0.06] },
+      "5": { "keyColor": [0.9, 0.93, 1], "hemiSky": [0.55, 0.62, 0.66], "rimColor": [0.5, 0.62, 0.65] }
+    },
+    "rooms": {
+      "dim-seam-light": {
+        "keyIntensity": 0.8,
+        "hemiIntensity": 1.1,
+        "seam": 4,
+        "shaftCount": 1,
+        "shaftStrength": 0.6
+      },
+      "bright-rune-light": {
+        "keyIntensity": 2.2,
+        "hemiIntensity": 2,
+        "shaftCount": 3,
+        "shaftStrength": 1.2
+      },
+      "flickering": {
+        "flicker": {
+          "dim": 1.0,
+          "dark": 0.42,
+          "swellSeconds": 1.2
+        }
+      },
+      "magical-darkness": {
+        "keyIntensity": 1.8,
+        "shaftStrength": 0.7
+      },
+      "golden-light": {
+        "keyIntensity": 0.3,
+        "hemiIntensity": 1.4,
+        "uplightColor": [1, 0.86, 0.6],
+        "hemiGround": [0.541, 0.353, 0.094],
+        "seam": 2.4,
+        "uplight": 1.1,
+        "shaftCount": 0
       }
     }
   }

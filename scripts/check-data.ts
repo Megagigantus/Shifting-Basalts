@@ -310,7 +310,13 @@ const battleMap = loadObject<{
   avoid?: Record<string, { x: number; y: number; w: number; h: number }[]>
   trickTerrain: Record<string, { floor: number; shapes: string[]; features: string[]; avoidShapes?: string[] }>
 }>('battle-map.json')
-const mapLayouts = loadObject<{ shapes: { id: string }[]; sizes: { id: string }[]; terrain: { id: string }[] }>('room-layouts.json')
+const mapLayouts = loadObject<{
+  shapes: { id: string }[]
+  sizes: { id: string }[]
+  terrain: { id: string }[]
+  lighting: { id: string }[]
+  floor4GoldenLight: { id: string }
+}>('room-layouts.json')
 const mapTricks = loadObject<{ tricks: { id: string; floor: number }[] }>('room-tricks.json').tricks
 const SIDES = ['north', 'south', 'east', 'west']
 const shapeIds = new Set(mapLayouts.shapes.map((s) => s.id))
@@ -792,6 +798,10 @@ const extra = map3d as unknown as {
   gold?: Record<string, unknown>
   doorways?: Record<string, unknown>
   void?: Record<string, unknown>
+  lighting?: Record<string, unknown>
+  darkness?: Record<string, unknown>
+  shafts?: Record<string, unknown>
+  atmosphere?: Record<string, unknown>
 }
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
@@ -961,6 +971,194 @@ if (!quality || typeof quality !== 'object') {
     const detail = t.detail as Record<string, unknown> | undefined
     for (const k of ['surface', 'chips', 'grout', 'gold']) {
       if (typeof detail?.[k] !== 'boolean') fail(`${where}.detail.${k}: must be true or false`)
+    }
+  }
+}
+
+// 3D magical darkness volumes (map-3d.json darkness).
+if (!extra.darkness || typeof extra.darkness !== "object") {
+  fail("map-3d.json: missing darkness section")
+} else {
+  const d = extra.darkness
+  if (typeof d.objectId !== "string" || !paletteArts.has(d.objectId)) fail("map-3d.json darkness.objectId: must be a palette object art id")
+  if (!Number.isInteger(d.maxPatches) || (d.maxPatches as number) < 1 || (d.maxPatches as number) > 16) fail("map-3d.json darkness.maxPatches: must be a whole number from 1 to 16")
+  if (!isFiniteNum(d.height) || d.height <= 0) fail("map-3d.json darkness.height: must be a number > 0")
+  for (const key of ["opacity", "stoneDarken", "gridKeep"]) {
+    if (!isFiniteNum(d[key]) || (d[key] as number) < 0 || (d[key] as number) > 1) fail(`map-3d.json darkness.${key}: must be a number from 0 to 1`)
+  }
+  if (!isFiniteNum(d.edgeWidth) || d.edgeWidth < 0) fail("map-3d.json darkness.edgeWidth: must be a number >= 0")
+  checkColor("map-3d.json darkness.color", d.color)
+}
+
+// 3D overhead light shafts and dust (map-3d.json shafts). Keep in sync with src/map3d/scene/shafts.ts.
+if (!extra.shafts || typeof extra.shafts !== 'object' || Array.isArray(extra.shafts)) {
+  fail('map-3d.json: missing shafts section')
+} else {
+  const s = extra.shafts
+  if (!Number.isInteger(s.maxShafts) || (s.maxShafts as number) < 0) {
+    fail('map-3d.json shafts.maxShafts: must be a whole number >= 0')
+  }
+  checkRange('map-3d.json shafts.radius', s.radius)
+  const rad = s.radius as number[]
+  if (Array.isArray(rad) && rad.length === 2 && isFiniteNum(rad[0]) && rad[0] <= 0) {
+    fail('map-3d.json shafts.radius: values must be > 0')
+  }
+  for (const key of ['length', 'edgeSoftness', 'topFade', 'minSpacing']) {
+    const val = s[key]
+    if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json shafts.${key}: must be a number > 0`)
+  }
+  for (const key of ['opacity', 'floorPool']) {
+    const val = s[key]
+    if (!isFiniteNum(val) || val < 0) fail(`map-3d.json shafts.${key}: must be a number >= 0`)
+  }
+  checkColor('map-3d.json shafts.color', s.color)
+  const dust = s.dust as Record<string, unknown> | undefined
+  if (!dust || typeof dust !== 'object' || Array.isArray(dust)) {
+    fail('map-3d.json shafts: missing dust object')
+  } else {
+    if (!Number.isInteger(dust.perShaft) || (dust.perShaft as number) < 0) {
+      fail('map-3d.json shafts.dust.perShaft: must be a whole number >= 0')
+    }
+    for (const key of ['size', 'brightness', 'drift', 'sway']) {
+      const val = dust[key]
+      if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json shafts.dust.${key}: must be a number > 0`)
+    }
+  }
+}
+
+// 3D room atmosphere, fog, and island-of-light falloff (map-3d.json atmosphere).
+if (!extra.atmosphere || typeof extra.atmosphere !== 'object' || Array.isArray(extra.atmosphere)) {
+  fail('map-3d.json: missing atmosphere section')
+} else {
+  const a = extra.atmosphere
+  for (const key of ['background', 'fogColor', 'islandColor']) {
+    checkColor(`map-3d.json atmosphere.${key}`, a[key])
+  }
+  for (const key of ['fogDensityScale', 'islandStart', 'islandFade']) {
+    const val = a[key]
+    if (!isFiniteNum(val) || val < 0) fail(`map-3d.json atmosphere.${key}: must be a number >= 0`)
+  }
+}
+
+// 3D per-room lighting (map-3d.json lighting). Keep in sync with src/map3d/scene/stage.ts.
+const LIGHTING_COLOR_KEYS = ['keyColor', 'hemiSky', 'hemiGround', 'rimColor', 'uplightColor'] as const
+const LIGHTING_NONNEG_KEYS = [
+  'keyIntensity',
+  'hemiIntensity',
+  'rimIntensity',
+  'seam',
+  'exposure',
+  'uplight',
+  'uplightHeight',
+  'shaftStrength',
+] as const
+const LIGHTING_ALLOWED_KEYS = new Set<string>([
+  ...LIGHTING_COLOR_KEYS,
+  ...LIGHTING_NONNEG_KEYS,
+  'keyPosition',
+  'shaftCount',
+  'flicker',
+])
+const lightingIds = new Set([
+  ...mapLayouts.lighting.map((l) => l.id),
+  mapLayouts.floor4GoldenLight.id,
+])
+const checkLightingFields = (where: string, obj: Record<string, unknown>, requireAll: boolean) => {
+  for (const key of Object.keys(obj)) {
+    if (key !== '_note' && !LIGHTING_ALLOWED_KEYS.has(key)) {
+      fail(`${where}: unknown lighting field "${key}"`)
+    }
+  }
+  for (const key of LIGHTING_COLOR_KEYS) {
+    if (key in obj) checkColor(`${where}.${key}`, obj[key])
+    else if (requireAll) fail(`${where}: missing ${key}`)
+  }
+  for (const key of LIGHTING_NONNEG_KEYS) {
+    if (key in obj) {
+      const val = obj[key]
+      if (!isFiniteNum(val) || val < 0) fail(`${where}.${key}: must be a number >= 0`)
+    } else if (requireAll) {
+      fail(`${where}: missing ${key}`)
+    }
+  }
+  if ('keyPosition' in obj) {
+    const pos = obj.keyPosition
+    if (!Array.isArray(pos) || pos.length !== 3 || !pos.every(isFiniteNum)) {
+      fail(`${where}.keyPosition: must be [x, y, z] of 3 numbers`)
+    }
+  } else if (requireAll) {
+    fail(`${where}: missing keyPosition`)
+  }
+  if ('shaftCount' in obj) {
+    const val = obj.shaftCount
+    if (!Number.isInteger(val) || (val as number) < 0) {
+      fail(`${where}.shaftCount: must be a whole number >= 0`)
+    }
+  } else if (requireAll) {
+    fail(`${where}: missing shaftCount`)
+  }
+  if ('flicker' in obj) {
+    const f = obj.flicker
+    if (!f || typeof f !== 'object' || Array.isArray(f)) {
+      fail(`${where}.flicker: must be an object`)
+    } else {
+      const flicker = f as Record<string, unknown>
+      for (const k of ['dim', 'dark']) {
+        const val = flicker[k]
+        if (!isFiniteNum(val) || val < 0 || val > 1) {
+          fail(`${where}.flicker.${k}: must be a number from 0 to 1`)
+        }
+      }
+      if (!isFiniteNum(flicker.swellSeconds) || flicker.swellSeconds <= 0) {
+        fail(`${where}.flicker.swellSeconds: must be a number > 0`)
+      }
+    }
+  }
+}
+if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra.lighting)) {
+  fail('map-3d.json: missing lighting section')
+} else {
+  const def = extra.lighting.default
+  if (!def || typeof def !== 'object' || Array.isArray(def)) {
+    fail('map-3d.json lighting: missing default object')
+  } else {
+    checkLightingFields('map-3d.json lighting.default', def as Record<string, unknown>, true)
+  }
+  const floors = extra.lighting.floors
+  if (!floors || typeof floors !== 'object' || Array.isArray(floors)) {
+    fail('map-3d.json lighting: missing floors object')
+  } else {
+    for (const [key, cfg] of Object.entries(floors as Record<string, unknown>)) {
+      if (key === '_note') continue
+      const where = `map-3d.json lighting.floors "${key}"`
+      if (!/^[1-5]$/.test(key)) {
+        fail(`${where}: floor key must be a whole number from 1 to 5`)
+      }
+      if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      const entry = cfg as Record<string, unknown>
+      checkLightingFields(where, entry, false)
+      for (const banned of ['uplight', 'shaftCount', 'flicker']) {
+        if (banned in entry) {
+          fail(`${where}: floor tones must not set "${banned}"`)
+        }
+      }
+    }
+  }
+  const rooms = extra.lighting.rooms
+  if (!rooms || typeof rooms !== 'object' || Array.isArray(rooms)) {
+    fail('map-3d.json lighting: missing rooms object')
+  } else {
+    for (const [id, cfg] of Object.entries(rooms as Record<string, unknown>)) {
+      const where = `map-3d.json lighting.rooms "${id}"`
+      if (!lightingIds.has(id)) fail(`${where}: unknown lighting id`)
+      if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      checkLightingFields(where, cfg as Record<string, unknown>, false)
     }
   }
 }

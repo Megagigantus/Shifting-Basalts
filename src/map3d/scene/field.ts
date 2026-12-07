@@ -6,6 +6,7 @@ import type { Stone } from '../plan/build'
 import { columnFaces, FACES, type ColumnFace } from '../plan/faces'
 import type { Cell } from '../plan/lattice'
 import { GOLD, veinDistanceField, veinNetwork } from '../plan/veins'
+import { DARKNESS } from './darkness'
 import type { QualitySettings } from './quality'
 
 export const CHAMFER = 0.045
@@ -13,6 +14,7 @@ const TEXW = 1024
 const BOTTOM = 9
 const GROUT = map3dData.grout
 const VOID = map3dData.void
+const ATMOSPHERE = map3dData.atmosphere
 
 /** Lowest walkable floor height in a room plan (ignoring void, wall, and block squares). */
 export function voidLine(plan: Stone['plan']): number {
@@ -266,23 +268,28 @@ function makeMaterial(
   detail: QualitySettings['detail'],
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ color: 0x59616b, roughness: 0.82, metalness: 0.05 })
-  const defines: Record<string, number> = {}
+  const defines: Record<string, number> = {
+    DARK_MAX: DARKNESS.maxPatches,
+  }
   if (detail.surface) defines.DETAIL_SURFACE = 1
   if (detail.chips) defines.DETAIL_CHIPS = 1
   if (detail.grout) defines.DETAIL_GROUT = 1
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v6-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v11-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
 uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uSideGrit, uFracture, uEdgeWear, uOutsideFade, uMottle, uHueMottle, uTopCrackChance, uSecondCrackChance;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldWidthVar, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
-uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength;
-uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor, uHazeColor;
+uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength, uUplight, uUplightHeight;
+uniform float uIslandStart, uIslandFade;
+uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor, uHazeColor, uUplightColor, uIslandColor;
 uniform sampler2D uVeinTex;
-uniform vec4 uDark[4];
+uniform vec4 uDark[DARK_MAX];
+uniform int uDarkCount;
+uniform float uDarkStone, uDarkGridKeep, uDarkEdge;
 varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz;
 float veinLineF; float veinSpecF; float groutF; vec3 veinEmF; float voidFadeF; float voidBlackF;
 ${NOISE_GLSL}
@@ -438,6 +445,13 @@ float topChordDist(vec2 tp, float s) {
   col *= mix(1.0, vB.x, isTop + isCham * 0.7);
   float foot = 1.0 - smoothstep(0.0, max(uContactHeight, 1e-4), vWp.y - vC.x);
   col *= 1.0 - uContactStrength * foot * (1.0 - voidFadeF) * isSide;
+  // Golden uplight rising from the cracks on side faces, plus faint grout glow on tops.
+  float rise = clamp(1.0 - smoothstep(0.0, max(uUplightHeight, 1e-4), vWp.y - vC.x), 0.0, 1.0);
+  // Only cracks near the room floor glow, so tall walls do not stack bands up their faces.
+  rise *= 1.0 - smoothstep(uUplightHeight, uUplightHeight * 3.0, vWp.y - uVoidLine);
+  col *= mix(vec3(1.0), uUplightColor * 0.5 + vec3(0.6), rise * clamp(uUplight, 0.0, 1.0) * 0.25 * isSide * (1.0 - outFade) * (1.0 - voidFadeF));
+  veinEmF += col * uUplightColor * uUplight * rise * rise * 0.7 * (1.0 - voidFadeF) * isSide;
+  veinEmF += uUplightColor * uUplight * 0.15 * groutF * (isTop + isCham) * (1.0 - wallF);
   float rimD = length(vWp.xz - vCtr);
 #ifdef DETAIL_GOLD
   vec2 veinXz = vWp.xz;
@@ -462,17 +476,28 @@ float topChordDist(vec2 tp, float s) {
   veinEmF += uGoldColor * (veinLineF * (uGoldRestGlow * uSeam * 0.3 + uPulse * uGoldFlareGlow) + vHalo) * goldEmScale;
 #endif
   // Magical darkness: inside a patch, light simply stops.
-  float dark = 0.0;
-  for (int k = 0; k < 4; k++) { vec4 d = uDark[k]; dark = max(dark, d.w * (1.0 - step(d.z, length(vWp.xz - d.xy)))); }
-  col *= 1.0 - dark * 0.96;
-  veinEmF *= 1.0 - dark;
+  float inside = 0.0;
+  vec2 darkFw = max(fwidth(vWp.xz), vec2(1e-4));
+  vec2 darkW = max(vec2(uDarkEdge), 1e-4) + darkFw;
+  for (int k = 0; k < DARK_MAX; k++) {
+    if (k >= uDarkCount) break;
+    vec4 d = uDark[k];
+    vec2 dc = (d.xy + d.zw) * 0.5;
+    vec2 de = (d.zw - d.xy) * 0.5;
+    vec2 dp = abs(vWp.xz - dc) - de;
+    vec2 boxCov = 1.0 - smoothstep(-darkW, vec2(0.0), dp);
+    inside = max(inside, boxCov.x * boxCov.y);
+  }
+  col *= 1.0 - inside * uDarkStone;
+  veinEmF *= 1.0 - inside;
+  veinSpecF *= 1.0 - inside;
   // The 5 ft grid, lying on the column tops inside the room only.
   vec2 g = abs(fract(vWp.xz + 0.5 + uHalf) - 0.5);
   vec2 gw = fwidth(vWp.xz) * 1.1;
   float gl = max(1.0 - smoothstep(0.012, 0.012 + gw.x, g.x), 1.0 - smoothstep(0.012, 0.012 + gw.y, g.y));
-  float gridA = gl * (isTop + isCham * 0.6) * uGrid * floorF * (1.0 - outFade);
+  float gridA = gl * (isTop + isCham * 0.6) * uGrid * floorF * (1.0 - outFade) * mix(1.0, uDarkGridKeep, inside);
   col = mix(col, vec3(0.92, 0.88, 0.74), gridA * 0.11);
-  veinEmF += vec3(0.4, 0.35, 0.25) * gridA * 0.02 * (1.0 - dark);
+  veinEmF += vec3(0.4, 0.35, 0.25) * gridA * 0.02;
   // Highlight (route, telegraph): a warm rim on the top.
   veinEmF += vec3(1.0, 0.74, 0.32) * vA.w * (0.25 + 0.75 * smoothstep(0.15, 0.4, rimD)) * (isTop + isCham);
   veinEmF *= 1.0 - outFade;
@@ -484,7 +509,7 @@ float topChordDist(vec2 tp, float s) {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, max(max(dark, outFade), voidFadeF));',
+          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, max(max(inside, outFade), voidFadeF));',
         )
         .replace(
           '#include <metalnessmap_fragment>',
@@ -500,7 +525,11 @@ float topChordDist(vec2 tp, float s) {
         )
         .replace(
           '#include <fog_fragment>',
-          '#include <fog_fragment>\ngl_FragColor.rgb *= 1.0 - voidBlackF;\nif (voidFadeF >= 1.0) discard;',
+          /* glsl */ `float islandOutside = max(abs(vWp.x), abs(vWp.z)) - (uHalfN + uIslandStart);
+gl_FragColor.rgb = mix(gl_FragColor.rgb, uIslandColor, smoothstep(0.0, max(uIslandFade, 1e-4), islandOutside));
+#include <fog_fragment>
+gl_FragColor.rgb *= 1.0 - voidBlackF;
+if (voidFadeF >= 1.0) discard;`,
         )
   })
   return mat
@@ -583,7 +612,24 @@ export class ColumnField {
     this.texVein.flipY = false
     this.texVein.needsUpdate = true
 
+    const islandCol = new THREE.Color().setRGB(
+      ATMOSPHERE.islandColor[0],
+      ATMOSPHERE.islandColor[1],
+      ATMOSPHERE.islandColor[2],
+      THREE.SRGBColorSpace,
+    )
     const fieldUniforms: Record<string, THREE.IUniform> = {
+      uUplight: { value: 0 },
+      uUplightColor: { value: new THREE.Vector3(1, 0.48, 0.07) },
+      uUplightHeight: { value: 1.4 },
+      uIslandStart: { value: ATMOSPHERE.islandStart },
+      uIslandFade: { value: ATMOSPHERE.islandFade },
+      uIslandColor: { value: new THREE.Vector3(islandCol.r, islandCol.g, islandCol.b) },
+      uDark: { value: Array.from({ length: DARKNESS.maxPatches }, () => new THREE.Vector4(0, 0, 0, 0)) },
+      uDarkCount: { value: 0 },
+      uDarkStone: { value: DARKNESS.stoneDarken },
+      uDarkGridKeep: { value: DARKNESS.gridKeep },
+      uDarkEdge: { value: DARKNESS.edgeWidth },
       ...uniforms,
       uCellA: { value: this.texA },
       uCellB: { value: this.texB },

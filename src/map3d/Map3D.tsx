@@ -10,9 +10,11 @@ export type Map3DProps = BattleBoardProps & {
   camera?: CameraMode
   /** Which exit is true and whether it is revealed; kept apart from the look, which never changes on a reveal. */
   exitState?: ExitState | null
+  /** The fight round (flickering rooms swell dim and dark each round); kept apart from the look. */
+  round?: number | null
 }
 
-export default function Map3D({ look, camera, exitState, style }: Map3DProps) {
+export default function Map3D({ look, camera, exitState, round, style }: Map3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Stage | null>(null)
   const appliedLookRef = useRef<RoomLook | null>(null)
@@ -83,6 +85,11 @@ export default function Map3D({ look, camera, exitState, style }: Map3DProps) {
       hasExitState ? { trueExit: exitTrue, revealed: exitRevealed, dm: exitDm } : null,
     )
   }, [hasLook, hasExitState, exitTrue, exitRevealed, exitDm])
+
+  const roundValue = round ?? null
+  useEffect(() => {
+    stageRef.current?.setRound(roundValue)
+  }, [hasLook, roundValue])
 
   return (
     <div
