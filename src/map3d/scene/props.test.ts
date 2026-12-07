@@ -116,7 +116,8 @@ describe('propLayout', () => {
     }
   })
 
-  it('keeps broken-column-field drums/chips and collapsed-archway fallen stones/lintels under 0.35 above sq.h', () => {
+  it('gives broken-column-field jagged-topped stumps, non-cross tilted drums, chunks, and clustered chips inside the square and under 0.35 above sq.h', () => {
+    const cfg = map3dData.props['broken-column-field']
     for (let seed = 30; seed <= 36; seed++) {
       const { look, plan } = makePropsRoom(seed, ['broken-column-field', 'collapsed-archway'])
       const specs = propLayout(plan, look, look.seed)
@@ -134,12 +135,106 @@ describe('propLayout', () => {
         expect(topY - sq.h).toBeLessThan(0.35)
       }
 
-      const chips = specs.filter((s) => s.id === 'broken-column-field' && s.part === 'chip')
-      expect(chips.length).toBeGreaterThan(0)
-      for (const chip of chips) {
-        expect(chip.shape).toBe('hexPrism')
-        expect(chip.material).toBe('basalt')
+      const half = plan.n / 2
+      const fieldSquares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'broken-column-field')
+      expect(fieldSquares.length).toBeGreaterThan(0)
+
+      for (const sqPiece of fieldSquares) {
+        const cx = sqPiece.x - half + 0.5
+        const cz = sqPiece.y - half + 0.5
+        const sqSpecs = specs.filter(
+          (s) => s.id === 'broken-column-field' && s.square[0] === sqPiece.x && s.square[1] === sqPiece.y,
+        )
+
+        for (const spec of sqSpecs) {
+          const [hx, hz] = horizontalHalfSizes(spec)
+          expect(Math.abs(spec.centre[0] - cx) + hx).toBeLessThanOrEqual(0.5 + 1e-6)
+          expect(Math.abs(spec.centre[2] - cz) + hz).toBeLessThanOrEqual(0.5 + 1e-6)
+        }
+
+        const stumps = sqSpecs.filter((s) => s.part === 'stump')
+        const wedges = sqSpecs.filter((s) => s.part === 'stump-wedge')
+        const drums = sqSpecs.filter((s) => s.part === 'drum')
+        const drumEnds = sqSpecs.filter((s) => s.part === 'drum-end')
+        const chunks = sqSpecs.filter((s) => s.part === 'chunk')
+        const chips = sqSpecs.filter((s) => s.part === 'chip')
+
+        expect(stumps.length).toBeGreaterThanOrEqual(cfg.stumps[0])
+        expect(stumps.length).toBeLessThanOrEqual(cfg.stumps[1])
+        for (const stump of stumps) {
+          expect(stump.shape).toBe('hexPrism')
+          expect(stump.material).toBe('basalt')
+          expect(stump.color).toBeDefined()
+          const nearWedges = wedges.filter(
+            (w) => Math.hypot(w.centre[0] - stump.centre[0], w.centre[2] - stump.centre[2]) <= stump.size[0] * 0.75,
+          )
+          expect(nearWedges.length).toBeGreaterThanOrEqual(2)
+          for (const wedge of nearWedges) {
+            expect(wedge.shape).toBe('hexPrism')
+            expect(wedge.material).toBe('basalt')
+            const m = new THREE.Matrix4().makeRotationFromEuler(
+              new THREE.Euler(wedge.rotation[0], wedge.rotation[1], wedge.rotation[2]),
+            )
+            const tiltDeg = (Math.acos(Math.min(1, Math.abs(m.elements[5]))) * 180) / Math.PI
+            expect(tiltDeg).toBeGreaterThanOrEqual(15 - 1e-4)
+            expect(tiltDeg).toBeLessThanOrEqual(35 + 1e-4)
+          }
+        }
+
+        expect(drums.length).toBeGreaterThanOrEqual(3)
+        expect(drums.length).toBeGreaterThanOrEqual(cfg.drums[0])
+        expect(drums.length).toBeLessThanOrEqual(cfg.drums[1])
+        for (let i = 0; i < drums.length; i++) {
+          const drum = drums[i]
+          expect(drum.shape).toBe('hexPrism')
+          expect(drum.material).toBe('basalt')
+          expect(drum.color).toBeDefined()
+          const tiltDeg = (Math.abs(Math.abs(drum.rotation[2]) - Math.PI * 0.5) * 180) / Math.PI
+          expect(tiltDeg).toBeLessThanOrEqual(8 + 1e-4)
+
+          for (let j = i + 1; j < drums.length; j++) {
+            const rawDiff = Math.abs(drum.rotation[1] - drums[j].rotation[1]) % (Math.PI * 2)
+            const circDeg = (Math.min(rawDiff, Math.PI * 2 - rawDiff) * 180) / Math.PI
+            const axialMod = Math.abs(drum.rotation[1] - drums[j].rotation[1]) % Math.PI
+            const axialDeg = (Math.min(axialMod, Math.PI - axialMod) * 180) / Math.PI
+            expect(circDeg).toBeGreaterThanOrEqual(25)
+            expect(axialDeg).toBeGreaterThanOrEqual(25)
+            expect(Math.abs(axialDeg - 90)).toBeGreaterThanOrEqual(10)
+          }
+        }
+
+        expect(drumEnds.length).toBeGreaterThanOrEqual(1)
+        for (const endPiece of drumEnds) {
+          expect(endPiece.shape).toBe('hexPrism')
+          expect(endPiece.material).toBe('basalt')
+        }
+
+        expect(chunks.length).toBeGreaterThanOrEqual(cfg.chunks[0])
+        expect(chunks.length).toBeLessThanOrEqual(cfg.chunks[1])
+        for (const chunk of chunks) {
+          expect(chunk.shape).toBe('hexPrism')
+          expect(chunk.material).toBe('basalt')
+          expect(chunk.color).toBeUndefined()
+        }
+
+        expect(chips.length).toBeGreaterThanOrEqual(cfg.chips[0])
+        expect(chips.length).toBeLessThanOrEqual(cfg.chips[1])
+        for (const chip of chips) {
+          expect(chip.shape).toBe('hexPrism')
+          expect(chip.material).toBe('basalt')
+          expect(chip.color).toBeUndefined()
+        }
       }
+
+      const fieldSpecs = specs.filter((s) => s.id === 'broken-column-field')
+      const props = new TerrainProps(fieldSpecs)
+      const tonedMaterials = new Set(
+        fieldSpecs
+          .map((s, idx) => (s.color ? (props.group.children[idx] as THREE.Mesh).material : null))
+          .filter(Boolean),
+      )
+      expect(tonedMaterials.size).toBeGreaterThan(1)
+      props.dispose()
     }
   })
 

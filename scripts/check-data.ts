@@ -1183,7 +1183,7 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
 
 // 3D terrain feature props (map-3d.json props). Keep in sync with src/map3d/scene/props.ts.
 const PROP_NONNEG_INT_KEYS = new Set(['candles', 'flowers', 'chalkMarks', 'count', 'glyphs', 'crackles', 'rimStones', 'matLobes', 'blades', 'vines', 'leavesPerVine', 'bandCount'])
-const PROP_INT_KEYS = new Set([...PROP_NONNEG_INT_KEYS, 'rings', 'drums', 'chips', 'fallenStones', 'ropeLoops', 'frayCount', 'dripRuns'])
+const PROP_INT_KEYS = new Set([...PROP_NONNEG_INT_KEYS, 'rings', 'stumps', 'stumpWedges', 'drums', 'chunks', 'chips', 'fallenStones', 'ropeLoops', 'frayCount', 'dripRuns'])
 const PROP_SIZE3_KEYS = new Set(['packSize', 'bootSize', 'placardSize'])
 const isNonNegScalarKey = (k: string) =>
   k === 'glow' || k.endsWith('Glow') || k === 'lightIntensity' || k.endsWith('Intensity')
@@ -1264,11 +1264,64 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
   }
   const bcf = extra.props['broken-column-field'] as Record<string, unknown> | undefined
   if (bcf && typeof bcf === 'object') {
-    for (const reqKey of ['chipHeightRatio', 'chipTilt']) {
+    for (const reqKey of [
+      'stumps',
+      'stumpRadius',
+      'stumpHeight',
+      'stumpTilt',
+      'stumpWedges',
+      'wedgeRadiusScale',
+      'wedgeHeight',
+      'wedgeTiltDeg',
+      'drums',
+      'drumRadius',
+      'drumLength',
+      'drumTiltDeg',
+      'brokenEndChance',
+      'brokenEndRadiusScale',
+      'brokenEndLengthScale',
+      'chunks',
+      'chunkSize',
+      'chunkLengthScale',
+      'chunkTilt',
+      'chipHeightRatio',
+      'chipTilt',
+      'spread',
+      'stoneTone',
+    ]) {
       if (!(reqKey in bcf)) fail(`map-3d.json props "broken-column-field": missing ${reqKey}`)
     }
-    if (isFiniteNum(bcf.chipTilt) && bcf.chipTilt > Math.PI * 0.5) {
-      fail('map-3d.json props "broken-column-field".chipTilt: must be <= pi/2')
+    if (Array.isArray(bcf.stumps) && (bcf.stumps[0] < 1 || bcf.stumps[1] > 2)) {
+      fail('map-3d.json props "broken-column-field".stumps: must be from 1 to 2')
+    }
+    if (Array.isArray(bcf.stumpHeight) && (bcf.stumpHeight[0] < 0.2 || bcf.stumpHeight[1] > 0.35)) {
+      fail('map-3d.json props "broken-column-field".stumpHeight: must be from 0.2 to 0.35')
+    }
+    if (Array.isArray(bcf.stumpWedges) && bcf.stumpWedges[0] < 2) {
+      fail('map-3d.json props "broken-column-field".stumpWedges: min must be >= 2')
+    }
+    if (Array.isArray(bcf.wedgeTiltDeg) && (bcf.wedgeTiltDeg[0] < 15 || bcf.wedgeTiltDeg[1] > 35)) {
+      fail('map-3d.json props "broken-column-field".wedgeTiltDeg: must be from 15 to 35')
+    }
+    if (Array.isArray(bcf.drums) && (bcf.drums[0] < 2 || bcf.drums[1] > 4)) {
+      fail('map-3d.json props "broken-column-field".drums: must be from 2 to 4')
+    }
+    if (Array.isArray(bcf.drumTiltDeg) && isFiniteNum(bcf.drumTiltDeg[1]) && bcf.drumTiltDeg[1] > 8) {
+      fail('map-3d.json props "broken-column-field".drumTiltDeg: max must be <= 8')
+    }
+    if (isFiniteNum(bcf.brokenEndChance) && bcf.brokenEndChance > 1) {
+      fail('map-3d.json props "broken-column-field".brokenEndChance: must be <= 1')
+    }
+    for (const tiltKey of ['stumpTilt', 'chunkTilt', 'chipTilt']) {
+      if (isFiniteNum(bcf[tiltKey]) && (bcf[tiltKey] as number) > Math.PI * 0.5) {
+        fail(`map-3d.json props "broken-column-field".${tiltKey}: must be <= pi/2`)
+      }
+    }
+    if (isFiniteNum(bcf.spread) && bcf.spread > 0.495) {
+      fail('map-3d.json props "broken-column-field".spread: must be <= 0.495')
+    }
+    if (Array.isArray(bcf.stoneTone) && (bcf.stoneTone[0] < 0.5 || bcf.stoneTone[1] > 1.5)) {
+      fail('map-3d.json props "broken-column-field".stoneTone: must be within 0.5 to 1.5')
     }
   }
   const ca = extra.props['collapsed-archway'] as Record<string, unknown> | undefined
