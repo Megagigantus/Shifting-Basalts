@@ -3,14 +3,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { RoomLook } from '../rules/map3dLook'
 import type { BattleBoardProps } from '../screens/BattleBoard'
 import { cx } from '../ui/tone'
-import { Stage, type CameraMode } from './scene/stage'
+import { Stage, type CameraMode, type ExitState } from './scene/stage'
 
 export type Map3DProps = BattleBoardProps & {
   look: RoomLook | null
   camera?: CameraMode
+  /** Which exit is true and whether it is revealed; kept apart from the look, which never changes on a reveal. */
+  exitState?: ExitState | null
 }
 
-export default function Map3D({ look, camera, style }: Map3DProps) {
+export default function Map3D({ look, camera, exitState, style }: Map3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Stage | null>(null)
   const appliedLookRef = useRef<RoomLook | null>(null)
@@ -24,6 +26,10 @@ export default function Map3D({ look, camera, style }: Map3DProps) {
   const lookKey = look ? JSON.stringify(look) : null
   const stableLook = useMemo(() => (lookKey ? (JSON.parse(lookKey) as RoomLook) : null), [lookKey])
   const hasLook = stableLook !== null
+  const exitTrue = exitState?.trueExit ?? null
+  const exitRevealed = exitState?.revealed ?? false
+  const exitDm = exitState?.dm ?? false
+  const hasExitState = Boolean(exitState)
 
   useEffect(() => {
     if (!hasLook) return
@@ -71,6 +77,12 @@ export default function Map3D({ look, camera, style }: Map3DProps) {
       stage.setCamera(activeCamera)
     }
   }, [stableLook, activeCamera])
+
+  useEffect(() => {
+    stageRef.current?.setExitState(
+      hasExitState ? { trueExit: exitTrue, revealed: exitRevealed, dm: exitDm } : null,
+    )
+  }, [hasLook, hasExitState, exitTrue, exitRevealed, exitDm])
 
   return (
     <div

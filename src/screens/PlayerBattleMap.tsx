@@ -96,7 +96,15 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
       }
       actions={showSwitch ? <MapViewSwitch view={mapView.view} onChange={mapView.setView} /> : undefined}
     >
-      {is3d ? <LazyMap3D {...boardProps} look={roomLook(view, run.id)} /> : <BattleBoard {...boardProps} />}
+      {is3d ? (
+        <LazyMap3D
+          {...boardProps}
+          look={roomLook(view, run.id)}
+          exitState={{ trueExit: view.trueExit, revealed: view.trueExit !== null, dm: false }}
+        />
+      ) : (
+        <BattleBoard {...boardProps} />
+      )}
       {showNote && (
         <p className="m-0 text-[0.6875rem] text-stone-500">
           {readOnly
