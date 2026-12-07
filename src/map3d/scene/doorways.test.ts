@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import * as THREE from 'three'
+import { describe, expect, it, vi } from 'vitest'
 import map3dData from '../../data/map-3d.json'
 import { placeMap } from '../../rules/battleMap'
 import { generateEncounter } from '../../rules/encounters'
@@ -7,7 +8,9 @@ import { generateRoom, playerView, type Room } from '../../rules/rooms'
 import { makePlan } from '../plan/layout'
 import { INSCRIPTIONS, inscriptionFor } from '../plan/runes'
 import { seeded } from '../plan/seeded'
-import { doorwayLayout } from './doorways'
+import { reviewLook } from '../review/room'
+import { shotById } from '../review/shots'
+import { Doorways, doorwayLayout, plaqueLayout, type DoorwayBox } from './doorways'
 import doorwaysText from './doorways.ts?raw'
 
 function buildCombatRoom(seed: number, floor: number, overrides: Partial<Room> = {}): Room {
@@ -171,5 +174,245 @@ describe('doorwayLayout', () => {
   it('contains no Math.random calls and does not import RoomLook/map3dLook', () => {
     expect(doorwaysText).not.toMatch(/\bMath\.(random|sin|cos|tan|pow|exp|log|hypot)\b/)
     expect(doorwaysText).not.toMatch(/RoomLook|map3dLook/)
+  })
+})
+
+const PLAQUE = map3dData.plaque
+
+function boxHalfExtents(box: DoorwayBox, normal: [number, number]): [number, number, number] {
+  if (!box.roll) return [box.size[0] * 0.5, box.size[1] * 0.5, box.size[2] * 0.5]
+  const c = Math.abs(Math.cos(box.roll))
+  const s = Math.abs(Math.sin(box.roll))
+  const ax = Math.abs(normal[1])
+  const az = Math.abs(normal[0])
+  const along = ax * box.size[0] + az * box.size[2]
+  const depth = Math.abs(normal[0]) * box.size[0] + Math.abs(normal[1]) * box.size[2]
+  const rotAlong = along * c + box.size[1] * s
+  const rotY = along * s + box.size[1] * c
+  return [
+    (ax * rotAlong + Math.abs(normal[0]) * depth) * 0.5,
+    rotY * 0.5,
+    (az * rotAlong + Math.abs(normal[1]) * depth) * 0.5,
+  ]
+}
+
+function boxesOverlap(a: DoorwayBox, normalA: [number, number], b: DoorwayBox, normalB: [number, number]): boolean {
+  const ha = boxHalfExtents(a, normalA)
+  const hb = boxHalfExtents(b, normalB)
+  return (
+    Math.abs(a.centre[0] - b.centre[0]) < ha[0] + hb[0] - 1e-6 &&
+    Math.abs(a.centre[1] - b.centre[1]) < ha[1] + hb[1] - 1e-6 &&
+    Math.abs(a.centre[2] - b.centre[2]) < ha[2] + hb[2] - 1e-6
+  )
+}
+
+function makeR3Plan() {
+  const look = reviewLook({
+    seed: 303,
+    floor: 2,
+    shape: 'tiered-stair',
+    size: 'medium',
+    elevation: 1,
+    lighting: 'dim-seam-light',
+    terrain: [],
+  })
+  return { look, plan: makePlan(look) }
+}
+
+describe('plaqueLayout and Doorways plaque', () => {
+  it('returns null for a non-stair room', () => {
+    const look = reviewLook({
+      seed: 101,
+      floor: 1,
+      shape: 'column-forest',
+      size: 'medium',
+      elevation: 1,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const plan = makePlan(look)
+    expect(plan.stairRise).toBeUndefined()
+    expect(plaqueLayout(plan, look.seed)).toBeNull()
+  })
+
+  it('places the R3 plaque on the wall opposite the entrance, facing into the room, at centreHeight above the top tier floor', () => {
+    const { look, plan } = makeR3Plan()
+    expect(plan.stairRise).toBeDefined()
+
+    const spec = plaqueLayout(plan, look.seed)
+    expect(spec).not.toBeNull()
+    const plaque = spec!
+
+    // R3 enters from the south, so the top of the stair is the north wall facing south (+Z).
+    expect(plan.entrySide).toBe('south')
+    expect(plaque.side).toBe('north')
+    expect(plaque.normal.map((v) => v + 0)).toEqual([0, 1])
+    expect(plaque.axis).toEqual([1, 0])
+
+    const half = plan.n / 2
+    const expectedFaceZ = -half + 1
+    const expectedSlabZ = expectedFaceZ + (PLAQUE.proud - PLAQUE.size[2] * 0.5)
+    expect(plaque.slab.centre[2]).toBeCloseTo(expectedSlabZ, 6)
+    expect(plaque.slab.size).toEqual(PLAQUE.size)
+    expect(plaque.borders).toHaveLength(4)
+
+    // Top tier floor height for R3 (medium 4-tier stair) and centreHeight above it.
+    const topTierFloor = plan.sq[1 * plan.n + Math.floor(half)].h
+    expect(plaque.floor).toBeCloseTo(topTierFloor, 6)
+    expect(plaque.centre[1] - plaque.floor).toBeCloseTo(PLAQUE.centreHeight, 6)
+
+    // Uses the seeded rune inscription.
+    expect(plaque.inscription).toBe(inscriptionFor(look.seed, PLAQUE.plaqueSalt))
+    expect(INSCRIPTIONS.lines).toContain(plaque.inscription)
+
+    // Light sits in front of the plaque face.
+    expect(plaque.light.position[2]).toBeGreaterThan(plaque.slab.centre[2])
+    expect(plaque.light.intensity).toBeCloseTo(PLAQUE.lightIntensity, 6)
+    expect(plaque.light.distance).toBeCloseTo(PLAQUE.lightDistance, 6)
+  })
+
+  it('keeps the R3 plaque clear of every doorway box from doorwayLayout', () => {
+    const { look, plan } = makeR3Plan()
+    const plaque = plaqueLayout(plan, look.seed)!
+    const doorways = doorwayLayout(plan, look.seed)
+    expect(plaque).not.toBeNull()
+    expect(doorways.some((d) => d.side === plaque.side)).toBe(true)
+
+    const plaqueBoxes = [plaque.slab, ...plaque.borders]
+    for (const d of doorways) {
+      const doorBoxes = [d.lintel, ...d.stones, ...d.spandrels, ...d.jambs]
+      for (const pb of plaqueBoxes) {
+        for (const db of doorBoxes) {
+          expect(boxesOverlap(pb, plaque.normal, db, d.normal)).toBe(false)
+        }
+      }
+      if (d.side === plaque.side) {
+        const doorMin = Math.min(...doorBoxes.map((b) => b.centre[0] - b.size[0] * 0.5))
+        const doorMax = Math.max(...doorBoxes.map((b) => b.centre[0] + b.size[0] * 0.5))
+        const plaqueMin = plaque.slab.centre[0] - plaque.slab.size[0] * 0.5
+        const plaqueMax = plaque.slab.centre[0] + plaque.slab.size[0] * 0.5
+        const gap = Math.max(doorMin - plaqueMax, plaqueMin - doorMax)
+        expect(gap).toBeGreaterThanOrEqual(PLAQUE.doorClearance - 1e-6)
+      }
+    }
+  })
+
+  it('projects the R3 plaque centre inside the R3 camera view (NDC -1 to 1)', () => {
+    const { look, plan } = makeR3Plan()
+    const plaque = plaqueLayout(plan, look.seed)!
+    expect(plaque).not.toBeNull()
+
+    const r3 = shotById('r3')
+    expect(r3?.pose).toEqual({ pos: [0, 1.2, 6.2], target: [0, 4.6, -3], fov: 46 })
+    const pose = r3!.pose!
+
+    const camera = new THREE.PerspectiveCamera(pose.fov, 1, 0.1, 200)
+    camera.position.set(pose.pos[0], pose.pos[1], pose.pos[2])
+    camera.lookAt(pose.target[0], pose.target[1], pose.target[2])
+    camera.updateMatrixWorld(true)
+
+    const ndc = new THREE.Vector3(plaque.centre[0], plaque.centre[1], plaque.centre[2]).project(camera)
+    expect(ndc.x).toBeGreaterThanOrEqual(-1)
+    expect(ndc.x).toBeLessThanOrEqual(1)
+    expect(ndc.y).toBeGreaterThanOrEqual(-1)
+    expect(ndc.y).toBeLessThanOrEqual(1)
+    expect(ndc.z).toBeGreaterThanOrEqual(-1)
+    expect(ndc.z).toBeLessThanOrEqual(1)
+  })
+
+  it('is deterministic and returns null when no clear wall span fits', () => {
+    const { look, plan } = makeR3Plan()
+    expect(plaqueLayout(plan, look.seed)).toEqual(plaqueLayout(plan, look.seed))
+
+    // Without doorways on the north wall, the plaque centres over the stair column.
+    const noNorthDoorsPlan = {
+      ...plan,
+      sq: plan.sq.map((s, idx) => (idx < plan.n && s.kind === 'door' ? { ...s, kind: 'wall' as const } : s)),
+      doors: plan.doors.filter((d) => d.side !== 'north'),
+    }
+    const centred = plaqueLayout(noNorthDoorsPlan, look.seed)!
+    expect(centred).not.toBeNull()
+    expect(centred.centre[0]).toBeCloseTo(0, 6)
+
+    // Crowding the north wall with doorways leaves no room to clear every doorway.
+    const crowdedPlan = {
+      ...noNorthDoorsPlan,
+      doors: [
+        { x: 2, y: 0, side: 'north' as const, exit: 1 },
+        { x: 5, y: 0, side: 'north' as const, exit: 2 },
+        { x: 7, y: 0, side: 'north' as const, exit: 3 },
+      ],
+    }
+    expect(plaqueLayout(crowdedPlan, look.seed)).toBeNull()
+  })
+
+  it('builds the plaque meshes and warm light in Doorways and disposes all plaque resources cleanly', () => {
+    const { look, plan } = makeR3Plan()
+    const doorSpecs = doorwayLayout(plan, look.seed)
+    const plaqueSpec = plaqueLayout(plan, look.seed)!
+    expect(plaqueSpec).not.toBeNull()
+
+    const texDispose = vi.spyOn(THREE.DataTexture.prototype, 'dispose')
+    try {
+      const doorways = new Doorways(plan, look.seed)
+      const findMeshAt = (c: [number, number, number]) =>
+        doorways.group.children.find(
+          (obj): obj is THREE.Mesh =>
+            obj instanceof THREE.Mesh &&
+            Math.abs(obj.position.x - c[0]) < 1e-6 &&
+            Math.abs(obj.position.y - c[1]) < 1e-6 &&
+            Math.abs(obj.position.z - c[2]) < 1e-6,
+        )
+
+      const slabMesh = findMeshAt(plaqueSpec.slab.centre)!
+      expect(slabMesh).toBeDefined()
+      expect(slabMesh.castShadow).toBe(true)
+      expect(slabMesh.receiveShadow).toBe(true)
+      expect(Array.isArray(slabMesh.material)).toBe(true)
+      const slabMats = slabMesh.material as THREE.Material[]
+      expect(slabMats).toHaveLength(6)
+      // North wall plaque faces +Z (index 4).
+      const runeMat = slabMats[4] as THREE.MeshStandardMaterial
+      const basaltMat = slabMats[0] as THREE.MeshStandardMaterial
+      expect(runeMat).not.toBe(basaltMat)
+
+      const borderMeshes = plaqueSpec.borders.map((b) => findMeshAt(b.centre)!)
+      expect(borderMeshes).toHaveLength(4)
+      for (const bm of borderMeshes) {
+        expect(bm).toBeDefined()
+        expect(bm.material).toBe(basaltMat)
+      }
+
+      const plaqueLight = doorways.group.children.find(
+        (obj): obj is THREE.PointLight =>
+          obj instanceof THREE.PointLight &&
+          Math.abs(obj.position.x - plaqueSpec.light.position[0]) < 1e-6 &&
+          Math.abs(obj.position.y - plaqueSpec.light.position[1]) < 1e-6 &&
+          Math.abs(obj.position.z - plaqueSpec.light.position[2]) < 1e-6,
+      )!
+      expect(plaqueLight).toBeDefined()
+      expect(plaqueLight.castShadow).toBe(false)
+      expect(plaqueLight.intensity).toBeCloseTo(PLAQUE.lightIntensity, 6)
+      expect(plaqueLight.distance).toBeCloseTo(PLAQUE.lightDistance, 6)
+
+      const slabGeomDispose = vi.spyOn(slabMesh.geometry, 'dispose')
+      const borderGeomDisposes = borderMeshes.map((m) => vi.spyOn(m.geometry, 'dispose'))
+      const runeMatDispose = vi.spyOn(runeMat, 'dispose')
+      const basaltMatDispose = vi.spyOn(basaltMat, 'dispose')
+      const lightDispose = vi.spyOn(plaqueLight, 'dispose')
+
+      doorways.dispose()
+      doorways.dispose()
+
+      expect(slabGeomDispose).toHaveBeenCalledTimes(1)
+      for (const spy of borderGeomDisposes) expect(spy).toHaveBeenCalledTimes(1)
+      expect(runeMatDispose).toHaveBeenCalledTimes(1)
+      expect(basaltMatDispose).toHaveBeenCalledTimes(1)
+      expect(lightDispose).toHaveBeenCalledTimes(1)
+      expect(texDispose).toHaveBeenCalledTimes(doorSpecs.length + 1)
+      expect(doorways.group.children).toHaveLength(0)
+    } finally {
+      texDispose.mockRestore()
+    }
   })
 })

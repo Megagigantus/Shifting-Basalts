@@ -797,6 +797,7 @@ const extra = map3d as unknown as {
   grout?: Record<string, unknown>
   gold?: Record<string, unknown>
   doorways?: Record<string, unknown>
+  plaque?: Record<string, unknown>
   void?: Record<string, unknown>
   lighting?: Record<string, unknown>
   darkness?: Record<string, unknown>
@@ -890,6 +891,9 @@ if (!extra.void || typeof extra.void !== 'object' || Array.isArray(extra.void)) 
 }
 
 // 3D exit doorways (map-3d.json doorways). Keep in sync with src/map3d/scene/doorways.ts.
+const isPow2Tex = (v: unknown): v is number =>
+  Number.isInteger(v) && (v as number) >= 32 && (v as number) <= 2048 && (((v as number) & ((v as number) - 1)) === 0)
+
 if (!extra.doorways || typeof extra.doorways !== 'object' || Array.isArray(extra.doorways)) {
   fail('map-3d.json: missing doorways section')
 } else {
@@ -932,13 +936,48 @@ if (!extra.doorways || typeof extra.doorways !== 'object' || Array.isArray(extra
   if (!Number.isInteger(d.brokenStones) || (d.brokenStones as number) < 0) {
     fail('map-3d.json doorways.brokenStones: must be a whole number >= 0')
   }
-  const isPow2Tex = (v: unknown): v is number =>
-    Number.isInteger(v) && (v as number) >= 32 && (v as number) <= 2048 && (((v as number) & ((v as number) - 1)) === 0)
   if (!Array.isArray(d.inscriptionTexture) || d.inscriptionTexture.length !== 2 || !d.inscriptionTexture.every(isPow2Tex)) {
     fail('map-3d.json doorways.inscriptionTexture: must be two whole powers of two from 32 to 2048')
   }
   for (const key of ['inscriptionColor', 'lampColor', 'trueExitColor', 'dmMarkerColor']) {
     checkColor(`map-3d.json doorways.${key}`, d[key])
+  }
+}
+
+// 3D stair rune plaque (map-3d.json plaque). Keep in sync with src/map3d/scene/doorways.ts.
+if (!extra.plaque || typeof extra.plaque !== 'object' || Array.isArray(extra.plaque)) {
+  fail('map-3d.json: missing plaque section')
+} else {
+  const p = extra.plaque
+  if (!Array.isArray(p.size) || p.size.length !== 3 || !p.size.every((v) => isFiniteNum(v) && v > 0)) {
+    fail('map-3d.json plaque.size: must be [width, height, depth] of 3 finite numbers > 0')
+  }
+  for (const key of ['proud', 'centreHeight', 'doorClearance', 'glow', 'lightIntensity']) {
+    const val = p[key]
+    if (!isFiniteNum(val) || val < 0) fail(`map-3d.json plaque.${key}: must be a finite number >= 0`)
+  }
+  for (const key of ['borderWidth', 'borderDepth', 'runeStroke', 'lightDistance', 'lightOffset']) {
+    const val = p[key]
+    if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json plaque.${key}: must be a finite number > 0`)
+  }
+  if (
+    Array.isArray(p.size) &&
+    p.size.length === 3 &&
+    isFiniteNum(p.size[0]) &&
+    isFiniteNum(p.size[1]) &&
+    isFiniteNum(p.borderWidth) &&
+    (p.borderWidth * 2 >= p.size[0] || p.borderWidth * 2 >= p.size[1])
+  ) {
+    fail('map-3d.json plaque.borderWidth: must be less than half of plaque width and height')
+  }
+  if (!Number.isInteger(p.plaqueSalt)) {
+    fail('map-3d.json plaque.plaqueSalt: must be a whole number')
+  }
+  if (!Array.isArray(p.runeTexture) || p.runeTexture.length !== 2 || !p.runeTexture.every(isPow2Tex)) {
+    fail('map-3d.json plaque.runeTexture: must be two whole powers of two from 32 to 2048')
+  }
+  for (const key of ['color', 'lightColor']) {
+    checkColor(`map-3d.json plaque.${key}`, p[key])
   }
 }
 
