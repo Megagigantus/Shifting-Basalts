@@ -1173,12 +1173,15 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
   const pm = (map3d as unknown as Record<string, unknown>).propMaterials as Record<string, unknown> | undefined
   if (!pm || typeof pm !== "object") fail("map-3d.json propMaterials: missing")
   else {
-    for (const key of ["wax", "brass", "placardInset", "chalk", "cable", "iron", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "rootMat", "vine", "flowerLeaf", "blanket", "scratch", "beaconLens", "paper", "stone", "stoneCut", "shrineStone"]) {
+    for (const key of ["wax", "brass", "placardInset", "chalk", "cable", "iron", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "rootMat", "vine", "flowerLeaf", "blanket", "scratch", "beaconLens", "paper", "stone", "stoneCut", "shrineStone", "quantum", "quantumGlint", "paint", "dew"]) {
       checkColor(`map-3d.json propMaterials.${key}`, pm[key])
     }
     if (!isFiniteNum(pm.chalkGlow) || (pm.chalkGlow as number) < 0) fail("map-3d.json propMaterials.chalkGlow: must be a number >= 0")
     if (!isFiniteNum(pm.lanternGlassGlow) || (pm.lanternGlassGlow as number) < 0 || (pm.lanternGlassGlow as number) > 0.2) {
       fail("map-3d.json propMaterials.lanternGlassGlow: must be a number from 0 to 0.2")
+    }
+    if (!isFiniteNum(pm.quantumGlow) || (pm.quantumGlow as number) < 0 || (pm.quantumGlow as number) > 0.35) {
+      fail("map-3d.json propMaterials.quantumGlow: must be a number from 0 to 0.35")
     }
   }
 }
@@ -1207,7 +1210,7 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
       if (k === '_note') continue
       const field = `${where}.${k}`
       const whole = PROP_INT_KEYS.has(k)
-      if (k === 'flowerColors') {
+      if (k === 'flowerColors' || k === 'hillColors') {
         if (!Array.isArray(v) || v.length === 0) {
           fail(`${field}: must be a non-empty array of [r, g, b] colours`)
         } else {
@@ -1595,7 +1598,7 @@ if (!extra.flavor || typeof extra.flavor !== 'object' || Array.isArray(extra.fla
   }
 }
 
-// 3D floor 1 & 2 flavor prop parameters (map-3d.json flavorProps). Keep in sync with src/map3d/scene/flavorProps.ts.
+// 3D floor 1 to 4 flavor prop parameters (map-3d.json flavorProps). Keep in sync with src/map3d/scene/flavorProps.ts.
 const FLAVOR_PROP_KINDS = [
   'wax-flowers',
   'chalk-arrows',
@@ -1605,10 +1608,40 @@ const FLAVOR_PROP_KINDS = [
   'flickering-strider',
   'abandoned-gear',
   'scratched-tallies',
+  'breathing-runes',
+  'hanging-glass',
+  'quantum-veins',
+  'riveted-struts',
+  'static-sparks',
+  'folding-flowers',
+  'ceiling-grass',
+  'peeling-meadow',
 ]
-const FLAVOR_PROP_INT_KEYS = new Set(['squares', 'waxDrips', 'flowers', 'strokes', 'groups', 'marksPerGroup'])
-const FLAVOR_PROP_SIZE3_KEYS = new Set(['placardSize', 'insetScale', 'tagSize', 'bootSize'])
-const FLAVOR_PROP_NONNEG_KEYS = new Set(['sinkY', 'wallOffset', 'glow', 'lensGlow', 'lightIntensity'])
+const FLAVOR_PROP_INT_KEYS = new Set([
+  'squares',
+  'waxDrips',
+  'flowers',
+  'strokes',
+  'groups',
+  'marksPerGroup',
+  'glyphs',
+  'linkedGlyphs',
+  'count',
+  'faces',
+  'strips',
+  'nubs',
+  'rivetRows',
+  'missingRivets',
+  'patches',
+  'spots',
+  'sparks',
+  'matLobes',
+  'blades',
+  'dewDrops',
+  'peels',
+])
+const FLAVOR_PROP_SIZE3_KEYS = new Set(['placardSize', 'insetScale', 'tagSize', 'bootSize', 'strutSize', 'panelSize', 'peelSize'])
+const FLAVOR_PROP_NONNEG_KEYS = new Set(['sinkY', 'wallOffset', 'glow', 'lensGlow', 'lightIntensity', 'schematicGlow'])
 if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray(extra.flavorProps)) {
   fail('map-3d.json: missing flavorProps section')
 } else {
@@ -1631,7 +1664,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       if (k === '_note') continue
       const field = `${where}.${k}`
       const whole = FLAVOR_PROP_INT_KEYS.has(k)
-      if (k === 'flowerColors') {
+      if (k === 'flowerColors' || k === 'hillColors') {
         if (!Array.isArray(v) || v.length === 0) {
           fail(`${field}: must be a non-empty array of [r, g, b] colours`)
         } else {
@@ -1702,6 +1735,33 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       if (stFp.heightAboveFloor[0] < 0.6 || stFp.heightAboveFloor[1] > 1.2) {
         fail('map-3d.json flavorProps "scratched-tallies".heightAboveFloor: must stay within [0.6, 1.2]')
       }
+    }
+  }
+  const brFp = fp['breathing-runes'] as Record<string, unknown> | undefined
+  if (brFp && typeof brFp === 'object' && Array.isArray(brFp.glyphs)) {
+    if (isFiniteNum(brFp.glyphs[0]) && isFiniteNum(brFp.glyphs[1]) && (brFp.glyphs[0] < 3 || brFp.glyphs[1] > 5)) {
+      fail('map-3d.json flavorProps "breathing-runes".glyphs: must stay within [3, 5]')
+    }
+  }
+  const hgFp = fp['hanging-glass'] as Record<string, unknown> | undefined
+  if (hgFp && typeof hgFp === 'object' && Array.isArray(hgFp.heightAboveFloor)) {
+    if (isFiniteNum(hgFp.heightAboveFloor[0]) && isFiniteNum(hgFp.heightAboveFloor[1]) && (hgFp.heightAboveFloor[0] < 0.9 || hgFp.heightAboveFloor[1] > 1.6)) {
+      fail('map-3d.json flavorProps "hanging-glass".heightAboveFloor: must stay within [0.9, 1.6]')
+    }
+  }
+  const ffFp = fp['folding-flowers'] as Record<string, unknown> | undefined
+  if (ffFp && typeof ffFp === 'object' && Array.isArray(ffFp.squares)) {
+    if (isFiniteNum(ffFp.squares[0]) && isFiniteNum(ffFp.squares[1]) && (ffFp.squares[0] < 4 || ffFp.squares[1] > 6)) {
+      fail('map-3d.json flavorProps "folding-flowers".squares: must stay within [4, 6]')
+    }
+  }
+  const cgFp = fp['ceiling-grass'] as Record<string, unknown> | undefined
+  if (cgFp && typeof cgFp === 'object') {
+    if (isFiniteNum(cgFp.lowest) && cgFp.lowest < 2.0) {
+      fail('map-3d.json flavorProps "ceiling-grass".lowest: must be >= 2.0')
+    }
+    if (isFiniteNum(cgFp.top) && isFiniteNum(cgFp.lowest) && cgFp.top <= cgFp.lowest) {
+      fail('map-3d.json flavorProps "ceiling-grass": top must be > lowest')
     }
   }
 }

@@ -49,6 +49,9 @@ export type PropMaterial =
   | 'scratch'
   | 'beaconLens'
   | 'paper'
+  | 'quantum'
+  | 'paint'
+  | 'dew'
 
 export type RgbColor = [number, number, number]
 
@@ -348,6 +351,11 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   stone: RgbColor
   stoneCut: RgbColor
   shrineStone: RgbColor
+  quantum: RgbColor
+  quantumGlint: RgbColor
+  quantumGlow: number
+  paint: RgbColor
+  dew: RgbColor
 }
 const WAX_COLOR = PROP_MATERIALS.wax
 const BRASS_COLOR = PROP_MATERIALS.brass
@@ -376,6 +384,11 @@ const BEACON_LENS_COLOR = PROP_MATERIALS.beaconLens
 const PAPER_COLOR = PROP_MATERIALS.paper
 const STONE_CUT_COLOR = PROP_MATERIALS.stoneCut
 const SHRINE_STONE_COLOR = PROP_MATERIALS.shrineStone
+const QUANTUM_COLOR = PROP_MATERIALS.quantum
+const QUANTUM_GLINT_COLOR = PROP_MATERIALS.quantumGlint
+const QUANTUM_GLOW = PROP_MATERIALS.quantumGlow
+const PAINT_COLOR = PROP_MATERIALS.paint
+const DEW_COLOR = PROP_MATERIALS.dew
 const OPENING_COLOR = map3dData.falseWall.openingColor as RgbColor
 
 function pieceSeed(roomSeed: number, id: string, x: number, y: number): number {
@@ -2994,6 +3007,9 @@ export class TerrainProps {
     const scratchMats = new Map<string, THREE.MeshStandardMaterial>()
     const beaconLensMats = new Map<string, THREE.MeshStandardMaterial>()
     const strideGhostMats = new Map<string, THREE.MeshStandardMaterial>()
+    const quantumMats = new Map<string, THREE.MeshStandardMaterial>()
+    const paintMats = new Map<string, THREE.MeshStandardMaterial>()
+    const dewMats = new Map<string, THREE.MeshStandardMaterial>()
     const shrineFlickers = new Map<string, ShrineFlicker>()
 
     const getShrineFlicker = (square: readonly [number, number]): ShrineFlicker => {
@@ -3383,12 +3399,12 @@ export class TerrainProps {
       return m
     }
 
-    const getStrideCrackleMat = (glow: number): THREE.MeshBasicMaterial => {
-      const key = glow.toFixed(4)
+    const getStrideCrackleMat = (glow: number, color: RgbColor = STRIDE_CORE_COLOR): THREE.MeshBasicMaterial => {
+      const key = `${rgbKey(color)}:${glow.toFixed(4)}`
       let m = strideCrackleMats.get(key)
       if (!m) {
         m = new THREE.MeshBasicMaterial({
-          color: srgbColor(STRIDE_CORE_COLOR).multiplyScalar(glow * 1.15),
+          color: srgbColor(color).multiplyScalar(glow * 1.15),
           blending: THREE.NormalBlending,
           toneMapped: true,
           polygonOffset: true,
@@ -3577,6 +3593,57 @@ export class TerrainProps {
       return m
     }
 
+    const getQuantumMat = (color: RgbColor = QUANTUM_COLOR, glow = QUANTUM_GLOW): THREE.MeshStandardMaterial => {
+      const key = `${rgbKey(color)}:${glow.toFixed(4)}`
+      let m = quantumMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          emissive: srgbColor(QUANTUM_GLINT_COLOR).multiplyScalar(glow),
+          roughness: 0.25,
+          metalness: 0.25,
+          flatShading: true,
+        })
+        quantumMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getPaintMat = (color: RgbColor = PAINT_COLOR, isFlat = false): THREE.MeshStandardMaterial => {
+      const key = `${rgbKey(color)}:${isFlat ? 1 : 0}`
+      let m = paintMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.88,
+          metalness: 0,
+          side: THREE.DoubleSide,
+          ...(isFlat ? { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 } : {}),
+        })
+        paintMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getDewMat = (color: RgbColor = DEW_COLOR): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = dewMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.14,
+          metalness: 0.1,
+          transparent: true,
+          opacity: 0.78,
+        })
+        dewMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
     const resolveMaterial = (spec: PropSpec, isFlat: boolean): THREE.Material => {
       switch (spec.material) {
         case 'gold':
@@ -3613,7 +3680,7 @@ export class TerrainProps {
           }
           return getStrideMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6)
         case 'strideCrackle':
-          return getStrideCrackleMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6)
+          return getStrideCrackleMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6, spec.color ?? STRIDE_CORE_COLOR)
         case 'grass':
           return getGrassMat(spec.color ?? GRASS_COLOR, spec.shape === 'ribbon')
         case 'rootMat':
@@ -3634,6 +3701,12 @@ export class TerrainProps {
           return getScratchMat(spec.color ?? SCRATCH_COLOR)
         case 'beaconLens':
           return getBeaconLensMat(spec.color ?? BEACON_LENS_COLOR, spec.glow ?? 1.2)
+        case 'quantum':
+          return getQuantumMat(spec.color ?? QUANTUM_COLOR, spec.glow ?? QUANTUM_GLOW)
+        case 'paint':
+          return getPaintMat(spec.color ?? PAINT_COLOR, isFlat)
+        case 'dew':
+          return getDewMat(spec.color ?? DEW_COLOR)
         default:
           return getBasaltMat(spec.color ?? PROP_MATERIALS.stone)
       }
@@ -3676,6 +3749,7 @@ export class TerrainProps {
 
       if (spec.shape === 'glyph') {
         const glyphGroup = new THREE.Group()
+        glyphGroup.name = spec.part
         glyphGroup.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
         glyphGroup.rotation.set(spec.rotation[0], spec.rotation[1], spec.rotation[2])
         glyphGroup.userData.noGBuffer = true

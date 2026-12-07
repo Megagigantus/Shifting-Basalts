@@ -1,4 +1,4 @@
-// Decorative 3D props for rolled floor 1 and floor 2 room flavor details.
+// Decorative 3D props for rolled floor 1 to 4 room flavor details.
 // Pure and deterministic: reads only Plan, public RoomLook, seed, and map-3d.json.
 import * as THREE from 'three'
 import map3dData from '../../data/map-3d.json'
@@ -7,7 +7,7 @@ import type { RoomLook } from '../../rules/map3dLook'
 import type { Plan } from '../plan/layout'
 import { seeded } from '../plan/seeded'
 import { flavorDraws } from './flavorLook'
-import type { PropMaterial, PropShape, PropSpec, RgbColor } from './props'
+import type { PropMaterial, PropShape, PropSpec, RgbColor, RuneStrokeSpec } from './props'
 
 type Range = [number, number]
 
@@ -103,6 +103,106 @@ interface ScratchedTalliesConfig {
   groupGap: number
 }
 
+interface BreathingRunesConfig {
+  glyphs: Range
+  linkedGlyphs: Range
+  glyphSize: number
+  strokeWidth: number
+  strokeHeight: number
+  veinWidth: number
+  veinHeight: number
+  glow: number
+}
+
+interface HangingGlassConfig {
+  squares: Range
+  count: Range
+  length: Range
+  radius: Range
+  heightAboveFloor: Range
+}
+
+interface QuantumVeinsConfig {
+  faces: Range
+  strips: Range
+  nubs: Range
+  heightAboveFloor: Range
+  stripWidth: number
+  stripDepth: number
+  nubSize: Range
+}
+
+interface RivetedStrutsConfig {
+  faces: Range
+  strutSize: [number, number, number]
+  rivetRows: number
+  missingRivets: Range
+  rivetRadius: number
+  rivetHeight: number
+  patches: Range
+  patchColor: RgbColor
+  schematicColor: RgbColor
+  schematicGlow: number
+  schematicStroke: number
+}
+
+interface StaticSparksConfig {
+  spots: Range
+  sparks: Range
+  sparkLength: Range
+  sparkWidth: Range
+  heightAboveFloor: Range
+  sparkColor: RgbColor
+  glow: number
+  lightColor: RgbColor
+  lightIntensity: number
+  lightDistance: number
+}
+
+interface FoldingFlowersConfig {
+  squares: Range
+  flowers: Range
+  stemHeight: Range
+  stemRadius: number
+  stemColor: RgbColor
+  petalLength: Range
+  petalWidth: Range
+  petalThickness: number
+  fold: number
+  flowerColors: RgbColor[]
+}
+
+interface CeilingGrassConfig {
+  squares: Range
+  top: number
+  lowest: number
+  matSpan: Range
+  matThickness: number
+  matLobes: number
+  blades: Range
+  bladeLength: Range
+  bladeWidth: Range
+  dewDrops: Range
+  dewSize: Range
+  dewHeight: Range
+}
+
+interface PeelingMeadowConfig {
+  panelSize: [number, number, number]
+  heightAboveFloor: Range
+  skyColor: RgbColor
+  sunColor: RgbColor
+  sunRadius: number
+  hillColors: RgbColor[]
+  flowerColors: RgbColor[]
+  flowers: Range
+  flowerRadius: Range
+  peels: Range
+  peelSize: [number, number, number]
+  peelAngle: Range
+  peelColor: RgbColor
+}
+
 interface FlavorPropsData {
   'wax-flowers'?: WaxFlowersConfig
   'chalk-arrows'?: ChalkArrowsConfig
@@ -112,6 +212,14 @@ interface FlavorPropsData {
   'flickering-strider'?: FlickeringStriderConfig
   'abandoned-gear'?: AbandonedGearConfig
   'scratched-tallies'?: ScratchedTalliesConfig
+  'breathing-runes'?: BreathingRunesConfig
+  'hanging-glass'?: HangingGlassConfig
+  'quantum-veins'?: QuantumVeinsConfig
+  'riveted-struts'?: RivetedStrutsConfig
+  'static-sparks'?: StaticSparksConfig
+  'folding-flowers'?: FoldingFlowersConfig
+  'ceiling-grass'?: CeilingGrassConfig
+  'peeling-meadow'?: PeelingMeadowConfig
 }
 
 const FLAVOR_PROPS = map3dData.flavorProps as unknown as FlavorPropsData
@@ -123,12 +231,84 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   flowerLeaf: RgbColor
   placardInset: RgbColor
   beaconLens: RgbColor
+  grass: RgbColor
+  grassDeep: RgbColor
+  quantumGlow: number
 }
 const IRON_COLOR = PROP_MATERIALS.iron
 const FLOWER_LEAF_COLOR = PROP_MATERIALS.flowerLeaf
 const PLACARD_INSET_COLOR = PROP_MATERIALS.placardInset
 const BEACON_LENS_COLOR = PROP_MATERIALS.beaconLens
+const GRASS_COLOR = PROP_MATERIALS.grass
+const GRASS_DEEP_COLOR = PROP_MATERIALS.grassDeep
+const QUANTUM_GLOW = PROP_MATERIALS.quantumGlow
 const SQUARE_HALF_LIMIT = 0.495
+
+// Normalized [x0, y0, x1, y1] stroke segments in [-0.5, 0.5] x [-0.5, 0.5] for abstract rune glyphs (2 to 4 strokes each).
+const RUNE_PATTERNS: readonly (readonly [number, number, number, number])[][] = [
+  [
+    [0, -0.5, 0, 0.5],
+    [0, 0.05, 0.48, 0.45],
+    [0, -0.25, 0.48, 0.15],
+  ],
+  [
+    [-0.2, -0.5, -0.2, 0.5],
+    [-0.2, 0.48, 0.45, 0.12],
+    [-0.2, 0.1, 0.45, -0.25],
+  ],
+  [
+    [-0.25, -0.5, -0.25, 0.5],
+    [-0.25, 0.5, 0.4, 0.15],
+    [0.4, 0.15, -0.25, -0.05],
+    [-0.1, -0.02, 0.45, -0.5],
+  ],
+  [
+    [0, -0.5, 0, 0.5],
+    [0, 0.05, -0.48, 0.48],
+    [0, 0.05, 0.48, 0.48],
+  ],
+  [
+    [0, -0.5, 0, 0.5],
+    [-0.45, 0.15, 0, 0.5],
+    [0.45, 0.15, 0, 0.5],
+  ],
+  [
+    [-0.4, 0.1, 0, 0.5],
+    [0.4, 0.1, 0, 0.5],
+    [-0.4, 0.1, 0.35, -0.5],
+    [0.4, 0.1, -0.35, -0.5],
+  ],
+  [
+    [-0.2, -0.5, -0.2, 0.5],
+    [-0.2, 0.25, 0.42, 0],
+    [-0.2, -0.25, 0.42, 0],
+  ],
+  [
+    [-0.25, -0.5, -0.25, 0.5],
+    [-0.25, 0.5, 0.4, 0.15],
+  ],
+  [
+    [-0.42, -0.5, 0.42, 0.5],
+    [-0.42, 0.5, 0.42, -0.5],
+    [0, -0.5, 0, 0.5],
+  ],
+  [
+    [-0.25, -0.5, -0.25, 0.5],
+    [-0.25, 0.5, 0.35, 0.25],
+    [0.35, 0.25, -0.25, 0],
+    [-0.25, -0.5, 0.35, -0.2],
+  ],
+  [
+    [0, -0.5, 0, 0.5],
+    [0, 0.5, 0.4, 0.25],
+    [0, -0.5, -0.4, -0.25],
+  ],
+  [
+    [-0.35, 0.5, 0.35, 0.05],
+    [0.35, 0.05, -0.35, -0.05],
+    [-0.35, -0.05, 0.35, -0.5],
+  ],
+]
 
 interface WallFace {
   side: Side
@@ -154,8 +334,45 @@ interface CandidateSquare {
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 const randRange = (rnd: () => number, [min, max]: Range): number => min + rnd() * (max - min)
 const randInt = (rnd: () => number, [min, max]: Range): number => min + Math.floor(rnd() * (max - min + 1))
+
+function boxHalfExtents(size: readonly [number, number, number], rot: readonly [number, number, number]): [number, number, number] {
+  const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]))
+  const e = m.elements
+  const hx = size[0] * 0.5
+  const hy = size[1] * 0.5
+  const hz = size[2] * 0.5
+  return [
+    Math.abs(e[0]) * hx + Math.abs(e[4]) * hy + Math.abs(e[8]) * hz,
+    Math.abs(e[1]) * hx + Math.abs(e[5]) * hy + Math.abs(e[9]) * hz,
+    Math.abs(e[2]) * hx + Math.abs(e[6]) * hy + Math.abs(e[10]) * hz,
+  ]
+}
+
+function prismHalfExtents(radius: number, height: number, rot: readonly [number, number, number]): [number, number, number] {
+  const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]))
+  const e = m.elements
+  const h = height * 0.5
+  return [
+    h * Math.abs(e[4]) + radius * Math.hypot(e[0], e[8]),
+    h * Math.abs(e[5]) + radius * Math.hypot(e[1], e[9]),
+    h * Math.abs(e[6]) + radius * Math.hypot(e[2], e[10]),
+  ]
+}
+
+function wallWorldPos(face: WallFace, along: number, y: number, normOff: number): [number, number, number] {
+  return [
+    face.faceX + face.axisX * along + face.normX * normOff,
+    y,
+    face.faceZ + face.axisZ * along + face.normZ * normOff,
+  ]
+}
+
+function normHalfExtent(face: WallFace, hx: number, hz: number): number {
+  return Math.abs(face.normX) * hx + Math.abs(face.normZ) * hz
+}
 
 function flavorSeed(roomSeed: number, kind: string): number {
   let h = (roomSeed ^ 0x811c9dc5) >>> 0
@@ -1203,7 +1420,1084 @@ function layoutScratchedTallies(
   }
 }
 
-/** Pure, deterministic layout of decorative 3D props for rolled floor 1 and floor 2 flavor details. */
+function layoutBreathingRunes(
+  cfg: BreathingRunesConfig,
+  candidates: readonly CandidateSquare[],
+  used: Set<string>,
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const desiredGlyphs = randInt(rnd, cfg.glyphs)
+  const linkTarget = Math.min(desiredGlyphs, randInt(rnd, cfg.linkedGlyphs))
+
+  const freeMap = new Map<string, CandidateSquare>()
+  for (const c of candidates) {
+    if (!used.has(`${c.gx},${c.gy}`)) freeMap.set(`${c.gx},${c.gy}`, c)
+  }
+
+  // Try to pick linkTarget glyphs connected by same-height orthogonal non-blocked squares.
+  const glyphSquares: CandidateSquare[] = []
+  const linkEdges: [CandidateSquare, CandidateSquare][] = []
+  const linkNodes = new Set<string>()
+  const seedOrder = shuffle([...freeMap.values()], rnd)
+
+  for (const start of seedOrder) {
+    if (linkTarget < 2) break
+    const parent = new Map<string, string | null>()
+    const dist = new Map<string, number>()
+    const byKey = new Map<string, CandidateSquare>()
+    const queue: CandidateSquare[] = [start]
+    const startKey = `${start.gx},${start.gy}`
+    parent.set(startKey, null)
+    dist.set(startKey, 0)
+    byKey.set(startKey, start)
+    const reachable: CandidateSquare[] = []
+
+    for (let qi = 0; qi < queue.length && reachable.length < 18; qi++) {
+      const cur = queue[qi]
+      const curKey = `${cur.gx},${cur.gy}`
+      const curD = dist.get(curKey) ?? 0
+      if (curD > 0) reachable.push(cur)
+      if (curD >= 4) continue
+
+      const dirs = shuffle(
+        [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as [number, number][],
+        rnd,
+      )
+      for (const [dx, dy] of dirs) {
+        const nk = `${cur.gx + dx},${cur.gy + dy}`
+        if (parent.has(nk)) continue
+        const nb = freeMap.get(nk)
+        if (!nb || Math.abs(nb.floorY - start.floorY) > 1e-6) continue
+        parent.set(nk, curKey)
+        dist.set(nk, curD + 1)
+        byKey.set(nk, nb)
+        queue.push(nb)
+      }
+    }
+
+    if (reachable.length + 1 < linkTarget) continue
+
+    const pickedLinked: CandidateSquare[] = [start]
+    for (const cand of reachable) {
+      if (pickedLinked.length >= linkTarget) break
+      pickedLinked.push(cand)
+    }
+
+    const edgeSet = new Set<string>()
+    for (const target of pickedLinked) {
+      let curKey: string | null = `${target.gx},${target.gy}`
+      while (curKey !== null) {
+        linkNodes.add(curKey)
+        const pKey: string | null = parent.get(curKey) ?? null
+        if (pKey !== null) {
+          const a = byKey.get(pKey)!
+          const b = byKey.get(curKey)!
+          const ek = a.gx < b.gx || (a.gx === b.gx && a.gy < b.gy) ? `${pKey}>${curKey}` : `${curKey}>${pKey}`
+          if (!edgeSet.has(ek)) {
+            edgeSet.add(ek)
+            linkEdges.push([a, b])
+          }
+        }
+        curKey = pKey
+      }
+    }
+
+    glyphSquares.push(...pickedLinked)
+    for (const k of linkNodes) used.add(k)
+    break
+  }
+
+  if (glyphSquares.length < desiredGlyphs) {
+    const extra = pickSquares(candidates, used, desiredGlyphs - glyphSquares.length, rnd)
+    glyphSquares.push(...extra)
+  }
+  if (glyphSquares.length === 0) return
+
+  const glyphTall = cfg.glyphSize
+  const glyphWide = glyphTall * 0.62
+  const strokeW = cfg.strokeWidth
+  const strokeH = cfg.strokeHeight
+  const glyphBound = glyphTall + strokeW
+  const glyphOffsetLim = Math.max(0.02, SQUARE_HALF_LIMIT - glyphBound * 0.5 - 0.01)
+
+  const anchors = new Map<string, { cand: CandidateSquare; x: number; z: number }>()
+
+  for (const cand of glyphSquares) {
+    const key = `${cand.gx},${cand.gy}`
+    const square: [number, number] = [cand.gx, cand.gy]
+    const ox = (rnd() * 2 - 1) * Math.min(0.16, glyphOffsetLim)
+    const oz = (rnd() * 2 - 1) * Math.min(0.16, glyphOffsetLim)
+    const gx = cand.cx + ox
+    const gz = cand.cz + oz
+    const glyphY = cand.floorY + FLOOR_RING_LIFT
+    anchors.set(key, { cand, x: gx, z: gz })
+
+    const yaw = rnd() * Math.PI * 2
+    const pattern = RUNE_PATTERNS[Math.floor(rnd() * RUNE_PATTERNS.length)]
+    const flip = rnd() < 0.5 ? -1 : 1
+    const strokes: RuneStrokeSpec[] = pattern.map(([x0, y0, x1, y1]) => {
+      const px0 = flip * x0 * glyphWide
+      const pz0 = y0 * glyphTall
+      const px1 = flip * x1 * glyphWide
+      const pz1 = y1 * glyphTall
+      const dx = px1 - px0
+      const dz = pz1 - pz0
+      return {
+        offset: [(px0 + px1) * 0.5, 0, (pz0 + pz1) * 0.5],
+        size: [Math.hypot(dx, dz) + strokeW * 0.35, strokeH, strokeW],
+        rotation: [0, -Math.atan2(dz, dx), 0],
+      }
+    })
+
+    out.push({
+      id: 'breathing-runes',
+      part: 'rune-breath',
+      shape: 'glyph',
+      centre: [gx, glyphY, gz],
+      size: [glyphBound, strokeH, glyphBound],
+      rotation: [0, yaw, 0],
+      material: 'rune',
+      square,
+      glow: cfg.glow,
+      noGBuffer: true,
+      strokes,
+    })
+  }
+
+  // Ensure every intermediate node along a vein path has an interior anchor.
+  for (const [a, b] of linkEdges) {
+    for (const c of [a, b]) {
+      const k = `${c.gx},${c.gy}`
+      if (!anchors.has(k)) {
+        anchors.set(k, {
+          cand: c,
+          x: c.cx + (rnd() * 2 - 1) * 0.14,
+          z: c.cz + (rnd() * 2 - 1) * 0.14,
+        })
+      }
+    }
+  }
+
+  const emitVeinSegment = (
+    cand: CandidateSquare,
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+  ): void => {
+    const dx = x1 - x0
+    const dz = z1 - z0
+    const len = Math.hypot(dx, dz)
+    if (len < 0.01) return
+    const angle = Math.atan2(dz, dx)
+    out.push({
+      id: 'breathing-runes',
+      part: 'rune-breath',
+      shape: 'box',
+      centre: [(x0 + x1) * 0.5, cand.floorY + FLOOR_RING_LIFT - 0.0005, (z0 + z1) * 0.5],
+      size: [len, cfg.veinHeight, cfg.veinWidth],
+      rotation: [0, -angle, 0],
+      material: 'rune',
+      square: [cand.gx, cand.gy],
+      glow: cfg.glow,
+      noGBuffer: true,
+    })
+  }
+
+  // Draw thin gold vein lines per square so each segment stays strictly inside its square.
+  for (const [sqA, sqB] of linkEdges) {
+    const ancA = anchors.get(`${sqA.gx},${sqA.gy}`)!
+    const ancB = anchors.get(`${sqB.gx},${sqB.gy}`)!
+    const stepX = sqB.gx - sqA.gx
+    const stepZ = sqB.gy - sqA.gy
+    const safeEdge = 0.5 - cfg.veinWidth * 0.6 - 0.002
+
+    if (stepX !== 0) {
+      const edgeZ = clamp((ancA.z + ancB.z) * 0.5 + (rnd() - 0.5) * 0.06, sqA.cz - 0.3, sqA.cz + 0.3)
+      const edgeAX = sqA.cx + stepX * safeEdge
+      const edgeBX = sqB.cx - stepX * safeEdge
+      emitVeinSegment(sqA, ancA.x, ancA.z, edgeAX, edgeZ)
+      emitVeinSegment(sqB, edgeBX, edgeZ, ancB.x, ancB.z)
+    } else if (stepZ !== 0) {
+      const edgeX = clamp((ancA.x + ancB.x) * 0.5 + (rnd() - 0.5) * 0.06, sqA.cx - 0.3, sqA.cx + 0.3)
+      const edgeAZ = sqA.cz + stepZ * safeEdge
+      const edgeBZ = sqB.cz - stepZ * safeEdge
+      emitVeinSegment(sqA, ancA.x, ancA.z, edgeX, edgeAZ)
+      emitVeinSegment(sqB, edgeX, edgeBZ, ancB.x, ancB.z)
+    }
+  }
+
+  // Fallback short gold vein wisps if the room had no adjacent non-blocked pair to link.
+  if (linkEdges.length === 0) {
+    const wispCount = Math.min(glyphSquares.length, linkTarget)
+    for (let i = 0; i < wispCount; i++) {
+      const cand = glyphSquares[i]
+      const anc = anchors.get(`${cand.gx},${cand.gy}`)!
+      const dir = rnd() * Math.PI * 2
+      const len = 0.16 + rnd() * 0.1
+      const lim = SQUARE_HALF_LIMIT - cfg.veinWidth - 0.01
+      const ex = clamp(anc.x + Math.cos(dir) * len, cand.cx - lim, cand.cx + lim)
+      const ez = clamp(anc.z + Math.sin(dir) * len, cand.cz - lim, cand.cz + lim)
+      emitVeinSegment(cand, anc.x, anc.z, ex, ez)
+    }
+  }
+}
+
+function layoutHangingGlass(
+  cfg: HangingGlassConfig,
+  candidates: readonly CandidateSquare[],
+  used: Set<string>,
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const sqCount = randInt(rnd, cfg.squares)
+  let picked = pickSquares(candidates, used, sqCount, rnd, { wallOnly: true })
+  if (picked.length === 0) {
+    picked = pickSquares(candidates, used, sqCount, rnd)
+  }
+  if (picked.length === 0) return
+
+  const total = randInt(rnd, cfg.count)
+  for (let i = 0; i < total; i++) {
+    const cand = picked[i % picked.length]
+    const face = cand.faces[0]
+    const square: [number, number] = [cand.gx, cand.gy]
+
+    const len = randRange(rnd, cfg.length)
+    const r = randRange(rnd, cfg.radius)
+    const sides = 4 + Math.floor(rnd() * 3)
+    const rot: [number, number, number] = [
+      (rnd() - 0.5) * Math.PI * 0.85,
+      rnd() * Math.PI * 2,
+      (rnd() - 0.5) * Math.PI * 0.85,
+    ]
+    const [hx, hy, hz] = prismHalfExtents(r, len, rot)
+
+    const minY = cand.floorY + cfg.heightAboveFloor[0] + hy
+    const maxY = cand.floorY + cfg.heightAboveFloor[1] - hy
+    const cy = minY <= maxY ? minY + rnd() * (maxY - minY) : cand.floorY + (cfg.heightAboveFloor[0] + cfg.heightAboveFloor[1]) * 0.5
+
+    const limX = Math.max(0.01, SQUARE_HALF_LIMIT - hx)
+    const limZ = Math.max(0.01, SQUARE_HALF_LIMIT - hz)
+    let px: number
+    let pz: number
+    if (face) {
+      const along = (rnd() * 2 - 1) * 0.28
+      const fromWall = Math.max(hx + 0.04, Math.max(hz + 0.04, 0.12 + rnd() * 0.22))
+      px = clamp(face.faceX + face.axisX * along + face.normX * fromWall, cand.cx - limX, cand.cx + limX)
+      pz = clamp(face.faceZ + face.axisZ * along + face.normZ * fromWall, cand.cz - limZ, cand.cz + limZ)
+    } else {
+      px = cand.cx + (rnd() * 2 - 1) * Math.min(0.28, limX)
+      pz = cand.cz + (rnd() * 2 - 1) * Math.min(0.28, limZ)
+    }
+
+    out.push({
+      id: 'hanging-glass',
+      part: 'glass-turn',
+      shape: 'cone',
+      centre: [px, cy, pz],
+      size: [r * 2, len, r * 2],
+      rotation: rot,
+      material: 'glass',
+      square,
+      segments: sides,
+    })
+  }
+}
+
+function layoutQuantumVeins(
+  cfg: QuantumVeinsConfig,
+  candidates: readonly CandidateSquare[],
+  used: Set<string>,
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const faceCount = randInt(rnd, cfg.faces)
+  const picked = pickSquares(candidates, used, faceCount, rnd, { wallOnly: true, preferPilaster: true })
+  if (picked.length === 0) return
+
+  for (const cand of picked) {
+    const face = cand.faces[0]
+    const square: [number, number] = [cand.gx, cand.gy]
+    const stripCount = randInt(rnd, cfg.strips)
+    const minH = cfg.heightAboveFloor[0]
+    const maxH = face.isPilaster ? cfg.heightAboveFloor[1] : Math.min(cfg.heightAboveFloor[1], 0.85)
+
+    const hasBranch = stripCount >= 4
+    const mainCount = hasBranch ? stripCount - 1 : stripCount
+    const hStart = minH + rnd() * Math.min(0.22, (maxH - minH) * 0.25)
+    const hEnd = maxH - rnd() * Math.min(0.22, (maxH - minH) * 0.25)
+    const baseAlong = (rnd() * 2 - 1) * 0.08
+    let zigSign = rnd() < 0.5 ? 1 : -1
+
+    const nodes: [number, number][] = []
+    for (let i = 0; i <= mainCount; i++) {
+      const t = i / mainCount
+      const a = clamp(baseAlong + zigSign * (0.04 + rnd() * 0.07), -0.22, 0.22)
+      const h = lerp(hStart, hEnd, t) + (i > 0 && i < mainCount ? (rnd() - 0.5) * 0.08 : 0)
+      nodes.push([a, clamp(h, minH, maxH)])
+      zigSign *= -1
+    }
+
+    const segments: [[number, number], [number, number]][] = []
+    for (let i = 0; i < mainCount; i++) {
+      segments.push([nodes[i], nodes[i + 1]])
+    }
+    if (hasBranch) {
+      const branchIdx = Math.max(1, Math.min(nodes.length - 2, Math.floor(nodes.length * 0.5)))
+      const [ba, bh] = nodes[branchIdx]
+      const branchDir = ba >= baseAlong ? -1 : 1
+      const tip: [number, number] = [
+        clamp(ba + branchDir * (0.08 + rnd() * 0.06), -0.24, 0.24),
+        clamp(bh + 0.14 + rnd() * 0.12, minH, maxH),
+      ]
+      segments.push([[ba, bh], tip])
+      nodes.push(tip)
+    }
+
+    for (const [[a0, h0], [a1, h1]] of segments) {
+      const da = a1 - a0
+      const dy = h1 - h0
+      const len = Math.hypot(da, dy)
+      if (len < 0.01) continue
+      const roll = Math.atan2(dy, da)
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, face.yaw, roll, 'YXZ'))
+      const e = new THREE.Euler().setFromQuaternion(q, 'XYZ')
+      const rot: [number, number, number] = [e.x, e.y, e.z]
+      const size: [number, number, number] = [len + cfg.stripWidth * 0.35, cfg.stripWidth, cfg.stripDepth]
+      const [hx, , hz] = boxHalfExtents(size, rot)
+      const normOff = Math.max(cfg.stripDepth * 0.5 + 0.003, normHalfExtent(face, hx, hz) + 0.002)
+
+      out.push({
+        id: 'quantum-veins',
+        part: 'quantum-vein',
+        shape: 'box',
+        centre: wallWorldPos(face, (a0 + a1) * 0.5, cand.floorY + (h0 + h1) * 0.5, normOff),
+        size,
+        rotation: rot,
+        material: 'quantum',
+        glow: QUANTUM_GLOW,
+        square,
+      })
+    }
+
+    const nubCount = Math.min(nodes.length, randInt(rnd, cfg.nubs))
+    const nubNodes = shuffle([...nodes], rnd).slice(0, nubCount)
+    for (let i = 0; i < nubNodes.length; i++) {
+      const [na, nh] = nubNodes[i]
+      const d = randRange(rnd, cfg.nubSize)
+      const h = d * (0.95 + rnd() * 0.4)
+      const upDir = new THREE.Vector3(
+        face.normX + face.axisX * (rnd() - 0.5) * 0.45,
+        (rnd() - 0.5) * 0.55,
+        face.normZ + face.axisZ * (rnd() - 0.5) * 0.45,
+      ).normalize()
+      const rot = eulerForUpAxis(upDir)
+      const [hx, , hz] = prismHalfExtents(d * 0.5, h, rot)
+      const normOff = Math.max(h * 0.35 + 0.003, normHalfExtent(face, hx, hz) + 0.002)
+
+      out.push({
+        id: 'quantum-veins',
+        part: 'quantum-nub',
+        shape: i % 2 === 0 ? 'hexPrism' : 'octPrism',
+        centre: wallWorldPos(face, na, cand.floorY + nh, normOff),
+        size: [d, h, d],
+        rotation: rot,
+        material: 'quantum',
+        glow: QUANTUM_GLOW,
+        square,
+      })
+    }
+  }
+}
+
+function layoutRivetedStruts(
+  cfg: RivetedStrutsConfig,
+  candidates: readonly CandidateSquare[],
+  used: Set<string>,
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const faceCount = randInt(rnd, cfg.faces)
+  const picked = pickSquares(candidates, used, faceCount, rnd, { wallOnly: true, preferPilaster: true })
+  if (picked.length === 0) return
+
+  const [sw, sh, st] = cfg.strutSize
+  for (const cand of picked) {
+    const face = cand.faces[0]
+    const square: [number, number] = [cand.gx, cand.gy]
+    const along = (rnd() * 2 - 1) * 0.08
+    const baseY = cand.floorY + 0.06
+    const midY = baseY + sh * 0.5
+    const plateNorm = st * 0.5 + 0.002
+    const plateRot: [number, number, number] = [0, face.yaw, 0]
+
+    const onPlate = (lx: number, ly: number, extraNorm: number): [number, number, number] =>
+      wallWorldPos(face, along + lx, midY + ly, plateNorm + extraNorm)
+
+    out.push({
+      id: 'riveted-struts',
+      part: 'strut-plate',
+      shape: 'box',
+      centre: onPlate(0, 0, 0),
+      size: [sw, sh, st],
+      rotation: plateRot,
+      material: 'cable',
+      color: IRON_COLOR,
+      square,
+    })
+
+    // Slightly darker wear patches so the plate reads as manufactured and old.
+    const patchCount = randInt(rnd, cfg.patches)
+    const patchT = 0.004
+    for (let p = 0; p < patchCount; p++) {
+      const pw = sw * (0.48 + rnd() * 0.24)
+      const ph = sh * (0.09 + rnd() * 0.07)
+      const lx = (rnd() * 2 - 1) * Math.max(0, sw * 0.42 - pw * 0.5)
+      const ly = ((p + 0.5) / patchCount - 0.5) * (sh * 0.72) + (rnd() - 0.5) * 0.08
+      out.push({
+        id: 'riveted-struts',
+        part: 'strut-patch',
+        shape: 'box',
+        centre: onPlate(lx, ly, st * 0.5 + patchT * 0.5),
+        size: [pw, ph, patchT],
+        rotation: plateRot,
+        material: 'cable',
+        color: cfg.patchColor,
+        square,
+      })
+    }
+
+    // Rows of brass rivets down both edges, with a couple of missing rivets.
+    const totalRivets = cfg.rivetRows * 2
+    const missingCount = Math.min(Math.max(1, totalRivets - 2), randInt(rnd, cfg.missingRivets))
+    const slotOrder = shuffle(
+      Array.from({ length: totalRivets }, (_, idx) => idx),
+      rnd,
+    )
+    const skipped = new Set(slotOrder.slice(0, missingCount))
+    const normRot = eulerForUpAxis(new THREE.Vector3(face.normX, 0, face.normZ))
+
+    for (let row = 0; row < cfg.rivetRows; row++) {
+      const ly = lerp(-sh * 0.44, sh * 0.44, cfg.rivetRows > 1 ? row / (cfg.rivetRows - 1) : 0.5)
+      for (const [edgeIdx, edgeSign] of [
+        [0, -1],
+        [1, 1],
+      ] as const) {
+        const slot = row * 2 + edgeIdx
+        if (skipped.has(slot)) continue
+        out.push({
+          id: 'riveted-struts',
+          part: 'strut-rivet',
+          shape: 'cylinder',
+          centre: onPlate(edgeSign * sw * 0.38, ly, st * 0.5 + cfg.rivetHeight * 0.35),
+          size: [cfg.rivetRadius * 2, cfg.rivetHeight, cfg.rivetRadius * 2],
+          rotation: normRot,
+          material: 'brass',
+          square,
+        })
+      }
+    }
+
+    // Abstract engraved stridegate schematic (circles and connecting lines, never letters).
+    const schemZ = st * 0.5 + patchT + 0.002
+    const mainR = sw * 0.25
+    const nodeR = sw * 0.13
+    const strokeW = cfg.schematicStroke
+    const mainCy = sh * 0.06
+    const topCy = sh * 0.24
+    const botCy = -sh * 0.12
+
+    for (const [lx, ly, r] of [
+      [0, mainCy, mainR],
+      [0, topCy, nodeR],
+      [-sw * 0.13, botCy, nodeR * 0.85],
+    ] as const) {
+      out.push({
+        id: 'riveted-struts',
+        part: 'strut-schematic',
+        shape: 'ring',
+        centre: onPlate(lx, ly, schemZ),
+        size: [r * 2, 0, r * 2],
+        rotation: normRot,
+        material: 'beaconLens',
+        color: cfg.schematicColor,
+        glow: cfg.schematicGlow,
+        innerRadius: Math.max(0.003, r - strokeW),
+        segments: 20,
+        noGBuffer: true,
+        square,
+      })
+    }
+
+    const lines: [[number, number], [number, number]][] = [
+      [
+        [0, topCy - nodeR],
+        [0, mainCy + mainR],
+      ],
+      [
+        [0, mainCy - mainR],
+        [-sw * 0.13, botCy + nodeR * 0.85],
+      ],
+      [
+        [-sw * 0.26, mainCy],
+        [sw * 0.26, mainCy],
+      ],
+      [
+        [0, botCy + 0.02],
+        [sw * 0.2, botCy - 0.12],
+      ],
+    ]
+    for (const [[x0, y0], [x1, y1]] of lines) {
+      const len = Math.hypot(x1 - x0, y1 - y0)
+      const angle = Math.atan2(y1 - y0, x1 - x0)
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, face.yaw, angle, 'YXZ'))
+      const e = new THREE.Euler().setFromQuaternion(q, 'XYZ')
+      out.push({
+        id: 'riveted-struts',
+        part: 'strut-schematic',
+        shape: 'box',
+        centre: onPlate((x0 + x1) * 0.5, (y0 + y1) * 0.5, schemZ),
+        size: [len, strokeW, 0.003],
+        rotation: [e.x, e.y, e.z],
+        material: 'beaconLens',
+        color: cfg.schematicColor,
+        glow: cfg.schematicGlow,
+        noGBuffer: true,
+        square,
+      })
+    }
+  }
+}
+
+function layoutStaticSparks(
+  cfg: StaticSparksConfig,
+  candidates: readonly CandidateSquare[],
+  used: Set<string>,
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const spotCount = randInt(rnd, cfg.spots)
+  const metalKeys = new Set<string>()
+  for (const s of out) {
+    if (s.material === 'cable' || s.material === 'brass') {
+      metalKeys.add(`${s.square[0]},${s.square[1]}`)
+    }
+  }
+
+  // Prefer wall-base spots adjacent to metal props if any exist; otherwise normal wall-base spots.
+  const freeWall = candidates.filter((c) => !used.has(`${c.gx},${c.gy}`) && c.faces.length > 0)
+  const nearMetal = shuffle(
+    freeWall.filter((c) =>
+      [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ].some(([dx, dy]) => metalKeys.has(`${c.gx + dx},${c.gy + dy}`)),
+    ),
+    rnd,
+  )
+  const picked: CandidateSquare[] = []
+  for (const c of nearMetal) {
+    if (picked.length >= spotCount) break
+    picked.push(c)
+    used.add(`${c.gx},${c.gy}`)
+  }
+  if (picked.length < spotCount) {
+    const rest = pickSquares(candidates, used, spotCount - picked.length, rnd, { wallOnly: true })
+    picked.push(...rest)
+  }
+  if (picked.length === 0) {
+    picked.push(...pickSquares(candidates, used, spotCount, rnd))
+  }
+  if (picked.length === 0) return
+
+  const sparkCount = randInt(rnd, cfg.sparks)
+  for (let i = 0; i < sparkCount; i++) {
+    const cand = picked[i % picked.length]
+    const face = cand.faces[0]
+    const square: [number, number] = [cand.gx, cand.gy]
+
+    const len = randRange(rnd, cfg.sparkLength)
+    const w = randRange(rnd, cfg.sparkWidth)
+    const rot: [number, number, number] = [
+      (rnd() - 0.5) * Math.PI,
+      rnd() * Math.PI * 2,
+      (rnd() - 0.5) * Math.PI,
+    ]
+    const shape: PropShape = i % 2 === 0 ? 'box' : 'cone'
+    const size: [number, number, number] = [w, len, w]
+    const [hx, hy, hz] = shape === 'box' ? boxHalfExtents(size, rot) : prismHalfExtents(w * 0.5, len, rot)
+
+    const minY = cand.floorY + cfg.heightAboveFloor[0] + hy
+    const maxY = cand.floorY + cfg.heightAboveFloor[1] - hy
+    const cy = minY <= maxY ? minY + rnd() * (maxY - minY) : cand.floorY + (cfg.heightAboveFloor[0] + cfg.heightAboveFloor[1]) * 0.5
+
+    const limX = Math.max(0.01, SQUARE_HALF_LIMIT - hx)
+    const limZ = Math.max(0.01, SQUARE_HALF_LIMIT - hz)
+    let px: number
+    let pz: number
+    if (face) {
+      const along = (rnd() * 2 - 1) * 0.24
+      const fromWall = Math.max(hx + 0.03, Math.max(hz + 0.03, 0.06 + rnd() * 0.22))
+      px = clamp(face.faceX + face.axisX * along + face.normX * fromWall, cand.cx - limX, cand.cx + limX)
+      pz = clamp(face.faceZ + face.axisZ * along + face.normZ * fromWall, cand.cz - limZ, cand.cz + limZ)
+    } else {
+      px = cand.cx + (rnd() * 2 - 1) * Math.min(0.24, limX)
+      pz = cand.cz + (rnd() * 2 - 1) * Math.min(0.24, limZ)
+    }
+
+    out.push({
+      id: 'static-sparks',
+      part: 'spark',
+      shape,
+      centre: [px, cy, pz],
+      size,
+      rotation: rot,
+      material: 'strideCrackle',
+      color: cfg.sparkColor,
+      glow: cfg.glow,
+      noGBuffer: true,
+      square,
+    })
+  }
+
+  const lightCand = picked[0]
+  const lightFace = lightCand.faces[0]
+  const lx = lightFace ? clamp(lightFace.faceX + lightFace.normX * 0.16, lightCand.cx - 0.35, lightCand.cx + 0.35) : lightCand.cx
+  const lz = lightFace ? clamp(lightFace.faceZ + lightFace.normZ * 0.16, lightCand.cz - 0.35, lightCand.cz + 0.35) : lightCand.cz
+  out.push({
+    id: 'static-sparks',
+    part: 'spark-light',
+    shape: 'light',
+    centre: [lx, lightCand.floorY + 0.32, lz],
+    size: [0, 0, 0],
+    rotation: [0, 0, 0],
+    material: 'stride',
+    color: cfg.lightColor,
+    lightIntensity: cfg.lightIntensity,
+    lightDistance: cfg.lightDistance,
+    square: [lightCand.gx, lightCand.gy],
+  })
+}
+
+function layoutFoldingFlowers(
+  cfg: FoldingFlowersConfig,
+  candidates: readonly CandidateSquare[],
+  used: Set<string>,
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const sqCount = randInt(rnd, cfg.squares)
+  const picked = pickSquares(candidates, used, sqCount, rnd)
+  if (picked.length === 0) return
+
+  const palette = cfg.flowerColors.length > 0 ? cfg.flowerColors : ([[0.9, 0.82, 0.45]] as RgbColor[])
+  const surfaceBase = FLOOR_JITTER
+  const tilt = clamp(Math.PI * 0.5 - cfg.fold, 0.08, Math.PI * 0.48)
+
+  for (const cand of picked) {
+    const square: [number, number] = [cand.gx, cand.gy]
+    const surfaceY = cand.floorY + surfaceBase
+    const flowerCount = randInt(rnd, cfg.flowers)
+    const baseFlowerAngle = rnd() * Math.PI * 2
+    const lim = Math.max(0.05, SQUARE_HALF_LIMIT - 0.06)
+
+    for (let i = 0; i < flowerCount; i++) {
+      const fa = baseFlowerAngle + (i / Math.max(1, flowerCount)) * Math.PI * 2 + (rnd() - 0.5) * 0.45
+      const fr = 0.16 + rnd() * Math.max(0.02, Math.min(0.14, lim - 0.16))
+      const fx = clamp(cand.cx + Math.cos(fa) * fr, cand.cx - lim, cand.cx + lim)
+      const fz = clamp(cand.cz + Math.sin(fa) * fr, cand.cz - lim, cand.cz + lim)
+
+      const stemH = randRange(rnd, cfg.stemHeight)
+      const stemDiam = cfg.stemRadius * 2
+      out.push({
+        id: 'folding-flowers',
+        part: 'flower-stem',
+        shape: 'cylinder',
+        centre: [fx, surfaceY + stemH * 0.5, fz],
+        size: [stemDiam, stemH, stemDiam],
+        rotation: [0, 0, 0],
+        material: 'flower',
+        color: cfg.stemColor,
+        square,
+      })
+
+      const petalCount = 4 + Math.floor(rnd() * 2)
+      const petalLen = randRange(rnd, cfg.petalLength)
+      const petalW = randRange(rnd, cfg.petalWidth)
+      const petalT = cfg.petalThickness
+      const bloomY = surfaceY + stemH
+      const color = palette[(i + Math.floor(rnd() * palette.length)) % palette.length]
+      const basePetalYaw = rnd() * Math.PI * 2
+      const attachR = cfg.stemRadius * 0.8
+
+      for (let p = 0; p < petalCount; p++) {
+        const yaw = basePetalYaw + (p / petalCount) * Math.PI * 2 + (rnd() - 0.5) * 0.18
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, yaw, 0, 'YXZ'))
+        const e = new THREE.Euler().setFromQuaternion(q, 'XYZ')
+        const dirY = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
+
+        out.push({
+          id: 'folding-flowers',
+          part: 'flower-petal',
+          shape: 'cone',
+          centre: [
+            fx + Math.sin(yaw) * attachR + dirY.x * (petalLen * 0.5),
+            bloomY - 0.003 + dirY.y * (petalLen * 0.5),
+            fz + Math.cos(yaw) * attachR + dirY.z * (petalLen * 0.5),
+          ],
+          size: [petalW, petalLen, petalT],
+          rotation: [e.x, e.y, e.z],
+          material: 'flower',
+          color,
+          segments: 6,
+          square,
+        })
+      }
+    }
+  }
+}
+
+function layoutCeilingGrass(
+  cfg: CeilingGrassConfig,
+  candidates: readonly CandidateSquare[],
+  used: Set<string>,
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const sqCount = randInt(rnd, cfg.squares)
+  const picked = pickSquares(candidates, used, sqCount, rnd)
+  if (picked.length === 0) return
+
+  const bladeT = [0, 0.25, 0.55, 0.8, 1.0]
+  const patchInfo: { cand: CandidateSquare; ox: number; oz: number; rad: number }[] = []
+
+  for (const cand of picked) {
+    const square: [number, number] = [cand.gx, cand.gy]
+    const topY = cand.floorY + cfg.top
+    const minY = cand.floorY + cfg.lowest
+    const maxSpan = Math.max(0.05, cfg.top - cfg.lowest)
+
+    const matW = clamp(randRange(rnd, cfg.matSpan), 0.2, 0.6)
+    const matD = clamp(randRange(rnd, cfg.matSpan), 0.2, 0.6)
+    const matR = Math.min(matW, matD) * 0.5
+    const matThick = cfg.matThickness
+    const matYaw = rnd() * Math.PI * 2
+    const safeOff = Math.max(0, 0.36 - Math.max(matW, matD) * 0.5)
+    const matOx = (rnd() * 2 - 1) * Math.min(0.08, safeOff)
+    const matOz = (rnd() * 2 - 1) * Math.min(0.08, safeOff)
+
+    out.push({
+      id: 'ceiling-grass',
+      part: 'root-mat',
+      shape: 'octPrism',
+      centre: [cand.cx + matOx, Math.max(minY + matThick * 0.5, topY), cand.cz + matOz],
+      size: [matW, matThick, matD],
+      rotation: [0, matYaw, 0],
+      material: 'rootMat',
+      square,
+    })
+
+    for (let l = 0; l < cfg.matLobes; l++) {
+      const lobeAngle = matYaw + (l / Math.max(1, cfg.matLobes)) * Math.PI * 2 + (rnd() - 0.5) * 0.6
+      const lobeW = matW * (0.48 + rnd() * 0.16)
+      const lobeD = matD * (0.44 + rnd() * 0.16)
+      const lobeThick = matThick * (0.75 + rnd() * 0.3)
+      const lobeR = Math.max(lobeW, lobeD) * 0.5
+      const lim = Math.max(0, SQUARE_HALF_LIMIT - lobeR - 0.005)
+      const dist = matR * (0.45 + rnd() * 0.35)
+      out.push({
+        id: 'ceiling-grass',
+        part: 'root-mat',
+        shape: 'octPrism',
+        centre: [
+          cand.cx + clamp(matOx + Math.cos(lobeAngle) * dist, -lim, lim),
+          Math.max(minY + lobeThick * 0.5, topY + (rnd() - 0.5) * 0.01),
+          cand.cz + clamp(matOz + Math.sin(lobeAngle) * dist, -lim, lim),
+        ],
+        size: [lobeW, lobeThick, lobeD],
+        rotation: [0, lobeAngle + rnd() * 0.5, 0],
+        material: 'rootMat',
+        square,
+      })
+    }
+
+    const bladeCount = randInt(rnd, cfg.blades)
+    for (let i = 0; i < bladeCount; i++) {
+      const width = randRange(rnd, cfg.bladeWidth)
+      const halfW = width * 0.5
+      const lim = Math.max(0, SQUARE_HALF_LIMIT - halfW - 0.005)
+      const angle = (i / Math.max(1, bladeCount)) * Math.PI * 2 + (rnd() - 0.5) * 0.4
+      const radialFrac = 0.25 + 0.75 * Math.pow(rnd(), 0.5)
+      const r0 = Math.min(matR, lim - 0.06) * radialFrac
+      const ox0 = clamp(matOx + Math.cos(angle) * r0, -lim + 0.05, lim - 0.05)
+      const oz0 = clamp(matOz + Math.sin(angle) * r0, -lim + 0.05, lim - 0.05)
+
+      const outAngle = angle + (rnd() - 0.5) * 0.55
+      const dirX = Math.cos(outAngle)
+      const dirZ = Math.sin(outAngle)
+      const targetLen = Math.min(randRange(rnd, cfg.bladeLength), maxSpan)
+      const startY = topY - matThick * (0.2 + rnd() * 0.3)
+      const availDrop = Math.max(0.05, startY - minY)
+
+      const roomX = dirX > 1e-4 ? (lim - ox0) / dirX : dirX < -1e-4 ? (-lim - ox0) / dirX : lim
+      const roomZ = dirZ > 1e-4 ? (lim - oz0) / dirZ : dirZ < -1e-4 ? (-lim - oz0) / dirZ : lim
+      const maxOut = Math.max(0.04, Math.min(roomX, roomZ))
+      const horizReach = Math.min(maxOut * 0.85, Math.max(0.04, targetLen * (0.18 + rnd() * 0.14)))
+      const vertDrop = Math.min(availDrop * 0.9, targetLen * 0.9)
+
+      const rawPts: [number, number, number][] = bladeT.map((t) => [
+        dirX * horizReach * Math.sin(t * Math.PI * 0.5),
+        -vertDrop * Math.pow(t, 2.0),
+        dirZ * horizReach * Math.sin(t * Math.PI * 0.5),
+      ])
+      let rawLen = 0
+      for (let k = 1; k < rawPts.length; k++) {
+        rawLen += Math.hypot(
+          rawPts[k][0] - rawPts[k - 1][0],
+          rawPts[k][1] - rawPts[k - 1][1],
+          rawPts[k][2] - rawPts[k - 1][2],
+        )
+      }
+      const lenScale = Math.min(
+        targetLen / Math.max(1e-6, rawLen),
+        availDrop / Math.max(1e-6, vertDrop),
+        maxOut / Math.max(1e-6, horizReach),
+      )
+      const pts: [number, number, number][] = rawPts.map(([dx, dy, dz]) => [
+        cand.cx + clamp(ox0 + dx * lenScale, -lim, lim),
+        Math.max(minY, startY + dy * lenScale),
+        cand.cz + clamp(oz0 + dz * lenScale, -lim, lim),
+      ])
+
+      const xs = pts.map((p) => p[0])
+      const zs = pts.map((p) => p[2])
+      out.push({
+        id: 'ceiling-grass',
+        part: 'grass-blade',
+        shape: 'ribbon',
+        centre: [
+          (Math.min(...xs) + Math.max(...xs)) * 0.5,
+          (pts[0][1] + pts[pts.length - 1][1]) * 0.5,
+          (Math.min(...zs) + Math.max(...zs)) * 0.5,
+        ],
+        size: [width, Math.max(0.01, pts[0][1] - pts[pts.length - 1][1]), 0.004],
+        rotation: [0, 0, 0],
+        material: 'grass',
+        square,
+        points: pts,
+        color: GRASS_COLOR,
+        baseColor: GRASS_DEEP_COLOR,
+      })
+    }
+
+    patchInfo.push({ cand, ox: matOx, oz: matOz, rad: matR })
+  }
+
+  // Tiny pale dew drops placed between 0.3 and 1.8 above the floor under the grass.
+  const dewCount = randInt(rnd, cfg.dewDrops)
+  for (let i = 0; i < dewCount; i++) {
+    const patch = patchInfo[i % patchInfo.length]
+    const { cand, ox, oz, rad } = patch
+    const w = randRange(rnd, cfg.dewSize)
+    const h = w * 1.45
+    const hy = h * 0.5
+    const minDewY = cand.floorY + cfg.dewHeight[0] + hy
+    const maxDewY = cand.floorY + cfg.dewHeight[1] - hy
+    const dy = minDewY <= maxDewY ? minDewY + rnd() * (maxDewY - minDewY) : cand.floorY + (cfg.dewHeight[0] + cfg.dewHeight[1]) * 0.5
+
+    const a = rnd() * Math.PI * 2
+    const d = rnd() * rad * 0.9
+    const lim = Math.max(0.02, SQUARE_HALF_LIMIT - w * 0.5 - 0.005)
+    out.push({
+      id: 'ceiling-grass',
+      part: 'dew',
+      shape: 'ellipsoid',
+      centre: [
+        cand.cx + clamp(ox + Math.cos(a) * d, -lim, lim),
+        dy,
+        cand.cz + clamp(oz + Math.sin(a) * d, -lim, lim),
+      ],
+      size: [w, h, w],
+      rotation: [0, 0, 0],
+      material: 'dew',
+      noGBuffer: true,
+      square: [cand.gx, cand.gy],
+    })
+  }
+}
+
+function layoutPeelingMeadow(
+  cfg: PeelingMeadowConfig,
+  candidates: readonly CandidateSquare[],
+  used: Set<string>,
+  rnd: () => number,
+  out: PropSpec[],
+): void {
+  const picked = pickSquares(candidates, used, 1, rnd, { wallOnly: true, preferPilaster: true })
+  if (picked.length === 0) return
+
+  const cand = picked[0]
+  const face = cand.faces[0]
+  const square: [number, number] = [cand.gx, cand.gy]
+  const [pw, ph, pt] = cfg.panelSize
+  const baseY = cand.floorY + cfg.heightAboveFloor[0]
+  const topY = cand.floorY + cfg.heightAboveFloor[1]
+  const panelH = Math.min(ph, Math.max(0.2, topY - baseY))
+  const midY = (baseY + topY) * 0.5
+  const along = (rnd() * 2 - 1) * 0.04
+  const panelNorm = pt * 0.5 + 0.003
+  const panelRot: [number, number, number] = [0, face.yaw, 0]
+  const discRot = eulerForUpAxis(new THREE.Vector3(face.normX, 0, face.normZ))
+
+  const onPanel = (lx: number, ly: number, extraNorm: number): [number, number, number] =>
+    wallWorldPos(face, along + lx, midY + ly, panelNorm + extraNorm)
+
+  // Soft sky-meadow backdrop panel.
+  out.push({
+    id: 'peeling-meadow',
+    part: 'meadow-panel',
+    shape: 'box',
+    centre: onPanel(0, 0, 0),
+    size: [pw, panelH, pt],
+    rotation: panelRot,
+    material: 'paint',
+    color: cfg.skyColor,
+    square,
+  })
+
+  // Painted sun disc in the upper sky.
+  const sunSide = rnd() < 0.5 ? 1 : -1
+  out.push({
+    id: 'peeling-meadow',
+    part: 'meadow-sun',
+    shape: 'disc',
+    centre: onPanel(sunSide * pw * 0.22, panelH * 0.25, pt * 0.5 + 0.002),
+    size: [cfg.sunRadius * 2, 0, cfg.sunRadius * 2],
+    rotation: discRot,
+    material: 'paint',
+    color: cfg.sunColor,
+    segments: 20,
+    square,
+  })
+
+  // Simple hill bands in soft greens and golds.
+  const hills = cfg.hillColors
+  const hillDefs: readonly { lx: number; ly: number; w: number; h: number; tilt: number; lz: number; color: RgbColor }[] = [
+    {
+      lx: -pw * 0.03,
+      ly: -panelH * 0.1,
+      w: pw * 0.9,
+      h: panelH * 0.24,
+      tilt: 0.07,
+      lz: pt * 0.5 + 0.002,
+      color: hills[1] ?? hills[0] ?? [0.46, 0.58, 0.28],
+    },
+    {
+      lx: 0,
+      ly: -panelH * 0.28,
+      w: pw * 0.95,
+      h: panelH * 0.28,
+      tilt: -0.04,
+      lz: pt * 0.5 + 0.0035,
+      color: hills[0] ?? [0.32, 0.46, 0.24],
+    },
+    {
+      lx: pw * 0.04,
+      ly: -panelH * 0.19,
+      w: pw * 0.86,
+      h: panelH * 0.09,
+      tilt: 0.03,
+      lz: pt * 0.5 + 0.0045,
+      color: hills[2] ?? hills[0] ?? [0.72, 0.62, 0.28],
+    },
+  ]
+  for (const band of hillDefs) {
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, face.yaw, band.tilt, 'YXZ'))
+    const e = new THREE.Euler().setFromQuaternion(q, 'XYZ')
+    out.push({
+      id: 'peeling-meadow',
+      part: 'meadow-hill',
+      shape: 'box',
+      centre: onPanel(band.lx, band.ly, band.lz),
+      size: [band.w, band.h, 0.002],
+      rotation: [e.x, e.y, e.z],
+      material: 'paint',
+      color: band.color,
+      square,
+    })
+  }
+
+  // Painted flower dots across the meadow hills.
+  const flowerCount = randInt(rnd, cfg.flowers)
+  const fPalette = cfg.flowerColors.length > 0 ? cfg.flowerColors : ([[0.9, 0.84, 0.58]] as RgbColor[])
+  for (let i = 0; i < flowerCount; i++) {
+    const fr = randRange(rnd, cfg.flowerRadius)
+    const lx = lerp(-pw * 0.34, pw * 0.34, flowerCount > 1 ? i / (flowerCount - 1) : 0.5) + (rnd() - 0.5) * 0.05
+    const ly = -panelH * (0.1 + rnd() * 0.26)
+    out.push({
+      id: 'peeling-meadow',
+      part: 'meadow-flower',
+      shape: 'disc',
+      centre: onPanel(lx, ly, pt * 0.5 + 0.006),
+      size: [fr * 2, 0, fr * 2],
+      rotation: discRot,
+      material: 'paint',
+      color: fPalette[i % fPalette.length],
+      segments: 12,
+      square,
+    })
+  }
+
+  // 2 or 3 curled peeling flaps at the edges, rotated away from the face.
+  const peelCount = randInt(rnd, cfg.peels)
+  const [flapW, flapH, flapT] = cfg.peelSize
+  const peelAnchors: readonly [number, number][] = [
+    [1, panelH * 0.22],
+    [-1, -panelH * 0.04],
+    [1, -panelH * 0.24],
+  ]
+  for (let i = 0; i < peelCount; i++) {
+    const [side, ly] = peelAnchors[i % peelAnchors.length]
+    const curlAngle = randRange(rnd, cfg.peelAngle)
+    const pitch = (rnd() - 0.5) * 0.2
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, face.yaw - side * curlAngle, 0, 'YXZ'))
+    const e = new THREE.Euler().setFromQuaternion(q, 'XYZ')
+    const rot: [number, number, number] = [e.x, e.y, e.z]
+    const [hx, , hz] = boxHalfExtents([flapW, flapH, flapT], rot)
+
+    const localX = new THREE.Vector3(1, 0, 0).applyQuaternion(q)
+    const hingeAlong = side * (pw * 0.5 - flapW * 0.85)
+    const hingeNorm = Math.max(pt * 0.5 + flapT * 0.5 + 0.004, normHalfExtent(face, hx, hz) - Math.abs(face.normX * localX.x + face.normZ * localX.z) * (flapW * 0.5) + 0.003)
+    const [hxPos, hyPos, hzPos] = onPanel(hingeAlong, ly, hingeNorm)
+
+    out.push({
+      id: 'peeling-meadow',
+      part: 'meadow-peel',
+      shape: 'box',
+      centre: [
+        hxPos + localX.x * (side * flapW * 0.5),
+        hyPos + localX.y * (side * flapW * 0.5),
+        hzPos + localX.z * (side * flapW * 0.5),
+      ],
+      size: [flapW, flapH, flapT],
+      rotation: rot,
+      material: 'paint',
+      color: cfg.peelColor,
+      square,
+    })
+  }
+}
+
+/** Pure, deterministic layout of decorative 3D props for rolled floor 1 to 4 flavor details. */
 export function flavorLayout(
   plan: Plan,
   look: Pick<RoomLook, 'flavorFloor' | 'flavor' | 'structure' | 'exits'>,
@@ -1259,6 +2553,46 @@ export function flavorLayout(
       case 'scratched-tallies':
         if (FLAVOR_PROPS['scratched-tallies']) {
           layoutScratchedTallies(FLAVOR_PROPS['scratched-tallies'], candidates, used, rnd, out)
+        }
+        break
+      case 'breathing-runes':
+        if (FLAVOR_PROPS['breathing-runes']) {
+          layoutBreathingRunes(FLAVOR_PROPS['breathing-runes'], candidates, used, rnd, out)
+        }
+        break
+      case 'hanging-glass':
+        if (FLAVOR_PROPS['hanging-glass']) {
+          layoutHangingGlass(FLAVOR_PROPS['hanging-glass'], candidates, used, rnd, out)
+        }
+        break
+      case 'quantum-veins':
+        if (FLAVOR_PROPS['quantum-veins']) {
+          layoutQuantumVeins(FLAVOR_PROPS['quantum-veins'], candidates, used, rnd, out)
+        }
+        break
+      case 'riveted-struts':
+        if (FLAVOR_PROPS['riveted-struts']) {
+          layoutRivetedStruts(FLAVOR_PROPS['riveted-struts'], candidates, used, rnd, out)
+        }
+        break
+      case 'static-sparks':
+        if (FLAVOR_PROPS['static-sparks']) {
+          layoutStaticSparks(FLAVOR_PROPS['static-sparks'], candidates, used, rnd, out)
+        }
+        break
+      case 'folding-flowers':
+        if (FLAVOR_PROPS['folding-flowers']) {
+          layoutFoldingFlowers(FLAVOR_PROPS['folding-flowers'], candidates, used, rnd, out)
+        }
+        break
+      case 'ceiling-grass':
+        if (FLAVOR_PROPS['ceiling-grass']) {
+          layoutCeilingGrass(FLAVOR_PROPS['ceiling-grass'], candidates, used, rnd, out)
+        }
+        break
+      case 'peeling-meadow':
+        if (FLAVOR_PROPS['peeling-meadow']) {
+          layoutPeelingMeadow(FLAVOR_PROPS['peeling-meadow'], candidates, used, rnd, out)
         }
         break
     }

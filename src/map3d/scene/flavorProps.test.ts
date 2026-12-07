@@ -9,6 +9,8 @@ import { TerrainProps, type PropSpec } from './props'
 
 const FLOOR1_ALL_DRAWS = [0, 2, 4]
 const FLOOR2_ALL_DRAWS = [0, 1, 2, 3, 5]
+const FLOOR3_ALL_DRAWS = [0, 2, 3, 4, 5]
+const FLOOR4_ALL_DRAWS = [1, 4, 5]
 
 function makeFlavorRoom(
   seed: number,
@@ -76,7 +78,7 @@ function ellipsoidRotatedHalfExtents(spec: PropSpec): [number, number, number] {
 function specHalfExtents(spec: PropSpec): [number, number, number] {
   if (spec.shape === 'box') return boxRotatedHalfExtents(spec)
   if (spec.shape === 'ellipsoid') return ellipsoidRotatedHalfExtents(spec)
-  if (spec.shape === 'cylinder' || spec.shape === 'ring' || spec.shape === 'cone') {
+  if (spec.shape === 'cylinder' || spec.shape === 'ring' || spec.shape === 'cone' || spec.shape === 'disc') {
     return prismRotatedHalfExtents(spec)
   }
   return [spec.size[0] * 0.5, spec.size[1] * 0.5, spec.size[2] * 0.5]
@@ -111,10 +113,20 @@ describe('flavorLayout', () => {
       expect(flavorLayout(f2.plan, f2.look, f2.look.seed)).toEqual(
         flavorLayout(f2.plan, f2.look, f2.look.seed),
       )
+
+      const f3 = makeFlavorRoom(seed, 3, FLOOR3_ALL_DRAWS)
+      expect(flavorLayout(f3.plan, f3.look, f3.look.seed)).toEqual(
+        flavorLayout(f3.plan, f3.look, f3.look.seed),
+      )
+
+      const f4 = makeFlavorRoom(seed, 4, FLOOR4_ALL_DRAWS)
+      expect(flavorLayout(f4.plan, f4.look, f4.look.seed)).toEqual(
+        flavorLayout(f4.plan, f4.look, f4.look.seed),
+      )
     }
   })
 
-  it('returns empty when nothing is rolled or only null/floor3/floor4/unknown kinds are rolled', () => {
+  it('returns empty when nothing is rolled or only null/unknown kinds are rolled', () => {
     const empty = makeFlavorRoom(10, 1, [])
     expect(flavorLayout(empty.plan, empty.look, empty.look.seed)).toEqual([])
 
@@ -124,14 +136,52 @@ describe('flavorLayout', () => {
     const nullOnly2 = makeFlavorRoom(12, 2, [4])
     expect(flavorLayout(nullOnly2.plan, nullOnly2.look, nullOnly2.look.seed)).toEqual([])
 
-    const floor3 = makeFlavorRoom(13, 3, [0, 2, 3, 4, 5])
-    expect(flavorLayout(floor3.plan, floor3.look, floor3.look.seed)).toEqual([])
+    const nullOnly3 = makeFlavorRoom(13, 3, [1])
+    expect(flavorLayout(nullOnly3.plan, nullOnly3.look, nullOnly3.look.seed)).toEqual([])
 
-    const floor4 = makeFlavorRoom(14, 4, [0, 1, 4, 5])
-    expect(flavorLayout(floor4.plan, floor4.look, floor4.look.seed)).toEqual([])
+    const nullOnly4 = makeFlavorRoom(14, 4, [0, 2, 3])
+    expect(flavorLayout(nullOnly4.plan, nullOnly4.look, nullOnly4.look.seed)).toEqual([])
 
     const fakeLook = { ...empty.look, flavorFloor: 99, flavor: [0] }
     expect(flavorLayout(empty.plan, fakeLook, empty.look.seed)).toEqual([])
+  })
+
+  it('draws each floor 3 and 4 kind only when its index is rolled', () => {
+    const floor3Kinds: [number, string][] = [
+      [0, 'breathing-runes'],
+      [2, 'hanging-glass'],
+      [3, 'quantum-veins'],
+      [4, 'riveted-struts'],
+      [5, 'static-sparks'],
+    ]
+    for (const [idx, kind] of floor3Kinds) {
+      const only = makeFlavorRoom(15, 3, [idx], { size: 'large' })
+      const onlySpecs = flavorLayout(only.plan, only.look, only.look.seed)
+      expect(onlySpecs.length).toBeGreaterThan(0)
+      expect(onlySpecs.every((s) => s.id === kind)).toBe(true)
+
+      const others = FLOOR3_ALL_DRAWS.filter((i) => i !== idx)
+      const without = makeFlavorRoom(15, 3, others, { size: 'large' })
+      const withoutSpecs = flavorLayout(without.plan, without.look, without.look.seed)
+      expect(withoutSpecs.some((s) => s.id === kind)).toBe(false)
+    }
+
+    const floor4Kinds: [number, string][] = [
+      [1, 'folding-flowers'],
+      [4, 'ceiling-grass'],
+      [5, 'peeling-meadow'],
+    ]
+    for (const [idx, kind] of floor4Kinds) {
+      const only = makeFlavorRoom(16, 4, [idx], { size: 'large' })
+      const onlySpecs = flavorLayout(only.plan, only.look, only.look.seed)
+      expect(onlySpecs.length).toBeGreaterThan(0)
+      expect(onlySpecs.every((s) => s.id === kind)).toBe(true)
+
+      const others = FLOOR4_ALL_DRAWS.filter((i) => i !== idx)
+      const without = makeFlavorRoom(16, 4, others, { size: 'large' })
+      const withoutSpecs = flavorLayout(without.plan, without.look, without.look.seed)
+      expect(withoutSpecs.some((s) => s.id === kind)).toBe(false)
+    }
   })
 
   it('never uses Math.random', () => {
@@ -145,6 +195,10 @@ describe('flavorLayout', () => {
       { seed: 22, floor: 1, flavor: FLOOR1_ALL_DRAWS, shape: 'column-forest', elevation: 1 },
       { seed: 23, floor: 2, flavor: FLOOR2_ALL_DRAWS, shape: 'split-chamber', elevation: 3 },
       { seed: 24, floor: 2, flavor: FLOOR2_ALL_DRAWS, shape: 'switchback', elevation: 2 },
+      { seed: 25, floor: 3, flavor: FLOOR3_ALL_DRAWS, shape: 'hex-hall', elevation: 2 },
+      { seed: 26, floor: 3, flavor: FLOOR3_ALL_DRAWS, shape: 'column-forest', elevation: 3 },
+      { seed: 27, floor: 4, flavor: FLOOR4_ALL_DRAWS, shape: 'hex-hall', elevation: 2 },
+      { seed: 28, floor: 4, flavor: FLOOR4_ALL_DRAWS, shape: 'split-chamber', elevation: 4 },
     ]
 
     for (const c of cases) {
@@ -184,11 +238,15 @@ describe('flavorLayout', () => {
       'swallowed-placard',
       'survey-beacon',
       'abandoned-gear',
+      'breathing-runes',
+      'folding-flowers',
     ])
 
     for (const [floor, flavor] of [
       [1, FLOOR1_ALL_DRAWS],
       [2, FLOOR2_ALL_DRAWS],
+      [3, FLOOR3_ALL_DRAWS],
+      [4, FLOOR4_ALL_DRAWS],
     ] as const) {
       for (let seed = 30; seed <= 34; seed++) {
         const { look, plan } = makeFlavorRoom(seed, floor, flavor)
@@ -496,6 +554,301 @@ describe('flavorLayout', () => {
           expect(mesh.userData.noGBuffer).toBe(true)
           expect(mesh.castShadow).toBe(false)
           expect(mesh.receiveShadow).toBe(false)
+        }
+      }
+
+      props.dispose()
+      expect(props.group.children).toHaveLength(0)
+    }
+  })
+
+  it('places 3 to 5 breathing-runes glyph groups with 2 to 4 strokes, soft pale gold glow, noGBuffer, and linking veins', () => {
+    const floorJitter = map3dData.heights.floorJitter
+    for (let seed = 130; seed <= 135; seed++) {
+      const { look, plan } = makeFlavorRoom(seed, 3, [0], { size: 'large' })
+      const specs = flavorLayout(plan, look, look.seed)
+      const glyphs = specs.filter((s) => s.shape === 'glyph')
+      const veins = specs.filter((s) => s.shape === 'box')
+
+      expect(glyphs.length).toBeGreaterThanOrEqual(3)
+      expect(glyphs.length).toBeLessThanOrEqual(5)
+      expect(veins.length).toBeGreaterThanOrEqual(2)
+
+      for (const g of glyphs) {
+        expect(g.id).toBe('breathing-runes')
+        expect(g.part).toBe('rune-breath')
+        expect(g.material).toBe('rune')
+        expect(g.noGBuffer).toBe(true)
+        expect(g.glow).toBeCloseTo(map3dData.flavorProps['breathing-runes'].glow, 6)
+        expect(g.strokes?.length ?? 0).toBeGreaterThanOrEqual(2)
+        expect(g.strokes?.length ?? 0).toBeLessThanOrEqual(4)
+        const [gx, gy] = g.square
+        expect(g.centre[1]).toBeGreaterThan(plan.sq[gy * plan.n + gx].h + floorJitter)
+      }
+
+      for (const v of veins) {
+        expect(v.part).toBe('rune-breath')
+        expect(v.material).toBe('rune')
+        expect(v.noGBuffer).toBe(true)
+        const [gx, gy] = v.square
+        expect(v.centre[1]).toBeGreaterThan(plan.sq[gy * plan.n + gx].h + floorJitter)
+      }
+    }
+  })
+
+  it('places 4 to 7 hanging-glass shards in [0.9, 1.6] above floor over 1 or 2 squares', () => {
+    for (let seed = 140; seed <= 145; seed++) {
+      const { look, plan } = makeFlavorRoom(seed, 3, [2], { size: 'large' })
+      const specs = flavorLayout(plan, look, look.seed)
+      expect(specs.length).toBeGreaterThanOrEqual(4)
+      expect(specs.length).toBeLessThanOrEqual(7)
+
+      const squares = new Set(specs.map((s) => `${s.square[0]},${s.square[1]}`))
+      expect(squares.size).toBeGreaterThanOrEqual(1)
+      expect(squares.size).toBeLessThanOrEqual(2)
+
+      for (const spec of specs) {
+        expect(spec.id).toBe('hanging-glass')
+        expect(spec.part).toBe('glass-turn')
+        expect(spec.material).toBe('glass')
+        expect(spec.size[1]).toBeGreaterThanOrEqual(0.08 - 1e-6)
+        expect(spec.size[1]).toBeLessThanOrEqual(0.16 + 1e-6)
+
+        const [gx, gy] = spec.square
+        const sq = plan.sq[gy * plan.n + gx]
+        const [, hy] = specHalfExtents(spec)
+        expect(spec.centre[1] - hy - sq.h).toBeGreaterThanOrEqual(0.9 - 1e-6)
+        expect(spec.centre[1] + hy - sq.h).toBeLessThanOrEqual(1.6 + 1e-6)
+      }
+    }
+  })
+
+  it('places quantum-veins on 2 or 3 wall faces with 3 to 6 strips and faceted crystal nubs', () => {
+    for (let seed = 150; seed <= 155; seed++) {
+      const { look, plan } = makeFlavorRoom(seed, 3, [3], { size: 'large' })
+      const specs = flavorLayout(plan, look, look.seed)
+      const squares = new Set(specs.map((s) => `${s.square[0]},${s.square[1]}`))
+      expect(squares.size).toBeGreaterThanOrEqual(2)
+      expect(squares.size).toBeLessThanOrEqual(3)
+
+      const nubs = specs.filter((s) => s.shape === 'hexPrism' || s.shape === 'octPrism')
+      expect(nubs.length).toBeGreaterThanOrEqual(squares.size * 2)
+
+      for (const key of squares) {
+        const [gx, gy] = key.split(',').map(Number)
+        const sq = plan.sq[gy * plan.n + gx]
+        const strips = specs.filter((s) => s.square[0] === gx && s.square[1] === gy && s.part === 'quantum-vein')
+        expect(strips.length).toBeGreaterThanOrEqual(3)
+        expect(strips.length).toBeLessThanOrEqual(6)
+
+        for (const s of strips) {
+          expect(s.material).toBe('quantum')
+          expect(s.centre[1] - sq.h).toBeGreaterThanOrEqual(0.28)
+          expect(s.centre[1] - sq.h).toBeLessThanOrEqual(1.82)
+        }
+      }
+
+      for (const nub of nubs) {
+        expect(nub.material).toBe('quantum')
+        expect(nub.size[0]).toBeGreaterThanOrEqual(0.02 - 1e-6)
+        expect(nub.size[0]).toBeLessThanOrEqual(0.04 + 1e-6)
+      }
+    }
+  })
+
+  it('places riveted-struts on 1 or 2 wall faces with brass rivets, missing rivets, wear patches, and abstract schematics', () => {
+    const rivetRows = map3dData.flavorProps['riveted-struts'].rivetRows
+    for (let seed = 160; seed <= 165; seed++) {
+      const { look, plan } = makeFlavorRoom(seed, 3, [4], { size: 'large' })
+      const specs = flavorLayout(plan, look, look.seed)
+      const plates = specs.filter((s) => s.part === 'strut-plate')
+      expect(plates.length).toBeGreaterThanOrEqual(1)
+      expect(plates.length).toBeLessThanOrEqual(2)
+
+      for (const plate of plates) {
+        expect(plate.size[0]).toBeCloseTo(0.18, 4)
+        expect(plate.size[1]).toBeCloseTo(1.6, 4)
+
+        const [gx, gy] = plate.square
+        const faceSpecs = specs.filter((s) => s.square[0] === gx && s.square[1] === gy)
+        const rivets = faceSpecs.filter((s) => s.part === 'strut-rivet' && s.material === 'brass')
+        const patches = faceSpecs.filter((s) => s.part === 'strut-patch')
+        const schematics = faceSpecs.filter((s) => s.part === 'strut-schematic')
+
+        expect(rivets.length).toBeGreaterThan(0)
+        expect(rivets.length).toBeLessThan(rivetRows * 2)
+        expect(patches.length).toBeGreaterThanOrEqual(2)
+        expect(schematics.some((s) => s.shape === 'ring')).toBe(true)
+        expect(schematics.some((s) => s.shape === 'box')).toBe(true)
+        expect(schematics.every((s) => s.noGBuffer === true)).toBe(true)
+      }
+    }
+  })
+
+  it('places 4 to 8 glowing static-sparks in [0.05, 0.6] with one faint violet-blue point light', () => {
+    for (let seed = 170; seed <= 175; seed++) {
+      const { look, plan } = makeFlavorRoom(seed, 3, [5], { size: 'large' })
+      const specs = flavorLayout(plan, look, look.seed)
+      const sparks = specs.filter((s) => s.part === 'spark')
+      const lights = specs.filter((s) => s.shape === 'light')
+
+      expect(sparks.length).toBeGreaterThanOrEqual(4)
+      expect(sparks.length).toBeLessThanOrEqual(8)
+      expect(lights).toHaveLength(1)
+
+      for (const spark of sparks) {
+        expect(spark.noGBuffer).toBe(true)
+        const [gx, gy] = spark.square
+        const sq = plan.sq[gy * plan.n + gx]
+        const [, hy] = specHalfExtents(spark)
+        expect(spark.centre[1] - hy - sq.h).toBeGreaterThanOrEqual(0.05 - 1e-6)
+        expect(spark.centre[1] + hy - sq.h).toBeLessThanOrEqual(0.6 + 1e-6)
+      }
+    }
+  })
+
+  it('places folding-flowers on 4 to 6 squares under 0.08 tall with 4 or 5 petals each', () => {
+    for (let seed = 180; seed <= 185; seed++) {
+      const { look, plan } = makeFlavorRoom(seed, 4, [1], { size: 'large' })
+      const specs = flavorLayout(plan, look, look.seed)
+      const squares = new Set(specs.map((s) => `${s.square[0]},${s.square[1]}`))
+      expect(squares.size).toBeGreaterThanOrEqual(4)
+      expect(squares.size).toBeLessThanOrEqual(6)
+
+      const stems = specs.filter((s) => s.part === 'flower-stem')
+      const petals = specs.filter((s) => s.part === 'flower-petal')
+      expect(stems.length).toBeGreaterThanOrEqual(squares.size)
+
+      for (const key of squares) {
+        const [gx, gy] = key.split(',').map(Number)
+        const sq = plan.sq[gy * plan.n + gx]
+        const sqStems = stems.filter((s) => s.square[0] === gx && s.square[1] === gy)
+        const sqPetals = petals.filter((s) => s.square[0] === gx && s.square[1] === gy)
+
+        const counts = new Map<PropSpec, number>(sqStems.map((st) => [st, 0]))
+        for (const p of sqPetals) {
+          let best = sqStems[0]
+          let bestDist = Infinity
+          for (const st of sqStems) {
+            const d = Math.hypot(p.centre[0] - st.centre[0], p.centre[2] - st.centre[2])
+            if (d < bestDist) {
+              bestDist = d
+              best = st
+            }
+          }
+          counts.set(best, (counts.get(best) ?? 0) + 1)
+        }
+
+        for (const count of counts.values()) {
+          expect(count).toBeGreaterThanOrEqual(4)
+          expect(count).toBeLessThanOrEqual(5)
+        }
+
+        for (const spec of [...sqStems, ...sqPetals]) {
+          const [, hy] = specHalfExtents(spec)
+          expect(spec.centre[1] + hy - sq.h).toBeLessThan(0.08)
+        }
+      }
+    }
+  })
+
+  it('places ceiling-grass over 2 or 3 squares never below 2.0 and 6 to 12 dew drops in [0.3, 1.8]', () => {
+    for (let seed = 190; seed <= 195; seed++) {
+      const { look, plan } = makeFlavorRoom(seed, 4, [4], { size: 'large' })
+      const specs = flavorLayout(plan, look, look.seed)
+      const grassAndRoots = specs.filter((s) => s.part === 'root-mat' || s.part === 'grass-blade')
+      const dew = specs.filter((s) => s.part === 'dew')
+
+      const squares = new Set(grassAndRoots.map((s) => `${s.square[0]},${s.square[1]}`))
+      expect(squares.size).toBeGreaterThanOrEqual(2)
+      expect(squares.size).toBeLessThanOrEqual(3)
+      expect(dew.length).toBeGreaterThanOrEqual(6)
+      expect(dew.length).toBeLessThanOrEqual(12)
+
+      for (const spec of grassAndRoots) {
+        const [gx, gy] = spec.square
+        const sq = plan.sq[gy * plan.n + gx]
+        const [, hy] = specHalfExtents(spec)
+        expect(spec.centre[1] - hy - sq.h).toBeGreaterThanOrEqual(2.0 - 1e-6)
+        for (const pt of spec.points ?? []) {
+          expect(pt[1] - sq.h).toBeGreaterThanOrEqual(2.0 - 1e-6)
+        }
+      }
+
+      for (const drop of dew) {
+        expect(drop.material).toBe('dew')
+        const [gx, gy] = drop.square
+        const sq = plan.sq[gy * plan.n + gx]
+        const [, hy] = specHalfExtents(drop)
+        expect(drop.centre[1] - hy - sq.h).toBeGreaterThanOrEqual(0.3 - 1e-6)
+        expect(drop.centre[1] + hy - sq.h).toBeLessThanOrEqual(1.8 + 1e-6)
+      }
+    }
+  })
+
+  it('places one peeling-meadow panel at 0.4 to 1.1 with sun, hills, flowers, and 2 or 3 meadow-peel flaps', () => {
+    for (let seed = 200; seed <= 205; seed++) {
+      const { look, plan } = makeFlavorRoom(seed, 4, [5], { size: 'large' })
+      const specs = flavorLayout(plan, look, look.seed)
+      const panels = specs.filter((s) => s.part === 'meadow-panel')
+      const suns = specs.filter((s) => s.part === 'meadow-sun')
+      const hills = specs.filter((s) => s.part === 'meadow-hill')
+      const flowers = specs.filter((s) => s.part === 'meadow-flower')
+      const peels = specs.filter((s) => s.part === 'meadow-peel')
+
+      expect(panels).toHaveLength(1)
+      expect(suns).toHaveLength(1)
+      expect(hills.length).toBeGreaterThanOrEqual(2)
+      expect(flowers.length).toBeGreaterThanOrEqual(4)
+      expect(peels.length).toBeGreaterThanOrEqual(2)
+      expect(peels.length).toBeLessThanOrEqual(3)
+
+      const panel = panels[0]
+      expect(panel.size[0]).toBeCloseTo(0.5, 4)
+      expect(panel.size[1]).toBeCloseTo(0.7, 4)
+      const [gx, gy] = panel.square
+      const sq = plan.sq[gy * plan.n + gx]
+      const [, hy] = specHalfExtents(panel)
+      expect(panel.centre[1] - hy - sq.h).toBeGreaterThanOrEqual(0.4 - 1e-6)
+      expect(panel.centre[1] + hy - sq.h).toBeLessThanOrEqual(1.1 + 1e-6)
+
+      for (const spec of specs) {
+        expect(spec.material).toBe('paint')
+      }
+    }
+  })
+
+  it('builds TerrainProps meshes and lights cleanly for floor 3 [0, 2, 3, 4, 5] and floor 4 [1, 4, 5] review rooms', () => {
+    for (const [floor, flavor] of [
+      [3, [0, 2, 3, 4, 5]],
+      [4, [1, 4, 5]],
+    ] as const) {
+      const { look, plan } = makeFlavorRoom(210 + floor, floor, [...flavor], { size: 'large' })
+      const specs = flavorLayout(plan, look, look.seed)
+      expect(specs.length).toBeGreaterThan(0)
+
+      const props = new TerrainProps(specs)
+      expect(props.group.children).toHaveLength(specs.length)
+
+      for (let i = 0; i < specs.length; i++) {
+        const spec = specs[i]
+        const child = props.group.children[i]
+        if (spec.shape === 'light') {
+          expect(child).toBeInstanceOf(THREE.PointLight)
+          expect((child as THREE.PointLight).castShadow).toBe(false)
+          continue
+        }
+        if (spec.shape === 'glyph') {
+          expect(child).toBeInstanceOf(THREE.Group)
+          expect(child.userData.noGBuffer).toBe(true)
+          continue
+        }
+
+        const mesh = child as THREE.Mesh
+        expect(mesh).toBeInstanceOf(THREE.Mesh)
+        if (spec.noGBuffer) {
+          expect(mesh.userData.noGBuffer).toBe(true)
+          expect(mesh.castShadow).toBe(false)
         }
       }
 
