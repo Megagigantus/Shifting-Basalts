@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import map3dData from '../../data/map-3d.json'
 import { makePlan, type Plan } from '../plan/layout'
 import { reviewLook } from '../review/room'
@@ -854,6 +854,247 @@ describe('flavorLayout', () => {
 
       props.dispose()
       expect(props.group.children).toHaveLength(0)
+    }
+  })
+
+  it('animates all 8 rolled flavor prop kinds deterministically and keeps t=0 poses sensible', () => {
+    const buildProps = (floor: number, idx: number, seed = 220) => {
+      const { look, plan } = makeFlavorRoom(seed, floor, [idx], { size: 'large' })
+      const specs = flavorLayout(plan, look, look.seed)
+      expect(specs.length).toBeGreaterThan(0)
+      return { plan, specs, props: new TerrainProps(specs) }
+    }
+
+    // 1. flickering-strider (floor 2, idx 2)
+    {
+      const cfg = map3dData.flavorProps['flickering-strider']
+      const { specs, props } = buildProps(2, 2)
+      const striderMeshes = specs
+        .map((s, i) => ({ s, child: props.group.children[i] as THREE.Mesh }))
+        .filter((e) => e.s.part === 'strider-body')
+      expect(striderMeshes.length).toBe(6)
+
+      expect(props.update(0)).toBe(true)
+      const mat = striderMeshes[0].child.material as THREE.MeshStandardMaterial
+      expect(mat.opacity).toBeCloseTo(cfg.opacity, 5)
+      for (const { s, child } of striderMeshes) {
+        expect(child.position.x).toBeCloseTo(s.centre[0], 6)
+        expect(child.position.y).toBeCloseTo(s.centre[1], 6)
+        expect(child.position.z).toBeCloseTo(s.centre[2], 6)
+      }
+
+      const tMove = cfg.animPeriod * 0.25
+      expect(props.update(tMove)).toBe(true)
+      const posAtMove = striderMeshes[0].child.position.clone()
+      expect(posAtMove.distanceTo(new THREE.Vector3(...striderMeshes[0].s.centre))).toBeGreaterThan(0.01)
+      expect(mat.opacity).toBeLessThanOrEqual(cfg.opacity + 1e-6)
+      expect(mat.opacity).toBeGreaterThan(0)
+
+      // Deterministic for same time
+      expect(props.update(tMove)).toBe(true)
+      expect(striderMeshes[0].child.position.x).toBeCloseTo(posAtMove.x, 6)
+      expect(striderMeshes[0].child.position.z).toBeCloseTo(posAtMove.z, 6)
+
+      // Invisible in the last 30% of the loop
+      expect(props.update(cfg.animPeriod * 0.78)).toBe(true)
+      expect(mat.opacity).toBeCloseTo(0, 5)
+
+      props.dispose()
+    }
+
+    // 2. survey-beacon (floor 2, idx 0)
+    {
+      const cfg = map3dData.flavorProps['survey-beacon']
+      const { specs, props } = buildProps(2, 0)
+      const lensIdx = specs.findIndex((s) => s.part === 'beacon-lens')
+      const lightIdx = specs.findIndex((s) => s.shape === 'light' && s.id === 'survey-beacon')
+      const lensMat = (props.group.children[lensIdx] as THREE.Mesh).material as THREE.MeshStandardMaterial
+      const light = props.group.children[lightIdx] as THREE.PointLight
+
+      expect(props.update(0)).toBe(true)
+      const onEmissiveR = lensMat.emissive.g
+      const onIntensity = light.intensity
+      expect(onEmissiveR).toBeGreaterThan(0.1)
+      expect(onIntensity).toBeCloseTo(cfg.lightIntensity, 5)
+
+      const offStep = cfg.blinkPattern.indexOf(0)
+      expect(offStep).toBeGreaterThan(0)
+      expect(props.update((offStep + 0.5) * cfg.blinkStep)).toBe(true)
+      expect(lensMat.emissive.g).toBeCloseTo(onEmissiveR * cfg.blinkOffFactor, 5)
+      expect(light.intensity).toBeCloseTo(onIntensity * cfg.blinkOffFactor, 5)
+      expect(light.intensity).toBeGreaterThan(0)
+
+      expect(props.update(0)).toBe(true)
+      expect(light.intensity).toBeCloseTo(onIntensity, 6)
+      props.dispose()
+    }
+
+    // 3. breathing-runes (floor 3, idx 0)
+    {
+      const { specs, props } = buildProps(3, 0)
+      const glyphIdx = specs.findIndex((s) => s.part === 'rune-breath' && s.shape === 'glyph')
+      const veinIdx = specs.findIndex((s) => s.part === 'rune-breath' && s.shape === 'box')
+      expect(glyphIdx).toBeGreaterThanOrEqual(0)
+      expect(veinIdx).toBeGreaterThanOrEqual(0)
+      const glyphGroup = props.group.children[glyphIdx] as THREE.Group
+      const glyphMat = (glyphGroup.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial
+      const veinMat = (props.group.children[veinIdx] as THREE.Mesh).material as THREE.MeshStandardMaterial
+
+      expect(props.update(0)).toBe(true)
+      const g0 = glyphMat.emissive.r
+      const v0 = veinMat.emissive.r
+      expect(v0).not.toBeCloseTo(g0, 4)
+
+      expect(props.update(1.25)).toBe(true)
+      expect(glyphMat.emissive.r).not.toBeCloseTo(g0, 4)
+      expect(props.update(0)).toBe(true)
+      expect(glyphMat.emissive.r).toBeCloseTo(g0, 6)
+      props.dispose()
+    }
+
+    // 4. hanging-glass (floor 3, idx 2)
+    {
+      const { specs, props } = buildProps(3, 2)
+      const glassIdx = specs.findIndex((s) => s.part === 'glass-turn')
+      const mesh = props.group.children[glassIdx] as THREE.Mesh
+      expect(props.update(0)).toBe(true)
+      const q0 = mesh.quaternion.clone()
+      expect(props.update(2.0)).toBe(true)
+      expect(mesh.quaternion.angleTo(q0)).toBeGreaterThan(0.1)
+      expect(props.update(0)).toBe(true)
+      expect(mesh.quaternion.angleTo(q0)).toBeLessThan(1e-5)
+      props.dispose()
+    }
+
+    // 5. static-sparks (floor 3, idx 5)
+    {
+      const cfg = map3dData.flavorProps['static-sparks']
+      const { specs, props } = buildProps(3, 5)
+      const sparkMeshes = specs
+        .map((s, i) => (s.part === 'spark' ? (props.group.children[i] as THREE.Mesh) : null))
+        .filter((m): m is THREE.Mesh => m !== null)
+      const lightIdx = specs.findIndex((s) => s.shape === 'light' && s.id === 'static-sparks')
+      const light = props.group.children[lightIdx] as THREE.PointLight
+
+      expect(props.update(0)).toBe(true)
+      const vis0 = sparkMeshes.map((m) => m.visible)
+      const int0 = light.intensity
+      expect(int0).toBeLessThanOrEqual(cfg.lightIntensity + 1e-6)
+
+      let foundDiff = false
+      for (let slot = 1; slot <= 12; slot++) {
+        expect(props.update((slot + 0.2) * cfg.sparkSlot)).toBe(true)
+        if (sparkMeshes.some((m, idx) => m.visible !== vis0[idx])) {
+          foundDiff = true
+          break
+        }
+      }
+      expect(foundDiff).toBe(true)
+
+      expect(props.update(0.01)).toBe(true)
+      expect(sparkMeshes.map((m) => m.visible)).toEqual(vis0)
+      expect(light.intensity).toBeCloseTo(int0, 6)
+      props.dispose()
+    }
+
+    // 6. ceiling-grass dew (floor 4, idx 4)
+    {
+      const cfg = map3dData.flavorProps['ceiling-grass']
+      const { plan, specs, props } = buildProps(4, 4)
+      const dewEntries = specs
+        .map((s, i) => ({ s, mesh: props.group.children[i] as THREE.Mesh }))
+        .filter((e) => e.s.part === 'dew')
+      expect(dewEntries.length).toBeGreaterThan(0)
+
+      expect(props.update(0)).toBe(true)
+      const y0 = dewEntries[0].mesh.position.y
+      expect(props.update(1.5)).toBe(true)
+      expect(dewEntries[0].mesh.position.y).not.toBeCloseTo(y0, 4)
+
+      for (let step = 0; step < 30; step++) {
+        expect(props.update(step * 0.7)).toBe(true)
+        for (const { s, mesh } of dewEntries) {
+          const [gx, gy] = s.square
+          const sq = plan.sq[gy * plan.n + gx]
+          const hy = (s.size[1] * 0.5)
+          expect(mesh.position.y - hy - sq.h).toBeGreaterThanOrEqual(cfg.dewHeight[0] - 1e-6)
+          expect(mesh.position.y + hy - sq.h).toBeLessThanOrEqual(cfg.dewHeight[1] + 1e-6)
+        }
+      }
+      expect(props.update(0)).toBe(true)
+      expect(dewEntries[0].mesh.position.y).toBeCloseTo(y0, 6)
+      props.dispose()
+    }
+
+    // 7. peeling-meadow (floor 4, idx 5)
+    {
+      const cfg = map3dData.flavorProps['peeling-meadow']
+      const { specs, props } = buildProps(4, 5)
+      const peelIdx = specs.findIndex((s) => s.part === 'meadow-peel')
+      const mesh = props.group.children[peelIdx] as THREE.Mesh
+      expect(props.update(0)).toBe(true)
+      const q0 = mesh.quaternion.clone()
+      expect(props.update(cfg.animPeriod * 0.25)).toBe(true)
+      const diffQuarter = mesh.quaternion.angleTo(q0)
+      expect(props.update(cfg.animPeriod * 0.5)).toBe(true)
+      const diffHalf = mesh.quaternion.angleTo(q0)
+      expect(Math.max(diffQuarter, diffHalf)).toBeGreaterThan(0.05)
+      expect(props.update(0)).toBe(true)
+      expect(mesh.quaternion.angleTo(q0)).toBeLessThan(1e-5)
+      props.dispose()
+    }
+
+    // 8. folding-flowers (floor 4, idx 1)
+    {
+      const cfg = map3dData.flavorProps['folding-flowers']
+      const { specs, props } = buildProps(4, 1)
+      const stems = specs.filter((s) => s.part === 'flower-stem')
+      expect(stems.length).toBeGreaterThanOrEqual(2)
+      const petals = specs
+        .map((s, i) => ({ s, mesh: props.group.children[i] as THREE.Mesh }))
+        .filter((e) => e.s.part === 'flower-petal')
+
+      // Group petals by nearest stem (flower)
+      const byFlower = stems.map((st) =>
+        petals.filter((p) => Math.hypot(p.s.centre[0] - st.centre[0], p.s.centre[2] - st.centre[2]) < 0.05),
+      )
+      expect(byFlower[0].length).toBeGreaterThanOrEqual(4)
+      expect(byFlower[1].length).toBeGreaterThanOrEqual(4)
+
+      expect(props.update(0)).toBe(true)
+      const f0q0 = byFlower[0][0].mesh.quaternion.clone()
+      const f0p1q0 = byFlower[0][1].mesh.quaternion.clone()
+      const f0y0 = byFlower[0][0].mesh.position.y
+      const f1y0 = byFlower[1][0].mesh.position.y
+      expect(props.update(cfg.animPeriod * 0.25)).toBe(true)
+      const d0Quarter = byFlower[0][0].mesh.quaternion.angleTo(f0q0)
+      const d0p1Quarter = byFlower[0][1].mesh.quaternion.angleTo(f0p1q0)
+      const dy0Quarter = byFlower[0][0].mesh.position.y - f0y0
+      const dy1Quarter = byFlower[1][0].mesh.position.y - f1y0
+      expect(d0Quarter).toBeCloseTo(d0p1Quarter, 5)
+
+      expect(props.update(cfg.animPeriod * 0.5)).toBe(true)
+      const d0Half = byFlower[0][0].mesh.quaternion.angleTo(f0q0)
+      const d0p1Half = byFlower[0][1].mesh.quaternion.angleTo(f0p1q0)
+      const dy0Half = byFlower[0][0].mesh.position.y - f0y0
+      const dy1Half = byFlower[1][0].mesh.position.y - f1y0
+      expect(d0Half).toBeCloseTo(d0p1Half, 5)
+      expect(Math.max(d0Quarter, d0Half)).toBeGreaterThan(0.05)
+      expect(Math.abs(dy0Quarter - dy1Quarter) + Math.abs(dy0Half - dy1Half)).toBeGreaterThan(1e-4)
+
+      expect(props.update(0)).toBe(true)
+      expect(byFlower[0][0].mesh.quaternion.angleTo(f0q0)).toBeLessThan(1e-5)
+      props.dispose()
+    }
+
+    // Disposal frees cloned materials for flavor props
+    {
+      const { specs, props } = buildProps(2, 2)
+      const striderIdx = specs.findIndex((s) => s.part === 'strider-body')
+      const mat = (props.group.children[striderIdx] as THREE.Mesh).material as THREE.MeshStandardMaterial
+      const spy = vi.spyOn(mat, 'dispose')
+      props.dispose()
+      expect(spy).toHaveBeenCalledTimes(1)
     }
   })
 })

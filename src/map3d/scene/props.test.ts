@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import map3dData from '../../data/map-3d.json'
 import { makePlan } from '../plan/layout'
 import { reviewLook } from '../review/room'
@@ -425,6 +425,130 @@ describe('TerrainProps', () => {
 
     props.dispose()
     expect(props.group.children).toHaveLength(0)
+  })
+})
+
+describe('TerrainProps flavor animations and material cloning', () => {
+  it('returns false when no animated props are present and true when animated flavor specs are present', () => {
+    const { look, plan } = makePropsRoom(280, ['broken-column-field', 'echoing-chamber', 'transit-rune-pair'])
+    const staticSpecs = propLayout(plan, look, look.seed)
+    const staticProps = new TerrainProps(staticSpecs)
+    expect(staticProps.update(0)).toBe(false)
+    expect(staticProps.update(1.25)).toBe(false)
+    staticProps.dispose()
+
+    const runeSpec: PropSpec = {
+      id: 'breathing-runes',
+      part: 'rune-breath',
+      shape: 'box',
+      centre: [0, 0.1, 0],
+      size: [0.1, 0.01, 0.02],
+      rotation: [0, 0, 0],
+      material: 'rune',
+      square: [1, 1],
+      glow: 0.55,
+    }
+    const runeProps = new TerrainProps([runeSpec])
+    expect(runeProps.update(0)).toBe(true)
+    runeProps.dispose()
+
+    const striderSpec: PropSpec = {
+      id: 'flickering-strider',
+      part: 'strider-body',
+      shape: 'ellipsoid',
+      centre: [0, 0.3, 0],
+      size: [0.13, 0.19, 0.08],
+      rotation: [0, 0, 0],
+      material: 'stride',
+      square: [1, 1],
+      opacity: 0.36,
+      glow: 0.45,
+      facing: [0, 0, 1],
+    }
+    const striderProps = new TerrainProps([striderSpec])
+    expect(striderProps.update(0)).toBe(true)
+    striderProps.dispose()
+  })
+
+  it('clones animated materials so shared terrain materials stay unchanged and disposes clones cleanly', () => {
+    const { look, plan } = makePropsRoom(281, ['pool-of-raw-stride-energy', 'transit-rune-pair'])
+    const terrainSpecs = propLayout(plan, look, look.seed)
+    const poolSpecIdx = terrainSpecs.findIndex((s) => s.id === 'pool-of-raw-stride-energy' && s.shape === 'disc')
+    const transitRuneSpecIdx = terrainSpecs.findIndex((s) => s.id === 'transit-rune-pair' && s.shape === 'ring')
+    expect(poolSpecIdx).toBeGreaterThanOrEqual(0)
+    expect(transitRuneSpecIdx).toBeGreaterThanOrEqual(0)
+
+    const striderSpec: PropSpec = {
+      id: 'flickering-strider',
+      part: 'strider-body',
+      shape: 'ellipsoid',
+      centre: [0, 0.3, 0],
+      size: [0.13, 0.19, 0.08],
+      rotation: [0, 0, 0],
+      material: 'stride',
+      square: [1, 1],
+      opacity: 0.36,
+      glow: 0.45,
+      facing: [0, 0, 1],
+    }
+    const breathingRuneSpec: PropSpec = {
+      id: 'breathing-runes',
+      part: 'rune-breath',
+      shape: 'box',
+      centre: [0, 0.1, 0],
+      size: [0.12, 0.005, 0.015],
+      rotation: [0, 0, 0],
+      material: 'rune',
+      square: [1, 2],
+      glow: terrainSpecs[transitRuneSpecIdx].glow,
+    }
+    const beaconLensSpec: PropSpec = {
+      id: 'survey-beacon',
+      part: 'beacon-lens',
+      shape: 'cylinder',
+      centre: [0, 0.2, 0],
+      size: [0.1, 0.02, 0.1],
+      rotation: [0, 0, 0],
+      material: 'beaconLens',
+      square: [1, 3],
+      glow: 1.2,
+    }
+
+    const combined = [...terrainSpecs, striderSpec, breathingRuneSpec, beaconLensSpec]
+    const props = new TerrainProps(combined)
+
+    const poolMesh = props.group.children[poolSpecIdx] as THREE.Mesh
+    const poolMat = poolMesh.material as THREE.ShaderMaterial
+    const transitRuneMesh = props.group.children[transitRuneSpecIdx] as THREE.Mesh
+    const transitRuneMat = transitRuneMesh.material as THREE.MeshStandardMaterial
+    const transitEmissiveBefore = transitRuneMat.emissive.clone()
+
+    const striderMesh = props.group.children[terrainSpecs.length] as THREE.Mesh
+    const striderMat = striderMesh.material as THREE.MeshStandardMaterial
+    const breathMesh = props.group.children[terrainSpecs.length + 1] as THREE.Mesh
+    const breathMat = breathMesh.material as THREE.MeshStandardMaterial
+    const beaconMesh = props.group.children[terrainSpecs.length + 2] as THREE.Mesh
+    const beaconMat = beaconMesh.material as THREE.MeshStandardMaterial
+
+    expect(striderMat).not.toBe(poolMat)
+    expect(breathMat).not.toBe(transitRuneMat)
+
+    const striderDispose = vi.spyOn(striderMat, 'dispose')
+    const breathDispose = vi.spyOn(breathMat, 'dispose')
+    const beaconDispose = vi.spyOn(beaconMat, 'dispose')
+
+    const striderPeriod = map3dData.flavorProps['flickering-strider'].animPeriod
+    props.update(striderPeriod * 0.78)
+    expect(striderMat.opacity).toBeCloseTo(0, 5)
+    expect(poolMat.opacity).toBe(1)
+    expect(transitRuneMat.emissive.r).toBeCloseTo(transitEmissiveBefore.r, 6)
+    expect(transitRuneMat.emissive.g).toBeCloseTo(transitEmissiveBefore.g, 6)
+    expect(transitRuneMat.emissive.b).toBeCloseTo(transitEmissiveBefore.b, 6)
+
+    props.dispose()
+    expect(striderDispose).toHaveBeenCalledTimes(1)
+    expect(breathDispose).toHaveBeenCalledTimes(1)
+    expect(beaconDispose).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -946,6 +1070,130 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
   })
 })
 
+describe('TerrainProps flavor animations and material cloning', () => {
+  it('returns false when no animated props are present and true when animated flavor specs are present', () => {
+    const { look, plan } = makePropsRoom(280, ['broken-column-field', 'echoing-chamber', 'transit-rune-pair'])
+    const staticSpecs = propLayout(plan, look, look.seed)
+    const staticProps = new TerrainProps(staticSpecs)
+    expect(staticProps.update(0)).toBe(false)
+    expect(staticProps.update(1.25)).toBe(false)
+    staticProps.dispose()
+
+    const runeSpec: PropSpec = {
+      id: 'breathing-runes',
+      part: 'rune-breath',
+      shape: 'box',
+      centre: [0, 0.1, 0],
+      size: [0.1, 0.01, 0.02],
+      rotation: [0, 0, 0],
+      material: 'rune',
+      square: [1, 1],
+      glow: 0.55,
+    }
+    const runeProps = new TerrainProps([runeSpec])
+    expect(runeProps.update(0)).toBe(true)
+    runeProps.dispose()
+
+    const striderSpec: PropSpec = {
+      id: 'flickering-strider',
+      part: 'strider-body',
+      shape: 'ellipsoid',
+      centre: [0, 0.3, 0],
+      size: [0.13, 0.19, 0.08],
+      rotation: [0, 0, 0],
+      material: 'stride',
+      square: [1, 1],
+      opacity: 0.36,
+      glow: 0.45,
+      facing: [0, 0, 1],
+    }
+    const striderProps = new TerrainProps([striderSpec])
+    expect(striderProps.update(0)).toBe(true)
+    striderProps.dispose()
+  })
+
+  it('clones animated materials so shared terrain materials stay unchanged and disposes clones cleanly', () => {
+    const { look, plan } = makePropsRoom(281, ['pool-of-raw-stride-energy', 'transit-rune-pair'])
+    const terrainSpecs = propLayout(plan, look, look.seed)
+    const poolSpecIdx = terrainSpecs.findIndex((s) => s.id === 'pool-of-raw-stride-energy' && s.shape === 'disc')
+    const transitRuneSpecIdx = terrainSpecs.findIndex((s) => s.id === 'transit-rune-pair' && s.shape === 'ring')
+    expect(poolSpecIdx).toBeGreaterThanOrEqual(0)
+    expect(transitRuneSpecIdx).toBeGreaterThanOrEqual(0)
+
+    const striderSpec: PropSpec = {
+      id: 'flickering-strider',
+      part: 'strider-body',
+      shape: 'ellipsoid',
+      centre: [0, 0.3, 0],
+      size: [0.13, 0.19, 0.08],
+      rotation: [0, 0, 0],
+      material: 'stride',
+      square: [1, 1],
+      opacity: 0.36,
+      glow: 0.45,
+      facing: [0, 0, 1],
+    }
+    const breathingRuneSpec: PropSpec = {
+      id: 'breathing-runes',
+      part: 'rune-breath',
+      shape: 'box',
+      centre: [0, 0.1, 0],
+      size: [0.12, 0.005, 0.015],
+      rotation: [0, 0, 0],
+      material: 'rune',
+      square: [1, 2],
+      glow: terrainSpecs[transitRuneSpecIdx].glow,
+    }
+    const beaconLensSpec: PropSpec = {
+      id: 'survey-beacon',
+      part: 'beacon-lens',
+      shape: 'cylinder',
+      centre: [0, 0.2, 0],
+      size: [0.1, 0.02, 0.1],
+      rotation: [0, 0, 0],
+      material: 'beaconLens',
+      square: [1, 3],
+      glow: 1.2,
+    }
+
+    const combined = [...terrainSpecs, striderSpec, breathingRuneSpec, beaconLensSpec]
+    const props = new TerrainProps(combined)
+
+    const poolMesh = props.group.children[poolSpecIdx] as THREE.Mesh
+    const poolMat = poolMesh.material as THREE.ShaderMaterial
+    const transitRuneMesh = props.group.children[transitRuneSpecIdx] as THREE.Mesh
+    const transitRuneMat = transitRuneMesh.material as THREE.MeshStandardMaterial
+    const transitEmissiveBefore = transitRuneMat.emissive.clone()
+
+    const striderMesh = props.group.children[terrainSpecs.length] as THREE.Mesh
+    const striderMat = striderMesh.material as THREE.MeshStandardMaterial
+    const breathMesh = props.group.children[terrainSpecs.length + 1] as THREE.Mesh
+    const breathMat = breathMesh.material as THREE.MeshStandardMaterial
+    const beaconMesh = props.group.children[terrainSpecs.length + 2] as THREE.Mesh
+    const beaconMat = beaconMesh.material as THREE.MeshStandardMaterial
+
+    expect(striderMat).not.toBe(poolMat)
+    expect(breathMat).not.toBe(transitRuneMat)
+
+    const striderDispose = vi.spyOn(striderMat, 'dispose')
+    const breathDispose = vi.spyOn(breathMat, 'dispose')
+    const beaconDispose = vi.spyOn(beaconMat, 'dispose')
+
+    const striderPeriod = map3dData.flavorProps['flickering-strider'].animPeriod
+    props.update(striderPeriod * 0.78)
+    expect(striderMat.opacity).toBeCloseTo(0, 5)
+    expect(poolMat.opacity).toBe(1)
+    expect(transitRuneMat.emissive.r).toBeCloseTo(transitEmissiveBefore.r, 6)
+    expect(transitRuneMat.emissive.g).toBeCloseTo(transitEmissiveBefore.g, 6)
+    expect(transitRuneMat.emissive.b).toBeCloseTo(transitEmissiveBefore.b, 6)
+
+    props.dispose()
+    expect(striderDispose).toHaveBeenCalledTimes(1)
+    expect(breathDispose).toHaveBeenCalledTimes(1)
+    expect(beaconDispose).toHaveBeenCalledTimes(1)
+  })
+})
+
 const FOUR_NEW_TERRAIN = [
   'transit-rune-pair',
   'gate-glass-shards',
@@ -1365,5 +1613,129 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
 
     props.dispose()
     expect(props.group.children).toHaveLength(0)
+  })
+})
+
+describe('TerrainProps flavor animations and material cloning', () => {
+  it('returns false when no animated props are present and true when animated flavor specs are present', () => {
+    const { look, plan } = makePropsRoom(280, ['broken-column-field', 'echoing-chamber', 'transit-rune-pair'])
+    const staticSpecs = propLayout(plan, look, look.seed)
+    const staticProps = new TerrainProps(staticSpecs)
+    expect(staticProps.update(0)).toBe(false)
+    expect(staticProps.update(1.25)).toBe(false)
+    staticProps.dispose()
+
+    const runeSpec: PropSpec = {
+      id: 'breathing-runes',
+      part: 'rune-breath',
+      shape: 'box',
+      centre: [0, 0.1, 0],
+      size: [0.1, 0.01, 0.02],
+      rotation: [0, 0, 0],
+      material: 'rune',
+      square: [1, 1],
+      glow: 0.55,
+    }
+    const runeProps = new TerrainProps([runeSpec])
+    expect(runeProps.update(0)).toBe(true)
+    runeProps.dispose()
+
+    const striderSpec: PropSpec = {
+      id: 'flickering-strider',
+      part: 'strider-body',
+      shape: 'ellipsoid',
+      centre: [0, 0.3, 0],
+      size: [0.13, 0.19, 0.08],
+      rotation: [0, 0, 0],
+      material: 'stride',
+      square: [1, 1],
+      opacity: 0.36,
+      glow: 0.45,
+      facing: [0, 0, 1],
+    }
+    const striderProps = new TerrainProps([striderSpec])
+    expect(striderProps.update(0)).toBe(true)
+    striderProps.dispose()
+  })
+
+  it('clones animated materials so shared terrain materials stay unchanged and disposes clones cleanly', () => {
+    const { look, plan } = makePropsRoom(281, ['pool-of-raw-stride-energy', 'transit-rune-pair'])
+    const terrainSpecs = propLayout(plan, look, look.seed)
+    const poolSpecIdx = terrainSpecs.findIndex((s) => s.id === 'pool-of-raw-stride-energy' && s.shape === 'disc')
+    const transitRuneSpecIdx = terrainSpecs.findIndex((s) => s.id === 'transit-rune-pair' && s.shape === 'ring')
+    expect(poolSpecIdx).toBeGreaterThanOrEqual(0)
+    expect(transitRuneSpecIdx).toBeGreaterThanOrEqual(0)
+
+    const striderSpec: PropSpec = {
+      id: 'flickering-strider',
+      part: 'strider-body',
+      shape: 'ellipsoid',
+      centre: [0, 0.3, 0],
+      size: [0.13, 0.19, 0.08],
+      rotation: [0, 0, 0],
+      material: 'stride',
+      square: [1, 1],
+      opacity: 0.36,
+      glow: 0.45,
+      facing: [0, 0, 1],
+    }
+    const breathingRuneSpec: PropSpec = {
+      id: 'breathing-runes',
+      part: 'rune-breath',
+      shape: 'box',
+      centre: [0, 0.1, 0],
+      size: [0.12, 0.005, 0.015],
+      rotation: [0, 0, 0],
+      material: 'rune',
+      square: [1, 2],
+      glow: terrainSpecs[transitRuneSpecIdx].glow,
+    }
+    const beaconLensSpec: PropSpec = {
+      id: 'survey-beacon',
+      part: 'beacon-lens',
+      shape: 'cylinder',
+      centre: [0, 0.2, 0],
+      size: [0.1, 0.02, 0.1],
+      rotation: [0, 0, 0],
+      material: 'beaconLens',
+      square: [1, 3],
+      glow: 1.2,
+    }
+
+    const combined = [...terrainSpecs, striderSpec, breathingRuneSpec, beaconLensSpec]
+    const props = new TerrainProps(combined)
+
+    const poolMesh = props.group.children[poolSpecIdx] as THREE.Mesh
+    const poolMat = poolMesh.material as THREE.ShaderMaterial
+    const transitRuneMesh = props.group.children[transitRuneSpecIdx] as THREE.Mesh
+    const transitRuneMat = transitRuneMesh.material as THREE.MeshStandardMaterial
+    const transitEmissiveBefore = transitRuneMat.emissive.clone()
+
+    const striderMesh = props.group.children[terrainSpecs.length] as THREE.Mesh
+    const striderMat = striderMesh.material as THREE.MeshStandardMaterial
+    const breathMesh = props.group.children[terrainSpecs.length + 1] as THREE.Mesh
+    const breathMat = breathMesh.material as THREE.MeshStandardMaterial
+    const beaconMesh = props.group.children[terrainSpecs.length + 2] as THREE.Mesh
+    const beaconMat = beaconMesh.material as THREE.MeshStandardMaterial
+
+    expect(striderMat).not.toBe(poolMat)
+    expect(breathMat).not.toBe(transitRuneMat)
+
+    const striderDispose = vi.spyOn(striderMat, 'dispose')
+    const breathDispose = vi.spyOn(breathMat, 'dispose')
+    const beaconDispose = vi.spyOn(beaconMat, 'dispose')
+
+    const striderPeriod = map3dData.flavorProps['flickering-strider'].animPeriod
+    props.update(striderPeriod * 0.78)
+    expect(striderMat.opacity).toBeCloseTo(0, 5)
+    expect(poolMat.opacity).toBe(1)
+    expect(transitRuneMat.emissive.r).toBeCloseTo(transitEmissiveBefore.r, 6)
+    expect(transitRuneMat.emissive.g).toBeCloseTo(transitEmissiveBefore.g, 6)
+    expect(transitRuneMat.emissive.b).toBeCloseTo(transitEmissiveBefore.b, 6)
+
+    props.dispose()
+    expect(striderDispose).toHaveBeenCalledTimes(1)
+    expect(breathDispose).toHaveBeenCalledTimes(1)
+    expect(beaconDispose).toHaveBeenCalledTimes(1)
   })
 })

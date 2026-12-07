@@ -1216,6 +1216,12 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
         } else {
           for (let i = 0; i < v.length; i++) checkColor(`${field}[${i}]`, v[i])
         }
+      } else if (k === 'blinkPattern') {
+        if (!Array.isArray(v) || v.length === 0 || !v.every((n) => n === 0 || n === 1)) {
+          fail(`${field}: must be a non-empty array of 0 and 1`)
+        } else if (v[0] !== 1) {
+          fail(`${field}: must start with 1 so the beacon is on at t = 0`)
+        }
       } else if (isColorKey(k)) {
         checkColor(field, v)
       } else if (PROP_SIZE3_KEYS.has(k)) {
@@ -1670,6 +1676,12 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
         } else {
           for (let i = 0; i < v.length; i++) checkColor(`${field}[${i}]`, v[i])
         }
+      } else if (k === 'blinkPattern') {
+        if (!Array.isArray(v) || v.length === 0 || !v.every((n) => n === 0 || n === 1)) {
+          fail(`${field}: must be a non-empty array of 0 and 1`)
+        } else if (v[0] !== 1) {
+          fail(`${field}: must start with 1 so the beacon is on at t = 0`)
+        }
       } else if (isColorKey(k)) {
         checkColor(field, v)
       } else if (FLAVOR_PROP_SIZE3_KEYS.has(k)) {
@@ -1711,14 +1723,31 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     fail('map-3d.json flavorProps "chalk-arrows".minAngleDeg: must be >= 45')
   }
   const sbFp = fp['survey-beacon'] as Record<string, unknown> | undefined
-  if (sbFp && typeof sbFp === 'object' && Array.isArray(sbFp.tiltDeg)) {
-    if (isFiniteNum(sbFp.tiltDeg[0]) && isFiniteNum(sbFp.tiltDeg[1]) && (sbFp.tiltDeg[0] < 10 || sbFp.tiltDeg[1] > 20)) {
+  if (sbFp && typeof sbFp === 'object') {
+    if (Array.isArray(sbFp.tiltDeg) && isFiniteNum(sbFp.tiltDeg[0]) && isFiniteNum(sbFp.tiltDeg[1]) && (sbFp.tiltDeg[0] < 10 || sbFp.tiltDeg[1] > 20)) {
       fail('map-3d.json flavorProps "survey-beacon".tiltDeg: must stay within [10, 20]')
+    }
+    if (isFiniteNum(sbFp.blinkOffFactor) && (sbFp.blinkOffFactor <= 0 || sbFp.blinkOffFactor >= 1)) {
+      fail('map-3d.json flavorProps "survey-beacon".blinkOffFactor: must be > 0 and < 1')
     }
   }
   const fsFp = fp['flickering-strider'] as Record<string, unknown> | undefined
-  if (fsFp && typeof fsFp === 'object' && isFiniteNum(fsFp.opacity) && (fsFp.opacity <= 0 || fsFp.opacity >= 1)) {
-    fail('map-3d.json flavorProps "flickering-strider".opacity: must be > 0 and < 1')
+  if (fsFp && typeof fsFp === 'object') {
+    if (isFiniteNum(fsFp.opacity) && (fsFp.opacity <= 0 || fsFp.opacity >= 1)) {
+      fail('map-3d.json flavorProps "flickering-strider".opacity: must be > 0 and < 1')
+    }
+    if (isFiniteNum(fsFp.invisibleShare) && (fsFp.invisibleShare <= 0 || fsFp.invisibleShare >= 1)) {
+      fail('map-3d.json flavorProps "flickering-strider".invisibleShare: must be > 0 and < 1')
+    }
+    if (isFiniteNum(fsFp.fadeShare) && (fsFp.fadeShare <= 0 || fsFp.fadeShare >= 0.5)) {
+      fail('map-3d.json flavorProps "flickering-strider".fadeShare: must be > 0 and < 0.5')
+    }
+    if (isFiniteNum(fsFp.invisibleShare) && isFiniteNum(fsFp.fadeShare) && fsFp.invisibleShare + 2 * fsFp.fadeShare > 1) {
+      fail('map-3d.json flavorProps "flickering-strider": invisibleShare + 2 * fadeShare must be <= 1')
+    }
+    if (isFiniteNum(fsFp.flickerAmp) && (fsFp.flickerAmp <= 0 || fsFp.flickerAmp >= 1)) {
+      fail('map-3d.json flavorProps "flickering-strider".flickerAmp: must be > 0 and < 1')
+    }
   }
   const agFp = fp['abandoned-gear'] as Record<string, unknown> | undefined
   if (agFp && typeof agFp === 'object' && Array.isArray(agFp.squares)) {
@@ -1738,9 +1767,12 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     }
   }
   const brFp = fp['breathing-runes'] as Record<string, unknown> | undefined
-  if (brFp && typeof brFp === 'object' && Array.isArray(brFp.glyphs)) {
-    if (isFiniteNum(brFp.glyphs[0]) && isFiniteNum(brFp.glyphs[1]) && (brFp.glyphs[0] < 3 || brFp.glyphs[1] > 5)) {
+  if (brFp && typeof brFp === 'object') {
+    if (Array.isArray(brFp.glyphs) && isFiniteNum(brFp.glyphs[0]) && isFiniteNum(brFp.glyphs[1]) && (brFp.glyphs[0] < 3 || brFp.glyphs[1] > 5)) {
       fail('map-3d.json flavorProps "breathing-runes".glyphs: must stay within [3, 5]')
+    }
+    if (isFiniteNum(brFp.breathMin) && (brFp.breathMin <= 0 || brFp.breathMin >= 1)) {
+      fail('map-3d.json flavorProps "breathing-runes".breathMin: must be > 0 and < 1')
     }
   }
   const hgFp = fp['hanging-glass'] as Record<string, unknown> | undefined
@@ -1750,10 +1782,17 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     }
   }
   const ffFp = fp['folding-flowers'] as Record<string, unknown> | undefined
-  if (ffFp && typeof ffFp === 'object' && Array.isArray(ffFp.squares)) {
-    if (isFiniteNum(ffFp.squares[0]) && isFiniteNum(ffFp.squares[1]) && (ffFp.squares[0] < 4 || ffFp.squares[1] > 6)) {
+  if (ffFp && typeof ffFp === 'object') {
+    if (Array.isArray(ffFp.squares) && isFiniteNum(ffFp.squares[0]) && isFiniteNum(ffFp.squares[1]) && (ffFp.squares[0] < 4 || ffFp.squares[1] > 6)) {
       fail('map-3d.json flavorProps "folding-flowers".squares: must stay within [4, 6]')
     }
+    if (isFiniteNum(ffFp.foldAmplitude) && ffFp.foldAmplitude > Math.PI * 0.5) {
+      fail('map-3d.json flavorProps "folding-flowers".foldAmplitude: must be <= pi/2')
+    }
+  }
+  const ssFp = fp['static-sparks'] as Record<string, unknown> | undefined
+  if (ssFp && typeof ssFp === 'object' && isFiniteNum(ssFp.sparkChance) && (ssFp.sparkChance <= 0 || ssFp.sparkChance >= 1)) {
+    fail('map-3d.json flavorProps "static-sparks".sparkChance: must be > 0 and < 1')
   }
   const cgFp = fp['ceiling-grass'] as Record<string, unknown> | undefined
   if (cgFp && typeof cgFp === 'object') {
@@ -1763,6 +1802,13 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     if (isFiniteNum(cgFp.top) && isFiniteNum(cgFp.lowest) && cgFp.top <= cgFp.lowest) {
       fail('map-3d.json flavorProps "ceiling-grass": top must be > lowest')
     }
+    if (isFiniteNum(cgFp.dewFadeShare) && (cgFp.dewFadeShare <= 0 || cgFp.dewFadeShare >= 0.5)) {
+      fail('map-3d.json flavorProps "ceiling-grass".dewFadeShare: must be > 0 and < 0.5')
+    }
+  }
+  const pmFp = fp['peeling-meadow'] as Record<string, unknown> | undefined
+  if (pmFp && typeof pmFp === 'object' && isFiniteNum(pmFp.curl) && pmFp.curl > Math.PI * 0.5) {
+    fail('map-3d.json flavorProps "peeling-meadow".curl: must be <= pi/2')
   }
 }
 

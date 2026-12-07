@@ -1067,6 +1067,7 @@ function layoutFlickeringStrider(
 
   const alongWallYaw = Math.atan2(face.axisX, face.axisZ)
   const yaw = alongWallYaw + (rnd() < 0.5 ? 0 : Math.PI) + (rnd() - 0.5) * 0.6
+  const facing: [number, number, number] = [Math.sin(yaw), 0, Math.cos(yaw)]
 
   const addLimb = (
     lx: number,
@@ -1090,6 +1091,7 @@ function layoutFlickeringStrider(
       glow: cfg.glow,
       noGBuffer: true,
       square,
+      facing,
     })
   }
 
@@ -2144,15 +2146,18 @@ function layoutFoldingFlowers(
         const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, yaw, 0, 'YXZ'))
         const e = new THREE.Euler().setFromQuaternion(q, 'XYZ')
         const dirY = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
+        const baseX = fx + Math.sin(yaw) * attachR
+        const baseY = bloomY - 0.003
+        const baseZ = fz + Math.cos(yaw) * attachR
 
         out.push({
           id: 'folding-flowers',
           part: 'flower-petal',
           shape: 'cone',
           centre: [
-            fx + Math.sin(yaw) * attachR + dirY.x * (petalLen * 0.5),
-            bloomY - 0.003 + dirY.y * (petalLen * 0.5),
-            fz + Math.cos(yaw) * attachR + dirY.z * (petalLen * 0.5),
+            baseX + dirY.x * (petalLen * 0.5),
+            baseY + dirY.y * (petalLen * 0.5),
+            baseZ + dirY.z * (petalLen * 0.5),
           ],
           size: [petalW, petalLen, petalT],
           rotation: [e.x, e.y, e.z],
@@ -2160,6 +2165,7 @@ function layoutFoldingFlowers(
           color,
           segments: 6,
           square,
+          pivot: [baseX, baseY, baseZ],
         })
       }
     }
@@ -2331,6 +2337,7 @@ function layoutCeilingGrass(
       material: 'dew',
       noGBuffer: true,
       square: [cand.gx, cand.gy],
+      heightRange: [minDewY, maxDewY],
     })
   }
 }
@@ -2493,6 +2500,7 @@ function layoutPeelingMeadow(
       material: 'paint',
       color: cfg.peelColor,
       square,
+      pivot: [hxPos, hyPos, hzPos],
     })
   }
 }

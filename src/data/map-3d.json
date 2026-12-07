@@ -864,7 +864,10 @@
       "lensHeight": 0.014,
       "lensGlow": 1.2,
       "lightIntensity": 0.45,
-      "lightDistance": 1.8
+      "lightDistance": 1.8,
+      "blinkPattern": [1, 0, 1, 0, 1, 1, 1, 0, 0, 0],
+      "blinkStep": 0.35,
+      "blinkOffFactor": 0.15
     },
     "lodge-tag": {
       "tagSize": [0.12, 0.18, 0.006],
@@ -882,7 +885,12 @@
       "opacity": 0.36,
       "glow": 0.45,
       "stepAngle": 0.34,
-      "torsoLean": 0.14
+      "torsoLean": 0.14,
+      "animPeriod": 4.5,
+      "stepDistance": 0.12,
+      "invisibleShare": 0.3,
+      "fadeShare": 0.12,
+      "flickerAmp": 0.16
     },
     "abandoned-gear": {
       "squares": [2, 3],
@@ -914,14 +922,20 @@
       "strokeHeight": 0.003,
       "veinWidth": 0.011,
       "veinHeight": 0.0025,
-      "glow": 0.55
+      "glow": 0.55,
+      "animPeriod": 5.0,
+      "breathMin": 0.45,
+      "veinLag": 0.45
     },
     "hanging-glass": {
       "squares": [1, 2],
       "count": [4, 7],
       "length": [0.08, 0.16],
       "radius": [0.018, 0.032],
-      "heightAboveFloor": [0.9, 1.6]
+      "heightAboveFloor": [0.9, 1.6],
+      "turnSpeed": [0.15, 0.35],
+      "bobAmplitude": 0.015,
+      "bobPeriod": 4.2
     },
     "quantum-veins": {
       "faces": [2, 3],
@@ -955,7 +969,9 @@
       "glow": 1.15,
       "lightColor": [0.62, 0.58, 1.0],
       "lightIntensity": 0.25,
-      "lightDistance": 1.4
+      "lightDistance": 1.4,
+      "sparkSlot": 0.12,
+      "sparkChance": 0.25
     },
     "folding-flowers": {
       "squares": [4, 6],
@@ -967,7 +983,9 @@
       "petalWidth": [0.014, 0.018],
       "petalThickness": 0.003,
       "fold": 0.9,
-      "flowerColors": [[0.9, 0.82, 0.45], [0.84, 0.58, 0.34], [0.92, 0.88, 0.72]]
+      "flowerColors": [[0.9, 0.82, 0.45], [0.84, 0.58, 0.34], [0.92, 0.88, 0.72]],
+      "animPeriod": 9.0,
+      "foldAmplitude": 0.3
     },
     "ceiling-grass": {
       "squares": [2, 3],
@@ -981,7 +999,9 @@
       "bladeWidth": [0.014, 0.024],
       "dewDrops": [6, 12],
       "dewSize": [0.014, 0.024],
-      "dewHeight": [0.3, 1.8]
+      "dewHeight": [0.3, 1.8],
+      "dewSpeed": 0.12,
+      "dewFadeShare": 0.15
     },
     "peeling-meadow": {
       "panelSize": [0.5, 0.7, 0.008],
@@ -996,7 +1016,9 @@
       "peels": [2, 3],
       "peelSize": [0.11, 0.19, 0.006],
       "peelAngle": [0.45, 0.75],
-      "peelColor": [0.74, 0.68, 0.52]
+      "peelColor": [0.74, 0.68, 0.52],
+      "animPeriod": 7.0,
+      "curl": 0.25
     }
   }
 }
