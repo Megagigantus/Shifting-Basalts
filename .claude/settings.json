@@ -3,8 +3,6 @@
   "effortLevel": "medium",
   "permissions": {
     "ask": [
-      "Bash(timeout *)",
-      "Bash(agy *)",
       "Bash(git merge *)",
       "Bash(git push *)",
       "Bash(git branch -d *)",
@@ -17,6 +15,10 @@
       "Bash(git push -f *)",
       "Read(./.env)",
       "Read(./.env.*)"
+    ],
+    "allow": [
+      "Bash(timeout *)",
+      "Bash(agy *)"
     ]
   }
 }

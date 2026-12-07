@@ -41,7 +41,7 @@ export interface BoardPiece {
   removable?: boolean
 }
 
-interface Props {
+export interface BattleBoardProps {
   squares: number
   entrance: Side
   door?: { x: number; y: number; w: number; h: number }
@@ -164,7 +164,7 @@ export function BattleBoard({
   onMove,
   onRemove,
   onTemplateMove,
-}: Props) {
+}: BattleBoardProps) {
   const ring = Math.min(ringWidth, Math.floor(n / 2))
   const lightingTint = lighting ? LIGHT_TINT[lighting] : undefined
   const boardRef = useRef<HTMLDivElement>(null)

@@ -1,0 +1,414 @@
+// Three.js scene stage for the static 3D basalt map: renderer, lighting,
+// fog, play/top cameras, container resize handling, demand-driven loop, and cleanup.
+import * as THREE from 'three'
+import type { RoomLook } from '../../rules/map3dLook'
+import { buildStone, type Stone } from '../plan/build'
+import { ColumnField } from './field'
+
+export type CameraMode = 'play' | 'top'
+
+const PLAY_FOV = 38
+const TOP_FOV = 24
+const PLAY_TILT_RAD = THREE.MathUtils.degToRad(55)
+const CAMERA_EASE_MS = 650
+
+interface CameraPose {
+  pos: THREE.Vector3
+  target: THREE.Vector3
+  fov: number
+}
+
+interface CameraTransition {
+  fromPos: THREE.Vector3
+  toPos: THREE.Vector3
+  fromTarget: THREE.Vector3
+  toTarget: THREE.Vector3
+  fromFov: number
+  toFov: number
+  startMs: number
+  durationMs: number
+}
+
+function entryDirection(side: Stone['plan']['entrySide']): THREE.Vector3 {
+  switch (side) {
+    case 'north':
+      return new THREE.Vector3(0, 0, -1)
+    case 'east':
+      return new THREE.Vector3(1, 0, 0)
+    case 'west':
+      return new THREE.Vector3(-1, 0, 0)
+    default:
+      return new THREE.Vector3(0, 0, 1)
+  }
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+}
+
+/** Owns the WebGLRenderer, scene, lights, cameras, and active ColumnField for a container element. */
+export class Stage {
+  private readonly container: HTMLElement
+  private readonly renderer: THREE.WebGLRenderer
+  private readonly scene: THREE.Scene
+  private readonly fog: THREE.FogExp2
+  private readonly camera: THREE.PerspectiveCamera
+  private readonly cameraTarget = new THREE.Vector3()
+  private readonly hemi: THREE.HemisphereLight
+  private readonly key: THREE.DirectionalLight
+  private readonly rim: THREE.DirectionalLight
+  private readonly abyss: THREE.Mesh
+  private readonly resizeObserver: ResizeObserver
+  private readonly uniforms: {
+    uCam: THREE.IUniform<THREE.Vector2>
+    uCut: THREE.IUniform<number>
+    uHalfN: THREE.IUniform<number>
+    uTime: THREE.IUniform<number>
+    uDark: THREE.IUniform<THREE.Vector4[]>
+    uPulse: THREE.IUniform<number>
+    uGrid: THREE.IUniform<number>
+    uHalf: THREE.IUniform<number>
+    uVein: THREE.IUniform<number>
+    uSeam: THREE.IUniform<number>
+  }
+
+  private stone: Stone | null = null
+  private isBoss = false
+  private field: ColumnField | null = null
+  private cameraMode: CameraMode = 'play'
+  private transition: CameraTransition | null = null
+  private baseFogDensity = 0.03
+  private width = 0
+  private height = 0
+  private needsRender = false
+  private rafId: number | null = null
+  private disposed = false
+
+  constructor(container: HTMLElement) {
+    this.container = container
+
+    let renderer: THREE.WebGLRenderer
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+    } catch (err) {
+      throw err instanceof Error ? err : new Error('WebGL is unavailable')
+    }
+    this.renderer = renderer
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.toneMapping = THREE.AgXToneMapping
+    this.renderer.toneMappingExposure = 0.88
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
+
+    const canvas = this.renderer.domElement
+    canvas.style.display = 'block'
+    canvas.style.width = '100%'
+    canvas.style.height = '100%'
+
+    this.scene = new THREE.Scene()
+    this.scene.background = new THREE.Color(0x090c11)
+    this.fog = new THREE.FogExp2(0x090c11, this.baseFogDensity)
+    this.scene.fog = this.fog
+
+    this.camera = new THREE.PerspectiveCamera(PLAY_FOV, 1, 0.1, 200)
+
+    this.hemi = new THREE.HemisphereLight(0x96a2b4, 0x16171b, 0.9)
+    this.scene.add(this.hemi)
+
+    this.key = new THREE.DirectionalLight(0xffe3c0, 2.2)
+    this.key.position.set(-5, 18, -3.5)
+    this.key.castShadow = true
+    this.key.shadow.mapSize.set(2048, 2048)
+    this.key.shadow.bias = -0.001
+    this.key.shadow.normalBias = 0.08
+    this.scene.add(this.key, this.key.target)
+
+    this.rim = new THREE.DirectionalLight(0x7f93b8, 0.35)
+    this.rim.position.set(8, 5, 10)
+    this.scene.add(this.rim)
+
+    this.abyss = new THREE.Mesh(
+      new THREE.PlaneGeometry(200, 200),
+      new THREE.MeshBasicMaterial({ color: 0x000000, fog: false }),
+    )
+    this.abyss.rotation.x = -Math.PI / 2
+    this.abyss.position.y = -7
+    this.scene.add(this.abyss)
+
+    this.uniforms = {
+      uCam: { value: new THREE.Vector2(0, 1) },
+      uCut: { value: 1 },
+      uHalfN: { value: 5 },
+      uTime: { value: 0 },
+      uDark: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 0)) },
+      uPulse: { value: 0 },
+      uGrid: { value: 1 },
+      uHalf: { value: 0 },
+      uVein: { value: 1 },
+      uSeam: { value: 1 },
+    }
+
+    container.appendChild(canvas)
+
+    this.resizeObserver = new ResizeObserver(this.handleResize)
+    this.resizeObserver.observe(container)
+    document.addEventListener('visibilitychange', this.onVisibilityChange)
+
+    this.handleResize()
+  }
+
+  /** Build and display a room's static stone field from its public RoomLook. */
+  setRoom(look: RoomLook): void {
+    if (this.disposed) return
+
+    if (this.field) {
+      this.scene.remove(this.field.mesh)
+      this.field.dispose()
+      this.field = null
+    }
+
+    const stone = buildStone(look)
+    this.stone = stone
+    this.isBoss = Boolean(look.arena)
+    const n = stone.plan.n
+
+    this.uniforms.uHalf.value = (n / 2) % 1
+    this.uniforms.uHalfN.value = n / 2
+
+    const field = new ColumnField(stone, this.uniforms)
+    field.snap(stone.tops)
+    this.field = field
+    this.scene.add(field.mesh)
+
+    this.applyLighting(look.lighting)
+
+    const lim = n / 2 + 5
+    this.key.shadow.camera.left = -lim
+    this.key.shadow.camera.right = lim
+    this.key.shadow.camera.top = lim
+    this.key.shadow.camera.bottom = -lim
+    this.key.shadow.camera.near = 1
+    this.key.shadow.camera.far = 60
+    this.key.shadow.camera.updateProjectionMatrix()
+
+    this.baseFogDensity = 0.42 / (n + 4)
+    this.applyCameraPose(this.cameraMode, true)
+    this.requestRender()
+  }
+
+  /** Frame the room in either the 55-degree tactical play view or straight-down top view. */
+  setCamera(mode: CameraMode, instant = false): void {
+    if (this.disposed) return
+    const changed = mode !== this.cameraMode
+    this.cameraMode = mode
+    if (!this.stone) return
+    if (!changed && !this.transition && !instant) return
+    this.applyCameraPose(mode, instant || prefersReducedMotion())
+    this.requestRender()
+  }
+
+  /** Stop the render loop, disconnect observers, and release all GPU and DOM resources. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId)
+      this.rafId = null
+    }
+    document.removeEventListener('visibilitychange', this.onVisibilityChange)
+    this.resizeObserver.disconnect()
+
+    if (this.field) {
+      this.scene.remove(this.field.mesh)
+      this.field.dispose()
+      this.field = null
+    }
+    this.abyss.geometry.dispose()
+    ;(this.abyss.material as THREE.Material).dispose()
+    this.key.shadow.map?.dispose()
+
+    this.renderer.dispose()
+    this.renderer.domElement.remove()
+  }
+
+  private applyLighting(lighting: string): void {
+    this.key.intensity =
+      lighting === 'dim-seam-light'
+        ? 1.5
+        : lighting === 'bright-rune-light'
+          ? 3.2
+          : lighting === 'golden-light'
+            ? 0.8
+            : lighting === 'magical-darkness'
+              ? 1.8
+              : 2.2
+    this.hemi.intensity = lighting === 'bright-rune-light' ? 1.3 : lighting === 'dim-seam-light' ? 0.7 : 0.9
+    this.hemi.groundColor.set(lighting === 'golden-light' ? 0x8a5a18 : 0x14161b)
+    this.uniforms.uSeam.value = lighting === 'dim-seam-light' ? 2.2 : lighting === 'golden-light' ? 2.4 : 1
+  }
+
+  private computePose(mode: CameraMode, stone: Stone): CameraPose {
+    const n = stone.plan.n
+    const aspect = this.width > 0 && this.height > 0 ? this.width / this.height : 1
+    const dir = entryDirection(stone.plan.entrySide)
+    const halfSpan = n / 2 + 0.65
+
+    if (mode === 'top') {
+      const tanHalf = Math.tan(THREE.MathUtils.degToRad(TOP_FOV) / 2)
+      const dist = halfSpan / (tanHalf * Math.min(1, aspect))
+      return {
+        pos: dir.clone().multiplyScalar(0.02).setY(dist),
+        target: new THREE.Vector3(0, 0, 0),
+        fov: TOP_FOV,
+      }
+    }
+
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(PLAY_FOV) / 2)
+    const fitDist = halfSpan / (tanHalf * Math.min(1, aspect)) + (n / 2) * Math.cos(PLAY_TILT_RAD)
+    const d = Math.max(n * 1.25 + 5, fitDist)
+    const target = this.isBoss
+      ? dir.clone().multiplyScalar(-n * 0.1).setY(0.8)
+      : dir.clone().multiplyScalar(0.6).setY(0.4)
+    const pos = dir
+      .clone()
+      .multiplyScalar(Math.cos(PLAY_TILT_RAD) * d)
+      .add(target)
+      .setY(Math.sin(PLAY_TILT_RAD) * d)
+
+    return { pos, target, fov: PLAY_FOV }
+  }
+
+  private applyCameraPose(mode: CameraMode, instant: boolean): void {
+    if (!this.stone) return
+    const next = this.computePose(mode, this.stone)
+
+    if (instant) {
+      this.transition = null
+      this.camera.position.copy(next.pos)
+      this.cameraTarget.copy(next.target)
+      this.camera.fov = next.fov
+      this.camera.lookAt(this.cameraTarget)
+      this.camera.updateProjectionMatrix()
+      this.updateFogForDistance()
+      return
+    }
+
+    this.transition = {
+      fromPos: this.camera.position.clone(),
+      toPos: next.pos,
+      fromTarget: this.cameraTarget.clone(),
+      toTarget: next.target,
+      fromFov: this.camera.fov,
+      toFov: next.fov,
+      startMs: performance.now(),
+      durationMs: CAMERA_EASE_MS,
+    }
+  }
+
+  private updateFogForDistance(): void {
+    if (!this.stone) return
+    const refDist = this.stone.plan.n * 1.25 + 5
+    const camDist = this.camera.position.distanceTo(this.cameraTarget)
+    // Keep the room crisp when top view or portrait aspect pulls the camera back.
+    this.fog.density = this.baseFogDensity * Math.min(1, refDist / Math.max(1, camDist))
+  }
+
+  private updateCameraUniforms(): void {
+    const dx = this.camera.position.x - this.cameraTarget.x
+    const dz = this.camera.position.z - this.cameraTarget.z
+    const horizLen = Math.hypot(dx, dz)
+    const dy = this.camera.position.y - this.cameraTarget.y
+    const pitch = Math.atan2(dy, horizLen)
+    if (horizLen > 1e-4) {
+      this.uniforms.uCam.value.set(dx / horizLen, dz / horizLen)
+    }
+    this.uniforms.uCut.value = pitch > 1.25 ? 0 : 1
+  }
+
+  private handleResize = (): void => {
+    if (this.disposed) return
+    const w = this.container.clientWidth
+    const h = this.container.clientHeight
+    if (w <= 0 || h <= 0) return
+
+    this.width = w
+    this.height = h
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    this.renderer.setPixelRatio(dpr)
+    this.renderer.setSize(w, h, false)
+    this.camera.aspect = w / h
+
+    if (this.stone) {
+      if (this.transition) {
+        const next = this.computePose(this.cameraMode, this.stone)
+        this.transition.toPos.copy(next.pos)
+        this.transition.toTarget.copy(next.target)
+        this.transition.toFov = next.fov
+      } else {
+        this.applyCameraPose(this.cameraMode, true)
+      }
+    } else {
+      this.camera.updateProjectionMatrix()
+    }
+
+    this.requestRender()
+  }
+
+  private onVisibilityChange = (): void => {
+    if (document.hidden) {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId)
+        this.rafId = null
+      }
+      return
+    }
+    if (this.needsRender || this.transition !== null) {
+      this.scheduleFrame()
+    }
+  }
+
+  private requestRender(): void {
+    this.needsRender = true
+    this.scheduleFrame()
+  }
+
+  private scheduleFrame(): void {
+    if (this.disposed || this.rafId !== null || document.hidden) return
+    this.rafId = requestAnimationFrame(this.tick)
+  }
+
+  private tick = (nowMs: number): void => {
+    this.rafId = null
+    if (this.disposed || document.hidden) return
+
+    let animating = false
+    if (this.transition) {
+      const { fromPos, toPos, fromTarget, toTarget, fromFov, toFov, startMs, durationMs } = this.transition
+      const raw = durationMs > 0 ? Math.min(1, (nowMs - startMs) / durationMs) : 1
+      const k = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2
+      this.camera.position.lerpVectors(fromPos, toPos, k)
+      this.cameraTarget.lerpVectors(fromTarget, toTarget, k)
+      this.camera.fov = fromFov + (toFov - fromFov) * k
+      this.camera.lookAt(this.cameraTarget)
+      this.camera.updateProjectionMatrix()
+      this.updateFogForDistance()
+      if (raw >= 1) {
+        this.transition = null
+      } else {
+        animating = true
+      }
+      this.needsRender = true
+    }
+
+    if (this.needsRender && this.width > 0 && this.height > 0) {
+      this.needsRender = false
+      this.updateCameraUniforms()
+      this.renderer.render(this.scene, this.camera)
+    }
+
+    if (animating) {
+      this.scheduleFrame()
+    }
+  }
+}

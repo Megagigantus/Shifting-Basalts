@@ -502,6 +502,206 @@ for (const p of arenaData.palette) {
   if (!(p.w >= 1 && p.h >= 1)) fail(`arenas.json palette "${p.name}": w and h must be at least 1`)
 }
 
+// 3D map planner parameters (map-3d.json).
+// Keep these builder/effect lists in sync with src/map3d/plan/layout.ts.
+const MAP3D_SHAPE_BUILDERS = [
+  'avoid-blocks',
+  'hanging-vault',
+  'chasm-bridge',
+  'ring-pit',
+  'hex-walls',
+  'switchback-walls',
+  'honeycomb-ridges',
+  'stair-tiers',
+]
+const MAP3D_ELEVATION_BUILDERS = ['ledge', 'stepped-patches', 'pit']
+const MAP3D_FEATURE_EFFECTS = ['climb-column', 'jump-line', 'catwalk']
+// Keep this profile list in sync with src/map3d/plan/heights.ts.
+const MAP3D_HEIGHT_PROFILES = [
+  'disc',
+  'scatter',
+  'rubble',
+  'groove',
+  'alcove',
+  'sides',
+  'pillar',
+  'disc-over-void',
+  'causeway',
+]
+
+const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const checkRange = (where: string, r: unknown) => {
+  if (!Array.isArray(r) || r.length !== 2 || !isFiniteNum(r[0]) || !isFiniteNum(r[1]) || r[0] > r[1]) {
+    fail(`${where}: expected [min, max] with min <= max`)
+  }
+}
+
+const map3d = loadObject<{
+  tierHeight: unknown
+  stepLimit: unknown
+  wallTop: unknown
+  pitDepth: unknown
+  route: Record<string, unknown>
+  shapes: Record<string, Record<string, unknown>>
+  elevation: Record<string, Record<string, unknown>>
+  features: Record<string, Record<string, unknown>>
+  lattice: Record<string, unknown>
+  heights: Record<string, unknown>
+  profiles: Record<string, Record<string, unknown>>
+}>('map-3d.json')
+
+if (!isFiniteNum(map3d.tierHeight) || map3d.tierHeight <= 0) fail('map-3d.json: tierHeight must be > 0')
+if (!isFiniteNum(map3d.stepLimit) || map3d.stepLimit <= 0) fail('map-3d.json: stepLimit must be > 0')
+if (!isFiniteNum(map3d.pitDepth) || map3d.pitDepth <= 0) fail('map-3d.json: pitDepth must be > 0')
+checkRange('map-3d.json wallTop', map3d.wallTop)
+for (const key of ['floorCost', 'jumpCost', 'climbCost', 'carveCost', 'stepCost']) {
+  const val = map3d.route?.[key]
+  if (!isFiniteNum(val) || val < 0) fail(`map-3d.json route.${key}: must be a number >= 0`)
+}
+
+for (const id of shapeIds) {
+  if (!map3d.shapes?.[id]) fail(`map-3d.json shapes: missing entry for room shape "${id}"`)
+}
+for (const [id, cfg] of Object.entries(map3d.shapes ?? {})) {
+  const where = `map-3d.json shapes "${id}"`
+  if (!shapeIds.has(id)) fail(`${where}: unknown room shape`)
+  if (typeof cfg.builder !== 'string' || !MAP3D_SHAPE_BUILDERS.includes(cfg.builder)) {
+    fail(`${where}: unknown builder "${String(cfg.builder)}"`)
+  }
+  for (const rangeKey of ['blockTop', 'wallTop', 'hangingBottom', 'hangingRadius']) {
+    if (rangeKey in cfg) checkRange(`${where}.${rangeKey}`, cfg[rangeKey])
+  }
+}
+
+for (const [roll, cfg] of Object.entries(map3d.elevation ?? {})) {
+  const where = `map-3d.json elevation "${roll}"`
+  if (typeof cfg.builder !== 'string' || !MAP3D_ELEVATION_BUILDERS.includes(cfg.builder)) {
+    fail(`${where}: unknown builder "${String(cfg.builder)}"`)
+  }
+}
+
+for (const [id, cfg] of Object.entries(map3d.features ?? {})) {
+  const where = `map-3d.json features "${id}"`
+  if (!terrainIds.has(id) && !artFiles.has(`objects:${id}`)) {
+    fail(`${where}: unknown terrain or object art id`)
+  }
+  if (typeof cfg.effect !== 'string' || !MAP3D_FEATURE_EFFECTS.includes(cfg.effect)) {
+    fail(`${where}: unknown effect "${String(cfg.effect)}"`)
+  }
+  if ('top' in cfg) checkRange(`${where}.top`, cfg.top)
+}
+
+if (!map3d.lattice || typeof map3d.lattice !== 'object') {
+  fail('map-3d.json: missing lattice section')
+} else {
+  for (const key of [
+    'minAcross',
+    'maxAcross',
+    'skew',
+    'noiseScale',
+    'spacingFactor',
+    'margin',
+    'outsideStart',
+    'outsideGrowRate',
+    'outsideMaxScale',
+    'relaxIterations',
+    'samplerAttempts',
+  ]) {
+    const val = map3d.lattice[key]
+    if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json lattice.${key}: must be a number > 0`)
+  }
+  checkRange('map-3d.json lattice.noiseRange', map3d.lattice.noiseRange)
+  if (
+    isFiniteNum(map3d.lattice.minAcross) &&
+    isFiniteNum(map3d.lattice.maxAcross) &&
+    map3d.lattice.minAcross >= map3d.lattice.maxAcross
+  ) {
+    fail('map-3d.json lattice: minAcross must be < maxAcross')
+  }
+}
+
+if (!map3d.heights || typeof map3d.heights !== 'object') {
+  fail('map-3d.json: missing heights section')
+} else {
+  for (const key of ['voidDepth', 'holeDepth', 'corridorStart']) {
+    if (!isFiniteNum(map3d.heights[key])) fail(`map-3d.json heights.${key}: must be a number`)
+  }
+  for (const key of [
+    'wallJitter',
+    'doorSideRaise',
+    'blockEdgeStart',
+    'blockEdgeSlope',
+    'clusterBase',
+    'clusterRoundScale',
+    'dropJitter',
+    'floorJitter',
+    'stairJitter',
+    'raiseJitter',
+    'corridorJitter',
+    'corridorDropStart',
+    'corridorDropSlope',
+    'corridorWallLengthExtra',
+    'corridorWallJitter',
+    'outsideBase',
+    'outsideMaxDist',
+    'outsideSlope',
+    'outsideWaveAmp',
+    'outsideJitter',
+    'edgeTolerance',
+  ]) {
+    const val = map3d.heights[key]
+    if (!isFiniteNum(val) || val < 0) fail(`map-3d.json heights.${key}: must be a number >= 0`)
+  }
+  for (const key of [
+    'stairTread',
+    'corridorLength',
+    'corridorHalfWidth',
+    'corridorWallHalfWidth',
+    'corridorWallHeight',
+    'outsideWaveScale',
+    'edgeBand',
+    'edgeLimit',
+    'noLimit',
+  ]) {
+    const val = map3d.heights[key]
+    if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json heights.${key}: must be a number > 0`)
+  }
+  const steps = map3d.heights.clusterSteps
+  if (!Array.isArray(steps) || steps.length === 0 || !steps.every(isFiniteNum)) {
+    fail('map-3d.json heights.clusterSteps: must be a non-empty array of numbers')
+  }
+}
+
+const internalTags = new Set<string>()
+for (const cfg of Object.values(map3d.shapes ?? {})) {
+  for (const k of ['bridgeFeature', 'daisFeature']) {
+    if (typeof cfg[k] === 'string') internalTags.add(cfg[k])
+  }
+}
+for (const cfg of Object.values(map3d.features ?? {})) {
+  for (const k of ['runFeature', 'dropFeature']) {
+    if (typeof cfg[k] === 'string') internalTags.add(cfg[k])
+  }
+}
+if (!map3d.profiles || typeof map3d.profiles !== 'object') {
+  fail('map-3d.json: missing profiles section')
+} else {
+  for (const [id, cfg] of Object.entries(map3d.profiles)) {
+    const where = `map-3d.json profiles "${id}"`
+    if (!terrainIds.has(id) && !artFiles.has(`objects:${id}`) && !internalTags.has(id)) {
+      fail(`${where}: unknown terrain, object art id, or internal tag`)
+    }
+    if (typeof cfg.profile !== 'string' || !MAP3D_HEIGHT_PROFILES.includes(cfg.profile)) {
+      fail(`${where}: unknown profile "${String(cfg.profile)}"`)
+    }
+    for (const [k, v] of Object.entries(cfg)) {
+      if (k === 'profile') continue
+      if (!isFiniteNum(v)) fail(`${where}.${k}: must be a number`)
+      if (k === 'limit' && isFiniteNum(v) && v <= 0) fail(`${where}.limit: must be > 0`)
+    }
+  }
+}
+
 // Loot (Phase 6).
 const lootRolls = loadObject<{
   rarities: { id: string }[]
