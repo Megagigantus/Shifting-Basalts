@@ -35,6 +35,7 @@ const HEIGHTS = map3dData.heights
 const WALLS = map3dData.walls
 const RIM = map3dData.void.rim
 const DROP_RIM = map3dData.void.dropRim
+const CHASM_RIM = map3dData.void.chasmRim
 const PROFILES = map3dData.profiles as unknown as Record<string, ProfileConfig>
 
 const FISSURE_NOISE_SALT = 0x2c1b3c6d
@@ -108,7 +109,7 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
       break
     }
     case 'void':
-      h = (RIM.voidLedges ? rimLedge(c, plan, ctx.holes) : null) ?? HEIGHTS.voidDepth
+      h = (RIM.voidLedges ? rimLedge(c, plan, ctx.holes, CHASM_RIM) : null) ?? HEIGHTS.voidDepth
       break
     case 'drop':
       h = dropLedge(c, s, lx, lz, plan, ctx.holes) ?? s.h + j(HEIGHTS.dropJitter)
@@ -455,9 +456,9 @@ function ledgeFromRim(c: Cell, d: number, ref: number, cfg: RimBandConfig): numb
 }
 
 /** Broken stepped ledge height near a walkable edge of a void or pit hole, or null for a sheer drop. */
-function rimLedge(c: Cell, plan: Plan, holes: Set<string>): number | null {
+function rimLedge(c: Cell, plan: Plan, holes: Set<string>, cfg: RimBandConfig = RIM): number | null {
   const { dist: d, h: ref } = nearestFloorFace(plan, c.x, c.z, c.sx, c.sy, holes)
-  return ledgeFromRim(c, d, ref, RIM)
+  return ledgeFromRim(c, d, ref, cfg)
 }
 
 /** Broken stepped ledge height inside a drop pit rim while keeping the square centre clear, or null for pit floor. */

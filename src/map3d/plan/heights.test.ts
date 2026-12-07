@@ -498,10 +498,13 @@ describe('heights', () => {
         voidChecked++
         const top = cellTop(c, ctx)
         const near = nearestWalkable(splitPlan, c.x, c.z, c.sx, c.sy, ctx.holes)
-        if (near.dist >= map3dData.void.rim.width) {
+        const chasm = map3dData.void.chasmRim
+        const lo = Math.min(...chasm.drops.map((d) => d[0]))
+        const hi = Math.max(...chasm.drops.map((d) => d[1]))
+        if (near.dist >= chasm.width) {
           expect(top).toBeLessThanOrEqual(-10)
         } else {
-          const isLedge = top >= near.h - 1.9 - 1e-9 && top <= near.h - 0.45 + 1e-9
+          const isLedge = top >= near.h - hi - 1e-9 && top <= near.h - lo + 1e-9
           expect(isLedge || top <= -10).toBe(true)
         }
       }
@@ -627,14 +630,17 @@ describe('heights', () => {
       const sq = plan.sq[c.sy * plan.n + c.sx]
       if (sq.kind !== 'void') continue
       const top = tops[i]
-      expect(top).toBeLessThanOrEqual(lowestFloor - 0.45)
+      const chasm = map3dData.void.chasmRim
+      const minDrop = Math.min(...chasm.drops.map((d) => d[0]))
+      const maxDrop = Math.max(...chasm.drops.map((d) => d[1]))
+      expect(top).toBeLessThanOrEqual(lowestFloor - minDrop + 1e-9)
       if (top === map3dData.heights.voidDepth) {
         atVoidDepth++
       } else {
         const near = nearestWalkable(plan, c.x, c.z, c.sx, c.sy, emptyHoles)
-        expect(near.dist).toBeLessThan(map3dData.void.rim.width)
-        expect(top).toBeGreaterThanOrEqual(near.h - 1.9 - 1e-9)
-        expect(top).toBeLessThanOrEqual(near.h - 0.45 + 1e-9)
+        expect(near.dist).toBeLessThan(chasm.width)
+        expect(top).toBeGreaterThanOrEqual(near.h - maxDrop - 1e-9)
+        expect(top).toBeLessThanOrEqual(near.h - minDrop + 1e-9)
         ledges++
       }
     }

@@ -969,6 +969,7 @@ if (!extra.void || typeof extra.void !== 'object' || Array.isArray(extra.void)) 
     return r
   }
   checkRim('rim', v.rim)
+  checkRim('chasmRim', v.chasmRim)
   const dropRim = checkRim('dropRim', v.dropRim)
   if (dropRim) {
     if (!isFiniteNum(dropRim.clearRadius) || dropRim.clearRadius < 0 || dropRim.clearRadius >= 0.5) {
