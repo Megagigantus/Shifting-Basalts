@@ -292,7 +292,7 @@
     "topCrackChance": 0.6,
     "secondCrackChance": 0.3,
     "sideGrit": 0.4,
-    "topColor": [0.088, 0.108, 0.132],
+    "topColor": [0.08, 0.112, 0.13],
     "sideColor": [0.135, 0.142, 0.152],
     "outsideFade": 1.6,
     "outsideColor": [0.012, 0.018, 0.034]
@@ -317,7 +317,7 @@
     "width": 0.006,
     "widthVariation": 0.45,
     "branchWidth": 0.005,
-    "color": [0.66, 0.5, 0.26],
+    "color": [0.76, 0.6, 0.3],
     "restGlow": 0.07,
     "flareGlow": 5,
     "halo": 0.12,
