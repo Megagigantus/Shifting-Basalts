@@ -22,6 +22,7 @@ export interface Map3DReviewHook {
   timeScale(v: number): void
   setTime(seconds: number): void
   setLive(on: boolean): void
+  flare(v: number): void
   frame(): Promise<void>
   shot(id: string, quality?: QualityLevel): Promise<void>
 }
@@ -91,6 +92,10 @@ const hook: Map3DReviewHook = {
 
   setTime(seconds) {
     stage.setTime(seconds)
+  },
+
+  flare(v) {
+    stage.setVeinFlare(v)
   },
 
   setLive(on) {

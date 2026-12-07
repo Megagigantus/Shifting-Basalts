@@ -47,7 +47,8 @@ export interface ColumnFace {
 /** Default column face configuration from src/data/map-3d.json. */
 export const FACES: FacesConfig = map3dData.faces as unknown as FacesConfig
 
-const GAP = 0.011
+/** Half-gap each column is shrunk by, so dark grout shows between tops (map-3d.json grout.gap). */
+export const GAP: number = map3dData.grout.gap
 const MAX_INSET_FRAC = 0.22
 const TONE_CANDIDATES = 8
 const GOLDEN = 0.6180339887498949

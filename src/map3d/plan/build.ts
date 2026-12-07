@@ -9,6 +9,8 @@ import { makePlan, type Plan } from './layout'
 export interface Stone {
   plan: Plan
   cells: Cell[]
+  /** The room seed from the look (for seeded decoration such as gold veins). */
+  seed: number
   /** Resting top height of each column, indexed like `cells`. */
   tops: Float32Array
 }
@@ -19,5 +21,5 @@ export function buildStone(look: RoomLook, dynamic: Partial<Pick<HeightCtx, 'rai
   const ctx: HeightCtx = { plan, raise: dynamic.raise ?? new Map(), holes: dynamic.holes ?? new Set() }
   const tops = new Float32Array(cells.length)
   for (let i = 0; i < cells.length; i++) tops[i] = cellTop(cells[i], ctx)
-  return { plan, cells, tops }
+  return { plan, cells, tops, seed: look.seed }
 }

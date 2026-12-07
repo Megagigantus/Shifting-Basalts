@@ -725,6 +725,41 @@ if (!faces || typeof faces !== 'object') {
   }
 }
 
+// 3D grout and gold veins (map-3d.json grout, gold). Keep in sync with src/map3d/plan/veins.ts and field.ts.
+const checkColor = (where: string, c: unknown) => {
+  if (!Array.isArray(c) || c.length !== 3 || !c.every((v) => isFiniteNum(v) && v >= 0 && v <= 1)) {
+    fail(`${where}: must be [r, g, b] with values from 0 to 1`)
+  }
+}
+const extra = map3d as unknown as { grout?: Record<string, unknown>; gold?: Record<string, unknown> }
+if (!extra.grout || typeof extra.grout !== 'object') {
+  fail('map-3d.json: missing grout section')
+} else {
+  const g = extra.grout
+  if (!isFiniteNum(g.gap) || g.gap <= 0 || g.gap > 0.1) fail('map-3d.json grout.gap: must be a number above 0 and at most 0.1')
+  checkColor('map-3d.json grout.color', g.color)
+  for (const key of ['edge', 'depthFade']) {
+    if (!isFiniteNum(g[key]) || (g[key] as number) < 0) fail(`map-3d.json grout.${key}: must be a number >= 0`)
+  }
+}
+if (!extra.gold || typeof extra.gold !== 'object') {
+  fail('map-3d.json: missing gold section')
+} else {
+  const g = extra.gold
+  for (const key of ['length', 'branchLength', 'branchAngleDeg']) checkRange(`map-3d.json gold.${key}`, g[key])
+  for (const key of ['seamShare', 'branchChance']) {
+    if (!isFiniteNum(g[key]) || (g[key] as number) < 0 || (g[key] as number) > 1) fail(`map-3d.json gold.${key}: must be a number from 0 to 1`)
+  }
+  for (const key of ['density', 'jitterDeg', 'restGlow', 'flareGlow', 'halo', 'margin']) {
+    if (!isFiniteNum(g[key]) || (g[key] as number) < 0) fail(`map-3d.json gold.${key}: must be a number >= 0`)
+  }
+  for (const key of ['step', 'width', 'branchWidth']) {
+    if (!isFiniteNum(g[key]) || (g[key] as number) <= 0) fail(`map-3d.json gold.${key}: must be a number > 0`)
+  }
+  if (![512, 1024, 2048, 4096].includes(g.textureSize as number)) fail('map-3d.json gold.textureSize: must be 512, 1024, 2048 or 4096')
+  checkColor('map-3d.json gold.color', g.color)
+}
+
 // 3D render quality tiers (map-3d.json quality). Keep in sync with src/map3d/scene/quality.ts.
 const MAP3D_QUALITY_TIERS = ['high', 'medium', 'low']
 const quality = (map3d as unknown as { quality?: { default?: unknown; tiers?: Record<string, Record<string, unknown>> } })

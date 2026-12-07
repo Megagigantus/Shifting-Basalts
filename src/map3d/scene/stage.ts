@@ -294,6 +294,13 @@ export class Stage {
     }
   }
 
+  /** Flare the gold veins: 0 is the faint resting glow, 1 is full flare (when the dungeon acts). */
+  setVeinFlare(v: number): void {
+    if (this.disposed) return
+    this.uniforms.uPulse.value = Number.isFinite(v) ? Math.max(0, v) : 0
+    this.requestRender()
+  }
+
   /** Set the virtual clock time (seconds) driving uTime and request a render. */
   setTime(seconds: number): void {
     if (this.disposed) return
