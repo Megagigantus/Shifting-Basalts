@@ -859,11 +859,25 @@ if (!extra.gold || typeof extra.gold !== 'object') {
   fail('map-3d.json: missing gold section')
 } else {
   const g = extra.gold
-  for (const key of ['length', 'branchLength', 'branchAngleDeg']) checkRange(`map-3d.json gold.${key}`, g[key])
-  for (const key of ['seamShare', 'branchChance']) {
+  for (const key of ['length', 'branchLength', 'branchAngleDeg', 'sideLength', 'sideBranches']) {
+    checkRange(`map-3d.json gold.${key}`, g[key])
+  }
+  const sideLen = g.sideLength as number[]
+  if (Array.isArray(sideLen) && sideLen.length === 2 && isFiniteNum(sideLen[0]) && sideLen[0] < 0) {
+    fail('map-3d.json gold.sideLength: values must be >= 0')
+  }
+  const sideBranches = g.sideBranches as number[]
+  if (
+    Array.isArray(sideBranches) &&
+    sideBranches.length === 2 &&
+    (!Number.isInteger(sideBranches[0]) || !Number.isInteger(sideBranches[1]) || sideBranches[0] < 0)
+  ) {
+    fail('map-3d.json gold.sideBranches: values must be whole numbers >= 0')
+  }
+  for (const key of ['seamShare', 'branchChance', 'sideChance']) {
     if (!isFiniteNum(g[key]) || (g[key] as number) < 0 || (g[key] as number) > 1) fail(`map-3d.json gold.${key}: must be a number from 0 to 1`)
   }
-  for (const key of ['density', 'jitterDeg', 'restGlow', 'flareGlow', 'halo', 'margin']) {
+  for (const key of ['density', 'jitterDeg', 'restGlow', 'seamGlow', 'seamHalo', 'flareGlow', 'halo', 'margin', 'sideWander']) {
     if (!isFiniteNum(g[key]) || (g[key] as number) < 0) fail(`map-3d.json gold.${key}: must be a number >= 0`)
   }
   for (const key of ['step', 'width', 'branchWidth']) {

@@ -260,6 +260,8 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
     const uStart = new Float64Array(m)
     const uEnd = new Float64Array(m)
     const sideW = new Float64Array(m)
+    const sideOfSeg = new Int32Array(m)
+    const sideLengths: number[] = []
     let cur = startCorner
     let visited = 0
     while (visited < m) {
@@ -272,6 +274,8 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
         const nextV = (cur + segCount) % m
         if (isCorner[nextV]) break
       }
+      const sideIdx = sideLengths.length
+      sideLengths.push(sideLen)
       let accum = 0
       for (let s = 0; s < segCount; s++) {
         const seg = (cur + s) % m
@@ -279,10 +283,19 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
         accum += edgeLen[seg]
         uEnd[seg] = accum
         sideW[seg] = sideLen
+        sideOfSeg[seg] = sideIdx
       }
       cur = (cur + segCount) % m
       visited += segCount
     }
+
+    const wideSides: number[] = []
+    for (let si = 0; si < sideLengths.length; si++) {
+      if (sideLengths[si] >= 0.22) wideSides.push(si)
+    }
+    const sidePool = wideSides.length > 0 ? wideSides : sideLengths.map((_, si) => si)
+    const pickFrac = ((Math.imul(c.i + 1, 0x9e3779b1) >>> 0) % 10007) / 10007
+    const chosenSide = sidePool[Math.floor(pickFrac * sidePool.length) % sidePool.length] ?? 0
 
     const rAvg = rSum / m
     const centerV: VertexSpec = {
@@ -314,7 +327,8 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
       tri(inner[i], outerTop[i], outerTop[j], ox, 1, oz, c, face, 1)
       tri(inner[i], outerTop[j], inner[j], ox, 1, oz, c, face, 1)
 
-      const sideFace = ex * -oz + ez * ox >= 0 ? 2 : -2
+      const sideMag = sideOfSeg[i] === chosenSide ? 3 : 2
+      const sideFace = ex * -oz + ez * ox >= 0 ? sideMag : -sideMag
       const sTopI: VertexSpec = { ...outerTop[i], sideU: uStart[i], sideW: sideW[i] }
       const sBotI: VertexSpec = { ...outerBot[i], sideU: uStart[i], sideW: sideW[i] }
       const sTopJ: VertexSpec = { ...outerTop[j], sideU: uEnd[i], sideW: sideW[i] }
@@ -368,7 +382,7 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v13-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v14-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.vertexShader =
       'varying vec3 vSideTan;\n' +
@@ -382,6 +396,8 @@ uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, u
 uniform float uToneRange, uSideToneRange, uSideChipChance, uJointWidth, uJointDarkness, uJointWobble;
 uniform vec2 uSideBevel, uSideChipSize, uJointCount, uJointDepth;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldWidthVar, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
+uniform float uGoldSideChance, uGoldSideWander, uGoldSeamGlow, uGoldSeamHalo;
+uniform vec2 uGoldSideLength, uGoldSideBranches;
 uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength, uUplight, uUplightHeight;
 uniform float uPitRimLine, uPitActive, uPitVisibleDepth, uPitFadeDepth, uPitWallHaze, uPitFloorHaze, uPitGridKeep;
 uniform float uIslandStart, uIslandFade;
@@ -444,6 +460,59 @@ float topChordDist(vec2 tp, float s) {
   float midOff = (hash11(s * 113.7 + 9.1) * 2.0 - 1.0) * length(ab) * 0.18;
   vec2 pM = (pA + pB) * 0.5 + perp * midOff;
   return min(segDist(tp, pA, pM), segDist(tp, pM, pB));
+}
+#endif
+#ifdef DETAIL_GOLD
+float sideVeinU(float y, float u0, float sideW, float seed) {
+  float w1 = vnoise(vec2(y * 2.4 + seed * 31.7, seed * 17.3)) - 0.5;
+  float w2 = vnoise(vec2(y * 6.5 + seed * 53.1, seed * 29.9)) - 0.5;
+  float wander = (w1 * 1.4 + w2 * 0.6) * uGoldSideWander;
+  float pad = min(0.03, sideW * 0.08);
+  return clamp(u0 + wander, pad, max(pad, sideW - pad));
+}
+vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
+  float u0 = mix(0.15, 0.85, hash11(seed * 83.7 + 5.9)) * sideW;
+  float sLen = mix(uGoldSideLength.x, uGoldSideLength.y, hash11(seed * 47.1 + 11.3));
+  float sLenSafe = max(sLen, 1e-4);
+  float uc = sideVeinU(su.y, u0, sideW, seed);
+  float ucP = sideVeinU(su.y + 0.01, u0, sideW, seed);
+  float ucM = sideVeinU(su.y - 0.01, u0, sideW, seed);
+  float slope = (ucP - ucM) * 50.0;
+  float perpScale = inversesqrt(1.0 + slope * slope);
+  float dPerp = abs(su.x - uc) * perpScale;
+  float dyEnd = max(0.0, max(-su.y, su.y - sLen));
+  float dMain = length(vec2(dPerp, dyEnd));
+  float mainTaper = mix(1.0, 0.35, smoothstep(sLenSafe * 0.8, sLenSafe, su.y));
+  float wMain = wv * mainTaper;
+  float lineAcc = 1.0 - smoothstep(wMain - aa, wMain + aa, dMain);
+  float sdMin = dMain;
+
+  float bCountF = floor(mix(uGoldSideBranches.x, uGoldSideBranches.y + 0.999, hash11(seed * 91.7 + 7.3)));
+  float firstDir = u0 < sideW * 0.35 ? 1.0 : (u0 > sideW * 0.65 ? -1.0 : (hash11(seed * 37.9 + 2.1) < 0.5 ? -1.0 : 1.0));
+  float pad = min(0.03, sideW * 0.08);
+  for (int bi = 0; bi < 4; bi++) {
+    if (float(bi) + 0.5 > bCountF) break;
+    float bSeed = seed * 53.3 + float(bi) * 19.7 + 3.1;
+    float bY0 = mix(0.18, 0.72, hash11(bSeed)) * sLen;
+    float bU0 = sideVeinU(bY0, u0, sideW, seed);
+    float bSign = (bi == 0 || bi == 2) ? firstDir : -firstDir;
+    float bSlope = bSign * mix(0.42, 0.75, hash11(bSeed + 2.9));
+    float bLenY = clamp(sLen * 0.28, 0.16, 0.45) * mix(0.65, 1.0, hash11(bSeed + 4.3));
+    float bY1 = min(sLen * 0.96, bY0 + bLenY);
+    float bU1 = clamp(bU0 + bSlope * (bY1 - bY0), pad, max(pad, sideW - pad));
+    vec2 ba = vec2(bU1 - bU0, bY1 - bY0);
+    float baLen2 = max(dot(ba, ba), 1e-6);
+    vec2 pa = su - vec2(bU0, bY0);
+    float bt = clamp(dot(pa, ba) / baLen2, 0.0, 1.0);
+    float wobble = (vnoise(vec2(bt * 4.5 + bSeed, bSeed * 2.3)) - 0.5) * uGoldSideWander * 0.8 * sin(bt * 3.14159265);
+    vec2 bPerp = vec2(-ba.y, ba.x) * inversesqrt(baLen2);
+    float dBr = length(pa - ba * bt - bPerp * wobble);
+    float brTaper = mix(0.85, 0.15, bt);
+    float wBr = wv * brTaper;
+    lineAcc = max(lineAcc, 1.0 - smoothstep(wBr - aa, wBr + aa, dBr));
+    sdMin = min(sdMin, dBr);
+  }
+  return vec2(lineAcc, sdMin);
 }
 #endif
 ` +
@@ -654,16 +723,46 @@ float topChordDist(vec2 tp, float s) {
   float wv = uGoldWidth * (1.0 + uGoldWidthVar * vWidthN);
   float vCov = clamp((2.0 * uGoldWidth) / vPx, 0.0, 1.0);
   float vLine = (1.0 - smoothstep(wv - vaa, wv + vaa, vd)) * vCov;
-  float vSurf = clamp(isTop + isCham, 0.0, 1.0) * (1.0 - wallF);
+  float vSurf = clamp(isTop + isCham, 0.0, 1.0);
   float vInExt = 1.0 - smoothstep(uVeinExtent - 0.15, uVeinExtent, max(abs(veinXz.x), abs(veinXz.y)));
   float vRoom = 1.0 - smoothstep(0.0, max(uGoldMargin, 0.1), outD);
-  float vMask = vSurf * vInExt * vRoom * step(-8.0, vA.x);
-  veinLineF = vLine * uVein * vMask;
-  veinSpecF = veinLineF * vCov;
+  float nonVoid = step(-8.0, vA.x);
+  float vMask = vSurf * vInExt * vRoom * nonVoid;
+
+  vec2 sideCoord = vec2(vSide.x, vRimDepth);
+  vec2 sideFw = fwidth(sideCoord);
+  float sPx = max(max(sideFw.x, sideFw.y), 1e-5);
+  float saa = max(sPx, 1e-4);
+  float sCov = clamp((2.0 * uGoldWidth) / sPx, 0.0, 1.0);
+  float sDistFade = 1.0 - smoothstep(uGoldWidth * 6.0, uGoldWidth * 14.0, sPx);
+  float hasSideVein = step(1.0 - uGoldSideChance, hash11(seed * 61.7 + 3.1));
+  float sideMask = isSide * (1.0 - floorF) * step(2.5, absFace) * step(0.15, vSide.y) * hasSideVein * vRoom * nonVoid;
+  float sLine = 0.0;
+  float sd = uGoldHalo + 1.0;
+  if (sideMask > 0.001) {
+    float sWidthN = clamp(snoise(vec3(sideCoord * 2.5, seed * 17.0 + 11.3)), -1.0, 1.0);
+    float swv = uGoldWidth * (1.0 + uGoldWidthVar * sWidthN);
+    vec2 sv = evalSideVein(sideCoord, vSide.y, seed, swv, saa);
+    sLine = sv.x * sCov * sDistFade;
+    sd = sv.y;
+  }
+
+  float topVeinF = vLine * uVein * vMask;
+  float sideVeinF = sLine * uVein * sideMask;
+  veinLineF = max(topVeinF, sideVeinF);
+  veinSpecF = max(topVeinF * vCov, sideVeinF * sCov);
   col = mix(col, uGoldColor, veinLineF);
-  float vHalo = (1.0 - smoothstep(0.0, max(uGoldHalo, 1e-4), vd)) * uPulse * 0.15 * uVein * vMask;
+
+  float topHaloShape = 1.0 - smoothstep(0.0, max(uGoldHalo, 1e-4), vd);
+  float sideHaloShape = 1.0 - smoothstep(0.0, max(uGoldHalo, 1e-4), sd);
+  float seamF = clamp(uSeam / 6.0, 0.0, 1.0);
+  float restLineGlow = uSeam > 0.0 ? uGoldRestGlow * uSeam * uGoldSeamGlow * seamF : 0.0;
+  float seamHaloGlow = uGoldSeamHalo * seamF;
+  float topHaloEm = topHaloShape * (uPulse * 0.15 + topHaloShape * seamHaloGlow) * uVein * vMask;
+  float sideHaloEm = sideHaloShape * (uPulse * 0.15 + sideHaloShape * seamHaloGlow) * uVein * sideMask * mix(1.0, 0.3, vCut);
   float goldEmScale = mix(1.0, 0.3, wallF);
-  veinEmF += uGoldColor * (veinLineF * (uGoldRestGlow * uSeam * 0.3 + uPulse * uGoldFlareGlow) + vHalo) * goldEmScale;
+  veinEmF += uGoldColor * (topVeinF * (restLineGlow + uPulse * uGoldFlareGlow) + topHaloEm) * goldEmScale;
+  veinEmF += uGoldColor * (sideVeinF * (restLineGlow + uPulse * uGoldFlareGlow) * mix(1.0, 0.3, vCut) + sideHaloEm);
 #endif
   // Pit depth haze: walls sink into dark navy haze below the rim; drop floors stay dimly visible.
   float pitBelow = uPitRimLine - vWp.y;
@@ -829,6 +928,9 @@ export class ColumnField {
       THREE.SRGBColorSpace,
     )
     const rimLine = pitRimLine(stone.plan)
+    const goldCfg = map3dData.gold
+    const sideLength = goldCfg.sideLength ?? [0.8, 2.6]
+    const sideBranches = goldCfg.sideBranches ?? [0, 2]
     const sideBevel = FACES.sideBevel ?? [0.02, 0.04]
     const sideChipSize = FACES.sideChipSize ?? [0.03, 0.08]
     const sideJoints = FACES.sideJoints ?? {
@@ -904,6 +1006,12 @@ export class ColumnField {
       uGoldFlareGlow: { value: GOLD.flareGlow },
       uGoldHalo: { value: GOLD.halo },
       uGoldMargin: { value: GOLD.margin },
+      uGoldSideChance: { value: goldCfg.sideChance ?? 0.14 },
+      uGoldSideWander: { value: goldCfg.sideWander ?? 0.05 },
+      uGoldSideLength: { value: new THREE.Vector2(sideLength[0], sideLength[1]) },
+      uGoldSideBranches: { value: new THREE.Vector2(sideBranches[0], sideBranches[1]) },
+      uGoldSeamGlow: { value: goldCfg.seamGlow ?? 1.6 },
+      uGoldSeamHalo: { value: goldCfg.seamHalo ?? 0.35 },
     }
     const faces = columnFaces(stone.cells, (c) => isPlayableCell(c, stone.plan), FACES, this.detail.chips)
     this.geometry = buildGeometry(stone.cells, faces)
