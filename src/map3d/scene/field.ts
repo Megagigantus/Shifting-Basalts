@@ -277,7 +277,7 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v10-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v11-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
@@ -451,7 +451,7 @@ float topChordDist(vec2 tp, float s) {
   rise *= 1.0 - smoothstep(uUplightHeight, uUplightHeight * 3.0, vWp.y - uVoidLine);
   col *= mix(vec3(1.0), uUplightColor * 0.5 + vec3(0.6), rise * clamp(uUplight, 0.0, 1.0) * 0.25 * isSide * (1.0 - outFade) * (1.0 - voidFadeF));
   veinEmF += col * uUplightColor * uUplight * rise * rise * 0.7 * (1.0 - voidFadeF) * isSide;
-  veinEmF += uUplightColor * uUplight * 0.04 * groutF * (isTop + isCham) * (1.0 - wallF);
+  veinEmF += uUplightColor * uUplight * 0.15 * groutF * (isTop + isCham) * (1.0 - wallF);
   float rimD = length(vWp.xz - vCtr);
 #ifdef DETAIL_GOLD
   vec2 veinXz = vWp.xz;

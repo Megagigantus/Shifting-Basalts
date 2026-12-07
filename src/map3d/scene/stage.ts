@@ -678,7 +678,8 @@ export class Stage {
         vecs[i].set(0, 0, 0, 0)
       }
     }
-    if (rects.length === 0) return
+    // Opacity 0 in data turns the visible volumes off; the stone inside still goes dark.
+    if (rects.length === 0 || DARKNESS.opacity <= 0) return
     const darkness = new DarknessVolumes(rects, stone.plan)
     this.darkness = darkness
     this.scene.add(darkness.group)
