@@ -43,6 +43,7 @@ export type LazyMap3DProps = BattleBoardProps & {
   look: RoomLook | null
   camera?: 'play' | 'top'
   exitState?: ExitState | null
+  round?: number | null
 }
 
 const Map3DLazy = lazy(() => import('./Map3D'))

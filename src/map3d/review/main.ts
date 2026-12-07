@@ -24,6 +24,7 @@ export interface Map3DReviewHook {
   setLive(on: boolean): void
   flare(v: number): void
   exits(state: ExitState | null): void
+  round(n: number | null): void
   frame(): Promise<void>
   shot(id: string, quality?: QualityLevel): Promise<void>
 }
@@ -101,6 +102,10 @@ const hook: Map3DReviewHook = {
 
   exits(state) {
     stage.setExitState(state)
+  },
+
+  round(n) {
+    stage.setRound(n)
   },
 
   setLive(on) {

@@ -195,6 +195,7 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
           {...boardProps}
           look={roomLook(playerView(room), state.run.id)}
           exitState={{ trueExit: room.trueExit, revealed: room.revealed.trueExit, dm: true }}
+          round={room.ring?.round ?? room.round ?? null}
         />
       ) : (
         <BattleBoard {...boardProps} />
