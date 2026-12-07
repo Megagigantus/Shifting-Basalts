@@ -187,10 +187,12 @@
     "dmMarkerGlow": 0.35
   },
   "plaque": {
-    "_note": "Carved rune plaque at the top of a tiered stair (proposed; easy to tune). Units: 1 = one 5 ft square. centreHeight is above the top tier floor. The plaque is a brass-gold plate: plateColor is the aged bronze face behind the runes, frameColor the polished brass border (linear RGB), with their own metalness and roughness, so it stands apart from the basalt doorway lintels.",
+    "_note": "Carved rune plaque at the top of a tiered stair (proposed; easy to tune). Units: 1 = one 5 ft square. centreHeight is above the top tier floor. overDoor centres the plaque above a stair-head doorway at overDoorHeight above the stair-head floor (raised if needed to clear the door lintel). The plaque is a brass-gold plate: plateColor is the aged bronze face behind the runes, frameColor the polished brass border (linear RGB), with their own metalness and roughness, so it stands apart from the basalt doorway lintels.",
     "size": [2.0, 0.95, 0.12],
     "proud": 0.06,
     "centreHeight": 1.5,
+    "overDoor": true,
+    "overDoorHeight": 2.35,
     "doorClearance": 0.3,
     "borderWidth": 0.08,
     "borderDepth": 0.04,
@@ -533,7 +535,7 @@
     "edgeWidth": 0.02
   },
   "shafts": {
-    "_note": "Raking overhead light shafts and dust motes (proposed; easy to tune). Units: 1 = one 5 ft square; colour sRGB 0 to 1.",
+    "_note": "Raking overhead light shafts and dust motes (proposed; easy to tune). Units: 1 = one 5 ft square; colour sRGB 0 to 1. stairBias: in tiered-stair rooms the first shaft lands on a stair square in the upper half of the climb.",
     "maxShafts": 3,
     "radius": [0.4, 0.65],
     "length": 7,
@@ -546,6 +548,7 @@
     "floorPool": 0.06,
     "minSpacing": 3,
     "wallClearance": 2,
+    "stairBias": true,
     "dust": { "perShaft": 35, "size": 0.035, "brightness": 0.25, "drift": 0.06, "sway": 0.08 }
   },
   "atmosphere": {

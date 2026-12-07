@@ -167,6 +167,54 @@ describe('shaftLayout', () => {
     const narrowShafts = shaftLayout(narrowPlan, 99, 1)
     expect(narrowShafts).toHaveLength(1)
   })
+
+  it('biases the first shaft onto the upper half of the stair in tiered-stair rooms and leaves non-stair rooms unchanged', () => {
+    const stairLook = reviewLook({
+      seed: 303,
+      floor: 2,
+      shape: 'tiered-stair',
+      size: 'medium',
+      elevation: 1,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const stairPlan = makePlan(stairLook)
+    const shafts = shaftLayout(stairPlan, stairLook.seed, 1)
+    expect(shafts).toHaveLength(1)
+
+    const half = stairPlan.n / 2
+    const gx = Math.round(shafts[0].x + half - 0.5)
+    const gy = Math.round(shafts[0].z + half - 0.5)
+    const sq = stairPlan.sq[gy * stairPlan.n + gx]
+    expect(sq.stair).toBe(true)
+
+    let maxRise = -Infinity
+    for (let y = 0; y < stairPlan.n; y++) {
+      for (let x = 0; x < stairPlan.n; x++) {
+        if (!stairPlan.sq[y * stairPlan.n + x].stair) continue
+        const r = stairPlan.stairRise!(x - half + 0.5, y - half + 0.5)
+        if (r !== null) maxRise = Math.max(maxRise, r)
+      }
+    }
+    const chosenRise = stairPlan.stairRise!(shafts[0].x, shafts[0].z)!
+    expect(chosenRise).toBeGreaterThanOrEqual(maxRise * 0.5)
+
+    // Non-stair room output must match stairBias: false identically.
+    const nonStairLook = reviewLook({
+      seed: 101,
+      floor: 1,
+      shape: 'column-forest',
+      size: 'medium',
+      elevation: 1,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const nonStairPlan = makePlan(nonStairLook)
+    expect(nonStairPlan.stairRise).toBeUndefined()
+    expect(shaftLayout(nonStairPlan, nonStairLook.seed, SHAFTS.maxShafts)).toEqual(
+      shaftLayout(nonStairPlan, nonStairLook.seed, SHAFTS.maxShafts, { ...SHAFTS, stairBias: false }),
+    )
+  })
 })
 
 describe('LightShafts', () => {

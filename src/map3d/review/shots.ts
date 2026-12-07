@@ -51,7 +51,7 @@ export const REVIEW_SHOTS: ReviewShot[] = [
     room: { seed: 303, floor: 2, shape: 'tiered-stair', size: 'medium', elevation: 1, lighting: 'dim-seam-light', terrain: [] },
     camera: 'low',
     // Frozen Dec 6, 2026; re-aimed Dec 7 so the top of the climb and its plaque are in frame, like arr-shift.
-    pose: { pos: [0, 1.2, 6.2], target: [0, 4.6, -3], fov: 46 },
+    pose: { pos: [0, 2.2, 7.6], target: [0, 4.6, -3], fov: 52 },
   },
   {
     id: 'r4',

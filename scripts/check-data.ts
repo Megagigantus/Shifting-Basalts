@@ -1061,6 +1061,12 @@ if (!extra.plaque || typeof extra.plaque !== 'object' || Array.isArray(extra.pla
     const val = p[key]
     if (!isFiniteNum(val) || val < 0) fail(`map-3d.json plaque.${key}: must be a finite number >= 0`)
   }
+  if (typeof p.overDoor !== 'boolean') {
+    fail('map-3d.json plaque.overDoor: must be true or false')
+  }
+  if (!isFiniteNum(p.overDoorHeight) || p.overDoorHeight < 0.5 || p.overDoorHeight > 5) {
+    fail('map-3d.json plaque.overDoorHeight: must be a finite number from 0.5 to 5')
+  }
   for (const key of ['borderWidth', 'borderDepth', 'runeStroke', 'lightDistance', 'lightOffset']) {
     const val = p[key]
     if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json plaque.${key}: must be a finite number > 0`)
@@ -1168,6 +1174,9 @@ if (!extra.shafts || typeof extra.shafts !== 'object' || Array.isArray(extra.sha
   }
   if (!Number.isInteger(s.wallClearance) || (s.wallClearance as number) < 0) {
     fail('map-3d.json shafts.wallClearance: must be a whole number >= 0')
+  }
+  if (typeof s.stairBias !== 'boolean') {
+    fail('map-3d.json shafts.stairBias: must be true or false')
   }
   for (const key of ['opacity', 'floorPool']) {
     const val = s[key]

@@ -84,6 +84,8 @@ interface PlaqueConfig {
   size: Vec3Tuple
   proud: number
   centreHeight: number
+  overDoor: boolean
+  overDoorHeight: number
   doorClearance: number
   borderWidth: number
   borderDepth: number
@@ -391,6 +393,75 @@ export function doorwayLayout(plan: Plan, seed: number): DoorwaySpec[] {
   })
 }
 
+type PlaqueSpan = [number, number]
+
+function plaqueCentreSpans(
+  plan: Plan,
+  side: Door['side'],
+  isNS: boolean,
+  wallFixed: number,
+  floorFixed: number,
+  half: number,
+  halfW: number,
+  allowDoor?: Door,
+): PlaqueSpan[] {
+  const n = plan.n
+  const wallSpans: PlaqueSpan[] = []
+  let spanStart: number | null = null
+  for (let i = 1; i < n - 1; i++) {
+    const wallSq = isNS ? plan.sq[wallFixed * n + i] : plan.sq[i * n + wallFixed]
+    const innerSq = isNS ? plan.sq[floorFixed * n + i] : plan.sq[i * n + floorFixed]
+    const isAllowedDoor =
+      allowDoor !== undefined && wallSq?.kind === 'door' && (isNS ? allowDoor.x : allowDoor.y) === i
+    const ok = (wallSq?.kind === 'wall' || isAllowedDoor) && innerSq?.kind === 'floor'
+    const lo = i - half
+    if (ok) {
+      if (spanStart === null) spanStart = lo
+    } else if (spanStart !== null) {
+      wallSpans.push([spanStart, lo])
+      spanStart = null
+    }
+  }
+  if (spanStart !== null) wallSpans.push([spanStart, n - 1 - half])
+
+  const centreSpans: PlaqueSpan[] = []
+  for (const [lo, hi] of wallSpans) {
+    const cLo = lo + halfW
+    const cHi = hi - halfW
+    if (cLo <= cHi + 1e-9) centreSpans.push([cLo, cHi])
+  }
+  return centreSpans
+}
+
+function excludeDoorSpans(
+  spans: PlaqueSpan[],
+  doors: readonly Door[],
+  side: Door['side'],
+  isNS: boolean,
+  half: number,
+  forbidHalf: number,
+  skipDoor?: Door,
+): PlaqueSpan[] {
+  let result = spans
+  for (const door of doors) {
+    if (door.side !== side || door === skipDoor) continue
+    const doorU = (isNS ? door.x : door.y) - half + 0.5
+    const exclLo = doorU - forbidHalf
+    const exclHi = doorU + forbidHalf
+    const next: PlaqueSpan[] = []
+    for (const [lo, hi] of result) {
+      if (exclHi <= lo || exclLo >= hi) {
+        next.push([lo, hi])
+      } else {
+        if (lo < exclLo - 1e-9) next.push([lo, exclLo])
+        if (exclHi < hi - 1e-9) next.push([exclHi, hi])
+      }
+    }
+    result = next
+  }
+  return result
+}
+
 /** Pure, deterministic layout for the stair-top carved rune plaque, or null if none fits. */
 export function plaqueLayout(plan: Plan, seed: number): PlaqueSpec | null {
   if (!plan.stairRise || plan.n < 3) return null
@@ -428,60 +499,62 @@ export function plaqueLayout(plan: Plan, seed: number): PlaqueSpec | null {
 
   const [plaqueW, plaqueH, plaqueD] = PLAQUE.size
   const halfW = plaqueW * 0.5
-  type Span = [number, number]
-
-  const wallSpans: Span[] = []
-  let spanStart: number | null = null
-  for (let i = 1; i < n - 1; i++) {
-    const wallSq = isNS ? plan.sq[wallFixed * n + i] : plan.sq[i * n + wallFixed]
-    const innerSq = isNS ? plan.sq[floorFixed * n + i] : plan.sq[i * n + floorFixed]
-    const ok = wallSq?.kind === 'wall' && innerSq?.kind === 'floor'
-    const lo = i - half
-    if (ok) {
-      if (spanStart === null) spanStart = lo
-    } else if (spanStart !== null) {
-      wallSpans.push([spanStart, lo])
-      spanStart = null
-    }
-  }
-  if (spanStart !== null) wallSpans.push([spanStart, n - 1 - half])
-
-  let centreSpans: Span[] = []
-  for (const [lo, hi] of wallSpans) {
-    const cLo = lo + halfW
-    const cHi = hi - halfW
-    if (cLo <= cHi + 1e-9) centreSpans.push([cLo, cHi])
-  }
-
   const doorHalfSpan = 0.5 + Math.max(DOORWAYS.lintelOverhang, DOORWAYS.jambWidth)
   const forbidHalf = doorHalfSpan + halfW + PLAQUE.doorClearance
-  for (const door of plan.doors) {
-    if (door.side !== side) continue
-    const doorU = (isNS ? door.x : door.y) - half + 0.5
-    const exclLo = doorU - forbidHalf
-    const exclHi = doorU + forbidHalf
-    const next: Span[] = []
-    for (const [lo, hi] of centreSpans) {
-      if (exclHi <= lo || exclLo >= hi) {
-        next.push([lo, hi])
-      } else {
-        if (lo < exclLo - 1e-9) next.push([lo, exclLo])
-        if (exclHi < hi - 1e-9) next.push([exclHi, hi])
+
+  let overDoor: Door | null = null
+  let overDoorU = 0
+  if (PLAQUE.overDoor) {
+    let bestDoorDist = Infinity
+    for (const door of plan.doors) {
+      if (door.side !== side) continue
+      const doorU = (isNS ? door.x : door.y) - half + 0.5
+      const dist = Math.abs(doorU - targetU)
+      if (dist <= 1 + 1e-9 && dist < bestDoorDist - 1e-9) {
+        bestDoorDist = dist
+        overDoor = door
+        overDoorU = doorU
       }
     }
-    centreSpans = next
   }
 
-  if (centreSpans.length === 0) return null
-
+  let placedOverDoor: Door | null = null
   let bestU = 0
-  let bestDist = Infinity
-  for (const [lo, hi] of centreSpans) {
-    const candU = Math.max(lo, Math.min(hi, targetU))
-    const dist = Math.abs(candU - targetU)
-    if (dist < bestDist - 1e-9) {
-      bestDist = dist
-      bestU = candU
+  if (overDoor) {
+    const overCentreSpans = excludeDoorSpans(
+      plaqueCentreSpans(plan, side, isNS, wallFixed, floorFixed, half, halfW, overDoor),
+      plan.doors,
+      side,
+      isNS,
+      half,
+      forbidHalf,
+      overDoor,
+    )
+    if (overCentreSpans.some(([lo, hi]) => overDoorU >= lo - 1e-9 && overDoorU <= hi + 1e-9)) {
+      placedOverDoor = overDoor
+      bestU = overDoorU
+    }
+  }
+
+  if (!placedOverDoor) {
+    const centreSpans = excludeDoorSpans(
+      plaqueCentreSpans(plan, side, isNS, wallFixed, floorFixed, half, halfW),
+      plan.doors,
+      side,
+      isNS,
+      half,
+      forbidHalf,
+    )
+    if (centreSpans.length === 0) return null
+
+    let bestDist = Infinity
+    for (const [lo, hi] of centreSpans) {
+      const candU = Math.max(lo, Math.min(hi, targetU))
+      const dist = Math.abs(candU - targetU)
+      if (dist < bestDist - 1e-9) {
+        bestDist = dist
+        bestU = candU
+      }
     }
   }
 
@@ -496,7 +569,14 @@ export function plaqueLayout(plan: Plan, seed: number): PlaqueSpec | null {
 
   const faceX = isNS ? bestU : faceFixed
   const faceZ = isNS ? faceFixed : bestU
-  const cy = floor + PLAQUE.centreHeight
+  let cy = floor + (placedOverDoor ? PLAQUE.overDoorHeight : PLAQUE.centreHeight)
+  if (placedOverDoor) {
+    const doorFloor = plan.sq[placedOverDoor.y * n + placedOverDoor.x]?.h ?? floor
+    const lintelTop = doorFloor + DOORWAYS.lintelHeight + DOORWAYS.lintelThickness
+    if (cy - plaqueH * 0.5 <= lintelTop) {
+      cy = lintelTop + plaqueH * 0.5 + PLAQUE.doorClearance
+    }
+  }
   const slabOffset = PLAQUE.proud - plaqueD * 0.5
   const centre: Vec3Tuple = [
     faceX + normal[0] * slabOffset,

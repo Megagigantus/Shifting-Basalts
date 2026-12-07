@@ -26,6 +26,7 @@ export interface ShaftsConfig {
   floorPool: number
   minSpacing: number
   wallClearance: number
+  stairBias: boolean
   dust: ShaftsDustConfig
 }
 
@@ -106,12 +107,25 @@ export function shaftLayout(plan: Plan, seed: number, count: number, data: Shaft
   if (target <= 0) return []
 
   const { n, sq } = plan
-  const candidates: { gx: number; gy: number; h: number; clear: boolean }[] = []
+  const half = n / 2
+  const candidates: { gx: number; gy: number; h: number; clear: boolean; stairRise: number | null }[] = []
+  let maxStairRise = -Infinity
   for (let gy = 0; gy < n; gy++) {
     for (let gx = 0; gx < n; gx++) {
       const s = sq[gy * n + gx]
       if (s && isWalkableKind(s.kind)) {
-        candidates.push({ gx, gy, h: s.h, clear: hasWallClearance(plan, gx, gy, data.wallClearance) })
+        const rise =
+          data.stairBias && plan.stairRise && s.stair
+            ? plan.stairRise(gx - half + 0.5, gy - half + 0.5)
+            : null
+        if (rise !== null && rise > maxStairRise) maxStairRise = rise
+        candidates.push({
+          gx,
+          gy,
+          h: s.h,
+          clear: hasWallClearance(plan, gx, gy, data.wallClearance),
+          stairRise: rise,
+        })
       }
     }
   }
@@ -121,19 +135,31 @@ export function shaftLayout(plan: Plan, seed: number, count: number, data: Shaft
   const cleared = candidates.filter((c) => c.clear)
   const picked: { gx: number; gy: number; h: number }[] = []
 
-  // Prefer squares well clear of walls/obstacles; fall back only when too few qualify.
-  if (cleared.length >= target) {
-    shuffleInPlace(cleared, rand)
-    pickSpaced(cleared, picked, target, data.minSpacing)
-  } else {
-    const fallback = candidates.filter((c) => !c.clear)
-    shuffleInPlace(cleared, rand)
-    pickSpaced(cleared, picked, target, data.minSpacing)
-    shuffleInPlace(fallback, rand)
-    pickSpaced(fallback, picked, target, data.minSpacing)
+  // In tiered-stair rooms, bias the first shaft onto the upper half of the climb.
+  if (data.stairBias && plan.stairRise && Number.isFinite(maxStairRise)) {
+    const minRise = maxStairRise * 0.5
+    const upperStair = candidates.filter((c) => c.stairRise !== null && c.stairRise >= minRise)
+    const upperClear = upperStair.filter((c) => c.clear)
+    const stairPool = upperClear.length > 0 ? upperClear : upperStair
+    if (stairPool.length > 0) {
+      picked.push(stairPool[Math.floor(rand() * stairPool.length)])
+    }
   }
 
-  const half = n / 2
+  // Prefer squares well clear of walls/obstacles; fall back only when too few qualify.
+  if (picked.length < target) {
+    if (cleared.length >= target) {
+      shuffleInPlace(cleared, rand)
+      pickSpaced(cleared, picked, target, data.minSpacing)
+    } else {
+      const fallback = candidates.filter((c) => !c.clear)
+      shuffleInPlace(cleared, rand)
+      pickSpaced(cleared, picked, target, data.minSpacing)
+      shuffleInPlace(fallback, rand)
+      pickSpaced(fallback, picked, target, data.minSpacing)
+    }
+  }
+
   const [rMin, rMax] = data.radius
   return picked.map((p) => ({
     x: p.gx - half + 0.5,

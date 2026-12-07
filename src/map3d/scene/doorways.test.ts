@@ -256,10 +256,14 @@ describe('plaqueLayout and Doorways plaque', () => {
     expect(plaque.slab.size).toEqual(PLAQUE.size)
     expect(plaque.borders).toHaveLength(4)
 
-    // Top tier floor height for R3 (medium 4-tier stair) and centreHeight above it.
+    // Top tier floor height for R3 (medium 4-tier stair) and over-door plaque height above it.
     const topTierFloor = plan.sq[1 * plan.n + Math.floor(half)].h
     expect(plaque.floor).toBeCloseTo(topTierFloor, 6)
-    expect(plaque.centre[1] - plaque.floor).toBeCloseTo(PLAQUE.centreHeight, 6)
+    const minOverDoor = Math.max(
+      PLAQUE.overDoorHeight,
+      DOORWAYS.lintelHeight + DOORWAYS.lintelThickness + PLAQUE.size[1] * 0.5 + PLAQUE.doorClearance,
+    )
+    expect(plaque.centre[1] - plaque.floor).toBeCloseTo(minOverDoor, 6)
 
     // Uses the seeded rune inscription.
     expect(plaque.inscription).toBe(inscriptionFor(look.seed, PLAQUE.plaqueSalt))
@@ -287,12 +291,16 @@ describe('plaqueLayout and Doorways plaque', () => {
         }
       }
       if (d.side === plaque.side) {
-        const doorMin = Math.min(...doorBoxes.map((b) => b.centre[0] - b.size[0] * 0.5))
-        const doorMax = Math.max(...doorBoxes.map((b) => b.centre[0] + b.size[0] * 0.5))
-        const plaqueMin = plaque.slab.centre[0] - plaque.slab.size[0] * 0.5
-        const plaqueMax = plaque.slab.centre[0] + plaque.slab.size[0] * 0.5
-        const gap = Math.max(doorMin - plaqueMax, plaqueMin - doorMax)
-        expect(gap).toBeGreaterThanOrEqual(PLAQUE.doorClearance - 1e-6)
+        const plaqueBottom = plaque.slab.centre[1] - plaque.slab.size[1] * 0.5
+        const lintelTop = d.lintel.centre[1] + d.lintel.size[1] * 0.5
+        if (plaqueBottom < lintelTop - 1e-6) {
+          const doorMin = Math.min(...doorBoxes.map((b) => b.centre[0] - b.size[0] * 0.5))
+          const doorMax = Math.max(...doorBoxes.map((b) => b.centre[0] + b.size[0] * 0.5))
+          const plaqueMin = plaque.slab.centre[0] - plaque.slab.size[0] * 0.5
+          const plaqueMax = plaque.slab.centre[0] + plaque.slab.size[0] * 0.5
+          const gap = Math.max(doorMin - plaqueMax, plaqueMin - doorMax)
+          expect(gap).toBeGreaterThanOrEqual(PLAQUE.doorClearance - 1e-6)
+        }
       }
     }
   })
@@ -420,5 +428,32 @@ describe('plaqueLayout and Doorways plaque', () => {
     } finally {
       texDispose.mockRestore()
     }
+  })
+
+  it('centres the plaque above a stair-head exit door and clears the lintel top', () => {
+    const look = reviewLook({
+      seed: 303,
+      floor: 2,
+      shape: 'tiered-stair',
+      size: 'medium',
+      elevation: 1,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const plan = makePlan(look)
+    const plaque = plaqueLayout(plan, look.seed)!
+    expect(plaque).not.toBeNull()
+
+    const doorways = doorwayLayout(plan, look.seed)
+    const headDoor = doorways.find((d) => d.side === plaque.side)!
+    expect(headDoor).toBeDefined()
+
+    const doorAlong = headDoor.centre.x * plaque.axis[0] + headDoor.centre.z * plaque.axis[1]
+    const plaqueAlong = plaque.centre[0] * plaque.axis[0] + plaque.centre[2] * plaque.axis[1]
+    expect(Math.abs(plaqueAlong - doorAlong)).toBeLessThan(1e-6)
+
+    const plaqueBottom = plaque.slab.centre[1] - plaque.slab.size[1] * 0.5
+    const lintelTop = headDoor.lintel.centre[1] + headDoor.lintel.size[1] * 0.5
+    expect(plaqueBottom).toBeGreaterThan(lintelTop)
   })
 })
