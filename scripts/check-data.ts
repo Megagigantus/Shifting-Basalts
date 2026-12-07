@@ -787,7 +787,11 @@ const checkColor = (where: string, c: unknown) => {
     fail(`${where}: must be [r, g, b] with values from 0 to 1`)
   }
 }
-const extra = map3d as unknown as { grout?: Record<string, unknown>; gold?: Record<string, unknown> }
+const extra = map3d as unknown as {
+  grout?: Record<string, unknown>
+  gold?: Record<string, unknown>
+  doorways?: Record<string, unknown>
+}
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
 } else {
@@ -817,6 +821,48 @@ if (!extra.gold || typeof extra.gold !== 'object') {
   }
   if (![512, 1024, 2048, 4096].includes(g.textureSize as number)) fail('map-3d.json gold.textureSize: must be 512, 1024, 2048 or 4096')
   checkColor('map-3d.json gold.color', g.color)
+}
+
+// 3D exit doorways (map-3d.json doorways). Keep in sync with src/map3d/scene/doorways.ts.
+if (!extra.doorways || typeof extra.doorways !== 'object' || Array.isArray(extra.doorways)) {
+  fail('map-3d.json: missing doorways section')
+} else {
+  const d = extra.doorways
+  for (const key of [
+    'lintelHeight',
+    'lintelThickness',
+    'lintelDepth',
+    'lintelOverhang',
+    'archChance',
+    'corbelSteps',
+    'corbelStep',
+    'brokenSideChance',
+    'inscriptionStroke',
+    'inscriptionGlow',
+    'lampIntensity',
+    'lampDistance',
+    'trueExitGlow',
+    'trueExitLampBoost',
+    'dmMarkerGlow',
+  ]) {
+    const val = d[key]
+    if (!isFiniteNum(val) || val < 0) fail(`map-3d.json doorways.${key}: must be a finite number >= 0`)
+  }
+  for (const key of ['archChance', 'brokenSideChance']) {
+    const val = d[key]
+    if (isFiniteNum(val) && (val < 0 || val > 1)) fail(`map-3d.json doorways.${key}: must be from 0 to 1`)
+  }
+  if (!Number.isInteger(d.corbelSteps) || (d.corbelSteps as number) < 0 || (d.corbelSteps as number) > 4) {
+    fail('map-3d.json doorways.corbelSteps: must be a whole number from 0 to 4')
+  }
+  const isPow2Tex = (v: unknown): v is number =>
+    Number.isInteger(v) && (v as number) >= 32 && (v as number) <= 2048 && (((v as number) & ((v as number) - 1)) === 0)
+  if (!Array.isArray(d.inscriptionTexture) || d.inscriptionTexture.length !== 2 || !d.inscriptionTexture.every(isPow2Tex)) {
+    fail('map-3d.json doorways.inscriptionTexture: must be two whole powers of two from 32 to 2048')
+  }
+  for (const key of ['inscriptionColor', 'lampColor', 'trueExitColor', 'dmMarkerColor']) {
+    checkColor(`map-3d.json doorways.${key}`, d[key])
+  }
 }
 
 // 3D render quality tiers (map-3d.json quality). Keep in sync with src/map3d/scene/quality.ts.

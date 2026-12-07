@@ -1,7 +1,7 @@
 // Dev-only entry point for map3d-review.html: mounts Stage directly and exposes window.__map3d.
 import type { RoomLook } from '../../rules/map3dLook'
 import { isQualityLevel, type QualityLevel } from '../scene/quality'
-import { Stage, type CameraMode, type StagePose } from '../scene/stage'
+import { Stage, type CameraMode, type ExitState, type StagePose } from '../scene/stage'
 import { reviewLook, type ReviewRoomOpts } from './room'
 import { REVIEW_SHOTS, shotById } from './shots'
 
@@ -23,6 +23,7 @@ export interface Map3DReviewHook {
   setTime(seconds: number): void
   setLive(on: boolean): void
   flare(v: number): void
+  exits(state: ExitState | null): void
   frame(): Promise<void>
   shot(id: string, quality?: QualityLevel): Promise<void>
 }
@@ -96,6 +97,10 @@ const hook: Map3DReviewHook = {
 
   flare(v) {
     stage.setVeinFlare(v)
+  },
+
+  exits(state) {
+    stage.setExitState(state)
   },
 
   setLive(on) {

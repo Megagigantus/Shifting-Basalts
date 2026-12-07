@@ -8,8 +8,11 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import type { RoomLook } from '../../rules/map3dLook'
 import { buildStone, type Stone } from '../plan/build'
+import { Doorways, type ExitState } from './doorways'
 import { ColumnField } from './field'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
+
+export type { ExitState } from './doorways'
 
 export type CameraMode = 'play' | 'top' | 'low'
 
@@ -98,6 +101,8 @@ export class Stage {
   private stone: Stone | null = null
   private isBoss = false
   private field: ColumnField | null = null
+  private doorways: Doorways | null = null
+  private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
   private manualPose: StagePose | null = null
   private transition: CameraTransition | null = null
@@ -235,6 +240,7 @@ export class Stage {
     this.uniforms.uHalfN.value = n / 2
 
     this.rebuildField(stone, qualityTier(this.quality).detail)
+    this.rebuildDoorways(stone, look)
 
     this.applyLighting(look.lighting)
 
@@ -249,6 +255,7 @@ export class Stage {
 
     this.baseFogDensity = 0.42 / (n + 4)
     this.applyCameraPose(this.cameraMode, true)
+    this.updateCameraUniforms()
     this.requestRender()
   }
 
@@ -292,6 +299,14 @@ export class Stage {
       target: [this.cameraTarget.x, this.cameraTarget.y, this.cameraTarget.z],
       fov: this.camera.fov,
     }
+  }
+
+  /** Set the exit reveal and DM marker state (passed separately from public RoomLook). */
+  setExitState(state: ExitState | null): void {
+    if (this.disposed) return
+    this.exitState = state ? { ...state } : null
+    this.doorways?.setExitState(this.exitState)
+    this.requestRender()
   }
 
   /** Flare the gold veins: 0 is the faint resting glow, 1 is full flare (when the dungeon acts). */
@@ -355,6 +370,11 @@ export class Stage {
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.resizeObserver.disconnect()
 
+    if (this.doorways) {
+      this.scene.remove(this.doorways.group)
+      this.doorways.dispose()
+      this.doorways = null
+    }
     if (this.field) {
       this.scene.remove(this.field.mesh)
       this.field.dispose()
@@ -380,6 +400,19 @@ export class Stage {
     field.snap(stone.tops)
     this.field = field
     this.scene.add(field.mesh)
+  }
+
+  private rebuildDoorways(stone: Stone, look: RoomLook): void {
+    if (this.doorways) {
+      this.scene.remove(this.doorways.group)
+      this.doorways.dispose()
+      this.doorways = null
+    }
+    if (look.arena && stone.plan.doors.length === 0) return
+    const doorways = new Doorways(stone.plan, stone.seed)
+    doorways.setExitState(this.exitState)
+    this.doorways = doorways
+    this.scene.add(doorways.group)
   }
 
   private disposeComposer(): void {
@@ -461,8 +494,14 @@ export class Stage {
   private renderGBuffer(): void {
     if (!this.gbufferTarget) return
     const saved: [THREE.Mesh, THREE.Material | THREE.Material[]][] = []
+    const hidden: THREE.Mesh[] = []
     this.scene.traverseVisible((obj) => {
       if (!(obj instanceof THREE.Mesh)) return
+      if (obj.userData.noGBuffer === true) {
+        hidden.push(obj)
+        obj.visible = false
+        return
+      }
       saved.push([obj, obj.material])
       obj.material = this.field && obj === this.field.mesh ? this.field.normalMaterial : this.plainNormalMaterial
     })
@@ -491,6 +530,9 @@ export class Stage {
       this.renderer.setClearColor(this.savedClearColor, prevClearAlpha)
       this.scene.fog = prevFog
       this.scene.background = prevBg
+      for (const mesh of hidden) {
+        mesh.visible = true
+      }
       for (const [mesh, mat] of saved) {
         mesh.material = mat
       }
@@ -613,6 +655,7 @@ export class Stage {
       this.uniforms.uCam.value.set(dx / horizLen, dz / horizLen)
     }
     this.uniforms.uCut.value = pitch > 1.25 ? 0 : 1
+    this.doorways?.updateCutaway(this.uniforms.uCam.value, this.uniforms.uCut.value, this.uniforms.uHalfN.value)
   }
 
   private handleResize = (): void => {
