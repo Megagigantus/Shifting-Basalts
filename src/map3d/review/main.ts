@@ -1,0 +1,133 @@
+// Dev-only entry point for map3d-review.html: mounts Stage directly and exposes window.__map3d.
+import type { RoomLook } from '../../rules/map3dLook'
+import { isQualityLevel, type QualityLevel } from '../scene/quality'
+import { Stage, type CameraMode, type StagePose } from '../scene/stage'
+import { reviewLook, type ReviewRoomOpts } from './room'
+import { REVIEW_SHOTS, shotById } from './shots'
+
+if (!import.meta.env.DEV) throw new Error('The 3D map review page is dev only')
+
+/** Summary returned by window.__map3d.setRoom. */
+export type ReviewRoomSummary = Pick<RoomLook, 'shape' | 'size' | 'squares' | 'exits' | 'structure'>
+
+/** Dev-only browser hook for driving the 3D battle map stage and taking review shots. */
+export interface Map3DReviewHook {
+  ready: boolean
+  shots: string[]
+  setRoom(opts: ReviewRoomOpts): ReviewRoomSummary
+  look(): RoomLook | null
+  setCamera(modeOrPose: CameraMode | StagePose): void
+  getCameraPose(): StagePose
+  setQuality(level: QualityLevel): void
+  timeScale(v: number): void
+  setTime(seconds: number): void
+  setLive(on: boolean): void
+  frame(): Promise<void>
+  shot(id: string, quality?: QualityLevel): Promise<void>
+}
+
+declare global {
+  interface Window {
+    __map3d?: Map3DReviewHook
+  }
+}
+
+const container = document.getElementById('stage')
+if (!container) {
+  throw new Error('Missing #stage container')
+}
+
+const stage = new Stage(container)
+let currentLook: RoomLook | null = null
+
+const isCameraMode = (v: unknown): v is CameraMode => v === 'play' || v === 'top' || v === 'low'
+
+const hook: Map3DReviewHook = {
+  ready: false,
+  shots: REVIEW_SHOTS.map((s) => s.id),
+
+  setRoom(opts) {
+    const look = reviewLook(opts)
+    currentLook = look
+    stage.setRoom(look)
+    return {
+      shape: look.shape,
+      size: look.size,
+      squares: look.squares,
+      exits: look.exits,
+      structure: look.structure,
+    }
+  },
+
+  look() {
+    return currentLook
+  },
+
+  setCamera(modeOrPose) {
+    if (typeof modeOrPose === 'string') {
+      if (!isCameraMode(modeOrPose)) {
+        throw new Error(`Invalid camera mode: "${String(modeOrPose)}"`)
+      }
+      stage.setCamera(modeOrPose, true)
+      return
+    }
+    stage.setCameraPose(modeOrPose)
+  },
+
+  getCameraPose() {
+    return stage.getCameraPose()
+  },
+
+  setQuality(level) {
+    if (!isQualityLevel(level)) {
+      throw new Error(`Invalid quality level: "${String(level)}"`)
+    }
+    stage.setQuality(level)
+  },
+
+  timeScale(v) {
+    stage.setTimeScale(v)
+  },
+
+  setTime(seconds) {
+    stage.setTime(seconds)
+  },
+
+  setLive(on) {
+    stage.setLive(on)
+  },
+
+  frame() {
+    stage.renderNow()
+    return new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => resolve())
+      })
+    })
+  },
+
+  async shot(id, quality = 'high') {
+    const s = shotById(id)
+    if (!s) {
+      throw new Error(`Unknown review shot: "${id}"`)
+    }
+    if (!isQualityLevel(quality)) {
+      throw new Error(`Invalid quality level: "${String(quality)}"`)
+    }
+    if (stage.getQuality() !== quality) {
+      stage.setQuality(quality)
+    }
+    const look = reviewLook(s.room)
+    currentLook = look
+    stage.setRoom(look)
+    stage.setCamera(s.camera, true)
+    if (s.pose) {
+      stage.setCameraPose(s.pose)
+    }
+    stage.setTime(s.time ?? 0)
+    await hook.frame()
+  },
+}
+
+hook.ready = true
+window.__map3d = hook

@@ -11,11 +11,22 @@ import { buildStone, type Stone } from '../plan/build'
 import { ColumnField } from './field'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
 
-export type CameraMode = 'play' | 'top'
+export type CameraMode = 'play' | 'top' | 'low'
+
+/** Explicit camera world pose used by the review harness and frozen shots. */
+export interface StagePose {
+  pos: [number, number, number]
+  target: [number, number, number]
+  fov: number
+}
 
 const PLAY_FOV = 38
 const TOP_FOV = 24
+const LOW_FOV = 40
 const PLAY_TILT_RAD = THREE.MathUtils.degToRad(55)
+const LOW_HEIGHT = 1.6
+const LOW_INSET = 1.5
+const LOW_PITCH_RAD = THREE.MathUtils.degToRad(14)
 const CAMERA_EASE_MS = 650
 
 interface CameraPose {
@@ -88,10 +99,15 @@ export class Stage {
   private isBoss = false
   private field: ColumnField | null = null
   private cameraMode: CameraMode = 'play'
+  private manualPose: StagePose | null = null
   private transition: CameraTransition | null = null
   private baseFogDensity = 0.03
   private width = 0
   private height = 0
+  private clockSeconds = 0
+  private clockScale = 1
+  private live = false
+  private lastFrameMs: number | null = null
   private needsRender = false
   private rafId: number | null = null
   private disposed = false
@@ -236,15 +252,88 @@ export class Stage {
     this.requestRender()
   }
 
-  /** Frame the room in either the 55-degree tactical play view or straight-down top view. */
+  /** Frame the room in the play, top, or low reveal view, clearing any manual pose override. */
   setCamera(mode: CameraMode, instant = false): void {
     if (this.disposed) return
+    const hadManual = this.manualPose !== null
+    this.manualPose = null
     const changed = mode !== this.cameraMode
     this.cameraMode = mode
     if (!this.stone) return
-    if (!changed && !this.transition && !instant) return
+    if (!changed && !hadManual && !this.transition && !instant) return
     this.applyCameraPose(mode, instant || prefersReducedMotion())
     this.requestRender()
+  }
+
+  /** Override the camera with an exact world pose (instant), or pass null to return to the active preset. */
+  setCameraPose(pose: StagePose | null): void {
+    if (this.disposed) return
+    if (!pose) {
+      this.manualPose = null
+      if (this.stone) {
+        this.applyCameraPose(this.cameraMode, true)
+        this.requestRender()
+      }
+      return
+    }
+    this.manualPose = {
+      pos: [pose.pos[0], pose.pos[1], pose.pos[2]],
+      target: [pose.target[0], pose.target[1], pose.target[2]],
+      fov: pose.fov,
+    }
+    this.applyDirectPose(this.manualPose)
+    this.requestRender()
+  }
+
+  /** Return the camera's current world position, target, and vertical field of view. */
+  getCameraPose(): StagePose {
+    return {
+      pos: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      target: [this.cameraTarget.x, this.cameraTarget.y, this.cameraTarget.z],
+      fov: this.camera.fov,
+    }
+  }
+
+  /** Set the virtual clock time (seconds) driving uTime and request a render. */
+  setTime(seconds: number): void {
+    if (this.disposed) return
+    this.clockSeconds = Number.isFinite(seconds) ? seconds : 0
+    this.uniforms.uTime.value = this.clockSeconds
+    this.lastFrameMs = null
+    this.requestRender()
+  }
+
+  /** Set the virtual clock speed multiplier (0 freezes time). */
+  setTimeScale(v: number): void {
+    if (this.disposed) return
+    this.clockScale = Number.isFinite(v) ? v : 0
+  }
+
+  /** Toggle continuous frame-by-frame rendering and virtual clock advancement. */
+  setLive(on: boolean): void {
+    if (this.disposed) return
+    if (this.live === on) return
+    this.live = on
+    this.lastFrameMs = null
+    if (on) {
+      this.scheduleFrame()
+    }
+  }
+
+  /** Finish any active camera transition and render one frame synchronously. */
+  renderNow(): void {
+    if (this.disposed) return
+    if (this.transition) {
+      const { toPos, toTarget, toFov } = this.transition
+      this.transition = null
+      this.camera.position.copy(toPos)
+      this.cameraTarget.copy(toTarget)
+      this.camera.fov = toFov
+      this.camera.lookAt(this.cameraTarget)
+      this.camera.updateProjectionMatrix()
+      this.updateFogForDistance()
+    }
+    this.renderFrame()
   }
 
   /** Stop the render loop, disconnect observers, and release all GPU and DOM resources. */
@@ -433,6 +522,16 @@ export class Stage {
       }
     }
 
+    if (mode === 'low') {
+      const pos = dir
+        .clone()
+        .multiplyScalar(n / 2 - LOW_INSET)
+        .setY(LOW_HEIGHT)
+      const horizDist = LOW_HEIGHT / Math.tan(LOW_PITCH_RAD)
+      const target = pos.clone().addScaledVector(dir, -horizDist).setY(0)
+      return { pos, target, fov: LOW_FOV }
+    }
+
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(PLAY_FOV) / 2)
     const fitDist = halfSpan / (tanHalf * Math.min(1, aspect)) + (n / 2) * Math.cos(PLAY_TILT_RAD)
     const d = Math.max(n * 1.25 + 5, fitDist)
@@ -448,7 +547,21 @@ export class Stage {
     return { pos, target, fov: PLAY_FOV }
   }
 
+  private applyDirectPose(pose: StagePose): void {
+    this.transition = null
+    this.camera.position.set(pose.pos[0], pose.pos[1], pose.pos[2])
+    this.cameraTarget.set(pose.target[0], pose.target[1], pose.target[2])
+    this.camera.fov = pose.fov
+    this.camera.lookAt(this.cameraTarget)
+    this.camera.updateProjectionMatrix()
+    this.updateFogForDistance()
+  }
+
   private applyCameraPose(mode: CameraMode, instant: boolean): void {
+    if (this.manualPose) {
+      this.applyDirectPose(this.manualPose)
+      return
+    }
     if (!this.stone) return
     const next = this.computePose(mode, this.stone)
 
@@ -516,7 +629,9 @@ export class Stage {
     }
     this.camera.aspect = w / h
 
-    if (this.stone) {
+    if (this.manualPose) {
+      this.applyDirectPose(this.manualPose)
+    } else if (this.stone) {
       if (this.transition) {
         const next = this.computePose(this.cameraMode, this.stone)
         this.transition.toPos.copy(next.pos)
@@ -534,13 +649,14 @@ export class Stage {
 
   private onVisibilityChange = (): void => {
     if (document.hidden) {
+      this.lastFrameMs = null
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId)
         this.rafId = null
       }
       return
     }
-    if (this.needsRender || this.transition !== null) {
+    if (this.live || this.needsRender || this.transition !== null) {
       this.scheduleFrame()
     }
   }
@@ -555,9 +671,31 @@ export class Stage {
     this.rafId = requestAnimationFrame(this.tick)
   }
 
+  private renderFrame(): void {
+    if (this.width <= 0 || this.height <= 0 || !this.composer) return
+    this.needsRender = false
+    this.updateCameraUniforms()
+    if (this.gbufferTarget) {
+      this.renderGBuffer()
+    }
+    this.composer.render()
+  }
+
   private tick = (nowMs: number): void => {
     this.rafId = null
     if (this.disposed || document.hidden) return
+
+    if (this.live) {
+      if (this.lastFrameMs !== null && this.clockScale !== 0) {
+        const dtSec = Math.max(0, (nowMs - this.lastFrameMs) / 1000)
+        this.clockSeconds += dtSec * this.clockScale
+        this.uniforms.uTime.value = this.clockSeconds
+      }
+      this.lastFrameMs = nowMs
+      this.needsRender = true
+    } else {
+      this.lastFrameMs = null
+    }
 
     let animating = false
     if (this.transition) {
@@ -578,16 +716,11 @@ export class Stage {
       this.needsRender = true
     }
 
-    if (this.needsRender && this.width > 0 && this.height > 0 && this.composer) {
-      this.needsRender = false
-      this.updateCameraUniforms()
-      if (this.gbufferTarget) {
-        this.renderGBuffer()
-      }
-      this.composer.render()
+    if (this.needsRender) {
+      this.renderFrame()
     }
 
-    if (animating) {
+    if (animating || this.live) {
       this.scheduleFrame()
     }
   }
