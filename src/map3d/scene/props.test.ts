@@ -903,6 +903,117 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
     mixedProps.dispose()
   })
 
+  it('builds a hand-piled shrine cairn with offset/tilted/toned stones, pale top rims, tilted cupped flowers with dried stems, and small offerings', () => {
+    const cfg = map3dData.props['shrine-to-thils']
+
+    const shrineStone = map3dData.propMaterials.shrineStone
+    const yaws: number[] = []
+
+    for (let seed = 130; seed <= 138; seed++) {
+      const { look, plan } = makePropsRoom(seed, ['shrine-to-thils'])
+      const specs = propLayout(plan, look, look.seed)
+      const squares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'shrine-to-thils')
+      expect(squares.length).toBeGreaterThan(0)
+
+      const half = plan.n / 2
+      for (const sqPiece of squares) {
+        const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+        const cx = sqPiece.x - half + 0.5
+        const cz = sqPiece.y - half + 0.5
+        const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
+
+        const cairnStones = sqSpecs
+          .filter((s) => s.part === 'base-tier' || s.part === 'cairn-stone' || s.part === 'top-tier')
+          .sort((a, b) => a.centre[1] - b.centre[1])
+        const rims = sqSpecs.filter((s) => s.part === 'stone-rim' && s.shape === 'ring' && s.material === 'stoneCut')
+        expect(rims).toHaveLength(cairnStones.length)
+
+        for (let i = 0; i < cairnStones.length; i++) {
+          const stone = cairnStones[i]
+          const m = new THREE.Matrix4().makeRotationFromEuler(
+            new THREE.Euler(stone.rotation[0], stone.rotation[1], stone.rotation[2]),
+          )
+          const tiltDeg = (Math.acos(Math.min(1, Math.abs(m.elements[5]))) * 180) / Math.PI
+          expect(tiltDeg).toBeGreaterThanOrEqual(cfg.cairnTilt[0] - 1e-3)
+          expect(tiltDeg).toBeLessThanOrEqual(cfg.cairnTilt[1] + 1e-3)
+          yaws.push(Math.atan2(m.elements[2], m.elements[0]))
+
+          if (i > 0) {
+            const prev = cairnStones[i - 1]
+            const offsetDist = Math.hypot(stone.centre[0] - prev.centre[0], stone.centre[2] - prev.centre[2])
+            expect(offsetDist).toBeGreaterThanOrEqual(cfg.cairnOffset[0] - 1e-5)
+            expect(offsetDist).toBeLessThanOrEqual(cfg.cairnOffset[1] + 1e-5)
+
+            const ratio = stone.size[0] / prev.size[0]
+            expect(ratio).toBeGreaterThanOrEqual(0.75 - 1e-5)
+            expect(ratio).toBeLessThanOrEqual(0.95 + 1e-5)
+          }
+
+          if (stone.part === 'cairn-stone') {
+            expect(stone.color).toBeDefined()
+            for (let c = 0; c < 3; c++) {
+              expect(stone.color![c]).toBeGreaterThanOrEqual(Math.min(1, shrineStone[c] * cfg.cairnTone[0]) - 1e-6)
+              expect(stone.color![c]).toBeLessThanOrEqual(Math.min(1, shrineStone[c] * cfg.cairnTone[1]) + 1e-6)
+            }
+          }
+        }
+
+        const petals = sqSpecs.filter((s) => s.part === 'flower' && s.material === 'flower')
+        let tiltedPetals = 0
+        const topStone = cairnStones[cairnStones.length - 1]
+        for (const p of petals) {
+          const pm = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(p.rotation[0], p.rotation[1], p.rotation[2]))
+          const petalTiltDeg = (Math.acos(Math.min(1, Math.abs(pm.elements[5]))) * 180) / Math.PI
+          if (petalTiltDeg >= 20) tiltedPetals++
+          if (p.centre[1] >= topStone.centre[1] + topStone.size[1] * 0.45) {
+            expect(petalTiltDeg).toBeGreaterThanOrEqual(30 - 1e-3)
+            expect(petalTiltDeg).toBeLessThanOrEqual(60 + 1e-3)
+          }
+          const bounds = coneRotatedBounds(p)
+          expect(p.centre[1] + bounds.minY).toBeGreaterThanOrEqual(sq.h - 0.01)
+          expect(p.centre[1] + bounds.maxY - sq.h).toBeLessThan(cfg.maxHeight)
+          expect(Math.abs(p.centre[0] - cx) + bounds.hx).toBeLessThanOrEqual(0.48 + 1e-6)
+          expect(Math.abs(p.centre[2] - cz) + bounds.hz).toBeLessThanOrEqual(0.48 + 1e-6)
+        }
+        expect(tiltedPetals).toBeGreaterThan(petals.length * 0.7)
+
+        const stems = sqSpecs.filter((s) => s.part === 'flower-stem' && s.shape === 'tube')
+        expect(stems.length).toBeGreaterThanOrEqual(4)
+        for (const stem of stems) {
+          expect(stem.color).toBeDefined()
+          expect(stem.color![1]).toBeGreaterThan(stem.color![2])
+        }
+
+        const pebbles = sqSpecs.filter(
+          (s) => s.part === 'offering-pebble' && s.shape === 'ellipsoid' && s.material === 'stoneCut',
+        )
+        const coins = sqSpecs.filter(
+          (s) => s.part === 'offering-coin' && s.shape === 'cylinder' && s.material === 'brass',
+        )
+        const beadStrings = sqSpecs.filter((s) => s.part === 'offering-bead-string' && s.shape === 'tube')
+        const beads = sqSpecs.filter((s) => s.part === 'offering-bead' && s.shape === 'ellipsoid')
+        expect(pebbles.length).toBeGreaterThanOrEqual(2)
+        expect(coins.length).toBeGreaterThanOrEqual(2)
+        expect(beadStrings).toHaveLength(1)
+        expect(beads.length).toBeGreaterThanOrEqual(3)
+        expect(pebbles.length + coins.length + beadStrings.length).toBe(cfg.offerings)
+
+        for (const spec of sqSpecs) {
+          if (spec.shape === 'hexPrism' || spec.shape === 'cylinder') {
+            const [hx, hy, hz] = prismRotatedHalfExtents(spec)
+            expect(spec.centre[1] - hy).toBeGreaterThanOrEqual(sq.h - 0.01)
+            expect(spec.centre[1] + hy - sq.h).toBeLessThan(cfg.maxHeight)
+            expect(Math.abs(spec.centre[0] - cx) + hx).toBeLessThanOrEqual(0.48 + 1e-6)
+            expect(Math.abs(spec.centre[2] - cz) + hz).toBeLessThanOrEqual(0.48 + 1e-6)
+          }
+        }
+      }
+    }
+
+    // Hex stones repeat every 60 degrees, so yaws span about +-30 degrees; require most of that range.
+    expect(Math.max(...yaws) - Math.min(...yaws)).toBeGreaterThan(Math.PI / 4)
+  })
+
   it('flickers shrine candle light and flames deterministically within bounds and returns false without a shrine', () => {
     const cfg = map3dData.props['shrine-to-thils']
     const { look, plan } = makePropsRoom(137, ['shrine-to-thils'])
