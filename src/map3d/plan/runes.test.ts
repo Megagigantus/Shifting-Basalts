@@ -134,4 +134,48 @@ describe('runes & lintel inscriptions', () => {
     expect(runesText).not.toMatch(bannedMath)
     expect(runesText).not.toMatch(/concepts\/|['"]three(?:\/[^'"]*)?['"]|['"]react['"]|['"]react-dom['"]/)
   })
+
+  it('gives all 26 letter glyphs distinct normalized stroke sets', () => {
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
+    const seen = new Map<string, string>()
+    for (const ch of letters) {
+      const strokes = RUNES.glyphs[ch]
+      expect(strokes, `missing glyph for "${ch}"`).toBeDefined()
+      const key = canonicalGlyph(strokes)
+      const prev = seen.get(key)
+      expect(prev, `letter "${ch}" duplicates "${prev}"`).toBeUndefined()
+      seen.set(key, ch)
+    }
+    expect(seen.size).toBe(26)
+  })
+
+  it('builds every letter glyph on a vertical stave at x = 2 at least 5 units tall', () => {
+    for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+      const strokes = RUNES.glyphs[ch]
+      const hasStave = strokes.some(([x0, y0, x1, y1]) => x0 === 2 && x1 === 2 && Math.abs(y1 - y0) >= 5)
+      expect(hasStave, `letter "${ch}" needs a vertical stave at x = 2 at least 5 units tall`).toBe(true)
+    }
+  })
+
+  it('includes at least one diagonal stroke in every letter glyph', () => {
+    for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+      const strokes = RUNES.glyphs[ch]
+      const hasDiagonal = strokes.some(([x0, y0, x1, y1]) => x0 !== x1 && y0 !== y1)
+      expect(hasDiagonal, `letter "${ch}" needs at least one diagonal stroke`).toBe(true)
+    }
+  })
+
+  it('avoids parallel tall verticals and long horizontal strokes in every letter glyph', () => {
+    for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+      const strokes = RUNES.glyphs[ch]
+      const tallVerticalXs = new Set<number>()
+      for (const [x0, y0, x1, y1] of strokes) {
+        if (x0 === x1 && Math.abs(y1 - y0) >= 4) tallVerticalXs.add(x0)
+        if (y0 === y1) {
+          expect(Math.abs(x1 - x0), `letter "${ch}" has horizontal stroke longer than 2 units`).toBeLessThanOrEqual(2)
+        }
+      }
+      expect(tallVerticalXs.size, `letter "${ch}" has two tall vertical strokes at different x`).toBeLessThanOrEqual(1)
+    }
+  })
 })
