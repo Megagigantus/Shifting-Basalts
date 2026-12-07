@@ -437,14 +437,17 @@
   "shafts": {
     "_note": "Raking overhead light shafts and dust motes (proposed; easy to tune). Units: 1 = one 5 ft square; colour sRGB 0 to 1.",
     "maxShafts": 3,
-    "radius": [0.7, 1.1],
+    "radius": [0.4, 0.65],
     "length": 7,
-    "color": [1.0, 0.9, 0.74],
-    "opacity": 0.028,
-    "edgeSoftness": 0.6,
+    "tiltDeg": 25,
+    "color": [1.0, 0.95, 0.87],
+    "opacity": 0.065,
+    "edgeSoftness": 1.4,
+    "footFade": 0.25,
     "topFade": 0.6,
     "floorPool": 0.06,
     "minSpacing": 3,
+    "wallClearance": 2,
     "dust": { "perShaft": 35, "size": 0.035, "brightness": 0.25, "drift": 0.06, "sway": 0.08 }
   },
   "atmosphere": {

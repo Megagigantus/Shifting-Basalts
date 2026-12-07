@@ -1012,6 +1012,15 @@ if (!extra.shafts || typeof extra.shafts !== 'object' || Array.isArray(extra.sha
     const val = s[key]
     if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json shafts.${key}: must be a number > 0`)
   }
+  if (!isFiniteNum(s.tiltDeg) || s.tiltDeg < 0 || s.tiltDeg >= 90) {
+    fail('map-3d.json shafts.tiltDeg: must be a number from 0 to < 90')
+  }
+  if (!isFiniteNum(s.footFade) || s.footFade <= 0 || s.footFade > 1) {
+    fail('map-3d.json shafts.footFade: must be a number > 0 and <= 1')
+  }
+  if (!Number.isInteger(s.wallClearance) || (s.wallClearance as number) < 0) {
+    fail('map-3d.json shafts.wallClearance: must be a whole number >= 0')
+  }
   for (const key of ['opacity', 'floorPool']) {
     const val = s[key]
     if (!isFiniteNum(val) || val < 0) fail(`map-3d.json shafts.${key}: must be a number >= 0`)
