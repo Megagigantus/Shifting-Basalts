@@ -200,7 +200,7 @@ describe('Standees', () => {
       (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
     )!
     expect(floorMesh).toBeDefined()
-    expect(floorMesh.userData.noGBuffer).toBe(true)
+    expect(floorMesh.userData.noGBuffer).not.toBe(true)
     expect(floorMesh.castShadow).toBe(false)
     expect(floorMesh.receiveShadow).toBe(true)
     const floorMat = floorMesh.material as THREE.MeshStandardMaterial

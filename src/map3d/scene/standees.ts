@@ -274,7 +274,8 @@ export class Standees {
         mesh.scale.set(quadW, 1, quadH)
         mesh.receiveShadow = true
         mesh.castShadow = false
-        mesh.userData.noGBuffer = true
+        // Decals write to the G-buffer so ambient occlusion sees a flat surface here, not the floor crevices beneath them.
+        mesh.userData.noGBuffer = false
         this.group.add(mesh)
       } else {
         const cardMat = getCardMat(spec.id)
