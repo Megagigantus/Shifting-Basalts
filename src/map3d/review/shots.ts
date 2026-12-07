@@ -32,6 +32,8 @@ export const REVIEW_SHOTS: ReviewShot[] = [
     refs: ['shapes/column-forest.webp', 'maps/column-forest.webp', 'shapes/twisted-vault.webp'],
     room: { seed: 101, floor: 1, shape: 'column-forest', size: 'medium', elevation: 1, lighting: 'dim-seam-light', terrain: [] },
     camera: 'play',
+    // P1f: tighter than the play preset so the room fills the frame and the dark rubble outside is cropped.
+    pose: { pos: [0, 13.2, 9.2], target: [0, 0.4, -0.4], fov: 34 },
   },
   {
     id: 'r2',
@@ -39,6 +41,8 @@ export const REVIEW_SHOTS: ReviewShot[] = [
     refs: ['shapes/split-chamber.webp', 'maps/split-chamber.webp'],
     room: { seed: 202, floor: 1, shape: 'split-chamber', size: 'medium', elevation: 1, lighting: 'bright-rune-light', terrain: [] },
     camera: 'top',
+    // P1f: closer than the top preset so the room fills the frame; outer walls touch the frame edge.
+    pose: { pos: [0.02, 23.5, 0], target: [0, 0, 0], fov: 24 },
   },
   {
     id: 'r3',
@@ -55,6 +59,8 @@ export const REVIEW_SHOTS: ReviewShot[] = [
     refs: ['objects/pit.webp', 'shapes/ring.webp', 'shapes/column-forest.webp'],
     room: { seed: 404, floor: 1, shape: 'column-forest', size: 'large', elevation: 4, lighting: 'dim-seam-light', terrain: [] },
     camera: 'play',
+    // P1f: tighter than the play preset so the room and pit fill the frame and the rubble outside is cropped.
+    pose: { pos: [0, 18.4, 13.4], target: [0, 0.3, 0.4], fov: 34 },
   },
   {
     id: 'r5',
