@@ -96,11 +96,12 @@ describe('columnFaces', () => {
     const segs = Math.max(1, Math.floor(FACES.ringSegments))
 
     const rimVar = FACES.rimVariation ?? 0.1
+    const edgeVar = FACES.edgeVariation ?? 0
     for (let i = 0; i < stone.cells.length; i++) {
       const f = noChips[i]
       for (const v of f.ring) {
-        expect(v.drop).toBeLessThanOrEqual(f.drop * (1 + rimVar) + 1e-9)
-        expect(v.drop).toBeGreaterThanOrEqual(f.drop * (1 - rimVar) - 1e-9)
+        expect(v.drop).toBeLessThanOrEqual(f.drop * (1 + rimVar) * (1 + edgeVar) + 1e-9)
+        expect(v.drop).toBeGreaterThanOrEqual(f.drop * (1 - rimVar) * (1 - edgeVar) - 1e-9)
       }
     }
 
@@ -146,5 +147,42 @@ describe('columnFaces', () => {
     expect(facesText).not.toMatch(bannedMath)
     expect(fieldText).not.toMatch(bannedMath)
     expect(facesText).not.toMatch(/concepts\/|['"]three['"]|['"]react['"]|['"]react-dom['"]/)
+  })
+
+  it('varies ring insets between edges when edgeVariation > 0 within the max-inset cap and computes deterministic wear in wearRange', () => {
+    const cfg = { ...FACES, rimVariation: 0, edgeVariation: 0.5, wearRange: [0.25, 1.2] as [number, number] }
+    const facesA = columnFaces(stone.cells, walk, cfg, false)
+    const facesB = columnFaces(stone.cells, walk, cfg, false)
+    const segs = Math.max(1, Math.floor(cfg.ringSegments))
+
+    let variedColumns = 0
+    for (let i = 0; i < stone.cells.length; i++) {
+      const c = stone.cells[i]
+      const f = facesA[i]
+      expect(f.wear).toBe(facesB[i].wear)
+      expect(f.wear).toBeGreaterThanOrEqual(cfg.wearRange[0] - 1e-9)
+      expect(f.wear).toBeLessThanOrEqual(cfg.wearRange[1] + 1e-9)
+
+      const m = c.poly.length
+      if (m < 3) continue
+      let minInset = Infinity
+      let maxInset = -Infinity
+      for (let k = 0; k < m; k++) {
+        const ri = k * segs + (segs > 1 ? 1 : 0)
+        const v = f.ring[ri]
+        if (v.inset < minInset) minInset = v.inset
+        if (v.inset > maxInset) maxInset = v.inset
+      }
+      if (maxInset - minInset > 1e-6) variedColumns++
+
+      for (const v of f.ring) {
+        const dx = v.x - c.x
+        const dz = v.z - c.z
+        const r = Math.sqrt(dx * dx + dz * dz)
+        expect(v.inset).toBeGreaterThanOrEqual(0)
+        expect(v.inset).toBeLessThanOrEqual(r * 0.22 + 1e-9)
+      }
+    }
+    expect(variedColumns).toBeGreaterThan(0)
   })
 })

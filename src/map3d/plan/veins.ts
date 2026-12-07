@@ -16,6 +16,7 @@ export interface GoldConfig {
   branchLength: [number, number]
   branchAngleDeg: [number, number]
   width: number
+  widthVariation: number
   branchWidth: number
   color: [number, number, number]
   restGlow: number
@@ -452,8 +453,8 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
 
 /**
  * Rasterises a 2D unsigned-byte distance field for the vein segments over [-extent, +extent]^2.
- * Each texel stores the distance from its centre to the nearest segment edge (clamped at 0),
- * mapped linearly so 0 -> 0 and `cfg.halo` or more -> 255.
+ * Each texel stores the distance from its centre to the nearest segment centreline offset by
+ * `cfg.width - seg.w` (clamped to [0, cfg.halo]), mapped linearly so 0 -> 0 and `cfg.halo` -> 255.
  */
 export function veinDistanceField(
   segments: VeinSegment[],
@@ -477,7 +478,8 @@ export function veinDistanceField(
 
   for (let si = 0; si < segments.length; si++) {
     const seg = segments[si]
-    const pad = halo + seg.w
+    const widthOffset = cfg.width - seg.w
+    const pad = halo + Math.max(0, -widthOffset)
     const minX = Math.min(seg.x0, seg.x1) - pad
     const maxX = Math.max(seg.x0, seg.x1) + pad
     const minZ = Math.min(seg.z0, seg.z1) - pad
@@ -505,7 +507,7 @@ export function veinDistanceField(
         else if (t > 1) t = 1
         const cx = px - t * dx
         const cz = pz - t * dz
-        const d = Math.sqrt(cx * cx + cz * cz) - seg.w
+        const d = Math.sqrt(cx * cx + cz * cz) + widthOffset
         if (d < halo) {
           const val = d <= 0 ? 0 : Math.min(255, Math.round(d * invHalo))
           const idx = row + ix

@@ -257,16 +257,18 @@ describe('veinNetwork & veinDistanceField', () => {
     expect(df.data.length).toBe(GOLD.textureSize * GOLD.textureSize)
 
     const span = df.extent * 2
-    let zeroCount = 0
+    const texel = span / df.size
+    let nearCount = 0
     for (const s of segs) {
       const mx = (s.x0 + s.x1) * 0.5
       const mz = (s.z0 + s.z1) * 0.5
       const ix = Math.max(0, Math.min(df.size - 1, Math.floor(((mx + df.extent) / span) * df.size)))
       const iz = Math.max(0, Math.min(df.size - 1, Math.floor(((mz + df.extent) / span) * df.size)))
-      expect(df.data[iz * df.size + ix]).toBe(0)
-      zeroCount++
+      const maxExpected = Math.ceil((GOLD.width - s.w + texel) * (255 / GOLD.halo)) + 1
+      expect(df.data[iz * df.size + ix]).toBeLessThanOrEqual(maxExpected)
+      nearCount++
     }
-    expect(zeroCount).toBeGreaterThan(0)
+    expect(nearCount).toBeGreaterThan(0)
 
     let farCount = 0
     for (let i = 0; i < df.data.length; i += 257) {
@@ -276,6 +278,36 @@ describe('veinNetwork & veinDistanceField', () => {
 
     const empty = veinDistanceField([], mediumForest.plan.n, { ...GOLD, textureSize: 64 })
     expect(empty.data.every((v) => v === 255)).toBe(true)
+  })
+
+  it('stores 0 on a main-width centerline and (width - branchWidth) * 255 / halo on a narrower branch centerline', () => {
+    const cfg = { ...GOLD, textureSize: 256 }
+    const n = 8
+    const extent = n * 0.5 + cfg.margin
+    const span = extent * 2
+    const texel = span / cfg.textureSize
+
+    const mainIx = 80
+    const mainIz = 128
+    const mainX = -extent + (mainIx + 0.5) * texel
+    const mainZ = -extent + (mainIz + 0.5) * texel
+
+    const branchIx = 176
+    const branchIz = 128
+    const branchX = -extent + (branchIx + 0.5) * texel
+    const branchZ = -extent + (branchIz + 0.5) * texel
+
+    const segs: VeinSegment[] = [
+      { x0: mainX - 0.5, z0: mainZ, x1: mainX + 0.5, z1: mainZ, w: cfg.width },
+      { x0: branchX - 0.5, z0: branchZ, x1: branchX + 0.5, z1: branchZ, w: cfg.branchWidth },
+    ]
+    const df = veinDistanceField(segs, n, cfg)
+
+    expect(df.data[mainIz * df.size + mainIx]).toBe(0)
+    const branchVal = df.data[branchIz * df.size + branchIx]
+    const expected = ((cfg.width - cfg.branchWidth) * 255) / cfg.halo
+    expect(branchVal).toBeGreaterThan(0)
+    expect(Math.abs(branchVal - expected)).toBeLessThanOrEqual(1)
   })
 
   it('contains no banned Math calls or rendering imports in veins.ts', () => {

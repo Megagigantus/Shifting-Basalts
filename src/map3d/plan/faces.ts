@@ -26,6 +26,12 @@ export interface FacesConfig {
   edgeWear: number
   /** Top mottling strength (soft blotches, as in the painted pavers). */
   mottle: number
+  hueMottle?: number
+  edgeVariation?: number
+  wearRange?: [number, number]
+  topCrackChance?: number
+  secondCrackChance?: number
+  sideGrit?: number
   topColor: [number, number, number]
   sideColor: [number, number, number]
   outsideColor: [number, number, number]
@@ -47,6 +53,7 @@ export interface ColumnFace {
   tilt: [number, number]
   lean: [number, number]
   tone: number
+  wear: number
   ring: RingVertex[]
 }
 
@@ -141,6 +148,8 @@ export function columnFaces(
 ): ColumnFace[] {
   const segs = Math.max(1, Math.floor(cfg.ringSegments))
   const rimVar = cfg.rimVariation ?? 0.1
+  const edgeVar = cfg.edgeVariation ?? 0
+  const wearRange = cfg.wearRange ?? [1, 1]
   const tonesById = new Map<number, number>()
   const out: ColumnFace[] = new Array(cells.length)
 
@@ -168,6 +177,7 @@ export function columnFaces(
     }
     const tone = pickTone(salt, nbTones, cfg.toneRange, cfg.toneMinStep)
     tonesById.set(c.i, tone)
+    const wear = lerp(wearRange[0], wearRange[1], hashU(salt, 7))
 
     const m = c.poly.length
     const ring: RingVertex[] = []
@@ -180,16 +190,23 @@ export function columnFaces(
         rawInset[ri] = hashU(salt, 200 + ri * 2) * 2 - 1
         rawDrop[ri] = hashU(salt, 200 + ri * 2 + 1) * 2 - 1
       }
+      const edgeFactor: number[] = new Array(m)
+      for (let k = 0; k < m; k++) {
+        edgeFactor[k] = 1 + (hashU(salt, 600 + k) * 2 - 1) * edgeVar
+      }
       for (let k = 0; k < m; k++) {
         const [ax, az] = side[k]
         const [bx, bz] = side[(k + 1) % m]
+        const prevEf = edgeFactor[(k - 1 + m) % m]
+        const curEf = edgeFactor[k]
         for (let s = 0; s < segs; s++) {
           const t = s / segs
           const ri = k * segs + s
           const prev = (ri - 1 + ringLen) % ringLen
           const next = (ri + 1) % ringLen
-          const insetVar = 1 + ((rawInset[prev] + rawInset[ri] + rawInset[next]) / 3) * rimVar
-          const dropVar = 1 + ((rawDrop[prev] + rawDrop[ri] + rawDrop[next]) / 3) * rimVar
+          const ef = s === 0 ? (prevEf + curEf) * 0.5 : curEf
+          const insetVar = (1 + ((rawInset[prev] + rawInset[ri] + rawInset[next]) / 3) * rimVar) * ef
+          const dropVar = (1 + ((rawDrop[prev] + rawDrop[ri] + rawDrop[next]) / 3) * rimVar) * ef
           ring.push({
             x: ax + (bx - ax) * t,
             z: az + (bz - az) * t,
@@ -228,7 +245,7 @@ export function columnFaces(
       }
     }
 
-    out[idx] = { chamfer, drop, tilt, lean, tone, ring }
+    out[idx] = { chamfer, drop, tilt, lean, tone, wear, ring }
   }
 
   return out

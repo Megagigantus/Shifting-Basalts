@@ -712,12 +712,26 @@ if (!faces || typeof faces !== 'object') {
     const r = faces[key] as number[]
     if (Array.isArray(r) && r[0] < 0) fail(`map-3d.json faces.${key}: values must be >= 0`)
   }
+  checkRange('map-3d.json faces.wearRange', faces.wearRange)
+  const wearRange = faces.wearRange as number[]
+  if (Array.isArray(wearRange) && wearRange.length === 2 && (wearRange[0] < 0 || wearRange[1] > 3)) {
+    fail('map-3d.json faces.wearRange: values must be from 0 to 3')
+  }
   if (!Number.isInteger(faces.ringSegments) || (faces.ringSegments as number) < 1 || (faces.ringSegments as number) > 4) {
     fail('map-3d.json faces.ringSegments: must be a whole number from 1 to 4')
   }
-  for (const key of ['chipChance', 'floorChipChance']) {
+  for (const key of ['chipChance', 'floorChipChance', 'topCrackChance', 'secondCrackChance']) {
     const v = faces[key]
     if (!isFiniteNum(v) || v < 0 || v > 1) fail(`map-3d.json faces.${key}: must be a number from 0 to 1`)
+  }
+  if (!isFiniteNum(faces.hueMottle) || faces.hueMottle < 0 || faces.hueMottle > 0.5) {
+    fail('map-3d.json faces.hueMottle: must be a number from 0 to 0.5')
+  }
+  if (!isFiniteNum(faces.edgeVariation) || faces.edgeVariation < 0 || faces.edgeVariation > 0.9) {
+    fail('map-3d.json faces.edgeVariation: must be a number from 0 to 0.9')
+  }
+  if (!isFiniteNum(faces.sideGrit) || faces.sideGrit < 0 || faces.sideGrit > 2) {
+    fail('map-3d.json faces.sideGrit: must be a number from 0 to 2')
   }
   for (const key of ['rimVariation', 'topTilt', 'floorTilt', 'lean', 'toneRange', 'toneMinStep', 'lowerDarken', 'banding', 'grit', 'fracture', 'edgeWear', 'outsideFade', 'mottle']) {
     const v = faces[key]
@@ -760,6 +774,9 @@ if (!extra.gold || typeof extra.gold !== 'object') {
   }
   for (const key of ['step', 'width', 'branchWidth']) {
     if (!isFiniteNum(g[key]) || (g[key] as number) <= 0) fail(`map-3d.json gold.${key}: must be a number > 0`)
+  }
+  if (!isFiniteNum(g.widthVariation) || (g.widthVariation as number) < 0 || (g.widthVariation as number) > 0.9) {
+    fail('map-3d.json gold.widthVariation: must be a number from 0 to 0.9')
   }
   if (![512, 1024, 2048, 4096].includes(g.textureSize as number)) fail('map-3d.json gold.textureSize: must be 512, 1024, 2048 or 4096')
   checkColor('map-3d.json gold.color', g.color)
