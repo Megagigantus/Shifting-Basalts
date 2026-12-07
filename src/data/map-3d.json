@@ -438,7 +438,7 @@
       "exposure": 0.88,
       "uplight": 0,
       "uplightColor": [1, 0.72, 0.3],
-      "uplightHeight": 1.4
+      "uplightHeight": 0.9
     },
     "rooms": {
       "dim-seam-light": {
@@ -464,7 +464,7 @@
         "keyIntensity": 0.8,
         "hemiGround": [0.541, 0.353, 0.094],
         "seam": 2.4,
-        "uplight": 1.6
+        "uplight": 1.1
       }
     }
   }

@@ -39,6 +39,9 @@ export interface RoomLighting {
   rimIntensity: number
   seam: number
   exposure: number
+  uplight: number
+  uplightColor: RgbColor
+  uplightHeight: number
   flicker?: FlickerConfig
 }
 
@@ -217,6 +220,9 @@ export class Stage {
     uHalf: THREE.IUniform<number>
     uVein: THREE.IUniform<number>
     uSeam: THREE.IUniform<number>
+    uUplight: THREE.IUniform<number>
+    uUplightColor: THREE.IUniform<THREE.Vector3>
+    uUplightHeight: THREE.IUniform<number>
   }
 
   private quality: QualityLevel
@@ -302,6 +308,9 @@ export class Stage {
       uHalf: { value: 0 },
       uVein: { value: 1 },
       uSeam: { value: 0 },
+      uUplight: { value: 0 },
+      uUplightColor: { value: new THREE.Vector3() },
+      uUplightHeight: { value: 1.4 },
     }
     this.applyLightingValues(this.lighting, this.currentMultiplier)
 
@@ -723,6 +732,15 @@ export class Stage {
 
     this.rim.color.setRGB(lighting.rimColor[0], lighting.rimColor[1], lighting.rimColor[2], THREE.SRGBColorSpace)
 
+    const uplightColor = new THREE.Color().setRGB(
+      lighting.uplightColor[0],
+      lighting.uplightColor[1],
+      lighting.uplightColor[2],
+      THREE.SRGBColorSpace,
+    )
+    this.uniforms.uUplightColor.value.set(uplightColor.r, uplightColor.g, uplightColor.b)
+    this.uniforms.uUplightHeight.value = lighting.uplightHeight
+
     this.renderer.toneMappingExposure = lighting.exposure
     this.applyLightingMultiplier(mult)
   }
@@ -732,6 +750,7 @@ export class Stage {
     this.hemi.intensity = this.lighting.hemiIntensity * mult
     this.rim.intensity = this.lighting.rimIntensity * mult
     this.uniforms.uSeam.value = this.lighting.seam * mult
+    this.uniforms.uUplight.value = this.lighting.uplight * mult
   }
 
   private updateFlicker(): void {

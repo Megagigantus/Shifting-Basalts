@@ -71,6 +71,32 @@ describe('lightingFor', () => {
       expect(cfg.keyPosition).toHaveLength(3)
     }
   })
+
+  it('resolves uplight defaults and golden-light override for every lighting preset', () => {
+    const def = lightingFor('unknown')
+    expect(def.uplight).toBe(0)
+    expect(def.uplightColor).toEqual([1, 0.72, 0.3])
+    expect(def.uplightHeight).toBe(1.4)
+
+    const golden = lightingFor('golden-light')
+    expect(golden.uplight).toBeGreaterThan(0)
+    expect(golden.uplightColor).toEqual(def.uplightColor)
+    expect(golden.uplightHeight).toBe(def.uplightHeight)
+
+    const allIds = [
+      'unknown',
+      ...Object.keys(map3dData.lighting.rooms),
+      ...roomLayouts.lighting.map((l) => l.id),
+      roomLayouts.floor4GoldenLight.id,
+    ]
+    for (const id of allIds) {
+      const cfg = lightingFor(id)
+      expect(typeof cfg.uplight).toBe('number')
+      expect(cfg.uplight).toBeGreaterThanOrEqual(0)
+      expect(cfg.uplightColor).toHaveLength(3)
+      expect(cfg.uplightHeight).toBeGreaterThan(0)
+    }
+  })
 })
 
 describe('flickerMultiplier', () => {

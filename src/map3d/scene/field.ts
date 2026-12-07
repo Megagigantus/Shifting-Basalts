@@ -273,14 +273,14 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v6-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v7-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
 uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uSideGrit, uFracture, uEdgeWear, uOutsideFade, uMottle, uHueMottle, uTopCrackChance, uSecondCrackChance;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldWidthVar, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
-uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength;
-uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor, uHazeColor;
+uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength, uUplight, uUplightHeight;
+uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor, uHazeColor, uUplightColor;
 uniform sampler2D uVeinTex;
 uniform vec4 uDark[4];
 varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz;
@@ -438,6 +438,11 @@ float topChordDist(vec2 tp, float s) {
   col *= mix(1.0, vB.x, isTop + isCham * 0.7);
   float foot = 1.0 - smoothstep(0.0, max(uContactHeight, 1e-4), vWp.y - vC.x);
   col *= 1.0 - uContactStrength * foot * (1.0 - voidFadeF) * isSide;
+  // Golden uplight rising from the cracks on side faces, plus faint grout glow on tops.
+  float rise = clamp(1.0 - smoothstep(0.0, max(uUplightHeight, 1e-4), vWp.y - vC.x), 0.0, 1.0);
+  col *= mix(vec3(1.0), uUplightColor + vec3(0.5), rise * clamp(uUplight, 0.0, 1.0) * 0.25 * isSide * (1.0 - outFade) * (1.0 - voidFadeF));
+  veinEmF += col * uUplightColor * uUplight * rise * rise * 1.2 * (1.0 - voidFadeF) * isSide;
+  veinEmF += uUplightColor * uUplight * 0.04 * groutF * (isTop + isCham) * (1.0 - wallF);
   float rimD = length(vWp.xz - vCtr);
 #ifdef DETAIL_GOLD
   vec2 veinXz = vWp.xz;
@@ -584,6 +589,9 @@ export class ColumnField {
     this.texVein.needsUpdate = true
 
     const fieldUniforms: Record<string, THREE.IUniform> = {
+      uUplight: { value: 0 },
+      uUplightColor: { value: new THREE.Vector3(1, 0.48, 0.07) },
+      uUplightHeight: { value: 1.4 },
       ...uniforms,
       uCellA: { value: this.texA },
       uCellB: { value: this.texB },
