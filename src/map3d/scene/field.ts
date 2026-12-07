@@ -27,6 +27,21 @@ export function voidLine(plan: Stone['plan']): number {
   return min === Infinity ? 0 : min
 }
 
+/** Lowest walkable non-drop height above a pit or catwalk drop, or null when no drop sits below it. */
+export function pitRimLine(plan: Stone['plan']): number | null {
+  let hasDrop = false
+  let minNonDrop = Infinity
+  for (const s of plan.sq) {
+    if (s.kind === 'drop') {
+      hasDrop = true
+    } else if (s.kind === 'floor' || s.kind === 'door' || s.kind === 'entry') {
+      if (s.h < minNonDrop) minNonDrop = s.h
+    }
+  }
+  if (!hasDrop || minNonDrop === Infinity) return null
+  return minNonDrop > voidLine(plan) ? minNonDrop : null
+}
+
 const DEFAULT_DETAIL: QualitySettings['detail'] = {
   surface: true,
   chips: true,
@@ -277,13 +292,14 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v11-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v12-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.fragmentShader =
       /* glsl */ `
 uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uSideGrit, uFracture, uEdgeWear, uOutsideFade, uMottle, uHueMottle, uTopCrackChance, uSecondCrackChance;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldWidthVar, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
 uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength, uUplight, uUplightHeight;
+uniform float uPitRimLine, uPitActive, uPitVisibleDepth, uPitFadeDepth, uPitWallHaze, uPitFloorHaze, uPitGridKeep;
 uniform float uIslandStart, uIslandFade;
 uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor, uHazeColor, uUplightColor, uIslandColor;
 uniform sampler2D uVeinTex;
@@ -291,7 +307,7 @@ uniform vec4 uDark[DARK_MAX];
 uniform int uDarkCount;
 uniform float uDarkStone, uDarkGridKeep, uDarkEdge;
 varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz;
-float veinLineF; float veinSpecF; float groutF; vec3 veinEmF; float voidFadeF; float voidBlackF;
+float veinLineF; float veinSpecF; float groutF; vec3 veinEmF; float voidFadeF; float voidBlackF; float pitHazeF;
 ${NOISE_GLSL}
 #ifdef DETAIL_SURFACE
 vec3 triWeights(vec3 n) {
@@ -475,6 +491,16 @@ float topChordDist(vec2 tp, float s) {
   float goldEmScale = mix(1.0, 0.3, wallF);
   veinEmF += uGoldColor * (veinLineF * (uGoldRestGlow * uSeam * 0.3 + uPulse * uGoldFlareGlow) + vHalo) * goldEmScale;
 #endif
+  // Pit depth haze: walls sink into dark navy haze below the rim; drop floors stay dimly visible.
+  float pitBelow = uPitRimLine - vWp.y;
+  float pitWallRamp = smoothstep(uPitVisibleDepth, uPitVisibleDepth + max(uPitFadeDepth, 1e-4), pitBelow);
+  float isDrop = step(0.5, vC.y);
+  float pitWallF = uPitActive * (1.0 - isTop) * pitWallRamp * uPitWallHaze;
+  float pitFloorF = uPitActive * isTop * isDrop * step(0.0, pitBelow) * uPitFloorHaze;
+  pitHazeF = max(pitWallF, pitFloorF);
+  col = mix(col, uHazeColor, pitHazeF);
+  veinEmF *= 1.0 - pitHazeF;
+  veinSpecF *= 1.0 - pitHazeF;
   // Magical darkness: inside a patch, light simply stops.
   float inside = 0.0;
   vec2 darkFw = max(fwidth(vWp.xz), vec2(1e-4));
@@ -495,7 +521,8 @@ float topChordDist(vec2 tp, float s) {
   vec2 g = abs(fract(vWp.xz + 0.5 + uHalf) - 0.5);
   vec2 gw = fwidth(vWp.xz) * 1.1;
   float gl = max(1.0 - smoothstep(0.012, 0.012 + gw.x, g.x), 1.0 - smoothstep(0.012, 0.012 + gw.y, g.y));
-  float gridA = gl * (isTop + isCham * 0.6) * uGrid * floorF * (1.0 - outFade) * mix(1.0, uDarkGridKeep, inside);
+  float pitGridScale = mix(1.0, max(1.0 - pitHazeF, uPitGridKeep), uPitActive * isDrop * step(0.0, pitBelow));
+  float gridA = gl * (isTop + isCham * 0.6) * uGrid * floorF * (1.0 - outFade) * mix(1.0, uDarkGridKeep, inside) * pitGridScale;
   col = mix(col, vec3(0.92, 0.88, 0.74), gridA * 0.11);
   veinEmF += vec3(0.4, 0.35, 0.25) * gridA * 0.02;
   // Highlight (route, telegraph): a warm rim on the top.
@@ -509,11 +536,11 @@ float topChordDist(vec2 tp, float s) {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, max(max(inside, outFade), voidFadeF));',
+          '#include <roughnessmap_fragment>\nroughnessFactor = 0.9; roughnessFactor = mix(roughnessFactor, 0.78, step(0.95, vNo.y) * (1.0 - step(1.5, vB.w))); roughnessFactor = mix(roughnessFactor, 0.7, step(0.08, vNo.y) * (1.0 - step(0.95, vNo.y))); roughnessFactor = mix(roughnessFactor, 0.38, vB.z * step(0.95, vNo.y)); roughnessFactor = mix(roughnessFactor, 0.95, groutF); roughnessFactor = mix(roughnessFactor, 0.32, veinSpecF); roughnessFactor = mix(roughnessFactor, 1.0, max(max(max(inside, outFade), voidFadeF), pitHazeF));',
         )
         .replace(
           '#include <metalnessmap_fragment>',
-          '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.9, veinSpecF) * (1.0 - voidFadeF);',
+          '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.9, veinSpecF) * (1.0 - voidFadeF) * (1.0 - pitHazeF);',
         )
         .replace(
           '#include <emissivemap_fragment>',
@@ -618,6 +645,7 @@ export class ColumnField {
       ATMOSPHERE.islandColor[2],
       THREE.SRGBColorSpace,
     )
+    const rimLine = pitRimLine(stone.plan)
     const fieldUniforms: Record<string, THREE.IUniform> = {
       uUplight: { value: 0 },
       uUplightColor: { value: new THREE.Vector3(1, 0.48, 0.07) },
@@ -643,6 +671,13 @@ export class ColumnField {
       uHazeShare: { value: VOID.hazeShare },
       uContactHeight: { value: VOID.contactHeight },
       uContactStrength: { value: VOID.contactStrength },
+      uPitRimLine: { value: rimLine ?? 0 },
+      uPitActive: { value: rimLine !== null ? 1 : 0 },
+      uPitVisibleDepth: { value: VOID.pitVisibleDepth },
+      uPitFadeDepth: { value: VOID.pitFadeDepth },
+      uPitWallHaze: { value: VOID.pitWallHaze },
+      uPitFloorHaze: { value: VOID.pitFloorHaze },
+      uPitGridKeep: { value: VOID.pitGridKeep },
       uLowerDarken: { value: FACES.lowerDarken },
       uBanding: { value: FACES.banding },
       uMottle: { value: FACES.mottle },
@@ -713,6 +748,7 @@ export class ColumnField {
   private initLook(stone: Stone): void {
     const { n, sq } = stone.plan
     const B = this.dataB
+    const C = this.dataC
     for (const c of stone.cells) {
       const s = c.sx >= 0 && c.sy >= 0 ? sq[c.sy * n + c.sx] : null
       const playable = isPlayableCell(c, stone.plan)
@@ -725,8 +761,10 @@ export class ColumnField {
       B[off + 1] = tint
       B[off + 2] = polish
       B[off + 3] = grid
+      C[off + 1] = s?.kind === 'drop' ? 1 : 0
     }
     this.texB.needsUpdate = true
+    this.texC.needsUpdate = true
   }
 
   private computeAO(): void {

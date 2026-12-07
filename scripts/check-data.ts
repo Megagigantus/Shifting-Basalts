@@ -845,15 +845,17 @@ if (!extra.void || typeof extra.void !== 'object' || Array.isArray(extra.void)) 
   fail('map-3d.json: missing void section')
 } else {
   const v = extra.void
-  for (const key of ['visibleDepth', 'speckSize', 'speckBrightness', 'contactHeight']) {
+  for (const key of ['visibleDepth', 'pitVisibleDepth', 'speckSize', 'speckBrightness', 'contactHeight']) {
     if (!isFiniteNum(v[key]) || (v[key] as number) < 0) {
       fail(`map-3d.json void.${key}: must be a number >= 0`)
     }
   }
-  if (!isFiniteNum(v.fadeDepth) || (v.fadeDepth as number) <= 0) {
-    fail('map-3d.json void.fadeDepth: must be a number > 0')
+  for (const key of ['fadeDepth', 'pitFadeDepth']) {
+    if (!isFiniteNum(v[key]) || (v[key] as number) <= 0) {
+      fail(`map-3d.json void.${key}: must be a number > 0`)
+    }
   }
-  for (const key of ['hazeShare', 'speckDensity', 'contactStrength']) {
+  for (const key of ['hazeShare', 'pitWallHaze', 'pitFloorHaze', 'pitGridKeep', 'speckDensity', 'contactStrength']) {
     if (!isFiniteNum(v[key]) || (v[key] as number) < 0 || (v[key] as number) > 1) {
       fail(`map-3d.json void.${key}: must be a number from 0 to 1`)
     }
