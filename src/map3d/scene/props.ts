@@ -95,13 +95,31 @@ export interface PropSpec {
 type Range = [number, number]
 
 interface BrokenColumnFieldConfig {
+  stumps: Range
+  stumpRadius: Range
+  stumpHeight: Range
+  stumpTilt: number
+  stumpWedges: Range
+  wedgeRadiusScale: Range
+  wedgeHeight: Range
+  wedgeTiltDeg: Range
   drums: Range
   drumRadius: Range
   drumLength: Range
+  drumTiltDeg: Range
+  brokenEndChance: number
+  brokenEndRadiusScale: Range
+  brokenEndLengthScale: Range
+  chunks: Range
+  chunkSize: Range
+  chunkLengthScale: Range
+  chunkTilt: number
   chips: Range
   chipSize: Range
   chipHeightRatio: number
   chipTilt: number
+  spread: number
+  stoneTone: Range
 }
 
 interface CollapsedArchwayConfig {
@@ -161,6 +179,8 @@ interface ShrineToThilsConfig {
   flameGlow: number
   lightIntensity: number
   lightDistance: number
+  flickerAmount: number
+  flickerSpeed: number
   flowers: number
   flowerSize: Range
   flowerColors: RgbColor[]
@@ -288,7 +308,6 @@ const FLOOR_RING_LIFT = map3dData.heights.floorJitter + 0.02
 const MAX_GOLD_GLOW = 0.59
 const DEFAULT_RING_SEGMENTS = 32
 const SQUARE_HALF_LIMIT = 0.495
-const RUBBLE_LIMIT = 0.42
 const ARCH_PIER_OFFSET = 0.36
 const ARCH_PASSAGE_CLEARANCE = 0.21
 
@@ -316,6 +335,7 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   flowerLeaf: RgbColor
   stone: RgbColor
   stoneCut: RgbColor
+  shrineStone: RgbColor
 }
 const WAX_COLOR = PROP_MATERIALS.wax
 const BRASS_COLOR = PROP_MATERIALS.brass
@@ -339,6 +359,7 @@ const ROOT_MAT_COLOR = PROP_MATERIALS.rootMat
 const VINE_COLOR = PROP_MATERIALS.vine
 const FLOWER_LEAF_COLOR = PROP_MATERIALS.flowerLeaf
 const STONE_CUT_COLOR = PROP_MATERIALS.stoneCut
+const SHRINE_STONE_COLOR = PROP_MATERIALS.shrineStone
 const OPENING_COLOR = map3dData.falseWall.openingColor as RgbColor
 
 function pieceSeed(roomSeed: number, id: string, x: number, y: number): number {
@@ -377,6 +398,56 @@ function hexHalfExtents(
   ]
 }
 
+function axialYawDiff(a: number, b: number): number {
+  const d = Math.abs(a - b) % Math.PI
+  return Math.min(d, Math.PI - d)
+}
+
+function pickFallenDrumYaws(count: number, rnd: () => number): number[] {
+  const degToRad = Math.PI / 180
+  const minDiff = 26 * degToRad
+  const crossMin = 12 * degToRad
+
+  for (let attempt = 0; attempt < 64; attempt++) {
+    const yaws: number[] = []
+    let ok = true
+    for (let i = 0; i < count; i++) {
+      let placed = false
+      for (let t = 0; t < 48; t++) {
+        const y = rnd() * Math.PI * 2
+        if (
+          yaws.every((prev) => {
+            const diff = axialYawDiff(y, prev)
+            return diff >= minDiff && Math.abs(diff - Math.PI * 0.5) >= crossMin
+          })
+        ) {
+          yaws.push(y)
+          placed = true
+          break
+        }
+      }
+      if (!placed) {
+        ok = false
+        break
+      }
+    }
+    if (ok) return yaws
+  }
+
+  // Fallback template guarantees >= 28 deg separation and >= 13 deg off right angles.
+  const templateDeg = [0, 28, 56, 133]
+  const base = rnd() * Math.PI * 2
+  const yaws = templateDeg.slice(0, count).map((deg) => {
+    const flip = rnd() < 0.5 ? 0 : Math.PI
+    return (base + deg * degToRad + flip) % (Math.PI * 2)
+  })
+  for (let i = yaws.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1))
+    ;[yaws[i], yaws[j]] = [yaws[j], yaws[i]]
+  }
+  return yaws
+}
+
 function layoutBrokenColumnField(
   cfg: BrokenColumnFieldConfig,
   cx: number,
@@ -386,40 +457,267 @@ function layoutBrokenColumnField(
   rnd: () => number,
   out: PropSpec[],
 ): void {
+  const degToRad = Math.PI / 180
+  const spread = Math.min(cfg.spread, SQUARE_HALF_LIMIT)
+  const maxTop = floorY + 0.342
+  const sinkMax = 0.006
+  const clampVal = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+  const tonedStone = (toneRange: Range): RgbColor => {
+    const tone = randRange(rnd, toneRange)
+    return [
+      clampVal(PROP_MATERIALS.stone[0] * tone, 0, 1),
+      clampVal(PROP_MATERIALS.stone[1] * tone, 0, 1),
+      clampVal(PROP_MATERIALS.stone[2] * tone, 0, 1),
+    ]
+  }
+
+  const obstacles: { x: number; z: number; r: number }[] = []
+  const chipAnchors: { x: number; z: number; minR: number; maxR: number }[] = []
+
+  const minObstacleDist = (px: number, pz: number, rad: number): number => {
+    let best = Infinity
+    for (const obs of obstacles) {
+      const dist = Math.hypot(px - obs.x, pz - obs.z) - (obs.r + rad)
+      if (dist < best) best = dist
+    }
+    return best
+  }
+
+  // Standing hex stumps with jagged fractured-wedge tops.
+  const stumpCount = randInt(rnd, cfg.stumps)
+  const stumpBaseAngle = rnd() * Math.PI * 2
+  for (let i = 0; i < stumpCount; i++) {
+    const r = randRange(rnd, cfg.stumpRadius)
+    const d = r * 2
+    const h = randRange(rnd, cfg.stumpHeight)
+    const yaw = rnd() * Math.PI * 2
+    const rot: [number, number, number] = [
+      (rnd() * 2 - 1) * cfg.stumpTilt,
+      yaw,
+      (rnd() * 2 - 1) * cfg.stumpTilt,
+    ]
+    const [hx, hy, hz] = hexHalfExtents([d, h, d], rot)
+    const limX = Math.max(0, spread - hx)
+    const limZ = Math.max(0, spread - hz)
+
+    const angle =
+      stumpCount === 1
+        ? stumpBaseAngle
+        : stumpBaseAngle + i * Math.PI * (0.85 + rnd() * 0.3)
+    const radialFrac = stumpCount === 1 ? 0.45 + rnd() * 0.4 : 0.55 + rnd() * 0.4
+    const ox = clampVal(Math.cos(angle) * radialFrac * limX, -limX, limX)
+    const oz = clampVal(Math.sin(angle) * radialFrac * limZ, -limZ, limZ)
+    const stumpColor = tonedStone(cfg.stoneTone)
+
+    out.push({
+      id: 'broken-column-field',
+      part: 'stump',
+      shape: 'hexPrism',
+      centre: [cx + ox, floorY + hy, cz + oz],
+      size: [d, h, d],
+      rotation: rot,
+      material: 'basalt',
+      color: stumpColor,
+      square,
+    })
+
+    obstacles.push({ x: ox, z: oz, r })
+    chipAnchors.push({ x: ox, z: oz, minR: r + 0.02, maxR: r + 0.1 })
+
+    const stumpTopY = floorY + hy * 2
+    const wedgeCount = randInt(rnd, cfg.stumpWedges)
+    const baseWedgeAz = rnd() * Math.PI * 2
+    for (let w = 0; w < wedgeCount; w++) {
+      const az = baseWedgeAz + (w / wedgeCount) * Math.PI * 2 + (rnd() - 0.5) * 0.45
+      const wR = r * randRange(rnd, cfg.wedgeRadiusScale)
+      const wD = wR * 2
+      const wH = randRange(rnd, cfg.wedgeHeight)
+      const tiltRad = randRange(rnd, cfg.wedgeTiltDeg) * degToRad
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tiltRad, az, 0, 'YXZ'))
+      const e = new THREE.Euler().setFromQuaternion(q, 'XYZ')
+      const wRot: [number, number, number] = [e.x, e.y, e.z]
+      const [wHx, wHy, wHz] = hexHalfExtents([wD, wH, wD], wRot)
+
+      const offDist = r * (0.2 + rnd() * 0.22)
+      const wLimX = Math.max(0, spread - wHx)
+      const wLimZ = Math.max(0, spread - wHz)
+      const wOx = clampVal(ox + Math.sin(az) * offDist, -wLimX, wLimX)
+      const wOz = clampVal(oz + Math.cos(az) * offDist, -wLimZ, wLimZ)
+      const wY = clampVal(stumpTopY - wHy * 0.1, floorY + wHy, maxTop - wHy)
+
+      out.push({
+        id: 'broken-column-field',
+        part: 'stump-wedge',
+        shape: 'hexPrism',
+        centre: [cx + wOx, wY, cz + wOz],
+        size: [wD, wH, wD],
+        rotation: wRot,
+        material: 'basalt',
+        color: stumpColor,
+        square,
+      })
+    }
+  }
+
+  // Fallen drums at non-cross random angles, slightly tilted, at least one with a broken end.
   const drumCount = randInt(rnd, cfg.drums)
-  const baseSector = rnd() * Math.PI * 2
+  const drumYaws = pickFallenDrumYaws(drumCount, rnd)
+  let brokenEnds = 0
 
   for (let i = 0; i < drumCount; i++) {
     const r = randRange(rnd, cfg.drumRadius)
-    const len = randRange(rnd, cfg.drumLength)
     const d = r * 2
-    const yaw = rnd() * Math.PI * 2
-    const cosY = Math.abs(Math.cos(yaw))
-    const sinY = Math.abs(Math.sin(yaw))
-    const halfX = 0.5 * (len * cosY + d * sinY)
-    const halfZ = 0.5 * (len * sinY + d * cosY)
-    const maxDimHalf = Math.max(len, d) * 0.5
-    const limX = Math.max(0, RUBBLE_LIMIT - Math.max(halfX, maxDimHalf))
-    const limZ = Math.max(0, RUBBLE_LIMIT - Math.max(halfZ, maxDimHalf))
+    const len = randRange(rnd, cfg.drumLength)
+    const yaw = drumYaws[i]
+    const tilt = (rnd() < 0.5 ? 1 : -1) * randRange(rnd, cfg.drumTiltDeg) * degToRad
+    const rot: [number, number, number] = [0, yaw, Math.PI * 0.5 + tilt]
+    const [hx, hy, hz] = hexHalfExtents([d, len, d], rot)
+    const limX = Math.max(0, spread - hx)
+    const limZ = Math.max(0, spread - hz)
 
-    const sectorAngle = baseSector + (i / drumCount) * Math.PI * 2 + (rnd() - 0.5) * 0.7
-    const radial = 0.35 + rnd() * 0.65
-    const ox = Math.cos(sectorAngle) * radial * limX
-    const oz = Math.sin(sectorAngle) * radial * limZ
+    const axX = -Math.cos(tilt) * Math.cos(yaw)
+    const axY = -Math.sin(tilt)
+    const axZ = Math.cos(tilt) * Math.sin(yaw)
+
+    let bestX = (rnd() * 2 - 1) * limX
+    let bestZ = (rnd() * 2 - 1) * limZ
+    let bestScore = -Infinity
+    const tries = obstacles.length === 0 ? 1 : 20
+    for (let t = 0; t < tries; t++) {
+      const candX = (rnd() * 2 - 1) * limX
+      const candZ = (rnd() * 2 - 1) * limZ
+      const halfSpan = len * 0.35
+      const score = Math.min(
+        minObstacleDist(candX, candZ, r),
+        minObstacleDist(candX + axX * halfSpan, candZ + axZ * halfSpan, r),
+        minObstacleDist(candX - axX * halfSpan, candZ - axZ * halfSpan, r),
+      )
+      if (score > bestScore) {
+        bestScore = score
+        bestX = candX
+        bestZ = candZ
+      }
+    }
+
+    const sink = Math.min(sinkMax, r * 0.1)
+    const drumY = Math.min(floorY + hy - sink, maxTop - hy)
+    const drumColor = tonedStone(cfg.stoneTone)
 
     out.push({
       id: 'broken-column-field',
       part: 'drum',
       shape: 'hexPrism',
-      centre: [cx + ox, floorY + r, cz + oz],
+      centre: [cx + bestX, drumY, cz + bestZ],
       size: [d, len, d],
-      rotation: [0, yaw, Math.PI * 0.5],
+      rotation: rot,
+      material: 'basalt',
+      color: drumColor,
+      square,
+    })
+
+    for (const frac of [-0.35, 0, 0.35]) {
+      obstacles.push({ x: bestX + axX * len * frac, z: bestZ + axZ * len * frac, r })
+    }
+    for (const endSign of [-1, 1] as const) {
+      chipAnchors.push({
+        x: bestX + axX * (len * 0.5 + 0.035) * endSign,
+        z: bestZ + axZ * (len * 0.5 + 0.035) * endSign,
+        minR: 0.01,
+        maxR: r * 0.75,
+      })
+    }
+
+    const wantBrokenEnd = rnd() < cfg.brokenEndChance || (i === drumCount - 1 && brokenEnds === 0)
+    if (wantBrokenEnd) {
+      brokenEnds++
+      const posEndDist = Math.hypot(bestX + axX * len * 0.5, bestZ + axZ * len * 0.5)
+      const negEndDist = Math.hypot(bestX - axX * len * 0.5, bestZ - axZ * len * 0.5)
+      const endSign = posEndDist <= negEndDist ? 1 : -1
+
+      const sliceR = r * randRange(rnd, cfg.brokenEndRadiusScale)
+      const sliceD = sliceR * 2
+      const sliceLen = len * randRange(rnd, cfg.brokenEndLengthScale)
+      const sliceRot: [number, number, number] = [
+        (rnd() * 2 - 1) * 0.25,
+        yaw + (rnd() * 2 - 1) * 0.3,
+        Math.PI * 0.5 + tilt + (rnd() * 2 - 1) * 0.22,
+      ]
+      const [sHx, sHy, sHz] = hexHalfExtents([sliceD, sliceLen, sliceD], sliceRot)
+      const sLimX = Math.max(0, SQUARE_HALF_LIMIT - sHx)
+      const sLimZ = Math.max(0, SQUARE_HALF_LIMIT - sHz)
+
+      const perpX = -axZ
+      const perpZ = axX
+      const latOff = (rnd() * 2 - 1) * r * 0.32
+      const alongOff = endSign * (len * 0.5 + sliceLen * 0.2)
+      const sOx = clampVal(bestX + axX * alongOff + perpX * latOff, -sLimX, sLimX)
+      const sOz = clampVal(bestZ + axZ * alongOff + perpZ * latOff, -sLimZ, sLimZ)
+      const endY = drumY + axY * alongOff
+      const sY = clampVal(endY - (r - sliceR) * 0.35, floorY + sHy - sinkMax, maxTop - sHy)
+
+      out.push({
+        id: 'broken-column-field',
+        part: 'drum-end',
+        shape: 'hexPrism',
+        centre: [cx + sOx, sY, cz + sOz],
+        size: [sliceD, sliceLen, sliceD],
+        rotation: sliceRot,
+        material: 'basalt',
+        color: drumColor,
+        square,
+      })
+
+      obstacles.push({ x: sOx, z: sOz, r: sliceR })
+    }
+  }
+
+  // Mid-sized broken drum chunks in open pockets.
+  const chunkCount = randInt(rnd, cfg.chunks)
+  for (let i = 0; i < chunkCount; i++) {
+    const r = randRange(rnd, cfg.chunkSize)
+    const d = r * 2
+    const len = r * randRange(rnd, cfg.chunkLengthScale)
+    const rot: [number, number, number] = [
+      (rnd() * 2 - 1) * cfg.chunkTilt,
+      rnd() * Math.PI * 2,
+      Math.PI * 0.5 + (rnd() * 2 - 1) * cfg.chunkTilt,
+    ]
+    const [hx, hy, hz] = hexHalfExtents([d, len, d], rot)
+    const limX = Math.max(0, spread - hx)
+    const limZ = Math.max(0, spread - hz)
+
+    let bestX = (rnd() * 2 - 1) * limX
+    let bestZ = (rnd() * 2 - 1) * limZ
+    let bestScore = -Infinity
+    for (let t = 0; t < 12; t++) {
+      const candX = (rnd() * 2 - 1) * limX
+      const candZ = (rnd() * 2 - 1) * limZ
+      const score = minObstacleDist(candX, candZ, r)
+      if (score > bestScore) {
+        bestScore = score
+        bestX = candX
+        bestZ = candZ
+      }
+    }
+
+    out.push({
+      id: 'broken-column-field',
+      part: 'chunk',
+      shape: 'hexPrism',
+      centre: [cx + bestX, floorY + hy - Math.min(sinkMax, r * 0.06), cz + bestZ],
+      size: [d, len, d],
+      rotation: rot,
       material: 'basalt',
       square,
     })
+
+    obstacles.push({ x: bestX, z: bestZ, r })
   }
 
+  // Small chips clustered mostly around drum ends and stump bases.
   const chipCount = randInt(rnd, cfg.chips)
+  const clusteredCount = Math.ceil(chipCount * 0.8)
+  const anchorStart = Math.floor(rnd() * Math.max(1, chipAnchors.length))
   for (let i = 0; i < chipCount; i++) {
     const r = randRange(rnd, cfg.chipSize)
     const d = r * 2
@@ -430,10 +728,21 @@ function layoutBrokenColumnField(
       (rnd() * 2 - 1) * cfg.chipTilt,
     ]
     const [hx, hy, hz] = hexHalfExtents([d, h, d], rot)
-    const limX = Math.max(0, RUBBLE_LIMIT - hx)
-    const limZ = Math.max(0, RUBBLE_LIMIT - hz)
-    const ox = (rnd() * 2 - 1) * limX
-    const oz = (rnd() * 2 - 1) * limZ
+    const limX = Math.max(0, spread - hx)
+    const limZ = Math.max(0, spread - hz)
+
+    let ox: number
+    let oz: number
+    if (i < clusteredCount && chipAnchors.length > 0) {
+      const anchor = chipAnchors[(anchorStart + i) % chipAnchors.length]
+      const a = rnd() * Math.PI * 2
+      const dist = anchor.minR + rnd() * (anchor.maxR - anchor.minR)
+      ox = clampVal(anchor.x + Math.cos(a) * dist, -limX, limX)
+      oz = clampVal(anchor.z + Math.sin(a) * dist, -limZ, limZ)
+    } else {
+      ox = (rnd() * 2 - 1) * limX
+      oz = (rnd() * 2 - 1) * limZ
+    }
 
     out.push({
       id: 'broken-column-field',
@@ -844,6 +1153,7 @@ function layoutShrineToThils(
     size: [cfg.baseRadius * 2, cfg.baseHeight, cfg.baseRadius * 2],
     rotation: [0, octYaw, 0],
     material: 'basalt',
+    color: SHRINE_STONE_COLOR,
     square,
   })
 
@@ -855,6 +1165,7 @@ function layoutShrineToThils(
     size: [cfg.topRadius * 2, cfg.topHeight, cfg.topRadius * 2],
     rotation: [0, octYaw, 0],
     material: 'basalt',
+    color: SHRINE_STONE_COLOR,
     square,
   })
 
@@ -2581,6 +2892,42 @@ function makeRibbonGeometry(
   return geom
 }
 
+const SHRINE_FLICKER_MIN_FACTOR = 0.6
+const SHRINE_FLAME_FLICKER_SCALE = 1 / 3
+const SHRINE_FLICKER_BANDS: readonly [Range, number][] = [
+  [[3.1, 4.8], 0.5],
+  [[5.1, 6.8], 0.3],
+  [[7.2, 9.0], 0.2],
+]
+
+interface FlickerTerm {
+  freq: number
+  phase: number
+  weight: number
+}
+
+interface ShrineFlicker {
+  terms: readonly FlickerTerm[]
+}
+
+function makeShrineFlicker(square: readonly [number, number]): ShrineFlicker {
+  const rnd = seeded(pieceSeed(0, 'shrine-to-thils', square[0], square[1]))
+  const terms = SHRINE_FLICKER_BANDS.map(([freqRange, weight]) => ({
+    freq: randRange(rnd, freqRange),
+    phase: rnd() * Math.PI * 2,
+    weight,
+  }))
+  return { terms }
+}
+
+function sampleShrineFlicker(flicker: ShrineFlicker, speed: number, timeSec: number): number {
+  let sum = 0
+  for (const term of flicker.terms) {
+    sum += term.weight * Math.sin(2 * Math.PI * term.freq * speed * timeSec + term.phase)
+  }
+  return sum
+}
+
 /** Three.js meshes and lights for terrain feature props, sharing geometries and materials and disposing all GPU resources. */
 export class TerrainProps {
   readonly group = new THREE.Group()
@@ -2588,6 +2935,8 @@ export class TerrainProps {
   private readonly materials: THREE.Material[] = []
   private readonly textures: THREE.Texture[] = []
   private readonly lights: THREE.Light[] = []
+  private readonly shrineLights: { light: THREE.PointLight; baseIntensity: number; flicker: ShrineFlicker }[] = []
+  private readonly shrineFlames: { mesh: THREE.Mesh; baseScaleY: number; baseY: number; flicker: ShrineFlicker }[] = []
   private disposed = false
 
   constructor(specs: readonly PropSpec[]) {
@@ -2601,7 +2950,7 @@ export class TerrainProps {
     const discGeoms = new Map<number, THREE.CircleGeometry>()
     const torusGeoms = new Map<string, THREE.TorusGeometry>()
 
-    let basaltMat: THREE.MeshStandardMaterial | null = null
+    const basaltMats = new Map<string, THREE.MeshStandardMaterial>()
     let waxMat: THREE.MeshStandardMaterial | null = null
     let chalkMat: THREE.MeshStandardMaterial | null = null
     let ropeMat: THREE.MeshStandardMaterial | null = null
@@ -2624,6 +2973,17 @@ export class TerrainProps {
     const openingMats = new Map<string, THREE.MeshBasicMaterial>()
     const stoneCutMats = new Map<string, THREE.MeshStandardMaterial>()
     const passageFloorMats = new Map<string, THREE.MeshStandardMaterial>()
+    const shrineFlickers = new Map<string, ShrineFlicker>()
+
+    const getShrineFlicker = (square: readonly [number, number]): ShrineFlicker => {
+      const key = `${square[0]}:${square[1]}`
+      let f = shrineFlickers.get(key)
+      if (!f) {
+        f = makeShrineFlicker(square)
+        shrineFlickers.set(key, f)
+      }
+      return f
+    }
 
     const getHexGeom = (): THREE.CylinderGeometry => {
       if (!hexGeom) {
@@ -2718,12 +3078,15 @@ export class TerrainProps {
       return g
     }
 
-    const getBasaltMat = (): THREE.MeshStandardMaterial => {
-      if (!basaltMat) {
-        basaltMat = makeBasaltMaterial(srgbColor(PROP_MATERIALS.stone))
-        this.materials.push(basaltMat)
+    const getBasaltMat = (color: RgbColor = PROP_MATERIALS.stone): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = basaltMats.get(key)
+      if (!m) {
+        m = makeBasaltMaterial(srgbColor(color))
+        basaltMats.set(key, m)
+        this.materials.push(m)
       }
-      return basaltMat
+      return m
     }
 
     const getGoldMat = (glow: number, isFlat: boolean, roughness = 0.4): THREE.MeshStandardMaterial => {
@@ -3150,7 +3513,7 @@ export class TerrainProps {
         case 'passageFloor':
           return getPassageFloorMat(spec.color ?? OPENING_COLOR)
         default:
-          return getBasaltMat()
+          return getBasaltMat(spec.color ?? PROP_MATERIALS.stone)
       }
     }
 
@@ -3166,6 +3529,13 @@ export class TerrainProps {
         light.castShadow = false
         light.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
         this.lights.push(light)
+        if (spec.id === 'shrine-to-thils') {
+          this.shrineLights.push({
+            light,
+            baseIntensity: light.intensity,
+            flicker: getShrineFlicker(spec.square),
+          })
+        }
         this.group.add(light)
         continue
       }
@@ -3299,8 +3669,40 @@ export class TerrainProps {
         mesh.receiveShadow = true
       }
 
+      if (spec.id === 'shrine-to-thils' && spec.material === 'flame' && spec.shape === 'cone') {
+        this.shrineFlames.push({
+          mesh,
+          baseScaleY: scale[1],
+          baseY: spec.centre[1],
+          flicker: getShrineFlicker(spec.square),
+        })
+      }
+
       this.group.add(mesh)
     }
+  }
+
+  /** Advance animated prop state (shrine candle flicker); returns true when anything animates. */
+  update(timeSec: number): boolean {
+    if (this.disposed) return false
+    if (this.shrineLights.length === 0 && this.shrineFlames.length === 0) return false
+    const shrineCfg = PROPS['shrine-to-thils']
+    const amount = shrineCfg?.flickerAmount ?? 0.18
+    const speed = shrineCfg?.flickerSpeed ?? 1.0
+    if (amount <= 0) return false
+
+    for (const entry of this.shrineLights) {
+      const wave = sampleShrineFlicker(entry.flicker, speed, timeSec)
+      const factor = Math.max(SHRINE_FLICKER_MIN_FACTOR, 1 + amount * wave)
+      entry.light.intensity = entry.baseIntensity * factor
+    }
+    for (const entry of this.shrineFlames) {
+      const wave = sampleShrineFlicker(entry.flicker, speed, timeSec)
+      const factor = Math.max(SHRINE_FLICKER_MIN_FACTOR, 1 + amount * SHRINE_FLAME_FLICKER_SCALE * wave)
+      entry.mesh.scale.y = entry.baseScaleY * factor
+      entry.mesh.position.y = entry.baseY + (factor - 1) * entry.baseScaleY * 0.5
+    }
+    return true
   }
 
   /** Free all shared geometries, materials, textures, and lights. */
@@ -3316,5 +3718,7 @@ export class TerrainProps {
     this.materials.length = 0
     this.textures.length = 0
     this.lights.length = 0
+    this.shrineLights.length = 0
+    this.shrineFlames.length = 0
   }
 }

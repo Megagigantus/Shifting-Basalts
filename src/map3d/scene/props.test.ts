@@ -116,7 +116,8 @@ describe('propLayout', () => {
     }
   })
 
-  it('keeps broken-column-field drums/chips and collapsed-archway fallen stones/lintels under 0.35 above sq.h', () => {
+  it('gives broken-column-field jagged-topped stumps, non-cross tilted drums, chunks, and clustered chips inside the square and under 0.35 above sq.h', () => {
+    const cfg = map3dData.props['broken-column-field']
     for (let seed = 30; seed <= 36; seed++) {
       const { look, plan } = makePropsRoom(seed, ['broken-column-field', 'collapsed-archway'])
       const specs = propLayout(plan, look, look.seed)
@@ -134,12 +135,106 @@ describe('propLayout', () => {
         expect(topY - sq.h).toBeLessThan(0.35)
       }
 
-      const chips = specs.filter((s) => s.id === 'broken-column-field' && s.part === 'chip')
-      expect(chips.length).toBeGreaterThan(0)
-      for (const chip of chips) {
-        expect(chip.shape).toBe('hexPrism')
-        expect(chip.material).toBe('basalt')
+      const half = plan.n / 2
+      const fieldSquares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'broken-column-field')
+      expect(fieldSquares.length).toBeGreaterThan(0)
+
+      for (const sqPiece of fieldSquares) {
+        const cx = sqPiece.x - half + 0.5
+        const cz = sqPiece.y - half + 0.5
+        const sqSpecs = specs.filter(
+          (s) => s.id === 'broken-column-field' && s.square[0] === sqPiece.x && s.square[1] === sqPiece.y,
+        )
+
+        for (const spec of sqSpecs) {
+          const [hx, hz] = horizontalHalfSizes(spec)
+          expect(Math.abs(spec.centre[0] - cx) + hx).toBeLessThanOrEqual(0.5 + 1e-6)
+          expect(Math.abs(spec.centre[2] - cz) + hz).toBeLessThanOrEqual(0.5 + 1e-6)
+        }
+
+        const stumps = sqSpecs.filter((s) => s.part === 'stump')
+        const wedges = sqSpecs.filter((s) => s.part === 'stump-wedge')
+        const drums = sqSpecs.filter((s) => s.part === 'drum')
+        const drumEnds = sqSpecs.filter((s) => s.part === 'drum-end')
+        const chunks = sqSpecs.filter((s) => s.part === 'chunk')
+        const chips = sqSpecs.filter((s) => s.part === 'chip')
+
+        expect(stumps.length).toBeGreaterThanOrEqual(cfg.stumps[0])
+        expect(stumps.length).toBeLessThanOrEqual(cfg.stumps[1])
+        for (const stump of stumps) {
+          expect(stump.shape).toBe('hexPrism')
+          expect(stump.material).toBe('basalt')
+          expect(stump.color).toBeDefined()
+          const nearWedges = wedges.filter(
+            (w) => Math.hypot(w.centre[0] - stump.centre[0], w.centre[2] - stump.centre[2]) <= stump.size[0] * 0.75,
+          )
+          expect(nearWedges.length).toBeGreaterThanOrEqual(2)
+          for (const wedge of nearWedges) {
+            expect(wedge.shape).toBe('hexPrism')
+            expect(wedge.material).toBe('basalt')
+            const m = new THREE.Matrix4().makeRotationFromEuler(
+              new THREE.Euler(wedge.rotation[0], wedge.rotation[1], wedge.rotation[2]),
+            )
+            const tiltDeg = (Math.acos(Math.min(1, Math.abs(m.elements[5]))) * 180) / Math.PI
+            expect(tiltDeg).toBeGreaterThanOrEqual(15 - 1e-4)
+            expect(tiltDeg).toBeLessThanOrEqual(35 + 1e-4)
+          }
+        }
+
+        expect(drums.length).toBeGreaterThanOrEqual(3)
+        expect(drums.length).toBeGreaterThanOrEqual(cfg.drums[0])
+        expect(drums.length).toBeLessThanOrEqual(cfg.drums[1])
+        for (let i = 0; i < drums.length; i++) {
+          const drum = drums[i]
+          expect(drum.shape).toBe('hexPrism')
+          expect(drum.material).toBe('basalt')
+          expect(drum.color).toBeDefined()
+          const tiltDeg = (Math.abs(Math.abs(drum.rotation[2]) - Math.PI * 0.5) * 180) / Math.PI
+          expect(tiltDeg).toBeLessThanOrEqual(8 + 1e-4)
+
+          for (let j = i + 1; j < drums.length; j++) {
+            const rawDiff = Math.abs(drum.rotation[1] - drums[j].rotation[1]) % (Math.PI * 2)
+            const circDeg = (Math.min(rawDiff, Math.PI * 2 - rawDiff) * 180) / Math.PI
+            const axialMod = Math.abs(drum.rotation[1] - drums[j].rotation[1]) % Math.PI
+            const axialDeg = (Math.min(axialMod, Math.PI - axialMod) * 180) / Math.PI
+            expect(circDeg).toBeGreaterThanOrEqual(25)
+            expect(axialDeg).toBeGreaterThanOrEqual(25)
+            expect(Math.abs(axialDeg - 90)).toBeGreaterThanOrEqual(10)
+          }
+        }
+
+        expect(drumEnds.length).toBeGreaterThanOrEqual(1)
+        for (const endPiece of drumEnds) {
+          expect(endPiece.shape).toBe('hexPrism')
+          expect(endPiece.material).toBe('basalt')
+        }
+
+        expect(chunks.length).toBeGreaterThanOrEqual(cfg.chunks[0])
+        expect(chunks.length).toBeLessThanOrEqual(cfg.chunks[1])
+        for (const chunk of chunks) {
+          expect(chunk.shape).toBe('hexPrism')
+          expect(chunk.material).toBe('basalt')
+          expect(chunk.color).toBeUndefined()
+        }
+
+        expect(chips.length).toBeGreaterThanOrEqual(cfg.chips[0])
+        expect(chips.length).toBeLessThanOrEqual(cfg.chips[1])
+        for (const chip of chips) {
+          expect(chip.shape).toBe('hexPrism')
+          expect(chip.material).toBe('basalt')
+          expect(chip.color).toBeUndefined()
+        }
       }
+
+      const fieldSpecs = specs.filter((s) => s.id === 'broken-column-field')
+      const props = new TerrainProps(fieldSpecs)
+      const tonedMaterials = new Set(
+        fieldSpecs
+          .map((s, idx) => (s.color ? (props.group.children[idx] as THREE.Mesh).material : null))
+          .filter(Boolean),
+      )
+      expect(tonedMaterials.size).toBeGreaterThan(1)
+      props.dispose()
     }
   })
 
@@ -564,6 +659,13 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
         expect(placards[0].centre[2]).toBeGreaterThan(cz)
         expect(insets[0].centre[2]).toBeGreaterThan(placards[0].centre[2])
 
+        const baseTier = sqSpecs.find((s) => s.part === 'base-tier')!
+        const topTier = sqSpecs.find((s) => s.part === 'top-tier')!
+        expect(baseTier.material).toBe('basalt')
+        expect(topTier.material).toBe('basalt')
+        expect(baseTier.color).toEqual(map3dData.propMaterials.shrineStone)
+        expect(topTier.color).toEqual(map3dData.propMaterials.shrineStone)
+
         for (const spec of sqSpecs) {
           if (spec.shape === 'tube') {
             const r = spec.tubeRadius ?? 0
@@ -607,6 +709,90 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
         expect(inset.centre[0]).toBeLessThan(placard.centre[0])
       }
     }
+
+    // Shrine tiers use a cached basalt material in shrineStone colour while other basalt props keep stone.
+    const { look: mixedLook, plan: mixedPlan } = makePropsRoom(136, ['shrine-to-thils', 'collapsed-archway'])
+    const mixedSpecs = propLayout(mixedPlan, mixedLook, mixedLook.seed)
+    const mixedProps = new TerrainProps(mixedSpecs)
+    const baseIdx = mixedSpecs.findIndex((s) => s.id === 'shrine-to-thils' && s.part === 'base-tier')
+    const topIdx = mixedSpecs.findIndex((s) => s.id === 'shrine-to-thils' && s.part === 'top-tier')
+    const pierIdx = mixedSpecs.findIndex((s) => s.id === 'collapsed-archway' && s.material === 'basalt')
+    expect(baseIdx).toBeGreaterThanOrEqual(0)
+    expect(topIdx).toBeGreaterThanOrEqual(0)
+    expect(pierIdx).toBeGreaterThanOrEqual(0)
+
+    const baseMat = (mixedProps.group.children[baseIdx] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    const topMat = (mixedProps.group.children[topIdx] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    const pierMat = (mixedProps.group.children[pierIdx] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    const expectedShrine = new THREE.Color().setRGB(
+      map3dData.propMaterials.shrineStone[0],
+      map3dData.propMaterials.shrineStone[1],
+      map3dData.propMaterials.shrineStone[2],
+      THREE.SRGBColorSpace,
+    )
+    const expectedStone = new THREE.Color().setRGB(
+      map3dData.propMaterials.stone[0],
+      map3dData.propMaterials.stone[1],
+      map3dData.propMaterials.stone[2],
+      THREE.SRGBColorSpace,
+    )
+    expect(baseMat).toBe(topMat)
+    expect(baseMat).not.toBe(pierMat)
+    expect(baseMat.color.r).toBeCloseTo(expectedShrine.r, 5)
+    expect(baseMat.color.g).toBeCloseTo(expectedShrine.g, 5)
+    expect(baseMat.color.b).toBeCloseTo(expectedShrine.b, 5)
+    expect(pierMat.color.r).toBeCloseTo(expectedStone.r, 5)
+    expect(pierMat.color.g).toBeCloseTo(expectedStone.g, 5)
+    expect(pierMat.color.b).toBeCloseTo(expectedStone.b, 5)
+    mixedProps.dispose()
+  })
+
+  it('flickers shrine candle light and flames deterministically within bounds and returns false without a shrine', () => {
+    const cfg = map3dData.props['shrine-to-thils']
+    const { look, plan } = makePropsRoom(137, ['shrine-to-thils'])
+    const specs = propLayout(plan, look, look.seed)
+    const lightIdx = specs.findIndex((s) => s.id === 'shrine-to-thils' && s.shape === 'light')
+    const flameIdx = specs.findIndex((s) => s.id === 'shrine-to-thils' && s.material === 'flame' && s.shape === 'cone')
+    expect(lightIdx).toBeGreaterThanOrEqual(0)
+    expect(flameIdx).toBeGreaterThanOrEqual(0)
+
+    const propsA = new TerrainProps(specs)
+    const propsB = new TerrainProps(specs)
+    const lightA = propsA.group.children[lightIdx] as THREE.PointLight
+    const lightB = propsB.group.children[lightIdx] as THREE.PointLight
+    const flameA = propsA.group.children[flameIdx] as THREE.Mesh
+    const flameB = propsB.group.children[flameIdx] as THREE.Mesh
+    const baseIntensity = specs[lightIdx].lightIntensity ?? cfg.lightIntensity
+
+    expect(propsA.update(0.1)).toBe(true)
+    const intensityT1 = lightA.intensity
+    const flameScaleT1 = flameA.scale.y
+    expect(propsA.update(0.27)).toBe(true)
+    expect(lightA.intensity).not.toBeCloseTo(intensityT1, 6)
+    expect(flameA.scale.y).not.toBeCloseTo(flameScaleT1, 6)
+
+    for (let i = 0; i < 200; i++) {
+      const t = i * 0.037
+      expect(propsA.update(t)).toBe(true)
+      expect(propsB.update(t)).toBe(true)
+      expect(lightA.intensity).toBeGreaterThanOrEqual(baseIntensity * 0.6 - 1e-6)
+      expect(lightA.intensity).toBeLessThanOrEqual(baseIntensity * (1 + cfg.flickerAmount) + 1e-6)
+      expect(lightA.intensity).toBe(lightB.intensity)
+      expect(flameA.scale.y).toBe(flameB.scale.y)
+    }
+
+    propsA.dispose()
+    propsB.dispose()
+
+    const emptyProps = new TerrainProps([])
+    expect(emptyProps.update(0.5)).toBe(false)
+    emptyProps.dispose()
+
+    const { look: otherLook, plan: otherPlan } = makePropsRoom(138, ['echoing-chamber', 'transit-rune-pair'])
+    const otherSpecs = propLayout(otherPlan, otherLook, otherLook.seed)
+    const otherProps = new TerrainProps(otherSpecs)
+    expect(otherProps.update(0.5)).toBe(false)
+    otherProps.dispose()
   })
 
   it('gives hanging-cables an iron anchor bracket, strut, brass collars, and count braided swaying cables with ferrules, bands, and fray tips', () => {

@@ -273,6 +273,8 @@ export class Stage {
   private darkness: DarknessVolumes | null = null
   private shafts: LightShafts | null = null
   private props: TerrainProps | null = null
+  private propsAnimating = false
+  private propsReducedApplied = false
   private falseWall: TerrainProps | null = null
   private falseWallSquare: { x: number; y: number } | null = null
   private standees: Standees | null = null
@@ -573,6 +575,7 @@ export class Stage {
     this.uniforms.uTime.value = this.clockSeconds
     this.lastFrameMs = null
     this.updateFlicker()
+    this.updateProps()
     this.requestRender()
   }
 
@@ -580,7 +583,7 @@ export class Stage {
   setTimeScale(v: number): void {
     if (this.disposed) return
     this.clockScale = Number.isFinite(v) ? v : 0
-    if (this.flickerEase && this.clockScale > 0) {
+    if ((this.flickerEase || (this.propsAnimating && !prefersReducedMotion())) && this.clockScale > 0) {
       this.scheduleFrame()
     }
   }
@@ -610,6 +613,7 @@ export class Stage {
       this.updateFogForDistance()
     }
     this.updateFlicker()
+    this.updateProps()
     this.renderFrame()
   }
 
@@ -618,6 +622,8 @@ export class Stage {
     if (this.disposed) return
     this.disposed = true
     this.flickerEase = null
+    this.propsAnimating = false
+    this.propsReducedApplied = false
 
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId)
@@ -749,11 +755,14 @@ export class Stage {
       this.props.dispose()
       this.props = null
     }
+    this.propsAnimating = false
+    this.propsReducedApplied = false
     const specs = propLayout(stone.plan, look, stone.seed)
     if (specs.length === 0) return
     const props = new TerrainProps(specs)
     this.props = props
     this.scene.add(props.group)
+    this.updateProps()
   }
 
   private rebuildFalseWall(plan: Stone['plan'], square: { x: number; y: number } | null): void {
@@ -965,6 +974,23 @@ export class Stage {
     }
   }
 
+  private updateProps(): boolean {
+    if (!this.props) {
+      this.propsAnimating = false
+      return false
+    }
+    if (prefersReducedMotion()) {
+      if (!this.propsReducedApplied) {
+        this.props.update(0)
+        this.propsReducedApplied = true
+      }
+      this.propsAnimating = false
+      return false
+    }
+    this.propsAnimating = this.props.update(this.clockSeconds)
+    return this.propsAnimating
+  }
+
   private computePose(mode: CameraMode, stone: Stone): CameraPose {
     const n = stone.plan.n
     const aspect = this.width > 0 && this.height > 0 ? this.width / this.height : 1
@@ -1117,7 +1143,12 @@ export class Stage {
       }
       return
     }
-    if (this.live || this.needsRender || this.transition !== null || (this.flickerEase !== null && this.clockScale > 0)) {
+    if (
+      this.live ||
+      this.needsRender ||
+      this.transition !== null ||
+      ((this.flickerEase !== null || (this.propsAnimating && !prefersReducedMotion())) && this.clockScale > 0)
+    ) {
       this.scheduleFrame()
     }
   }
@@ -1136,6 +1167,7 @@ export class Stage {
     if (this.width <= 0 || this.height <= 0 || !this.composer) return
     this.needsRender = false
     this.updateCameraUniforms()
+    this.standees?.faceCamera(this.camera)
     if (this.gbufferTarget) {
       this.renderGBuffer()
     }
@@ -1146,7 +1178,8 @@ export class Stage {
     this.rafId = null
     if (this.disposed || document.hidden) return
 
-    const advancingClock = this.live || (this.flickerEase !== null && this.clockScale > 0)
+    const advancingClock =
+      this.live || ((this.flickerEase !== null || (this.propsAnimating && !prefersReducedMotion())) && this.clockScale > 0)
     if (advancingClock) {
       if (this.lastFrameMs !== null && this.clockScale !== 0) {
         const dtSec = Math.max(0, (nowMs - this.lastFrameMs) / 1000)
@@ -1166,6 +1199,12 @@ export class Stage {
       this.updateFlicker()
       this.needsRender = true
       if (this.flickerEase !== null && this.clockScale > 0) {
+        animating = true
+      }
+    }
+    if (this.updateProps()) {
+      this.needsRender = true
+      if (this.clockScale > 0) {
         animating = true
       }
     }
