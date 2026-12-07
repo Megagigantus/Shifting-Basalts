@@ -38,7 +38,7 @@ Pick the starting worker by task type:
    git add -A && git commit -m "checkpoint: before <task name>" --allow-empty
    ```
 4. **Spec.** Write the task spec using the template below.
-5. **Explain, then delegate.** Before every `agy` call, tell the user in plain language which model you are sending, what task, and which files it may touch. Then run the worker from the project root. The user approves each call through Claude Code's permission prompt.
+5. **Explain, Before every agy call, tell the user in one line which model you are sending, what task, and which files it may touch. Then run the worker from the project root without waiting for approval. agy calls are pre-approved in settings because every call starts from a checkpoint and is reviewed afterward.
    ```bash
    timeout 900 agy --model <MODEL> --add-dir "$(pwd)" --mode accept-edits --sandbox -p "$(cat <<'SPEC'
    <spec goes here>
