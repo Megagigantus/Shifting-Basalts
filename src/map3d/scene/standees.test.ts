@@ -201,7 +201,7 @@ describe('Standees', () => {
     expect(floorMesh.castShadow).toBe(false)
     expect(floorMesh.receiveShadow).toBe(true)
     const floorMat = floorMesh.material as THREE.MeshStandardMaterial
-    expect(floorMat.transparent).toBe(true)
+    expect(floorMat.transparent).toBe(false)
     expect(floorMat.depthWrite).toBe(false)
     expect(floorMat.polygonOffset).toBe(true)
     expect(floorMat.polygonOffsetFactor).toBe(-2)

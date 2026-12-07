@@ -250,7 +250,7 @@
     },
     "broken-column-field": {
       "profile": "rubble",
-      "jitter": 0.35,
+      "jitter": 0.12,
       "limit": 0.38
     },
     "fissure": {
@@ -533,7 +533,7 @@
     "rune": [1.0, 0.86, 0.55],
     "glass": [0.76, 0.86, 0.94],
     "strideCore": [0.92, 0.94, 1.0],
-    "strideEdge": [0.34, 0.2, 0.98],
+    "strideEdge": [0.6, 0.52, 0.96],
     "strideRim": [0.13, 0.06, 0.4],
     "grass": [0.72, 0.6, 0.22],
     "grassDeep": [0.48, 0.39, 0.12],
@@ -651,7 +651,7 @@
       "rimStoneRadius": 0.06,
       "rimStoneHeight": [0.04, 0.065],
       "glow": 1.0,
-      "crackles": 5,
+      "crackles": 3,
       "lightIntensity": 0.5,
       "lightDistance": 1.8
     },

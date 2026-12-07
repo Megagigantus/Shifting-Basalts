@@ -205,7 +205,7 @@ export class Standees {
 
       const mat = new THREE.MeshStandardMaterial({
         map: tex,
-        transparent: true,
+        transparent: false, // cut-out (alphaTest) so the floor never shows through the art
         alphaTest: ALPHA_TEST,
         depthWrite: false,
         polygonOffset: true,
