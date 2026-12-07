@@ -702,6 +702,44 @@ if (!map3d.profiles || typeof map3d.profiles !== 'object') {
   }
 }
 
+// 3D render quality tiers (map-3d.json quality). Keep in sync with src/map3d/scene/quality.ts.
+const MAP3D_QUALITY_TIERS = ['high', 'medium', 'low']
+const quality = (map3d as unknown as { quality?: { default?: unknown; tiers?: Record<string, Record<string, unknown>> } })
+  .quality
+if (!quality || typeof quality !== 'object') {
+  fail('map-3d.json: missing quality section')
+} else {
+  if (typeof quality.default !== 'string' || !MAP3D_QUALITY_TIERS.includes(quality.default)) {
+    fail('map-3d.json quality.default: must be high, medium or low')
+  }
+  for (const tier of MAP3D_QUALITY_TIERS) {
+    const t = quality.tiers?.[tier]
+    const where = `map-3d.json quality.tiers.${tier}`
+    if (!t) {
+      fail(`${where}: missing`)
+      continue
+    }
+    if (!isFiniteNum(t.pixelRatio) || t.pixelRatio <= 0) fail(`${where}.pixelRatio: must be a number > 0`)
+    if (!isFiniteNum(t.shadowMapSize) || t.shadowMapSize < 256) fail(`${where}.shadowMapSize: must be >= 256`)
+    for (const k of ['antialias', 'shadows']) {
+      if (typeof t[k] !== 'boolean') fail(`${where}.${k}: must be true or false`)
+    }
+    if (t.ao !== 'gtao' && t.ao !== 'baked') fail(`${where}.ao: must be "gtao" or "baked"`)
+    for (const k of ['aoRadius', 'aoIntensity']) {
+      if (!isFiniteNum(t[k]) || (t[k] as number) < 0) fail(`${where}.${k}: must be a number >= 0`)
+    }
+    const bloom = t.bloom as Record<string, unknown> | undefined
+    if (!bloom || typeof bloom.enabled !== 'boolean') fail(`${where}.bloom.enabled: must be true or false`)
+    for (const k of ['strength', 'radius', 'threshold']) {
+      if (!isFiniteNum(bloom?.[k]) || (bloom?.[k] as number) < 0) fail(`${where}.bloom.${k}: must be a number >= 0`)
+    }
+    const detail = t.detail as Record<string, unknown> | undefined
+    for (const k of ['surface', 'chips', 'grout', 'gold']) {
+      if (typeof detail?.[k] !== 'boolean') fail(`${where}.detail.${k}: must be true or false`)
+    }
+  }
+}
+
 // Loot (Phase 6).
 const lootRolls = loadObject<{
   rarities: { id: string }[]

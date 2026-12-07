@@ -264,5 +264,44 @@
       "raise": 0.3,
       "limit": 0.32
     }
+  },
+  "quality": {
+    "_note": "Render quality tiers (proposed; easy to tune). pixelRatio caps the device pixel ratio. ao: gtao = screen-space ambient occlusion pass, baked = neighbor contact darkening only. detail switches stone shader features on or off.",
+    "default": "high",
+    "tiers": {
+      "high": {
+        "pixelRatio": 2,
+        "antialias": true,
+        "shadows": true,
+        "shadowMapSize": 2048,
+        "ao": "gtao",
+        "aoRadius": 0.6,
+        "aoIntensity": 1,
+        "bloom": { "enabled": true, "strength": 0.35, "radius": 0.4, "threshold": 0.9 },
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true }
+      },
+      "medium": {
+        "pixelRatio": 1.5,
+        "antialias": true,
+        "shadows": true,
+        "shadowMapSize": 1024,
+        "ao": "baked",
+        "aoRadius": 0.6,
+        "aoIntensity": 1,
+        "bloom": { "enabled": true, "strength": 0.3, "radius": 0.35, "threshold": 0.9 },
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true }
+      },
+      "low": {
+        "pixelRatio": 1,
+        "antialias": false,
+        "shadows": true,
+        "shadowMapSize": 1024,
+        "ao": "baked",
+        "aoRadius": 0.6,
+        "aoIntensity": 1,
+        "bloom": { "enabled": false, "strength": 0, "radius": 0, "threshold": 1 },
+        "detail": { "surface": false, "chips": true, "grout": true, "gold": true }
+      }
+    }
   }
 }
