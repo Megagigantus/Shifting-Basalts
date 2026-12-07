@@ -217,6 +217,23 @@ Every public terrain feature is modeled after its icon in `src/art/terrain/` (an
 2. **Animated details (Hydrogen):** gentle loops for the flickering strider, turning shards, breathing runes and the peeling meadow. Reduced motion stops them.
 3. **Final review loop** on R1 to R5 plus their Low versions against the P1 "Done when" above, then the **Final Gate**, then the PR.
 
+P1e shipped (Dec 7, 2026) with the flavor details plus base-look fixes: bluer column sides, navy fill light, slanted pale light shafts kept off the walls, a carved rune plaque at the top of a tiered stair, re-aimed R3 and R5 framing, and pit walls that sink into navy haze while the pit floor stays dim but readable (Brian's call). The final reviewer still failed R1 to R5 on the base stone, so P1's "Done when" moves to P1f.
+
+#### P1f. Stone fidelity rework (`feature/3d-map-p1f-stone`)
+
+Findings from the P1e final review, worst first. Each item is one or more worker tasks with its own review.
+
+1. **Column sides:** visible chipped and chamfered edges, low-contrast banding, ±15% tone per column, darker lower down, broken tops. Flat plank-like wall faces are the biggest "fake" signal in every shot (R3 and R5 worst).
+2. **Floor pavers:** an even field of mostly six-sided pavers with dark grout, like `column-forest` and `split-chamber`, replacing today's random-polygon cells of mixed sizes.
+3. **Gold network:** sparse branching gold on walls and floors in every room; in dim seam-light the seams must read as the main light (R1).
+4. **Rune alphabet:** the code-drawn runes read as English capitals on lintels and the R3 plaque. Redraw the glyphs so no letter is readable. Make the plaque larger and brass-gold so it stands out from the doorway signs.
+5. **Magical darkness:** sharp-edged, cool navy-black patches where light stops, not a brown tint with the tiles still showing (R5).
+6. **R2 chasm and bridge:** one clean straight trench without floating islands, a walled bridge with column-end posts, and visible rune glow in bright rune-light.
+7. **R4 pit:** a broken hex rim instead of a square edge, and a stronger haze on the far wall.
+8. **R5 shrine and floor:** a richer shrine (stacked offering stones, flowers, wax, floor prayer strokes), a darker, glossier floor, and thinner, quieter grid lines.
+9. **Framing:** crop the dark rubble outside the room in R1, R2 and R4.
+10. **Review loop** until R1 to R5 pass with nothing major (5 rounds at most), then the **Final Gate**, then the PR.
+
 ### P2. Tokens, moves and the player view
 
 - Portrait tokens with family effects, Bloodied and Down markers, footprint sizes, summons, honor glows.
