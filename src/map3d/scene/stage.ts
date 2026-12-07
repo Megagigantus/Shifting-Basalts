@@ -14,6 +14,7 @@ import { Doorways, type ExitState } from './doorways'
 import { ColumnField } from './field'
 import { falseWallLayout } from './falseWall'
 import { flavorLighting } from './flavorLook'
+import { flavorLayout } from './flavorProps'
 import { propLayout, TerrainProps } from './props'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
@@ -758,7 +759,7 @@ export class Stage {
     }
     this.propsAnimating = false
     this.propsReducedApplied = false
-    const specs = propLayout(stone.plan, look, stone.seed)
+    const specs = [...propLayout(stone.plan, look, stone.seed), ...flavorLayout(stone.plan, look, stone.seed)]
     if (specs.length === 0) return
     const props = new TerrainProps(specs)
     this.props = props

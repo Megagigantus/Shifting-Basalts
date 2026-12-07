@@ -542,6 +542,10 @@
     "rootMat": [0.36, 0.38, 0.15],
     "vine": [0.42, 0.45, 0.16],
     "flowerLeaf": [0.36, 0.44, 0.36],
+    "blanket": [0.44, 0.36, 0.32],
+    "scratch": [0.68, 0.71, 0.75],
+    "beaconLens": [0.22, 0.86, 0.96],
+    "paper": [0.86, 0.82, 0.72],
     "stone": [0.36, 0.41, 0.47],
     "stoneCut": [0.5, 0.55, 0.6],
     "shrineStone": [0.5, 0.54, 0.6]
@@ -809,6 +813,93 @@
         { "detail": "ceiling-grass", "draw": "ceiling-grass" },
         { "detail": "peeling-meadow", "draw": "peeling-meadow" }
       ]
+    }
+  },
+  "flavorProps": {
+    "_note": "Decorative floor 1 and 2 flavor props (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max].",
+    "wax-flowers": {
+      "squares": [4, 6],
+      "waxDrips": [2, 4],
+      "dripRadius": [0.022, 0.048],
+      "dripHeight": [0.008, 0.022],
+      "flowers": [2, 3],
+      "flowerSize": [0.06, 0.095],
+      "flowerColors": [[0.72, 0.16, 0.14], [0.92, 0.86, 0.72], [0.55, 0.36, 0.7]],
+      "petalHeight": 0.005,
+      "leafHeight": 0.003
+    },
+    "chalk-arrows": {
+      "squares": [3, 5],
+      "shaftLength": [0.2, 0.3],
+      "headLength": [0.075, 0.11],
+      "lineWidth": 0.022,
+      "lineHeight": 0.003,
+      "minAngleDeg": 45
+    },
+    "swallowed-placard": {
+      "placardSize": [0.3, 0.2, 0.018],
+      "insetScale": [0.8, 0.72, 0.005],
+      "strokes": [3, 5],
+      "strokeHeight": 0.006,
+      "strokeThickness": 0.005,
+      "tiltRad": [0.32, 0.48],
+      "rollRad": [0.16, 0.28],
+      "yawTwistRad": [0.28, 0.45],
+      "sinkY": 0.045,
+      "wallOffset": 0.015
+    },
+    "survey-beacon": {
+      "radius": 0.105,
+      "height": 0.175,
+      "tiltDeg": [10, 20],
+      "bandHeight": 0.016,
+      "dentScale": 0.88,
+      "dentHeight": 0.022,
+      "lensRadius": 0.056,
+      "lensHeight": 0.014,
+      "lensGlow": 1.2,
+      "lightIntensity": 0.45,
+      "lightDistance": 1.8
+    },
+    "lodge-tag": {
+      "tagSize": [0.12, 0.18, 0.006],
+      "heightAboveFloor": [1.1, 1.4],
+      "maxRollRad": 0.18,
+      "nailRadius": 0.011,
+      "nailHeight": 0.012,
+      "strokes": [2, 3],
+      "strokeHeight": 0.006,
+      "strokeThickness": 0.003,
+      "inkColor": [0.5, 0.46, 0.4]
+    },
+    "flickering-strider": {
+      "height": 0.55,
+      "opacity": 0.36,
+      "glow": 0.45,
+      "stepAngle": 0.34,
+      "torsoLean": 0.14
+    },
+    "abandoned-gear": {
+      "squares": [2, 3],
+      "lanternSize": 0.1,
+      "crackWidth": 0.007,
+      "bedrollRadius": 0.065,
+      "bedrollLength": 0.34,
+      "strapWidth": 0.018,
+      "bootSize": [0.17, 0.1, 0.07],
+      "bootShaftHeight": 0.1,
+      "bootShaftFlare": 1.25,
+      "soleColor": [0.18, 0.12, 0.08]
+    },
+    "scratched-tallies": {
+      "groups": [3, 5],
+      "marksPerGroup": 4,
+      "heightAboveFloor": [0.6, 1.2],
+      "markHeight": 0.095,
+      "markWidth": 0.008,
+      "markDepth": 0.005,
+      "markSpacing": 0.017,
+      "groupGap": 0.036
     }
   }
 }

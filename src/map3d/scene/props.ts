@@ -45,6 +45,10 @@ export type PropMaterial =
   | 'opening'
   | 'stoneCut'
   | 'passageFloor'
+  | 'blanket'
+  | 'scratch'
+  | 'beaconLens'
+  | 'paper'
 
 export type RgbColor = [number, number, number]
 
@@ -90,6 +94,10 @@ export interface PropSpec {
   lightIntensity?: number
   /** PointLight falloff distance (when shape === 'light'). */
   lightDistance?: number
+  /** Optional opacity override for translucent props (e.g. flickering strider). */
+  opacity?: number
+  /** Exclude mesh from the GTAO G-buffer pass. */
+  noGBuffer?: boolean
 }
 
 type Range = [number, number]
@@ -333,6 +341,10 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   rootMat: RgbColor
   vine: RgbColor
   flowerLeaf: RgbColor
+  blanket: RgbColor
+  scratch: RgbColor
+  beaconLens: RgbColor
+  paper: RgbColor
   stone: RgbColor
   stoneCut: RgbColor
   shrineStone: RgbColor
@@ -358,6 +370,10 @@ const GRASS_DEEP_COLOR = PROP_MATERIALS.grassDeep
 const ROOT_MAT_COLOR = PROP_MATERIALS.rootMat
 const VINE_COLOR = PROP_MATERIALS.vine
 const FLOWER_LEAF_COLOR = PROP_MATERIALS.flowerLeaf
+const BLANKET_COLOR = PROP_MATERIALS.blanket
+const SCRATCH_COLOR = PROP_MATERIALS.scratch
+const BEACON_LENS_COLOR = PROP_MATERIALS.beaconLens
+const PAPER_COLOR = PROP_MATERIALS.paper
 const STONE_CUT_COLOR = PROP_MATERIALS.stoneCut
 const SHRINE_STONE_COLOR = PROP_MATERIALS.shrineStone
 const OPENING_COLOR = map3dData.falseWall.openingColor as RgbColor
@@ -2973,6 +2989,11 @@ export class TerrainProps {
     const openingMats = new Map<string, THREE.MeshBasicMaterial>()
     const stoneCutMats = new Map<string, THREE.MeshStandardMaterial>()
     const passageFloorMats = new Map<string, THREE.MeshStandardMaterial>()
+    const blanketMats = new Map<string, THREE.MeshStandardMaterial>()
+    const paperMats = new Map<string, THREE.MeshStandardMaterial>()
+    const scratchMats = new Map<string, THREE.MeshStandardMaterial>()
+    const beaconLensMats = new Map<string, THREE.MeshStandardMaterial>()
+    const strideGhostMats = new Map<string, THREE.MeshStandardMaterial>()
     const shrineFlickers = new Map<string, ShrineFlicker>()
 
     const getShrineFlicker = (square: readonly [number, number]): ShrineFlicker => {
@@ -3466,6 +3487,96 @@ export class TerrainProps {
       return m
     }
 
+    const getBlanketMat = (color: RgbColor = BLANKET_COLOR): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = blanketMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.94,
+          metalness: 0,
+        })
+        blanketMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getPaperMat = (color: RgbColor = PAPER_COLOR): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = paperMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.9,
+          metalness: 0,
+        })
+        paperMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getScratchMat = (color: RgbColor = SCRATCH_COLOR): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = scratchMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.88,
+          metalness: 0,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+        scratchMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getBeaconLensMat = (color: RgbColor = BEACON_LENS_COLOR, glow = 1.2): THREE.MeshStandardMaterial => {
+      const key = `${rgbKey(color)}:${glow.toFixed(4)}`
+      let m = beaconLensMats.get(key)
+      if (!m) {
+        const col = srgbColor(color)
+        m = new THREE.MeshStandardMaterial({
+          color: col,
+          emissive: col.clone().multiplyScalar(glow),
+          roughness: 0.2,
+          metalness: 0.1,
+          toneMapped: true,
+        })
+        beaconLensMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getStrideGhostMat = (
+      color: RgbColor = STRIDE_EDGE_COLOR,
+      opacity = 0.36,
+      glow = 0.45,
+    ): THREE.MeshStandardMaterial => {
+      const key = `${rgbKey(color)}:${opacity.toFixed(4)}:${glow.toFixed(4)}`
+      let m = strideGhostMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          emissive: srgbColor(STRIDE_CORE_COLOR).multiplyScalar(glow),
+          roughness: 0.35,
+          metalness: 0,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+          toneMapped: true,
+        })
+        strideGhostMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
     const resolveMaterial = (spec: PropSpec, isFlat: boolean): THREE.Material => {
       switch (spec.material) {
         case 'gold':
@@ -3497,6 +3608,9 @@ export class TerrainProps {
         case 'glass':
           return getGlassMat()
         case 'stride':
+          if (spec.opacity !== undefined) {
+            return getStrideGhostMat(spec.color ?? STRIDE_EDGE_COLOR, spec.opacity, spec.glow ?? 0.45)
+          }
           return getStrideMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6)
         case 'strideCrackle':
           return getStrideCrackleMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6)
@@ -3512,6 +3626,14 @@ export class TerrainProps {
           return getStoneCutMat(spec.color ?? STONE_CUT_COLOR, isFlat)
         case 'passageFloor':
           return getPassageFloorMat(spec.color ?? OPENING_COLOR)
+        case 'blanket':
+          return getBlanketMat(spec.color ?? BLANKET_COLOR)
+        case 'paper':
+          return getPaperMat(spec.color ?? PAPER_COLOR)
+        case 'scratch':
+          return getScratchMat(spec.color ?? SCRATCH_COLOR)
+        case 'beaconLens':
+          return getBeaconLensMat(spec.color ?? BEACON_LENS_COLOR, spec.glow ?? 1.2)
         default:
           return getBasaltMat(spec.color ?? PROP_MATERIALS.stone)
       }
@@ -3548,7 +3670,8 @@ export class TerrainProps {
       const isGlow =
         spec.material === 'flame' ||
         spec.material === 'stride' ||
-        spec.material === 'strideCrackle'
+        spec.material === 'strideCrackle' ||
+        spec.material === 'beaconLens'
       const material = resolveMaterial(spec, isFlat)
 
       if (spec.shape === 'glyph') {
@@ -3656,7 +3779,8 @@ export class TerrainProps {
       }
       mesh.scale.set(scale[0], scale[1], scale[2])
 
-      if (isGlow || spec.material === 'opening') {
+      mesh.name = spec.part
+      if (isGlow || spec.material === 'opening' || spec.noGBuffer) {
         mesh.castShadow = false
         mesh.receiveShadow = false
         mesh.userData.noGBuffer = true
@@ -3664,6 +3788,9 @@ export class TerrainProps {
         mesh.castShadow = false
         mesh.receiveShadow = true
         mesh.userData.noGBuffer = true
+      } else if (spec.material === 'scratch') {
+        mesh.castShadow = false
+        mesh.receiveShadow = true
       } else {
         mesh.castShadow = true
         mesh.receiveShadow = true
