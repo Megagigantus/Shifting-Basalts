@@ -575,8 +575,12 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
     }
   })
 
-  it('gives hanging-cables count braided swaying cables with ferrules, brass bands, and fray tips below the ferrule', () => {
+  it('gives hanging-cables an iron anchor bracket, strut, brass collars, and count braided swaying cables with ferrules, bands, and fray tips', () => {
     const cfg = map3dData.props['hanging-cables']
+    expect(map3dData.propMaterials.cable[0]).toBeGreaterThanOrEqual(0.3)
+    expect(map3dData.propMaterials.cable[1]).toBeGreaterThanOrEqual(0.3)
+    expect(map3dData.propMaterials.cable[2]).toBeGreaterThanOrEqual(0.3)
+
     for (let seed = 140; seed <= 145; seed++) {
       const { look, plan } = makePropsRoom(seed, ['hanging-cables'])
       const specs = propLayout(plan, look, look.seed)
@@ -586,11 +590,19 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
       for (const sqPiece of squares) {
         const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
         const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
+        const brackets = sqSpecs.filter((s) => s.part === 'bracket')
+        const struts = sqSpecs.filter((s) => s.part === 'strut')
+        const collars = sqSpecs.filter((s) => s.part === 'collar' && s.material === 'brass')
         const cableStrands = sqSpecs.filter((s) => s.part === 'cable' && s.shape === 'tube')
         const ferrules = sqSpecs.filter((s) => s.part === 'ferrule' && s.material === 'brass')
         const bands = sqSpecs.filter((s) => s.part === 'band' && s.material === 'brass')
         const frays = sqSpecs.filter((s) => s.part === 'fray' && s.shape === 'tube')
 
+        expect(brackets).toHaveLength(1)
+        expect(brackets[0].centre[1] - sq.h).toBeCloseTo(cfg.top, 6)
+        expect(struts).toHaveLength(1)
+        expect(struts[0].centre[1] + specVerticalHalfSize(struts[0]) - sq.h).toBeCloseTo(cfg.top + cfg.strutHeight, 6)
+        expect(collars).toHaveLength(cfg.count)
         expect(cableStrands).toHaveLength(cfg.count * 2)
         expect(ferrules).toHaveLength(cfg.count)
         expect(bands.length).toBeGreaterThanOrEqual(1)
@@ -605,6 +617,15 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
           const zs = pts.map((p) => p[2])
           const horizSpan = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs))
           expect(horizSpan).toBeGreaterThanOrEqual(0.05)
+
+          // Midpoint bows at least 0.08 from the straight line between its ends.
+          const p0 = new THREE.Vector3(...pts[0])
+          const p1 = new THREE.Vector3(...pts[pts.length - 1])
+          const pMid = new THREE.Vector3(...pts[Math.floor(pts.length / 2)])
+          const line = new THREE.Line3(p0, p1)
+          const closest = new THREE.Vector3()
+          line.closestPointToPoint(pMid, false, closest)
+          expect(pMid.distanceTo(closest)).toBeGreaterThanOrEqual(0.08)
 
           const minPtY = Math.min(...pts.map((p) => p[1]))
           expect(minPtY - sq.h).toBeGreaterThanOrEqual(cfg.bottomClearance[0] - 1e-6)
@@ -764,6 +785,14 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
             expect(Math.abs(px - cx) + r).toBeLessThanOrEqual(0.5 + 1e-6)
             expect(Math.abs(pz - cz) + r).toBeLessThanOrEqual(0.5 + 1e-6)
           }
+        } else if (spec.shape === 'ribbon') {
+          const pts = spec.points ?? []
+          const halfW = spec.size[0] * 0.5
+          expect(pts.length).toBeGreaterThanOrEqual(3)
+          for (const [px, , pz] of pts) {
+            expect(Math.abs(px - cx) + halfW).toBeLessThanOrEqual(0.5 + 1e-6)
+            expect(Math.abs(pz - cz) + halfW).toBeLessThanOrEqual(0.5 + 1e-6)
+          }
         } else if (spec.shape === 'cone') {
           const { hx, hz } = coneRotatedBounds(spec)
           expect(Math.abs(spec.centre[0] - cx) + hx).toBeLessThanOrEqual(0.5 + 1e-6)
@@ -890,8 +919,9 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
     }
   })
 
-  it('keeps every inverted-overgrowth piece at or above sq.h + lowest with exact blades, grassDeep depth, and vines', () => {
+  it('keeps every inverted-overgrowth piece at or above sq.h + lowest with a root mat at top, curved drooping blades, and curved vines', () => {
     const cfg = map3dData.props['inverted-overgrowth']
+    const grassColor = map3dData.propMaterials.grass
     const deepColor = map3dData.propMaterials.grassDeep
     for (let seed = 250; seed <= 255; seed++) {
       const { look, plan } = makePropsRoom(seed, ['inverted-overgrowth'])
@@ -905,38 +935,97 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
         const cx = sqPiece.x - half + 0.5
         const cz = sqPiece.y - half + 0.5
         const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
+        const rootMats = sqSpecs.filter((s) => s.part === 'root-mat')
         const blades = sqSpecs.filter((s) => s.part === 'blade')
         const vines = sqSpecs.filter((s) => s.part === 'vine' && s.shape === 'tube')
         const leaves = sqSpecs.filter((s) => s.part === 'leaf')
+
+        expect(rootMats.length).toBeGreaterThanOrEqual(1)
+        expect(Math.abs(rootMats[0].centre[1] - (sq.h + cfg.top))).toBeLessThanOrEqual(0.05)
+        let matMinX = Infinity
+        let matMaxX = -Infinity
+        let matMinZ = Infinity
+        let matMaxZ = -Infinity
+        for (const mat of rootMats) {
+          expect(mat.shape).toBe('octPrism')
+          expect(mat.material).toBe('rootMat')
+          const [hx, hz] = specHorizontalHalfSizes(mat)
+          matMinX = Math.min(matMinX, mat.centre[0] - hx)
+          matMaxX = Math.max(matMaxX, mat.centre[0] + hx)
+          matMinZ = Math.min(matMinZ, mat.centre[2] - hz)
+          matMaxZ = Math.max(matMaxZ, mat.centre[2] + hz)
+        }
+        expect(matMaxX - matMinX).toBeGreaterThanOrEqual(0.7 - 1e-6)
+        expect(matMaxX - matMinX).toBeLessThanOrEqual(0.9 + 1e-6)
+        expect(matMaxZ - matMinZ).toBeGreaterThanOrEqual(0.7 - 1e-6)
+        expect(matMaxZ - matMinZ).toBeLessThanOrEqual(0.9 + 1e-6)
 
         expect(blades).toHaveLength(cfg.blades)
         expect(vines).toHaveLength(cfg.vines)
         expect(leaves).toHaveLength(cfg.vines * cfg.leavesPerVine)
 
-        let deepCount = 0
+        let edgeBlades = 0
         let maxSpread = 0
         for (const blade of blades) {
+          expect(blade.shape).toBe('ribbon')
+          expect(blade.material).toBe('grass')
           expect(blade.size[0]).toBeGreaterThanOrEqual(cfg.bladeWidth[0] - 1e-6)
           expect(blade.size[0]).toBeLessThanOrEqual(cfg.bladeWidth[1] + 1e-6)
-          if (
-            blade.color &&
-            Math.abs(blade.color[0] - deepColor[0]) < 1e-6 &&
-            Math.abs(blade.color[1] - deepColor[1]) < 1e-6 &&
-            Math.abs(blade.color[2] - deepColor[2]) < 1e-6
-          ) {
-            deepCount++
+          expect(blade.color).toEqual(grassColor)
+          expect(blade.baseColor).toEqual(deepColor)
+
+          const pts = blade.points ?? []
+          expect(pts.length).toBeGreaterThanOrEqual(4)
+          const horizSpan = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][2] - pts[0][2])
+          expect(horizSpan).toBeGreaterThanOrEqual(0.03)
+
+          // Verify the horizontal offset varies non-linearly (curved droop, not a straight line).
+          const p0 = new THREE.Vector3(...pts[0])
+          const p1 = new THREE.Vector3(...pts[pts.length - 1])
+          const pMid = new THREE.Vector3(...pts[Math.floor(pts.length / 2)])
+          const line = new THREE.Line3(p0, p1)
+          const closest = new THREE.Vector3()
+          line.closestPointToPoint(pMid, false, closest)
+          expect(pMid.distanceTo(closest)).toBeGreaterThan(0.005)
+
+          let arcLen = 0
+          for (let k = 1; k < pts.length; k++) {
+            arcLen += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1], pts[k][2] - pts[k - 1][2])
           }
-          maxSpread = Math.max(maxSpread, Math.abs(blade.centre[0] - cx), Math.abs(blade.centre[2] - cz))
+          expect(arcLen).toBeGreaterThanOrEqual(cfg.bladeLength[0] - 1e-4)
+          expect(arcLen).toBeLessThanOrEqual(cfg.bladeLength[1] + 1e-4)
+
+          const startRad = Math.hypot(pts[0][0] - cx, pts[0][2] - cz)
+          if (startRad >= 0.22) edgeBlades++
+          for (const [px, , pz] of pts) {
+            maxSpread = Math.max(maxSpread, Math.abs(px - cx), Math.abs(pz - cz))
+          }
         }
-        expect(deepCount).toBeGreaterThan(blades.length * 0.15)
-        expect(deepCount).toBeLessThan(blades.length * 0.55)
+        expect(edgeBlades).toBeGreaterThan(blades.length * 0.5)
         expect(maxSpread).toBeGreaterThanOrEqual(0.35)
+
+        for (const vine of vines) {
+          const pts = vine.points ?? []
+          const xs = pts.map((p) => p[0])
+          const zs = pts.map((p) => p[2])
+          const horizSpan = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs))
+          expect(horizSpan).toBeGreaterThanOrEqual(0.04)
+        }
+
+        for (const leaf of leaves) {
+          expect(leaf.size[0]).toBeGreaterThanOrEqual(cfg.leafSize[0] - 1e-6)
+          expect(leaf.size[0]).toBeLessThanOrEqual(cfg.leafSize[1] + 1e-6)
+        }
 
         for (const spec of sqSpecs) {
           if (spec.shape === 'tube') {
             const r = spec.tubeRadius ?? 0
             for (const [, py] of spec.points ?? []) {
               expect(py - r - sq.h).toBeGreaterThanOrEqual(cfg.lowest - 1e-6)
+            }
+          } else if (spec.shape === 'ribbon') {
+            for (const [, py] of spec.points ?? []) {
+              expect(py - sq.h).toBeGreaterThanOrEqual(cfg.lowest - 1e-6)
             }
           } else if (spec.shape === 'cone') {
             const { minY } = coneRotatedBounds(spec)
@@ -1041,6 +1130,10 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
         expect(mat.envMap).toBeNull()
         if (spec.material === 'grass') {
           expect(mat.side).toBe(THREE.DoubleSide)
+          if (spec.shape === 'ribbon') {
+            expect(mat.vertexColors).toBe(true)
+            expect(mesh.geometry.getAttribute('color')).toBeDefined()
+          }
         }
         expect(mat.emissive.r + mat.emissive.g + mat.emissive.b).toBe(0)
         expect(mesh.castShadow).toBe(true)

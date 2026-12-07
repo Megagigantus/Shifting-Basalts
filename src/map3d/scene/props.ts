@@ -18,6 +18,7 @@ export type PropShape =
   | 'ellipsoid'
   | 'torus'
   | 'tube'
+  | 'ribbon'
   | 'glyph'
   | 'light'
 
@@ -39,6 +40,7 @@ export type PropMaterial =
   | 'stride'
   | 'strideCrackle'
   | 'grass'
+  | 'rootMat'
   | 'vine'
   | 'opening'
 
@@ -78,6 +80,8 @@ export interface PropSpec {
   torusTubeRadius?: number
   /** Per-spec sRGB colour [r, g, b] in [0, 1]. */
   color?: RgbColor
+  /** Optional base sRGB colour [r, g, b] for gradient ribbon shapes (tip uses color). */
+  baseColor?: RgbColor
   /** Local-space box strokes for glyph shapes. */
   strokes?: RuneStrokeSpec[]
   /** PointLight intensity (when shape === 'light'). */
@@ -188,6 +192,12 @@ interface HangingCablesConfig {
   bandHeight: number
   bandCount: number
   bandLength: number
+  bracketLength: number
+  bracketThickness: number
+  strutHeight: number
+  strutWidth: number
+  collarLength: number
+  collarRadius: number
 }
 
 interface TransitRunePairConfig {
@@ -225,13 +235,18 @@ interface PoolOfRawStrideEnergyConfig {
 
 interface InvertedOvergrowthConfig {
   top: number
+  matSpan: Range
+  matThickness: number
+  matLobes: number
   blades: number
   bladeLength: Range
   bladeWidth: Range
   spread: number
   vines: number
+  vineRadius: number
   vineLength: Range
   leavesPerVine: number
+  leafSize: Range
   lowest: number
 }
 
@@ -271,6 +286,7 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   chalk: RgbColor
   chalkGlow: number
   cable: RgbColor
+  iron: RgbColor
   rope: RgbColor
   leather: RgbColor
   lanternGlass: RgbColor
@@ -282,6 +298,7 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   strideRim: RgbColor
   grass: RgbColor
   grassDeep: RgbColor
+  rootMat: RgbColor
   vine: RgbColor
   flowerLeaf: RgbColor
   stone: RgbColor
@@ -292,6 +309,7 @@ const PLACARD_INSET_COLOR = PROP_MATERIALS.placardInset
 const CHALK_COLOR = PROP_MATERIALS.chalk
 const CHALK_GLOW = PROP_MATERIALS.chalkGlow
 const CABLE_COLOR = PROP_MATERIALS.cable
+const IRON_COLOR = PROP_MATERIALS.iron
 const ROPE_COLOR = PROP_MATERIALS.rope
 const LEATHER_COLOR = PROP_MATERIALS.leather
 const LANTERN_GLASS_COLOR = PROP_MATERIALS.lanternGlass
@@ -303,6 +321,7 @@ const STRIDE_EDGE_COLOR = PROP_MATERIALS.strideEdge
 const STRIDE_RIM_COLOR = PROP_MATERIALS.strideRim
 const GRASS_COLOR = PROP_MATERIALS.grass
 const GRASS_DEEP_COLOR = PROP_MATERIALS.grassDeep
+const ROOT_MAT_COLOR = PROP_MATERIALS.rootMat
 const VINE_COLOR = PROP_MATERIALS.vine
 const FLOWER_LEAF_COLOR = PROP_MATERIALS.flowerLeaf
 const OPENING_COLOR = map3dData.falseWall.openingColor as RgbColor
@@ -1391,51 +1410,111 @@ function layoutHangingCables(
   rnd: () => number,
   out: PropSpec[],
 ): void {
+  const topY = floorY + cfg.top
+  const bracketYaw = rnd() * Math.PI * 2
+  const bxAxis = Math.cos(bracketYaw)
+  const bzAxis = -Math.sin(bracketYaw)
+
+  // Dark-iron cross-bracket at sq.h + top, kept inside the square.
+  const bracketLen = Math.min(cfg.bracketLength, SQUARE_HALF_LIMIT * 2 - 0.04)
+  const bracketThick = cfg.bracketThickness
+  out.push({
+    id: 'hanging-cables',
+    part: 'bracket',
+    shape: 'box',
+    centre: [cx, topY, cz],
+    size: [bracketLen, bracketThick, bracketThick],
+    rotation: [0, bracketYaw, 0],
+    material: 'cable',
+    color: IRON_COLOR,
+    square,
+  })
+
+  // Stub strut rising from the bracket into the dark above (top + strutHeight).
+  const strutBottomY = topY + bracketThick * 0.35
+  const strutTopY = topY + cfg.strutHeight
+  const strutH = Math.max(0.05, strutTopY - strutBottomY)
+  out.push({
+    id: 'hanging-cables',
+    part: 'strut',
+    shape: 'box',
+    centre: [cx, (strutBottomY + strutTopY) * 0.5, cz],
+    size: [cfg.strutWidth, strutH, cfg.strutWidth],
+    rotation: [0, bracketYaw, 0],
+    material: 'cable',
+    color: IRON_COLOR,
+    square,
+  })
+
   const strandR = cfg.radius * 0.54
   const helixR = cfg.radius * 0.46
   const ferruleR = cfg.radius * 1.22
   const bandR = cfg.radius * 1.18
+  const collarR = cfg.collarRadius
   const frayTubeR = cfg.radius * 0.22
-  const maxReach = Math.max(cfg.radius, ferruleR, bandR, cfg.fraySpread[1] + frayTubeR)
+  const maxReach = Math.max(cfg.radius, ferruleR, bandR, collarR, cfg.fraySpread[1] + frayTubeR)
   const maxOff = Math.max(0, SQUARE_HALF_LIMIT - maxReach - 0.015)
-  const baseAngle = rnd() * Math.PI * 2
   const bandCables = Math.min(cfg.count, cfg.bandCount)
   const cableSamples = 36
+  const cableTopY = topY - bracketThick * 0.35
+  const collarCentreY = topY - bracketThick * 0.5 - cfg.collarLength * 0.35
+  const anchorSpan = Math.max(0, Math.min(bracketLen * 0.72, maxOff * 1.6))
 
   for (let i = 0; i < cfg.count; i++) {
-    const angle = baseAngle + (i / Math.max(1, cfg.count)) * Math.PI * 2 + (rnd() - 0.5) * 0.45
-    const topDist = cfg.spread * (0.15 + rnd() * 0.25)
-    const botDist = cfg.spread * (0.6 + rnd() * 0.5)
-    const topOx = clamp(Math.cos(angle) * topDist, -maxOff, maxOff)
-    const topOz = clamp(Math.sin(angle) * topDist, -maxOff, maxOff)
-    const botOx = clamp(Math.cos(angle) * botDist, -maxOff, maxOff)
-    const botOz = clamp(Math.sin(angle) * botDist, -maxOff, maxOff)
+    const tAnchor = cfg.count > 1 ? i / (cfg.count - 1) - 0.5 : 0
+    const along = tAnchor * anchorSpan + (rnd() - 0.5) * 0.02
+    const topOx = clamp(bxAxis * along, -maxOff, maxOff)
+    const topOz = clamp(bzAxis * along, -maxOff, maxOff)
 
-    const sagAngle = angle + (rnd() < 0.5 ? -1 : 1) * (0.65 + rnd() * 0.85)
-    const sagMag = cfg.sag * (0.6 + rnd() * 0.4)
-    const sagX = Math.cos(sagAngle) * sagMag
-    const sagZ = Math.sin(sagAngle) * sagMag
+    // Brass collar where each cable leaves the underside of the iron bracket.
+    out.push({
+      id: 'hanging-cables',
+      part: 'collar',
+      shape: 'cylinder',
+      centre: [cx + topOx, collarCentreY, cz + topOz],
+      size: [collarR * 2, cfg.collarLength, collarR * 2],
+      rotation: [0, 0, 0],
+      material: 'brass',
+      square,
+    })
 
-    const kinkAngle = sagAngle + (rnd() < 0.5 ? 1 : -1) * (0.8 + rnd() * 0.8)
-    const kinkMag = 0.045 + rnd() * 0.035
-    const kinkX = Math.cos(kinkAngle) * kinkMag
-    const kinkZ = Math.sin(kinkAngle) * kinkMag
+    // Swing the lower end outward from the bracket so the lower third hangs off vertical.
+    const sideSign = i % 2 === 0 ? 1 : -1
+    const swingAngle = bracketYaw + sideSign * Math.PI * 0.5 + (rnd() - 0.5) * 0.55
+    const swingDist = cfg.spread * (0.7 + rnd() * 0.45)
+    const botOx = clamp(topOx + Math.cos(swingAngle) * swingDist, -maxOff, maxOff)
+    const botOz = clamp(topOz + Math.sin(swingAngle) * swingDist, -maxOff, maxOff)
+
+    // Mid-height bow perpendicular to the end-to-end horizontal span, pointing inward if near an edge.
+    const dx = botOx - topOx
+    const dz = botOz - topOz
+    const dLen = Math.hypot(dx, dz) || 1
+    const perpX = -dz / dLen
+    const perpZ = dx / dLen
+    const midBaseX = (topOx + botOx) * 0.5
+    const midBaseZ = (topOz + botOz) * 0.5
+    const sagMag = cfg.sag * (0.9 + rnd() * 0.25)
+    const prefSign = i === 1 ? -1 : 1
+    const canPref =
+      Math.abs(midBaseX + perpX * prefSign * sagMag) <= maxOff &&
+      Math.abs(midBaseZ + perpZ * prefSign * sagMag) <= maxOff
+    const bowSign = canPref ? prefSign : midBaseX * perpX + midBaseZ * perpZ > 0 ? -1 : 1
+    const sagX = perpX * bowSign * sagMag
+    const sagZ = perpZ * bowSign * sagMag
 
     const clearance = randRange(rnd, cfg.bottomClearance)
     const tipMinY = floorY + clearance + frayTubeR
     const ferruleBottomY = tipMinY + cfg.frayLength[1]
     const ferruleCentreY = ferruleBottomY + cfg.ferruleLength * 0.5
     const cableBottomY = ferruleCentreY
-    const topY = floorY + cfg.top
 
     const centerAt = (t: number): THREE.Vector3 => {
-      const sway = Math.sin(t * Math.PI * 2)
-      const kt = clamp((t - 0.78) / 0.22, 0, 1)
-      const kinkEase = kt * kt * (3 - 2 * kt)
+      const swingT = 0.2 * t + 0.8 * Math.pow(t, 2.2)
+      const bow = Math.sin(t * Math.PI)
       return new THREE.Vector3(
-        cx + clamp(lerp(topOx, botOx, t) + sagX * sway + kinkX * kinkEase, -maxOff, maxOff),
-        lerp(topY, cableBottomY, t),
-        cz + clamp(lerp(topOz, botOz, t) + sagZ * sway + kinkZ * kinkEase, -maxOff, maxOff),
+        cx + clamp(lerp(topOx, botOx, swingT) + sagX * bow, -maxOff, maxOff),
+        lerp(cableTopY, cableBottomY, t),
+        cz + clamp(lerp(topOz, botOz, swingT) + sagZ * bow, -maxOff, maxOff),
       )
     }
 
@@ -1476,8 +1555,8 @@ function layoutHangingCables(
         id: 'hanging-cables',
         part: 'cable',
         shape: 'tube',
-        centre: [botCenter.x, (topY + cableBottomY) * 0.5, botCenter.z],
-        size: [cfg.radius * 2, topY - cableBottomY, cfg.radius * 2],
+        centre: [botCenter.x, (cableTopY + cableBottomY) * 0.5, botCenter.z],
+        size: [cfg.radius * 2, cableTopY - cableBottomY, cfg.radius * 2],
         rotation: [0, 0, 0],
         material: 'cable',
         square,
@@ -1486,10 +1565,10 @@ function layoutHangingCables(
       })
     }
 
-    // One or two small brass bands where the cables pass ~1.5 units above the floor.
+    // One or two small brass bands along the middle of the hanging cables.
     if (i < bandCables) {
       const bandTargetY = floorY + cfg.bandHeight + (i === 0 ? -0.06 : 0.12)
-      const tBand = clamp((topY - bandTargetY) / (topY - cableBottomY), 0.1, 0.9)
+      const tBand = clamp((cableTopY - bandTargetY) / (cableTopY - cableBottomY), 0.15, 0.85)
       const bandPos = centerAt(tBand)
       const upBand = tangentAt(tBand).negate().normalize()
       out.push({
@@ -1874,87 +1953,170 @@ function layoutInvertedOvergrowth(
   const topY = floorY + cfg.top
   const minY = floorY + cfg.lowest
   const maxSpan = Math.max(0.05, cfg.top - cfg.lowest)
-  const bladeMaxTilt = 0.12
-  const bladeThick = 0.005
-  const rotMat = new THREE.Matrix4()
-  const rotEuler = new THREE.Euler()
 
-  for (let i = 0; i < cfg.blades; i++) {
-    const width = randRange(rnd, cfg.bladeWidth)
-    const halfW = width * 0.5
-    const spreadLim = Math.max(0, Math.min(cfg.spread, SQUARE_HALF_LIMIT - halfW))
-    const oxRaw = (rnd() * 2 - 1) * spreadLim
-    const ozRaw = (rnd() * 2 - 1) * spreadLim
-    const edgeT = clamp(Math.max(Math.abs(oxRaw), Math.abs(ozRaw)) / Math.max(0.01, spreadLim), 0, 1)
-    const lenFactor = clamp(rnd() * 0.45 + (0.2 + 0.8 * edgeT) * 0.55, 0, 1)
-    const len = Math.min(lerp(cfg.bladeLength[0], cfg.bladeLength[1], lenFactor), maxSpan)
+  // Ragged root-and-soil mat at sq.h + top (0.7 to 0.9 across, irregular octPrism + overlapping lobes).
+  const matMaxSpan = Math.min(0.9, SQUARE_HALF_LIMIT * 2 - 0.02)
+  const matW = clamp(randRange(rnd, cfg.matSpan), 0.7, matMaxSpan)
+  const matD = clamp(randRange(rnd, cfg.matSpan), 0.7, matMaxSpan)
+  const matRadius = Math.min(matW, matD) * 0.5
+  const matYaw = rnd() * Math.PI * 2
+  const matThick = cfg.matThickness
+  const matSafeLim = Math.max(0, 0.44 - Math.max(matW, matD) * 0.5)
+  const matOx = (rnd() * 2 - 1) * Math.min(0.02, matSafeLim)
+  const matOz = (rnd() * 2 - 1) * Math.min(0.02, matSafeLim)
 
-    const clearanceX = Math.max(0, SQUARE_HALF_LIMIT - Math.abs(oxRaw) - halfW)
-    const clearanceZ = Math.max(0, SQUARE_HALF_LIMIT - Math.abs(ozRaw) - halfW)
-    const maxTiltForPos = Math.min(
-      bladeMaxTilt,
-      Math.min(clearanceX, clearanceZ) / Math.max(0.1, len * 0.5 * 2.05),
-    )
-    const tiltX = (rnd() * 2 - 1) * maxTiltForPos
-    const tiltZ = (rnd() * 2 - 1) * maxTiltForPos
-    const yaw = rnd() * Math.PI * 2
-    const rot: [number, number, number] = [Math.PI + tiltX, yaw, tiltZ]
+  out.push({
+    id: 'inverted-overgrowth',
+    part: 'root-mat',
+    shape: 'octPrism',
+    centre: [cx + matOx, Math.max(minY + matThick * 0.5, topY), cz + matOz],
+    size: [matW, matThick, matD],
+    rotation: [0, matYaw, 0],
+    material: 'rootMat',
+    square,
+  })
 
-    rotEuler.set(rot[0], rot[1], rot[2])
-    rotMat.makeRotationFromEuler(rotEuler)
-    const me = rotMat.elements
-    const hx = 0.5 * len * Math.abs(me[4]) + halfW * Math.hypot(me[0], me[8])
-    const hz = 0.5 * len * Math.abs(me[6]) + halfW * Math.hypot(me[2], me[10])
-    const oxLim = Math.max(0, SQUARE_HALF_LIMIT - hx)
-    const ozLim = Math.max(0, SQUARE_HALF_LIMIT - hz)
-    const ox = clamp(oxRaw, -oxLim, oxLim)
-    const oz = clamp(ozRaw, -ozLim, ozLim)
-    const centreY = Math.max(minY + len * 0.5, topY - len * 0.5)
-    const isDeep = rnd() < 0.34
-
+  for (let l = 0; l < cfg.matLobes; l++) {
+    const lobeAngle = matYaw + (l / Math.max(1, cfg.matLobes)) * Math.PI * 2 + (rnd() - 0.5) * 0.5
+    const lobeW = matW * (0.46 + rnd() * 0.14)
+    const lobeD = matD * (0.42 + rnd() * 0.14)
+    const lobeThick = matThick * (0.75 + rnd() * 0.35)
+    const lobeMaxR = Math.max(lobeW, lobeD) * 0.5
+    const maxLobeDist = Math.max(0, 0.44 - lobeMaxR - Math.max(Math.abs(matOx), Math.abs(matOz)))
+    const lobeDist = maxLobeDist * (0.55 + rnd() * 0.45)
+    const lx = matOx + Math.cos(lobeAngle) * lobeDist
+    const lz = matOz + Math.sin(lobeAngle) * lobeDist
+    const lim = Math.max(0, SQUARE_HALF_LIMIT - lobeMaxR - 0.002)
     out.push({
       id: 'inverted-overgrowth',
-      part: 'blade',
-      shape: 'cone',
-      centre: [cx + ox, centreY, cz + oz],
-      size: [width, len, bladeThick],
-      rotation: rot,
-      material: 'grass',
+      part: 'root-mat',
+      shape: 'octPrism',
+      centre: [
+        cx + clamp(lx, -lim, lim),
+        Math.max(minY + lobeThick * 0.5, topY + (rnd() - 0.5) * 0.012),
+        cz + clamp(lz, -lim, lim),
+      ],
+      size: [lobeW, lobeThick, lobeD],
+      rotation: [0, lobeAngle + rnd() * 0.6, 0],
+      material: 'rootMat',
       square,
-      segments: 4,
-      color: isDeep ? GRASS_DEEP_COLOR : GRASS_COLOR,
     })
   }
 
-  const vineR = 0.01
-  const maxVineSpan = Math.max(0.05, cfg.top - cfg.lowest - vineR)
-  const vineLim = Math.max(0, SQUARE_HALF_LIMIT - vineR - 0.04)
+  // Drooping gold grass curtain: curved ribbons starting nearly horizontal at the mat edge, brighter tips, darker bases.
+  const bladeT = [0, 0.22, 0.46, 0.72, 1.0]
+  const matAttachR = Math.min(matRadius, 0.38)
+  for (let i = 0; i < cfg.blades; i++) {
+    const width = randRange(rnd, cfg.bladeWidth)
+    const halfW = width * 0.5
+    const angle = (i / Math.max(1, cfg.blades)) * Math.PI * 2 + (rnd() - 0.5) * 0.35
+    // Bias radial position strongly toward the mat edge so it reads as a dense fringe and curtain.
+    const radialFrac = 0.24 + 0.76 * Math.pow(rnd(), 0.42)
+    const rMax = Math.min(matAttachR, cfg.spread, SQUARE_HALF_LIMIT - halfW - 0.095)
+    const r0 = rMax * radialFrac
+    const lim = Math.max(0, SQUARE_HALF_LIMIT - halfW - 0.002)
+    const ox0 = clamp(matOx + Math.cos(angle) * r0, -(lim - 0.074), lim - 0.074)
+    const oz0 = clamp(matOz + Math.sin(angle) * r0, -(lim - 0.074), lim - 0.074)
+
+    const outAngle = angle + (rnd() - 0.5) * 0.5
+    const dirX = Math.cos(outAngle)
+    const dirZ = Math.sin(outAngle)
+
+    const lenFactor = clamp(rnd() * 0.45 + (0.2 + 0.8 * radialFrac) * 0.55, 0, 1)
+    const targetLen = Math.min(lerp(cfg.bladeLength[0], cfg.bladeLength[1], lenFactor), maxSpan)
+    const startY = topY - matThick * (0.15 + rnd() * 0.35)
+    const availDrop = Math.max(0.05, startY - minY)
+
+    const roomX = dirX > 1e-4 ? (lim - ox0) / dirX : dirX < -1e-4 ? (-lim - ox0) / dirX : lim
+    const roomZ = dirZ > 1e-4 ? (lim - oz0) / dirZ : dirZ < -1e-4 ? (-lim - oz0) / dirZ : lim
+    const maxOut = Math.max(0.05, Math.min(roomX, roomZ))
+    const horizReach = Math.min(maxOut * 0.85, Math.max(0.05, targetLen * (0.16 + rnd() * 0.12)))
+    const vertDrop = Math.min(availDrop * 0.88, targetLen * 0.88)
+
+    const rawPts: [number, number, number][] = []
+    for (const t of bladeT) {
+      const hFrac = Math.sin(t * Math.PI * 0.5)
+      const vFrac = Math.pow(t, 2.2)
+      rawPts.push([dirX * horizReach * hFrac, -vertDrop * vFrac, dirZ * horizReach * hFrac])
+    }
+    let rawLen = 0
+    for (let k = 1; k < rawPts.length; k++) {
+      rawLen += Math.hypot(
+        rawPts[k][0] - rawPts[k - 1][0],
+        rawPts[k][1] - rawPts[k - 1][1],
+        rawPts[k][2] - rawPts[k - 1][2],
+      )
+    }
+    const lenScale = Math.min(
+      targetLen / Math.max(1e-6, rawLen),
+      availDrop / Math.max(1e-6, vertDrop),
+      maxOut / Math.max(1e-6, horizReach),
+    )
+    const pts: [number, number, number][] = rawPts.map(([dx, dy, dz]) => [
+      cx + clamp(ox0 + dx * lenScale, -lim, lim),
+      Math.max(minY, startY + dy * lenScale),
+      cz + clamp(oz0 + dz * lenScale, -lim, lim),
+    ])
+
+    const xs = pts.map((p) => p[0])
+    const zs = pts.map((p) => p[2])
+    out.push({
+      id: 'inverted-overgrowth',
+      part: 'blade',
+      shape: 'ribbon',
+      centre: [
+        (Math.min(...xs) + Math.max(...xs)) * 0.5,
+        (pts[0][1] + pts[pts.length - 1][1]) * 0.5,
+        (Math.min(...zs) + Math.max(...zs)) * 0.5,
+      ],
+      size: [width, Math.max(0.01, pts[0][1] - pts[pts.length - 1][1]), 0.004],
+      rotation: [0, 0, 0],
+      material: 'grass',
+      square,
+      points: pts,
+      color: GRASS_COLOR,
+      baseColor: GRASS_DEEP_COLOR,
+    })
+  }
+
+  // Gently curving vines with smaller, numerous leaves alternating sides and tilting outward.
+  const vineR = cfg.vineRadius
+  const vineLim = Math.max(0, SQUARE_HALF_LIMIT - vineR - 0.045)
   const baseVineAngle = rnd() * Math.PI * 2
+  const vineSamples = 6
 
   for (let i = 0; i < cfg.vines; i++) {
-    const angle = baseVineAngle + (i / Math.max(1, cfg.vines)) * Math.PI * 2 + (rnd() - 0.5) * 0.5
-    const dist = 0.08 + rnd() * Math.max(0.04, vineLim - 0.08)
-    const ox = clamp(Math.cos(angle) * dist, -vineLim, vineLim)
-    const oz = clamp(Math.sin(angle) * dist, -vineLim, vineLim)
-    const vineLen = Math.min(randRange(rnd, cfg.vineLength), maxVineSpan)
-    const botY = topY - vineLen
+    const angle = baseVineAngle + (i / Math.max(1, cfg.vines)) * Math.PI * 2 + (rnd() - 0.5) * 0.45
+    const dist = Math.min(vineLim, matAttachR * (0.45 + rnd() * 0.45))
+    const ox = clamp(matOx + Math.cos(angle) * dist, -vineLim, vineLim)
+    const oz = clamp(matOz + Math.sin(angle) * dist, -vineLim, vineLim)
+    const vineStartY = topY - matThick * 0.35
+    const vineLen = Math.min(randRange(rnd, cfg.vineLength), Math.max(0.05, vineStartY - minY - vineR))
+    const botY = vineStartY - vineLen
+    const driftAngle = angle + (rnd() - 0.5) * 0.9
+    const driftMag = 0.08 + rnd() * 0.08
+    const driftX = Math.cos(driftAngle) * driftMag
+    const driftZ = Math.sin(driftAngle) * driftMag
+    const perpX = -Math.sin(driftAngle)
+    const perpZ = Math.cos(driftAngle)
     const phase = rnd() * Math.PI * 2
-    const sway = 0.03 + rnd() * 0.045
+    const sway = 0.045 + rnd() * 0.045
 
     const pts: [number, number, number][] = []
-    for (let k = 0; k <= 4; k++) {
-      const t = k / 4
-      const swayScale = Math.sin(t * Math.PI)
-      const px = cx + clamp(ox + Math.sin(t * Math.PI * 2 + phase) * sway * swayScale, -vineLim, vineLim)
-      const pz = cz + clamp(oz + Math.cos(t * Math.PI * 1.5 + phase) * sway * swayScale, -vineLim, vineLim)
-      pts.push([px, lerp(topY, botY, t), pz])
+    for (let k = 0; k <= vineSamples; k++) {
+      const t = k / vineSamples
+      const arc = Math.sin(t * Math.PI * 0.55)
+      const wave = Math.sin(t * Math.PI * 1.35 + phase) * Math.sin(t * Math.PI) * sway
+      const px = cx + clamp(ox + driftX * arc + perpX * wave, -vineLim, vineLim)
+      const pz = cz + clamp(oz + driftZ * arc + perpZ * wave, -vineLim, vineLim)
+      pts.push([px, lerp(vineStartY, botY, t), pz])
     }
 
     out.push({
       id: 'inverted-overgrowth',
       part: 'vine',
       shape: 'tube',
-      centre: [cx + ox, (topY + botY) * 0.5, cz + oz],
+      centre: [cx + ox, (vineStartY + botY) * 0.5, cz + oz],
       size: [vineR * 2, vineLen, vineR * 2],
       rotation: [0, 0, 0],
       material: 'vine',
@@ -1964,24 +2126,23 @@ function layoutInvertedOvergrowth(
     })
 
     const curve = new THREE.CatmullRomCurve3(pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)))
-    const pairCount = Math.max(1, Math.ceil(cfg.leavesPerVine / 2))
     for (let j = 0; j < cfg.leavesPerVine; j++) {
-      const pairIdx = Math.floor(j / 2)
       const side = j % 2 === 0 ? 1 : -1
-      const t = (pairIdx + 0.65) / (pairCount + 0.4)
+      const t = (j + 0.5) / cfg.leavesPerVine
       const stemPt = curve.getPoint(t)
-      const leafLen = 0.075 + rnd() * 0.03
-      const leafWid = 0.038 + rnd() * 0.015
-      const leafThick = 0.004
-      const baseYaw = angle + pairIdx * 1.15
-      const leafYaw = baseYaw + (side === 1 ? 0 : Math.PI) + (rnd() - 0.5) * 0.35
-      const leafRoll = side * (0.25 + rnd() * 0.3)
-      const leafPitch = (rnd() * 2 - 1) * 0.3
+      const leafLen = randRange(rnd, cfg.leafSize)
+      const leafWid = leafLen * (0.52 + rnd() * 0.14)
+      const leafThick = 0.003
+      const baseYaw = driftAngle + j * 0.45
+      const leafYaw = baseYaw + side * (Math.PI * 0.5) + (rnd() - 0.5) * 0.3
+      const leafPitch = (rnd() * 2 - 1) * 0.2
+      const leafRoll = -(0.45 + rnd() * 0.35)
       const leafHalfBound = 0.5 * Math.hypot(leafLen, leafWid) + leafThick * 0.5 + 0.002
       const leafLim = Math.max(0, SQUARE_HALF_LIMIT - leafHalfBound)
-      const lx = clamp(stemPt.x - cx + Math.cos(leafYaw) * (vineR + leafLen * 0.34), -leafLim, leafLim)
-      const lz = clamp(stemPt.z - cz + Math.sin(leafYaw) * (vineR + leafLen * 0.34), -leafLim, leafLim)
-      const ly = Math.max(minY + leafHalfBound, stemPt.y)
+      const outDist = vineR + leafLen * 0.42
+      const lx = clamp(stemPt.x - cx + Math.cos(leafYaw) * outDist, -leafLim, leafLim)
+      const lz = clamp(stemPt.z - cz - Math.sin(leafYaw) * outDist, -leafLim, leafLim)
+      const ly = Math.max(minY + leafHalfBound, stemPt.y - Math.sin(Math.abs(leafRoll)) * leafLen * 0.25)
 
       out.push({
         id: 'inverted-overgrowth',
@@ -2208,6 +2369,81 @@ function makeGlassEnvMap(): THREE.DataTexture {
   return tex
 }
 
+function makeRibbonGeometry(
+  pts: readonly [number, number, number][],
+  width: number,
+  baseColor: RgbColor,
+  tipColor: RgbColor,
+): THREE.BufferGeometry {
+  const count = pts.length
+  const positions = new Float32Array(count * 2 * 3)
+  const normals = new Float32Array(count * 2 * 3)
+  const colors = new Float32Array(count * 2 * 3)
+  const indices: number[] = []
+
+  const dxEnd = pts[count - 1][0] - pts[0][0]
+  const dzEnd = pts[count - 1][2] - pts[0][2]
+  const horizLen = Math.hypot(dxEnd, dzEnd)
+  const sx = horizLen > 1e-6 ? -dzEnd / horizLen : 1
+  const sz = horizLen > 1e-6 ? dxEnd / horizLen : 0
+
+  const cBase = srgbColor(baseColor)
+  const cTip = srgbColor(tipColor)
+  const c = new THREE.Color()
+
+  for (let k = 0; k < count; k++) {
+    const t = count > 1 ? k / (count - 1) : 0
+    const halfW = width * 0.5 * (1 - 0.88 * t * t)
+    const [px, py, pz] = pts[k]
+
+    const prev = pts[Math.max(0, k - 1)]
+    const next = pts[Math.min(count - 1, k + 1)]
+    const tx = next[0] - prev[0]
+    const ty = next[1] - prev[1]
+    const tz = next[2] - prev[2]
+    let nx = -sz * ty
+    let ny = sz * tx - sx * tz
+    let nz = sx * ty
+    const nLen = Math.hypot(nx, ny, nz)
+    if (nLen > 1e-6) {
+      nx /= nLen
+      ny /= nLen
+      nz /= nLen
+    } else {
+      nx = 0
+      ny = 1
+      nz = 0
+    }
+
+    c.copy(cBase).lerp(cTip, t)
+
+    for (const side of [-1, 1] as const) {
+      const v3 = (k * 2 + (side === -1 ? 0 : 1)) * 3
+      positions[v3] = px + side * halfW * sx
+      positions[v3 + 1] = py
+      positions[v3 + 2] = pz + side * halfW * sz
+      normals[v3] = nx
+      normals[v3 + 1] = ny
+      normals[v3 + 2] = nz
+      colors[v3] = c.r
+      colors[v3 + 1] = c.g
+      colors[v3 + 2] = c.b
+    }
+
+    if (k < count - 1) {
+      const i0 = k * 2
+      indices.push(i0, i0 + 1, i0 + 2, i0 + 1, i0 + 3, i0 + 2)
+    }
+  }
+
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  geom.setIndex(indices)
+  return geom
+}
+
 /** Three.js meshes and lights for terrain feature props, sharing geometries and materials and disposing all GPU resources. */
 export class TerrainProps {
   readonly group = new THREE.Group()
@@ -2231,13 +2467,14 @@ export class TerrainProps {
     let basaltMat: THREE.MeshStandardMaterial | null = null
     let waxMat: THREE.MeshStandardMaterial | null = null
     let chalkMat: THREE.MeshStandardMaterial | null = null
-    let cableMat: THREE.MeshStandardMaterial | null = null
     let ropeMat: THREE.MeshStandardMaterial | null = null
     let lanternGlassMat: THREE.MeshStandardMaterial | null = null
     let glassMat: THREE.MeshPhysicalMaterial | null = null
     let glassEnvMap: THREE.DataTexture | null = null
+    let rootMat: THREE.MeshStandardMaterial | null = null
     let vineMat: THREE.MeshStandardMaterial | null = null
     const brassMats = new Map<string, THREE.MeshStandardMaterial>()
+    const cableMats = new Map<string, THREE.MeshStandardMaterial>()
     const grassMats = new Map<string, THREE.MeshStandardMaterial>()
     const goldMats = new Map<string, THREE.MeshStandardMaterial>()
     const flameMats = new Map<string, THREE.MeshBasicMaterial>()
@@ -2455,16 +2692,19 @@ export class TerrainProps {
       return m
     }
 
-    const getCableMat = (): THREE.MeshStandardMaterial => {
-      if (!cableMat) {
-        cableMat = new THREE.MeshStandardMaterial({
-          color: srgbColor(CABLE_COLOR),
-          roughness: 0.6,
+    const getCableMat = (color: RgbColor = CABLE_COLOR): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = cableMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.58,
           metalness: 0.45,
         })
-        this.materials.push(cableMat)
+        cableMats.set(key, m)
+        this.materials.push(m)
       }
-      return cableMat
+      return m
     }
 
     const getRopeMat = (): THREE.MeshStandardMaterial => {
@@ -2638,12 +2878,13 @@ export class TerrainProps {
       return m
     }
 
-    const getGrassMat = (color: RgbColor): THREE.MeshStandardMaterial => {
-      const key = rgbKey(color)
+    const getGrassMat = (color: RgbColor, vertexColors = false): THREE.MeshStandardMaterial => {
+      const key = vertexColors ? 'vertexColors' : rgbKey(color)
       let m = grassMats.get(key)
       if (!m) {
         m = new THREE.MeshStandardMaterial({
-          color: srgbColor(color),
+          color: vertexColors ? new THREE.Color(1, 1, 1) : srgbColor(color),
+          vertexColors,
           roughness: 0.78,
           metalness: 0,
           side: THREE.DoubleSide,
@@ -2652,6 +2893,18 @@ export class TerrainProps {
         this.materials.push(m)
       }
       return m
+    }
+
+    const getRootMat = (): THREE.MeshStandardMaterial => {
+      if (!rootMat) {
+        rootMat = new THREE.MeshStandardMaterial({
+          color: srgbColor(ROOT_MAT_COLOR),
+          roughness: 0.94,
+          metalness: 0,
+        })
+        this.materials.push(rootMat)
+      }
+      return rootMat
     }
 
     const getVineMat = (): THREE.MeshStandardMaterial => {
@@ -2699,7 +2952,7 @@ export class TerrainProps {
         case 'flower':
           return getFlowerMat(spec.color ?? [0.72, 0.16, 0.14], isFlat)
         case 'cable':
-          return getCableMat()
+          return getCableMat(spec.color ?? CABLE_COLOR)
         case 'rope':
           return getRopeMat()
         case 'leather':
@@ -2715,7 +2968,9 @@ export class TerrainProps {
         case 'strideCrackle':
           return getStrideCrackleMat(spec.glow ?? PROPS['pool-of-raw-stride-energy']?.glow ?? 1.6)
         case 'grass':
-          return getGrassMat(spec.color ?? GRASS_COLOR)
+          return getGrassMat(spec.color ?? GRASS_COLOR, spec.shape === 'ribbon')
+        case 'rootMat':
+          return getRootMat()
         case 'vine':
           return getVineMat()
         case 'opening':
@@ -2833,10 +3088,22 @@ export class TerrainProps {
           this.geometries.push(geometry)
           break
         }
+        case 'ribbon': {
+          const pts = spec.points ?? []
+          if (pts.length < 2) continue
+          geometry = makeRibbonGeometry(
+            pts,
+            spec.size[0],
+            spec.baseColor ?? GRASS_DEEP_COLOR,
+            spec.color ?? GRASS_COLOR,
+          )
+          this.geometries.push(geometry)
+          break
+        }
       }
 
       const mesh = new THREE.Mesh(geometry, material)
-      if (spec.shape === 'tube') {
+      if (spec.shape === 'tube' || spec.shape === 'ribbon') {
         mesh.position.set(0, 0, 0)
         mesh.rotation.set(0, 0, 0)
       } else {

@@ -1171,7 +1171,7 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
   const pm = (map3d as unknown as Record<string, unknown>).propMaterials as Record<string, unknown> | undefined
   if (!pm || typeof pm !== "object") fail("map-3d.json propMaterials: missing")
   else {
-    for (const key of ["wax", "brass", "placardInset", "chalk", "cable", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "vine", "flowerLeaf", "stone"]) {
+    for (const key of ["wax", "brass", "placardInset", "chalk", "cable", "iron", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "rootMat", "vine", "flowerLeaf", "stone"]) {
       checkColor(`map-3d.json propMaterials.${key}`, pm[key])
     }
     if (!isFiniteNum(pm.chalkGlow) || (pm.chalkGlow as number) < 0) fail("map-3d.json propMaterials.chalkGlow: must be a number >= 0")
@@ -1182,7 +1182,7 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
 }
 
 // 3D terrain feature props (map-3d.json props). Keep in sync with src/map3d/scene/props.ts.
-const PROP_NONNEG_INT_KEYS = new Set(['candles', 'flowers', 'chalkMarks', 'count', 'glyphs', 'crackles', 'rimStones', 'blades', 'vines', 'leavesPerVine', 'bandCount'])
+const PROP_NONNEG_INT_KEYS = new Set(['candles', 'flowers', 'chalkMarks', 'count', 'glyphs', 'crackles', 'rimStones', 'matLobes', 'blades', 'vines', 'leavesPerVine', 'bandCount'])
 const PROP_INT_KEYS = new Set([...PROP_NONNEG_INT_KEYS, 'rings', 'drums', 'chips', 'fallenStones', 'ropeLoops', 'frayCount', 'dripRuns'])
 const PROP_SIZE3_KEYS = new Set(['packSize', 'bootSize', 'placardSize'])
 const isNonNegScalarKey = (k: string) =>
@@ -1320,13 +1320,25 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
       fail('map-3d.json props "pool-of-raw-stride-energy": radius must be < rimRadius')
     }
   }
+  const hc = extra.props['hanging-cables'] as Record<string, unknown> | undefined
+  if (hc && typeof hc === 'object') {
+    for (const reqKey of ['bracketLength', 'bracketThickness', 'strutHeight', 'strutWidth', 'collarLength', 'collarRadius']) {
+      if (!(reqKey in hc)) fail(`map-3d.json props "hanging-cables": missing ${reqKey}`)
+    }
+    if (isFiniteNum(hc.bracketLength) && hc.bracketLength > 0.99) {
+      fail('map-3d.json props "hanging-cables".bracketLength: must be <= 0.99')
+    }
+  }
   const io = extra.props['inverted-overgrowth'] as Record<string, unknown> | undefined
   if (io && typeof io === 'object') {
-    for (const reqKey of ['bladeWidth', 'spread']) {
+    for (const reqKey of ['bladeWidth', 'spread', 'matSpan', 'matThickness', 'matLobes', 'vineRadius', 'leafSize']) {
       if (!(reqKey in io)) fail(`map-3d.json props "inverted-overgrowth": missing ${reqKey}`)
     }
     if (isFiniteNum(io.spread) && io.spread > 0.495) {
       fail('map-3d.json props "inverted-overgrowth".spread: must be <= 0.495')
+    }
+    if (Array.isArray(io.matSpan) && (io.matSpan[0] < 0.7 || io.matSpan[1] > 0.9)) {
+      fail('map-3d.json props "inverted-overgrowth".matSpan: values must be from 0.7 to 0.9')
     }
     if (isFiniteNum(io.top) && isFiniteNum(io.lowest) && io.top <= io.lowest) {
       fail('map-3d.json props "inverted-overgrowth": top must be > lowest')
