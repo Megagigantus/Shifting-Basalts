@@ -208,19 +208,53 @@ describe('propLayout', () => {
     }
   })
 
-  it('gives rotating-column-ring exactly count columns plus one gold groove ring', () => {
+  it('gives rotating-column-ring exactly count columns with cut tops, one gold groove ring, and two same-way gold curved arrows inside the square', () => {
     const { look, plan } = makePropsRoom(50, ['rotating-column-ring'])
     const specs = propLayout(plan, look, look.seed)
     const count = map3dData.props['rotating-column-ring'].count
     const squares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'rotating-column-ring')
     expect(squares.length).toBeGreaterThan(0)
 
+    const half = plan.n / 2
     for (const sq of squares) {
+      const cx = sq.x - half + 0.5
+      const cz = sq.y - half + 0.5
       const sqSpecs = specs.filter((s) => s.square[0] === sq.x && s.square[1] === sq.y)
       const cols = sqSpecs.filter((s) => s.part === 'column' && s.shape === 'hexPrism')
+      const tops = sqSpecs.filter((s) => s.part === 'column-top' && s.shape === 'disc' && s.material === 'stoneCut')
       const grooves = sqSpecs.filter((s) => s.part === 'groove' && s.shape === 'ring' && s.material === 'gold')
+      const arrowArcs = sqSpecs.filter((s) => s.part === 'arrow-arc' && s.shape === 'tube' && s.material === 'gold')
+      const arrowHeads = sqSpecs.filter((s) => s.part === 'arrow-head' && s.shape === 'tube' && s.material === 'gold')
       expect(cols).toHaveLength(count)
+      expect(tops).toHaveLength(count)
       expect(grooves).toHaveLength(1)
+      expect(arrowArcs).toHaveLength(2)
+      expect(arrowHeads).toHaveLength(2)
+
+      const windings: number[] = []
+      for (let i = 0; i < arrowArcs.length; i++) {
+        const arc = arrowArcs[i]
+        const head = arrowHeads[i]
+        expect(arc.glow ?? 0).toBeLessThanOrEqual(0.35)
+        expect(head.glow ?? 0).toBeLessThanOrEqual(0.35)
+        const pts = arc.points ?? []
+        const headPts = head.points ?? []
+        const r = arc.tubeRadius ?? 0
+        expect(pts.length).toBeGreaterThanOrEqual(8)
+        expect(headPts.length).toBeGreaterThanOrEqual(3)
+        for (const [px, , pz] of [...pts, ...headPts]) {
+          expect(Math.abs(px - cx) + r).toBeLessThanOrEqual(0.5 + 1e-6)
+          expect(Math.abs(pz - cz) + r).toBeLessThanOrEqual(0.5 + 1e-6)
+        }
+        const p0 = pts[0]
+        const p1 = pts[1]
+        windings.push(Math.sign((p0[0] - cx) * (p1[2] - cz) - (p0[2] - cz) * (p1[0] - cx)))
+        const tip = pts[pts.length - 1]
+        const headTip = headPts[Math.floor(headPts.length / 2)]
+        expect(Math.hypot(headTip[0] - tip[0], headTip[2] - tip[2])).toBeLessThan(1e-5)
+      }
+      expect(windings[0]).not.toBe(0)
+      expect(windings[0]).toBe(windings[1])
     }
   })
 
@@ -1096,7 +1130,8 @@ describe('propLayout and TerrainProps for transit runes, gate glass, stride pool
         const mat = mesh.material as THREE.MeshPhysicalMaterial
         expect(mat).toBeInstanceOf(THREE.MeshPhysicalMaterial)
         expect(mat.iridescence).toBe(1)
-        expect(mat.iridescenceIOR).toBe(1.3)
+        expect(mat.iridescenceIOR).toBeCloseTo(map3dData.props['gate-glass-shards'].iridescenceIOR, 6)
+        expect(mat.iridescenceThicknessRange).toEqual(map3dData.props['gate-glass-shards'].iridescenceThicknessRange)
         expect(mat.transparent).toBe(true)
         expect(mat.opacity).toBeCloseTo(map3dData.props['gate-glass-shards'].opacity, 6)
         expect(mat.flatShading).toBe(true)

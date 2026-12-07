@@ -1171,7 +1171,7 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
   const pm = (map3d as unknown as Record<string, unknown>).propMaterials as Record<string, unknown> | undefined
   if (!pm || typeof pm !== "object") fail("map-3d.json propMaterials: missing")
   else {
-    for (const key of ["wax", "brass", "placardInset", "chalk", "cable", "iron", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "rootMat", "vine", "flowerLeaf", "stone"]) {
+    for (const key of ["wax", "brass", "placardInset", "chalk", "cable", "iron", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "rootMat", "vine", "flowerLeaf", "stone", "stoneCut"]) {
       checkColor(`map-3d.json propMaterials.${key}`, pm[key])
     }
     if (!isFiniteNum(pm.chalkGlow) || (pm.chalkGlow as number) < 0) fail("map-3d.json propMaterials.chalkGlow: must be a number >= 0")
@@ -1296,13 +1296,28 @@ if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props
       fail('map-3d.json props "transit-rune-pair".glyphSize: must be >= 0.05')
     }
   }
+  const rcr = extra.props['rotating-column-ring'] as Record<string, unknown> | undefined
+  if (rcr && typeof rcr === 'object') {
+    for (const reqKey of ['topCapScale', 'arrowRadius', 'arrowWidth', 'arrowArcDegrees', 'arrowHeadLength', 'arrowHeadWidth', 'arrowGlow']) {
+      if (!(reqKey in rcr)) fail(`map-3d.json props "rotating-column-ring": missing ${reqKey}`)
+    }
+    if (isFiniteNum(rcr.arrowGlow) && rcr.arrowGlow > 0.35) {
+      fail('map-3d.json props "rotating-column-ring".arrowGlow: must be <= 0.35')
+    }
+  }
   const ggs = extra.props['gate-glass-shards'] as Record<string, unknown> | undefined
   if (ggs && typeof ggs === 'object') {
-    for (const reqKey of ['envMapIntensity', 'opacity']) {
+    for (const reqKey of ['envMapIntensity', 'opacity', 'outerHeight', 'outerTilt', 'iridescenceIOR', 'iridescenceThicknessRange']) {
       if (!(reqKey in ggs)) fail(`map-3d.json props "gate-glass-shards": missing ${reqKey}`)
     }
     if (isFiniteNum(ggs.opacity) && (ggs.opacity <= 0 || ggs.opacity > 1)) {
       fail('map-3d.json props "gate-glass-shards".opacity: must be > 0 and <= 1')
+    }
+    if (isFiniteNum(ggs.iridescenceIOR) && ggs.iridescenceIOR < 1) {
+      fail('map-3d.json props "gate-glass-shards".iridescenceIOR: must be >= 1')
+    }
+    if (Array.isArray(ggs.outerTilt) && isFiniteNum(ggs.outerTilt[1]) && ggs.outerTilt[1] > Math.PI * 0.5) {
+      fail('map-3d.json props "gate-glass-shards".outerTilt: max must be <= pi/2')
     }
   }
   const pool = extra.props['pool-of-raw-stride-energy'] as Record<string, unknown> | undefined
@@ -1394,10 +1409,20 @@ if (!extra.falseWall || typeof extra.falseWall !== 'object' || Array.isArray(ext
     'innerInset',
     'jambRadius',
     'jambMaxTilt',
+    'jambOffset',
     'lintelHeight',
+    'lintelMainShare',
+    'passageFloorWidthScale',
+    'passageFloorDepth',
+    'passageFloorHeight',
+    'passageFloorOutset',
+    'lightIntensity',
+    'lightDistance',
+    'lightHeightRatio',
+    'lightOffset',
   ]
   const rangeKeys = ['jambSegments', 'fallenStones', 'stoneSize', 'stoneLengthScale']
-  for (const reqKey of [...scalarKeys, 'openingColor', 'innerColor', ...rangeKeys]) {
+  for (const reqKey of [...scalarKeys, 'openingColor', 'innerColor', 'passageFloorColor', 'lightColor', ...rangeKeys]) {
     if (!(reqKey in fw)) fail(`map-3d.json falseWall: missing ${reqKey}`)
   }
   for (const key of scalarKeys) {
@@ -1405,7 +1430,7 @@ if (!extra.falseWall || typeof extra.falseWall !== 'object' || Array.isArray(ext
       fail(`map-3d.json falseWall.${key}: must be a number > 0`)
     }
   }
-  for (const scaleKey of ['innerWidthScale', 'innerHeightScale']) {
+  for (const scaleKey of ['innerWidthScale', 'innerHeightScale', 'lintelMainShare', 'passageFloorWidthScale', 'lightHeightRatio']) {
     if (isFiniteNum(fw[scaleKey]) && (fw[scaleKey] as number) > 1) {
       fail(`map-3d.json falseWall.${scaleKey}: must be <= 1`)
     }
@@ -1413,7 +1438,7 @@ if (!extra.falseWall || typeof extra.falseWall !== 'object' || Array.isArray(ext
   if (isFiniteNum(fw.jambMaxTilt) && fw.jambMaxTilt >= 0.03) {
     fail('map-3d.json falseWall.jambMaxTilt: must be < 0.03')
   }
-  for (const colorKey of ['openingColor', 'innerColor']) {
+  for (const colorKey of ['openingColor', 'innerColor', 'passageFloorColor', 'lightColor']) {
     if (colorKey in fw) {
       checkColor(`map-3d.json falseWall.${colorKey}`, fw[colorKey])
     }

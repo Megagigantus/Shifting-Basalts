@@ -43,6 +43,8 @@ export type PropMaterial =
   | 'rootMat'
   | 'vine'
   | 'opening'
+  | 'stoneCut'
+  | 'passageFloor'
 
 export type RgbColor = [number, number, number]
 
@@ -121,8 +123,15 @@ interface RotatingColumnRingConfig {
   ringRadius: number
   columnRadius: number
   height: Range
+  topCapScale: number
   grooveWidth: number
   grooveGlow: number
+  arrowRadius: number
+  arrowWidth: number
+  arrowArcDegrees: number
+  arrowHeadLength: number
+  arrowHeadWidth: number
+  arrowGlow: number
 }
 
 interface EchoingChamberConfig {
@@ -214,11 +223,15 @@ interface TransitRunePairConfig {
 interface GateGlassShardsConfig {
   count: Range
   height: Range
+  outerHeight: Range
   radius: Range
   tilt: Range
+  outerTilt: Range
   spread: number
   envMapIntensity: number
   opacity: number
+  iridescenceIOR: number
+  iridescenceThicknessRange: Range
 }
 
 interface PoolOfRawStrideEnergyConfig {
@@ -302,6 +315,7 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   vine: RgbColor
   flowerLeaf: RgbColor
   stone: RgbColor
+  stoneCut: RgbColor
 }
 const WAX_COLOR = PROP_MATERIALS.wax
 const BRASS_COLOR = PROP_MATERIALS.brass
@@ -324,6 +338,7 @@ const GRASS_DEEP_COLOR = PROP_MATERIALS.grassDeep
 const ROOT_MAT_COLOR = PROP_MATERIALS.rootMat
 const VINE_COLOR = PROP_MATERIALS.vine
 const FLOWER_LEAF_COLOR = PROP_MATERIALS.flowerLeaf
+const STONE_CUT_COLOR = PROP_MATERIALS.stoneCut
 const OPENING_COLOR = map3dData.falseWall.openingColor as RgbColor
 
 function pieceSeed(roomSeed: number, id: string, x: number, y: number): number {
@@ -613,6 +628,31 @@ function layoutCollapsedArchway(
   }
 }
 
+function tubeBounds(
+  pts: readonly [number, number, number][],
+  tubeR: number,
+): { centre: [number, number, number]; size: [number, number, number] } {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
+  for (const [px, py, pz] of pts) {
+    minX = Math.min(minX, px)
+    maxX = Math.max(maxX, px)
+    minY = Math.min(minY, py)
+    maxY = Math.max(maxY, py)
+    minZ = Math.min(minZ, pz)
+    maxZ = Math.max(maxZ, pz)
+  }
+  const pad = tubeR * 2
+  return {
+    centre: [(minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5],
+    size: [maxX - minX + pad, maxY - minY + pad, maxZ - minZ + pad],
+  }
+}
+
 function layoutRotatingColumnRing(
   cfg: RotatingColumnRingConfig,
   cx: number,
@@ -624,6 +664,7 @@ function layoutRotatingColumnRing(
 ): void {
   const baseAngle = rnd() * Math.PI * 2
   const ringR = Math.min(cfg.ringRadius, SQUARE_HALF_LIMIT - cfg.columnRadius)
+  const capDiam = cfg.columnRadius * 2 * cfg.topCapScale
 
   for (let i = 0; i < cfg.count; i++) {
     const angle = baseAngle + (i / cfg.count) * Math.PI * 2
@@ -641,6 +682,19 @@ function layoutRotatingColumnRing(
       material: 'basalt',
       square,
     })
+
+    // Lighter cut top disc aligned to the hex prism vertices so columns read against shadow.
+    out.push({
+      id: 'rotating-column-ring',
+      part: 'column-top',
+      shape: 'disc',
+      centre: [cx + ox, floorY + h + 0.002, cz + oz],
+      size: [capDiam, 0, capDiam],
+      rotation: [0, angle + Math.PI / 6, 0],
+      material: 'stoneCut',
+      square,
+      segments: 6,
+    })
   }
 
   const outerR = Math.min(SQUARE_HALF_LIMIT, cfg.ringRadius + cfg.grooveWidth * 0.5)
@@ -655,8 +709,84 @@ function layoutRotatingColumnRing(
     material: 'gold',
     square,
     innerRadius: innerR,
-    glow: cfg.grooveGlow,
+    glow: Math.min(0.35, cfg.grooveGlow),
   })
+
+  // Two curved gold arrows just inside the column ring, both pointing the same way round.
+  const arrowY = floorY + FLOOR_RING_LIFT
+  const arrowTubeR = cfg.arrowWidth * 0.5
+  const arrowGlow = Math.min(0.35, cfg.arrowGlow)
+  const maxArrowR = Math.max(0.06, ringR - cfg.columnRadius - cfg.arrowHeadWidth - arrowTubeR - 0.015)
+  const arrowR = Math.min(cfg.arrowRadius, maxArrowR)
+  const arcRad = (cfg.arrowArcDegrees * Math.PI) / 180
+  const arrowBaseAngle = baseAngle + Math.PI / Math.max(1, cfg.count)
+  const arcSamples = 16
+  const dir = 1
+
+  for (let aIdx = 0; aIdx < 2; aIdx++) {
+    const startA = arrowBaseAngle + aIdx * Math.PI
+    const arcPts: [number, number, number][] = []
+    for (let s = 0; s <= arcSamples; s++) {
+      const a = startA + dir * (s / arcSamples) * arcRad
+      arcPts.push([cx + Math.cos(a) * arrowR, arrowY, cz + Math.sin(a) * arrowR])
+    }
+    const arcBox = tubeBounds(arcPts, arrowTubeR)
+    out.push({
+      id: 'rotating-column-ring',
+      part: 'arrow-arc',
+      shape: 'tube',
+      centre: arcBox.centre,
+      size: arcBox.size,
+      rotation: [0, 0, 0],
+      material: 'gold',
+      square,
+      points: arcPts,
+      tubeRadius: arrowTubeR,
+      glow: arrowGlow,
+    })
+
+    const tipA = startA + dir * arcRad
+    const tip: [number, number, number] = [cx + Math.cos(tipA) * arrowR, arrowY, cz + Math.sin(tipA) * arrowR]
+    const tx = -Math.sin(tipA) * dir
+    const tz = Math.cos(tipA) * dir
+    const rx = Math.cos(tipA)
+    const rz = Math.sin(tipA)
+    const barbOut: [number, number, number] = [
+      tip[0] - tx * cfg.arrowHeadLength + rx * cfg.arrowHeadWidth,
+      arrowY,
+      tip[2] - tz * cfg.arrowHeadLength + rz * cfg.arrowHeadWidth,
+    ]
+    const barbIn: [number, number, number] = [
+      tip[0] - tx * cfg.arrowHeadLength - rx * cfg.arrowHeadWidth,
+      arrowY,
+      tip[2] - tz * cfg.arrowHeadLength - rz * cfg.arrowHeadWidth,
+    ]
+    const midOut: [number, number, number] = [
+      lerp(barbOut[0], tip[0], 0.72),
+      arrowY,
+      lerp(barbOut[2], tip[2], 0.72),
+    ]
+    const midIn: [number, number, number] = [
+      lerp(barbIn[0], tip[0], 0.72),
+      arrowY,
+      lerp(barbIn[2], tip[2], 0.72),
+    ]
+    const headPts: [number, number, number][] = [barbOut, midOut, tip, midIn, barbIn]
+    const headBox = tubeBounds(headPts, arrowTubeR)
+    out.push({
+      id: 'rotating-column-ring',
+      part: 'arrow-head',
+      shape: 'tube',
+      centre: headBox.centre,
+      size: headBox.size,
+      rotation: [0, 0, 0],
+      material: 'gold',
+      square,
+      points: headPts,
+      tubeRadius: arrowTubeR,
+      glow: arrowGlow,
+    })
+  }
 }
 
 function layoutEchoingChamber(
@@ -1811,22 +1941,34 @@ function layoutGateGlassShards(
   const baseAngle = rnd() * Math.PI * 2
 
   for (let i = 0; i < count; i++) {
-    const angle = baseAngle + (i / Math.max(1, count)) * Math.PI * 2 + (rnd() - 0.5) * 0.45
+    const isOuter = i % 3 !== 0
+    const angle = baseAngle + (i / Math.max(1, count)) * Math.PI * 2 + (rnd() - 0.5) * 0.35
     const sides = 4 + Math.floor(rnd() * 3)
     const r = randRange(rnd, cfg.radius)
-    const tilt = randRange(rnd, cfg.tilt)
-    const rawH = randRange(rnd, cfg.height)
+    const tilt = randRange(rnd, isOuter ? cfg.outerTilt : cfg.tilt)
+    const rawH = randRange(rnd, isOuter ? cfg.outerHeight : cfg.height)
     const cosT = Math.cos(tilt)
     const sinT = Math.sin(tilt)
-    const maxH = (0.34 + r * sinT) / Math.max(0.1, cosT)
-    const h = Math.min(rawH, maxH)
+    const maxH = (0.34 - 0.4 * r * sinT) / Math.max(0.1, cosT)
+    const h = Math.max(0.08, Math.min(rawH, maxH))
 
-    const horizHalf = h * 0.5 * sinT + r * cosT
-    const maxDist = Math.max(0, SQUARE_HALF_LIMIT - horizHalf)
-    const dist = Math.min(maxDist, cfg.spread * (0.22 + rnd() * 0.78))
-    const ox = Math.cos(angle) * dist
-    const oz = Math.sin(angle) * dist
-    const centreY = floorY + h * 0.5 * cosT - r * sinT
+    const cosA = Math.cos(angle)
+    const sinA = Math.sin(angle)
+    const hx = 0.5 * h * Math.abs(cosA) * sinT + r * Math.hypot(cosA * cosT, sinA)
+    const hz = 0.5 * h * Math.abs(sinA) * sinT + r * Math.hypot(sinA * cosT, cosA)
+    const limX = Math.max(0, SQUARE_HALF_LIMIT - hx)
+    const limZ = Math.max(0, SQUARE_HALF_LIMIT - hz)
+    const maxDistX = Math.abs(cosA) > 1e-6 ? limX / Math.abs(cosA) : Infinity
+    const maxDistZ = Math.abs(sinA) > 1e-6 ? limZ / Math.abs(sinA) : Infinity
+    const maxDist = Math.max(0, Math.min(maxDistX, maxDistZ))
+
+    const targetDist = isOuter
+      ? cfg.spread * (0.55 + rnd() * 0.45)
+      : cfg.spread * (0.12 + rnd() * 0.28)
+    const dist = Math.min(maxDist, targetDist)
+    const ox = cosA * dist
+    const oz = sinA * dist
+    const centreY = floorY + h * 0.5 * cosT + r * sinT * 0.4
 
     out.push({
       id: 'gate-glass-shards',
@@ -2296,59 +2438,54 @@ function makeGoldMaterial(glow: number, isFlat: boolean, roughness = 0.4): THREE
   })
 }
 
-function makeGlassEnvMap(): THREE.DataTexture {
-  const width = 64
-  const height = 32
-  const data = new Uint8Array(width * height * 4)
-
-  const patches: { dir: [number, number, number]; color: RgbColor; power: number; strength: number }[] = [
-    { dir: [0.68, 0.36, -0.64], color: [0.68, 0.5, 0.98], power: 5, strength: 0.72 },
-    { dir: [-0.78, -0.22, 0.58], color: [0.62, 0.45, 0.96], power: 5, strength: 0.58 },
-    { dir: [-0.58, 0.42, 0.69], color: [0.3, 0.85, 0.88], power: 5, strength: 0.7 },
-    { dir: [0.42, -0.34, 0.84], color: [0.28, 0.78, 0.86], power: 5, strength: 0.56 },
-    { dir: [0.22, 0.7, 0.68], color: [0.98, 0.78, 0.4], power: 6, strength: 0.68 },
-    { dir: [-0.46, 0.22, -0.86], color: [0.95, 0.74, 0.36], power: 6, strength: 0.54 },
+function sampleRainbow(t: number): RgbColor {
+  const stops: RgbColor[] = [
+    [1.0, 0.16, 0.14], // red
+    [1.0, 0.78, 0.12], // gold
+    [0.16, 0.92, 0.38], // green
+    [0.12, 0.88, 1.0], // cyan
+    [0.68, 0.24, 1.0], // violet
   ]
-  for (const p of patches) {
-    const len = Math.hypot(p.dir[0], p.dir[1], p.dir[2]) || 1
-    p.dir[0] /= len
-    p.dir[1] /= len
-    p.dir[2] /= len
-  }
+  const wrapped = ((t % 1) + 1) % 1
+  const scaled = wrapped * stops.length
+  const i0 = Math.floor(scaled) % stops.length
+  const i1 = (i0 + 1) % stops.length
+  const f = scaled - Math.floor(scaled)
+  return [
+    lerp(stops[i0][0], stops[i1][0], f),
+    lerp(stops[i0][1], stops[i1][1], f),
+    lerp(stops[i0][2], stops[i1][2], f),
+  ]
+}
+
+function makeGlassEnvMap(): THREE.DataTexture {
+  const width = 128
+  const height = 64
+  const data = new Uint8Array(width * height * 4)
 
   for (let y = 0; y < height; y++) {
     const v = (y + 0.5) / height
     const theta = (1 - v) * Math.PI
-    const sinT = Math.sin(theta)
     const dy = Math.cos(theta)
+
+    // Strong rainbow bands near the horizon, darker at zenith/centre and nadir.
+    const horizonBand = Math.exp(-Math.pow(dy / 0.34, 2))
+    const upperRim = Math.exp(-Math.pow((dy - 0.28) / 0.12, 2)) * 0.65
+    const bandStrength = Math.min(1, horizonBand + upperRim)
 
     for (let x = 0; x < width; x++) {
       const u = (x + 0.5) / width
-      const phi = u * Math.PI * 2
-      const dx = sinT * Math.cos(phi)
-      const dz = sinT * Math.sin(phi)
+      const [rbR, rbG, rbB] = sampleRainbow(u * 2 + dy * 0.35)
 
-      // Dark navy base field.
-      let r = 0.04
-      let g = 0.06
-      let b = 0.14
+      let r = 0.03 + rbR * bandStrength * 0.95
+      let g = 0.045 + rbG * bandStrength * 0.95
+      let b = 0.1 + rbB * bandStrength * 0.95
 
-      // Soft bright bands for crisp glass reflections.
-      const band1 = Math.exp(-Math.pow((dy - 0.52) / 0.14, 2)) * (0.45 + 0.55 * Math.max(0, dx * 0.6 + dz * 0.8))
-      const band2 = Math.exp(-Math.pow((dy + 0.14 - dx * 0.32) / 0.11, 2)) * 0.52
-      const bandLight = band1 * 0.72 + band2 * 0.42
-      r += 0.84 * bandLight
-      g += 0.91 * bandLight
-      b += 1.0 * bandLight
-
-      // Pale violet, teal, and gold patches so iridescence shows colour shifts.
-      for (const p of patches) {
-        const dot = Math.max(0, dx * p.dir[0] + dy * p.dir[1] + dz * p.dir[2])
-        const w = Math.pow(dot, p.power) * p.strength
-        r += p.color[0] * w
-        g += p.color[1] * w
-        b += p.color[2] * w
-      }
+      // Crisp specular white-rainbow glints along the horizon edge.
+      const glint = Math.pow(0.5 + 0.5 * Math.cos(u * Math.PI * 6 + dy * 2.5), 6) * horizonBand * 0.35
+      r += glint
+      g += glint
+      b += glint
 
       const idx = (y * width + x) * 4
       data[idx] = Math.round(clamp(r, 0, 1) * 255)
@@ -2485,6 +2622,8 @@ export class TerrainProps {
     const strideMats = new Map<string, THREE.ShaderMaterial>()
     const strideCrackleMats = new Map<string, THREE.MeshBasicMaterial>()
     const openingMats = new Map<string, THREE.MeshBasicMaterial>()
+    const stoneCutMats = new Map<string, THREE.MeshStandardMaterial>()
+    const passageFloorMats = new Map<string, THREE.MeshStandardMaterial>()
 
     const getHexGeom = (): THREE.CylinderGeometry => {
       if (!hexGeom) {
@@ -2788,8 +2927,8 @@ export class TerrainProps {
           ior: 1.5,
           reflectivity: 0.9,
           iridescence: 1,
-          iridescenceIOR: 1.3,
-          iridescenceThicknessRange: [180, 560],
+          iridescenceIOR: glassCfg?.iridescenceIOR ?? 1.6,
+          iridescenceThicknessRange: glassCfg?.iridescenceThicknessRange ?? [100, 800],
           envMap: getGlassEnvMap(),
           envMapIntensity: glassCfg?.envMapIntensity ?? 1.4,
           transparent: true,
@@ -2933,6 +3072,37 @@ export class TerrainProps {
       return m
     }
 
+    const getStoneCutMat = (color: RgbColor, isFlat: boolean): THREE.MeshStandardMaterial => {
+      const key = `${rgbKey(color)}:${isFlat ? 1 : 0}`
+      let m = stoneCutMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.72,
+          metalness: 0,
+          ...(isFlat ? { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 } : {}),
+        })
+        stoneCutMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getPassageFloorMat = (color: RgbColor): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = passageFloorMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.85,
+          metalness: 0.05,
+        })
+        passageFloorMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
     const resolveMaterial = (spec: PropSpec, isFlat: boolean): THREE.Material => {
       switch (spec.material) {
         case 'gold':
@@ -2975,6 +3145,10 @@ export class TerrainProps {
           return getVineMat()
         case 'opening':
           return getOpeningMat(spec.color ?? OPENING_COLOR)
+        case 'stoneCut':
+          return getStoneCutMat(spec.color ?? STONE_CUT_COLOR, isFlat)
+        case 'passageFloor':
+          return getPassageFloorMat(spec.color ?? OPENING_COLOR)
         default:
           return getBasaltMat()
       }

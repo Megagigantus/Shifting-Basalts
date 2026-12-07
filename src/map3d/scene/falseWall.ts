@@ -20,7 +20,19 @@ interface FalseWallConfig {
   jambRadius: number
   jambSegments: Range
   jambMaxTilt: number
+  jambOffset: number
   lintelHeight: number
+  lintelMainShare: number
+  passageFloorWidthScale: number
+  passageFloorDepth: number
+  passageFloorHeight: number
+  passageFloorOutset: number
+  passageFloorColor: RgbColor
+  lightColor: RgbColor
+  lightIntensity: number
+  lightDistance: number
+  lightHeightRatio: number
+  lightOffset: number
   fallenStones: Range
   stoneSize: Range
   stoneLengthScale: Range
@@ -193,11 +205,33 @@ export function falseWallLayout(plan: Plan, square: { x: number; y: number } | n
     color: FALSE_WALL.innerColor,
   })
 
-  // Stacked basalt hex jamb drums flanking the opening and a hexPrism lintel across the top.
+  // Dark navy passage floor slab running from the inner face into the opening.
+  const slabH = Math.min(FALSE_WALL.passageFloorHeight, openingH * 0.25)
+  const slabW = FALSE_WALL.openingWidth * FALSE_WALL.passageFloorWidthScale
+  const slabD = FALSE_WALL.passageFloorDepth
+  const slabNormOffset = FALSE_WALL.openingDepth * 0.5 + FALSE_WALL.passageFloorOutset - slabD * 0.5
+  out.push({
+    id: 'false-wall',
+    part: 'passage-floor',
+    shape: 'box',
+    centre: [
+      faceX + normX * slabNormOffset,
+      floorY + slabH * 0.5,
+      faceZ + normZ * slabNormOffset,
+    ],
+    size: worldSize(axisX, axisZ, normX, normZ, slabW, slabH, slabD),
+    rotation: [0, 0, 0],
+    material: 'passageFloor',
+    square: wallSquare,
+    color: FALSE_WALL.passageFloorColor,
+  })
+
+  // Stacked basalt hex jamb drums (3 uneven drums, top slightly offset) and a broken hexPrism lintel.
   const rnd = seeded(squareSeed(x, y))
-  const frameOffsetN = Math.max(0, FALSE_WALL.openingDepth * 0.5 - FALSE_WALL.jambRadius * 0.4)
+  const frameOffsetN = FALSE_WALL.openingDepth * 0.5 + FALSE_WALL.jambOffset
   const jambAlong = Math.min(0.5 - FALSE_WALL.jambRadius, FALSE_WALL.openingWidth * 0.5 + FALSE_WALL.jambRadius)
   const jambYaw = axisX !== 0 ? Math.PI / 6 : 0
+  const unevenBaseWeights = [1.15, 0.65, 0.85]
 
   for (const side of [-1, 1] as const) {
     const along = side * jambAlong
@@ -205,22 +239,26 @@ export function falseWallLayout(plan: Plan, square: { x: number; y: number } | n
     const weights: number[] = []
     let weightSum = 0
     for (let k = 0; k < segCount; k++) {
-      const w = 0.75 + rnd() * 0.5
+      const baseW = unevenBaseWeights[k % unevenBaseWeights.length]
+      const w = baseW * (0.85 + rnd() * 0.3)
       weights.push(w)
       weightSum += w
     }
 
     let curY = floorY
     for (let k = 0; k < segCount; k++) {
+      const isTop = k === segCount - 1
       const segH = openingH * (weights[k] / weightSum)
-      const segR = FALSE_WALL.jambRadius * (0.91 + rnd() * 0.08)
+      const segR = FALSE_WALL.jambRadius * (isTop ? 0.88 + rnd() * 0.06 : 0.93 + rnd() * 0.07)
       const tiltX = (rnd() * 2 - 1) * FALSE_WALL.jambMaxTilt
       const tiltZ = (rnd() * 2 - 1) * FALSE_WALL.jambMaxTilt
       const segYaw = jambYaw + (rnd() - 0.5) * 0.35
       const halfAlongBound = segR + segH * 0.5 * (Math.abs(tiltX) + Math.abs(tiltZ))
       const maxAlong = Math.max(0, 0.5 - halfAlongBound - 0.002)
-      const segAlong = Math.max(-maxAlong, Math.min(maxAlong, along + (rnd() - 0.5) * 0.016))
-      const segNormOff = frameOffsetN + (rnd() - 0.5) * 0.014
+      const topAlongShift = isTop ? -side * (0.018 + rnd() * 0.012) : 0
+      const segAlong = Math.max(-maxAlong, Math.min(maxAlong, along + topAlongShift + (rnd() - 0.5) * 0.014))
+      const topNormShift = isTop ? (rnd() - 0.5) * 0.022 : 0
+      const segNormOff = frameOffsetN + topNormShift + (rnd() - 0.5) * 0.012
 
       out.push({
         id: 'false-wall',
@@ -240,7 +278,10 @@ export function falseWallLayout(plan: Plan, square: { x: number; y: number } | n
     }
   }
 
-  const lintelWidth = Math.min(1, FALSE_WALL.openingWidth + FALSE_WALL.jambRadius * 4)
+  const fullLintelW = Math.min(0.99, jambAlong * 2 + FALSE_WALL.jambRadius * 2)
+  const lintelLen = fullLintelW * FALSE_WALL.lintelMainShare
+  const lintelSide = rnd() < 0.5 ? -1 : 1
+  const lintelAlong = lintelSide * (fullLintelW - lintelLen) * 0.5
   const lintelDiam = FALSE_WALL.lintelHeight
   const lintelYaw = axisX !== 0 ? 0 : Math.PI * 0.5
   out.push({
@@ -248,22 +289,17 @@ export function falseWallLayout(plan: Plan, square: { x: number; y: number } | n
     part: 'lintel',
     shape: 'hexPrism',
     centre: [
-      faceX + normX * frameOffsetN,
+      faceX + axisX * lintelAlong + normX * frameOffsetN,
       floorY + openingH + lintelDiam * 0.5,
-      faceZ + normZ * frameOffsetN,
+      faceZ + axisZ * lintelAlong + normZ * frameOffsetN,
     ],
-    size: [lintelDiam, lintelWidth, lintelDiam],
+    size: [lintelDiam, lintelLen, lintelDiam],
     rotation: [0, lintelYaw, Math.PI * 0.5],
     material: 'basalt',
     square: wallSquare,
   })
 
-  // Low fallen basalt column chunks hugging the wall inside the inward neighbour square.
-  const stoneCount = randInt(rnd, FALSE_WALL.fallenStones)
-  for (let i = 0; i < stoneCount; i++) {
-    const d = Math.min(MAX_STONE_HEIGHT, randRange(rnd, FALSE_WALL.stoneSize))
-    const len = d * randRange(rnd, FALSE_WALL.stoneLengthScale)
-    const yaw = rnd() * Math.PI * 2
+  const placeRubble = (part: string, d: number, len: number, yaw: number, targetAlong?: number): void => {
     const cosY = Math.abs(Math.cos(yaw))
     const sinY = Math.abs(Math.sin(yaw))
     const halfX = 0.5 * (len * cosY + d * sinY)
@@ -273,16 +309,17 @@ export function falseWallLayout(plan: Plan, square: { x: number; y: number } | n
 
     const alongLim = Math.max(
       0,
-      Math.min(FALSE_WALL.openingWidth * 0.5 + FALSE_WALL.jambRadius * 2, 0.5 - halfAlong - ALONG_EDGE_INSET),
+      Math.min(FALSE_WALL.openingWidth * 0.5 + FALSE_WALL.jambRadius * 1.5, 0.5 - halfAlong - ALONG_EDGE_INSET),
     )
-    const alongOff = (rnd() * 2 - 1) * alongLim
+    const rawAlong = targetAlong !== undefined ? targetAlong : (rnd() * 2 - 1) * alongLim
+    const alongOff = Math.max(-alongLim, Math.min(alongLim, rawAlong))
     const minDist = halfNorm + STONE_INSET
     const maxDist = Math.max(minDist, MAX_STONE_DIST_FROM_FACE - halfNorm - STONE_INSET)
     const distFromFace = minDist + rnd() * (maxDist - minDist)
 
     out.push({
       id: 'false-wall',
-      part: 'fallen-stone',
+      part,
       shape: 'hexPrism',
       centre: [
         faceX + axisX * alongOff + normX * distFromFace,
@@ -295,6 +332,40 @@ export function falseWallLayout(plan: Plan, square: { x: number; y: number } | n
       square: neighbourSquare,
     })
   }
+
+  // Smaller broken chunk of the lintel resting at the foot on the broken-off side.
+  const chunkD = Math.min(MAX_STONE_HEIGHT, lintelDiam * 0.92)
+  const chunkLen = Math.min(0.32, Math.max(0.18, fullLintelW * (1 - FALSE_WALL.lintelMainShare) * 0.9))
+  const chunkYaw = lintelYaw + (rnd() - 0.5) * 0.32
+  placeRubble('lintel-chunk', chunkD, chunkLen, chunkYaw, -lintelSide * (jambAlong * 0.55 + rnd() * 0.1))
+
+  // Low fallen basalt column chunks hugging the wall inside the inward neighbour square.
+  const stoneCount = randInt(rnd, FALSE_WALL.fallenStones)
+  for (let i = 0; i < stoneCount; i++) {
+    const d = Math.min(MAX_STONE_HEIGHT, randRange(rnd, FALSE_WALL.stoneSize))
+    const len = d * randRange(rnd, FALSE_WALL.stoneLengthScale)
+    placeRubble('fallen-stone', d, len, rnd() * Math.PI * 2)
+  }
+
+  // Small cool rim light just inside the opening mouth so the frame catches light from the play camera.
+  const lightNormOff = FALSE_WALL.openingDepth * 0.5 + FALSE_WALL.lightOffset
+  out.push({
+    id: 'false-wall',
+    part: 'light',
+    shape: 'light',
+    centre: [
+      faceX + normX * lightNormOff,
+      floorY + openingH * FALSE_WALL.lightHeightRatio,
+      faceZ + normZ * lightNormOff,
+    ],
+    size: [0, 0, 0],
+    rotation: [0, 0, 0],
+    material: 'opening',
+    square: wallSquare,
+    color: FALSE_WALL.lightColor,
+    lightIntensity: FALSE_WALL.lightIntensity,
+    lightDistance: FALSE_WALL.lightDistance,
+  })
 
   return out
 }

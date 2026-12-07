@@ -147,14 +147,17 @@ describe('falseWallLayout', () => {
         expect(openingInner.size[0]).toBeLessThan(opening.size[0])
       }
 
-      // Each jamb has 2+ stacked hexPrism drums, lintel is a lying hexPrism, and all stay within the wall square's width.
+      // Each jamb has 3 stacked hexPrism drums, lintel is broken into main + chunk, plus passage floor slab and rim light.
       const jambs = specs.filter((s) => s.part === 'jamb')
       const lintel = specs.find((s) => s.part === 'lintel')!
+      const lintelChunks = specs.filter((s) => s.part === 'lintel-chunk')
+      const passageFloors = specs.filter((s) => s.part === 'passage-floor')
+      const lights = specs.filter((s) => s.shape === 'light')
       const alongCenter = entry.axis === 'x' ? sq.y - half + 0.5 : sq.x - half + 0.5
       const negJambs = jambs.filter((p) => (entry.axis === 'x' ? p.centre[2] : p.centre[0]) < alongCenter)
       const posJambs = jambs.filter((p) => (entry.axis === 'x' ? p.centre[2] : p.centre[0]) > alongCenter)
-      expect(negJambs.length).toBeGreaterThanOrEqual(2)
-      expect(posJambs.length).toBeGreaterThanOrEqual(2)
+      expect(negJambs).toHaveLength(3)
+      expect(posJambs).toHaveLength(3)
       for (const j of jambs) {
         expect(j.shape).toBe('hexPrism')
         expect(j.material).toBe('basalt')
@@ -166,6 +169,21 @@ describe('falseWallLayout', () => {
       expect(lintel.shape).toBe('hexPrism')
       expect(lintel.material).toBe('basalt')
       expect(Math.abs(lintel.rotation[2])).toBeGreaterThan(Math.PI * 0.25)
+
+      expect(lintelChunks).toHaveLength(1)
+      expect(lintelChunks[0].shape).toBe('hexPrism')
+      expect(lintelChunks[0].material).toBe('basalt')
+      expect(lintelChunks[0].size[1]).toBeLessThan(lintel.size[1])
+
+      expect(passageFloors).toHaveLength(1)
+      expect(passageFloors[0].shape).toBe('box')
+      expect(passageFloors[0].material).toBe('passageFloor')
+      expect(passageFloors[0].color).toEqual(map3dData.falseWall.passageFloorColor)
+
+      expect(lights).toHaveLength(1)
+      expect(lights[0].color).toEqual(map3dData.falseWall.lightColor)
+      expect(lights[0].lightIntensity).toBeCloseTo(map3dData.falseWall.lightIntensity, 6)
+      expect(lights[0].lightDistance).toBeCloseTo(map3dData.falseWall.lightDistance, 6)
 
       for (const piece of [...jambs, lintel]) {
         const c = entry.axis === 'x' ? piece.centre[2] : piece.centre[0]
@@ -204,9 +222,11 @@ describe('falseWallLayout', () => {
       const sq = findFloorEdgeSquare(plan, side)
       const specs = falseWallLayout(plan, sq)
       const stones = specs.filter((s) => s.part === 'fallen-stone')
+      const lintelChunks = specs.filter((s) => s.part === 'lintel-chunk')
       const [minCount, maxCount] = map3dData.falseWall.fallenStones
       expect(stones.length).toBeGreaterThanOrEqual(minCount)
       expect(stones.length).toBeLessThanOrEqual(maxCount)
+      expect(lintelChunks).toHaveLength(1)
 
       const nx = side === 'west' ? 1 : side === 'east' ? n - 2 : sq.x
       const ny = side === 'north' ? 1 : side === 'south' ? n - 2 : sq.y
@@ -217,7 +237,7 @@ describe('falseWallLayout', () => {
         side === 'west' || side === 'north' ? -half + 1 : half - 1
       const normSign = side === 'west' || side === 'north' ? 1 : -1
 
-      for (const stone of stones) {
+      for (const stone of [...stones, ...lintelChunks]) {
         expect(stone.square).toEqual([nx, ny])
         expect(stone.material).toBe('basalt')
         expect(stone.shape).toBe('hexPrism')
@@ -277,7 +297,13 @@ describe('falseWallLayout', () => {
 
     expect(props.group.children).toHaveLength(specs.length)
     for (let i = 0; i < specs.length; i++) {
-      const mesh = props.group.children[i] as THREE.Mesh
+      const child = props.group.children[i]
+      if (specs[i].shape === 'light') {
+        expect(child).toBeInstanceOf(THREE.PointLight)
+        expect((child as THREE.PointLight).castShadow).toBe(false)
+        continue
+      }
+      const mesh = child as THREE.Mesh
       if (specs[i].material === 'opening') {
         const mat = mesh.material as THREE.MeshBasicMaterial
         expect(mat).toBeInstanceOf(THREE.MeshBasicMaterial)
