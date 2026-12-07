@@ -1171,16 +1171,19 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
   const pm = (map3d as unknown as Record<string, unknown>).propMaterials as Record<string, unknown> | undefined
   if (!pm || typeof pm !== "object") fail("map-3d.json propMaterials: missing")
   else {
-    for (const key of ["wax", "brass", "chalk", "cable", "rune", "glass", "strideCore", "strideEdge", "grass", "vine", "stone"]) {
+    for (const key of ["wax", "brass", "chalk", "cable", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "grass", "vine", "stone"]) {
       checkColor(`map-3d.json propMaterials.${key}`, pm[key])
     }
     if (!isFiniteNum(pm.chalkGlow) || (pm.chalkGlow as number) < 0) fail("map-3d.json propMaterials.chalkGlow: must be a number >= 0")
+    if (!isFiniteNum(pm.lanternGlassGlow) || (pm.lanternGlassGlow as number) < 0 || (pm.lanternGlassGlow as number) > 0.2) {
+      fail("map-3d.json propMaterials.lanternGlassGlow: must be a number from 0 to 0.2")
+    }
   }
 }
 
 // 3D terrain feature props (map-3d.json props). Keep in sync with src/map3d/scene/props.ts.
-const PROP_NONNEG_INT_KEYS = new Set(['candles', 'flowers', 'chalkMarks', 'count', 'glyphs', 'crackles', 'blades', 'vines', 'leavesPerVine'])
-const PROP_INT_KEYS = new Set([...PROP_NONNEG_INT_KEYS, 'rings', 'drums', 'chips', 'fallenStones'])
+const PROP_NONNEG_INT_KEYS = new Set(['candles', 'flowers', 'chalkMarks', 'count', 'glyphs', 'crackles', 'blades', 'vines', 'leavesPerVine', 'bandCount'])
+const PROP_INT_KEYS = new Set([...PROP_NONNEG_INT_KEYS, 'rings', 'drums', 'chips', 'fallenStones', 'ropeLoops', 'frayCount'])
 const PROP_SIZE3_KEYS = new Set(['packSize', 'bootSize'])
 const isNonNegScalarKey = (k: string) =>
   k === 'glow' || k.endsWith('Glow') || k === 'lightIntensity' || k.endsWith('Intensity')

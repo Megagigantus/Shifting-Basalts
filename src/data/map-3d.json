@@ -526,6 +526,10 @@
     "chalk": [0.94, 0.93, 0.9],
     "chalkGlow": 0.14,
     "cable": [0.22, 0.24, 0.28],
+    "rope": [0.62, 0.52, 0.36],
+    "leather": [0.3, 0.2, 0.13],
+    "lanternGlass": [0.95, 0.85, 0.6],
+    "lanternGlassGlow": 0.16,
     "rune": [1.0, 0.86, 0.55],
     "glass": [0.86, 0.92, 0.96],
     "strideCore": [0.92, 0.94, 1.0],
@@ -583,9 +587,16 @@
     "strider-remains": {
       "packSize": [0.34, 0.18, 0.24],
       "canvasColor": [0.78, 0.72, 0.6],
+      "pocketColor": [0.7, 0.64, 0.52],
+      "strapTubeRadius": 0.01,
       "ropeRadius": 0.12,
+      "ropeLoops": 4,
+      "ropeTubeRadius": 0.013,
+      "ropeTailLength": 0.2,
       "lanternSize": 0.1,
-      "bootSize": [0.17, 0.1, 0.07]
+      "bootSize": [0.17, 0.1, 0.07],
+      "bootShaftHeight": 0.1,
+      "soleColor": [0.18, 0.12, 0.08]
     },
     "hanging-cables": {
       "count": 3,
@@ -594,7 +605,14 @@
       "bottomClearance": [0.9, 1.3],
       "spread": 0.22,
       "sag": 0.22,
-      "ferruleLength": 0.05
+      "braidTwists": [3.5, 4.5],
+      "ferruleLength": 0.05,
+      "frayCount": [4, 6],
+      "frayLength": [0.035, 0.06],
+      "fraySpread": [0.025, 0.045],
+      "bandHeight": 1.5,
+      "bandCount": 2,
+      "bandLength": 0.032
     },
     "transit-rune-pair": {
       "outerRadius": 0.42,

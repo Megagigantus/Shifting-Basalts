@@ -29,6 +29,9 @@ export type PropMaterial =
   | 'chalk'
   | 'flower'
   | 'cable'
+  | 'rope'
+  | 'leather'
+  | 'lanternGlass'
   | 'rune'
   | 'glass'
   | 'stride'
@@ -123,9 +126,16 @@ interface ShrineToThilsConfig {
 interface StriderRemainsConfig {
   packSize: [number, number, number]
   canvasColor: RgbColor
+  pocketColor: RgbColor
+  strapTubeRadius: number
   ropeRadius: number
+  ropeLoops: number
+  ropeTubeRadius: number
+  ropeTailLength: number
   lanternSize: number
   bootSize: [number, number, number]
+  bootShaftHeight: number
+  soleColor: RgbColor
 }
 
 interface HangingCablesConfig {
@@ -135,7 +145,14 @@ interface HangingCablesConfig {
   bottomClearance: Range
   spread: number
   sag: number
+  braidTwists: Range
   ferruleLength: number
+  frayCount: Range
+  frayLength: Range
+  fraySpread: Range
+  bandHeight: number
+  bandCount: number
+  bandLength: number
 }
 
 interface TransitRunePairConfig {
@@ -208,6 +225,10 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   chalk: RgbColor
   chalkGlow: number
   cable: RgbColor
+  rope: RgbColor
+  leather: RgbColor
+  lanternGlass: RgbColor
+  lanternGlassGlow: number
   rune: RgbColor
   glass: RgbColor
   strideCore: RgbColor
@@ -221,6 +242,10 @@ const BRASS_COLOR = PROP_MATERIALS.brass
 const CHALK_COLOR = PROP_MATERIALS.chalk
 const CHALK_GLOW = PROP_MATERIALS.chalkGlow
 const CABLE_COLOR = PROP_MATERIALS.cable
+const ROPE_COLOR = PROP_MATERIALS.rope
+const LEATHER_COLOR = PROP_MATERIALS.leather
+const LANTERN_GLASS_COLOR = PROP_MATERIALS.lanternGlass
+const LANTERN_GLASS_GLOW = PROP_MATERIALS.lanternGlassGlow
 const RUNE_COLOR = PROP_MATERIALS.rune
 const GLASS_COLOR = PROP_MATERIALS.glass
 const STRIDE_CORE_COLOR = PROP_MATERIALS.strideCore
@@ -704,6 +729,24 @@ function layoutShrineToThils(
   })
 }
 
+function rotY(lx: number, lz: number, yaw: number): [number, number] {
+  const c = Math.cos(yaw)
+  const s = Math.sin(yaw)
+  return [lx * c + lz * s, -lx * s + lz * c]
+}
+
+function boxHalfY(size: readonly [number, number, number], rot: readonly [number, number, number]): number {
+  const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]))
+  const e = m.elements
+  return Math.abs(e[1]) * size[0] * 0.5 + Math.abs(e[5]) * size[1] * 0.5 + Math.abs(e[9]) * size[2] * 0.5
+}
+
+function eulerForUpAxis(upDir: THREE.Vector3): [number, number, number] {
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), upDir.clone().normalize())
+  const e = new THREE.Euler().setFromQuaternion(q, 'XYZ')
+  return [e.x, e.y, e.z]
+}
+
 function layoutStriderRemains(
   cfg: StriderRemainsConfig,
   cx: number,
@@ -718,148 +761,313 @@ function layoutStriderRemains(
   const sinC = Math.sin(clusterYaw)
   const place = (lx: number, lz: number): [number, number] => [lx * cosC - lz * sinC, lx * sinC + lz * cosC]
 
-  // Backpack (canvas body + flap + 2 brass buckles).
+  // Backpack: slumped multi-part canvas body, draped flap, leather straps, brass buckles.
   const [pw, ph, pd] = cfg.packSize
   const packYaw = clusterYaw + (rnd() - 0.5) * 0.35
-  const [px, pz] = place(0.04, -0.05)
-  out.push({
-    id: 'strider-remains',
-    part: 'backpack',
-    shape: 'box',
-    centre: [cx + px, floorY + ph * 0.5, cz + pz],
-    size: [pw, ph, pd],
-    rotation: [0, packYaw, 0],
-    material: 'canvas',
-    square,
-    color: cfg.canvasColor,
-  })
+  const [px, pz] = place(0.06, -0.14)
 
-  const flapW = pw * 0.86
-  const flapH = ph * 0.28
-  const flapD = pd * 0.62
-  const flapFwd = pd * 0.12
-  const fdx = Math.sin(packYaw) * flapFwd
-  const fdz = Math.cos(packYaw) * flapFwd
+  const addPackBox = (
+    part: string,
+    lx: number,
+    lz: number,
+    size: [number, number, number],
+    rot: [number, number, number],
+    color: RgbColor,
+    yLift = 0,
+  ) => {
+    const [rx, rz] = rotY(lx, lz, packYaw)
+    out.push({
+      id: 'strider-remains',
+      part,
+      shape: 'box',
+      centre: [cx + px + rx, floorY + boxHalfY(size, rot) + yLift, cz + pz + rz],
+      size,
+      rotation: rot,
+      material: 'canvas',
+      square,
+      color,
+    })
+  }
+
+  addPackBox(
+    'backpack',
+    0,
+    pd * 0.14,
+    [pw * 0.96, ph * 0.72, pd * 0.68],
+    [0.08, packYaw, 0.05],
+    cfg.canvasColor,
+  )
+  addPackBox(
+    'backpack-upper',
+    -pw * 0.02,
+    -pd * 0.18,
+    [pw * 0.88, ph * 0.68, pd * 0.56],
+    [-0.16, packYaw + 0.06, -0.04],
+    cfg.canvasColor,
+    ph * 0.14,
+  )
+  addPackBox(
+    'backpack-pocket',
+    0,
+    pd * 0.34,
+    [pw * 0.62, ph * 0.44, pd * 0.36],
+    [0.18, packYaw - 0.04, 0.04],
+    cfg.pocketColor,
+  )
+
+  const flapSize: [number, number, number] = [pw * 0.84, ph * 0.22, pd * 0.52]
+  const flapRot: [number, number, number] = [0.36, packYaw, 0.02]
+  const [flapRx, flapRz] = rotY(0, -pd * 0.02, packYaw)
   out.push({
     id: 'strider-remains',
     part: 'backpack-flap',
     shape: 'box',
-    centre: [cx + px + fdx, floorY + ph + flapH * 0.35, cz + pz + fdz],
-    size: [flapW, flapH, flapD],
-    rotation: [0, packYaw, 0],
+    centre: [cx + px + flapRx, floorY + ph * 0.82, cz + pz + flapRz],
+    size: flapSize,
+    rotation: flapRot,
     material: 'canvas',
     square,
-    color: cfg.canvasColor,
+    color: cfg.pocketColor,
   })
 
-  const buckleZ = pd * 0.42
   for (const side of [-1, 1] as const) {
-    const bxOff = side * pw * 0.24
-    const rx = bxOff * Math.cos(packYaw) + buckleZ * Math.sin(packYaw)
-    const rz = -bxOff * Math.sin(packYaw) + buckleZ * Math.cos(packYaw)
+    const sx = side * pw * 0.23
+    const strapLocal: [number, number, number][] = [
+      [sx, floorY + ph * 0.52, -pd * 0.24],
+      [sx, floorY + ph * 0.88, -pd * 0.12],
+      [sx, floorY + ph * 0.98, 0],
+      [sx, floorY + ph * 0.8, pd * 0.17],
+      [sx, floorY + ph * 0.44, pd * 0.36],
+    ]
+    const strapPts: [number, number, number][] = strapLocal.map(([lx, ly, lz]) => {
+      const [rx, rz] = rotY(lx, lz, packYaw)
+      return [cx + px + rx, ly, cz + pz + rz]
+    })
+    out.push({
+      id: 'strider-remains',
+      part: 'backpack-strap',
+      shape: 'tube',
+      centre: [cx + px, floorY + ph * 0.72, cz + pz],
+      size: [pw * 0.6, ph * 0.6, pd * 0.7],
+      rotation: [0, 0, 0],
+      material: 'leather',
+      square,
+      points: strapPts,
+      tubeRadius: cfg.strapTubeRadius,
+    })
+
+    const [bxOff, bzOff] = rotY(sx, pd * 0.17, packYaw)
     out.push({
       id: 'strider-remains',
       part: 'buckle',
       shape: 'box',
-      centre: [cx + px + rx, floorY + ph * 0.92, cz + pz + rz],
-      size: [0.024, 0.016, 0.02],
-      rotation: [0, packYaw, 0],
+      centre: [cx + px + bxOff, floorY + ph * 0.8, cz + pz + bzOff],
+      size: [0.028, 0.014, 0.026],
+      rotation: [0.36, packYaw, 0],
       material: 'brass',
       square,
     })
   }
 
-  // Coiled rope (two stacked flat torus rings).
-  const [rx, rz] = place(-0.16, -0.1)
-  const ropeTubeR = 0.014
-  const majorR = Math.max(0.02, cfg.ropeRadius - ropeTubeR)
-  const ropeColor: RgbColor = [cfg.canvasColor[0] * 0.86, cfg.canvasColor[1] * 0.82, cfg.canvasColor[2] * 0.72]
+  // Coiled rope (stacked torus loops of slightly varying radius) + loose tail tube.
+  const [rx, rz] = place(-0.2, -0.12)
+  const ropeTubeR = cfg.ropeTubeRadius
+  const baseMajor = Math.max(0.02, cfg.ropeRadius - ropeTubeR)
+  const loopCount = Math.max(3, cfg.ropeLoops)
+  for (let k = 0; k < loopCount; k++) {
+    const scale = k === 0 ? 1 : 0.88 + rnd() * 0.16
+    const majorR = baseMajor * scale
+    const ox = k === 0 ? 0 : (rnd() - 0.5) * 0.016
+    const oz = k === 0 ? 0 : (rnd() - 0.5) * 0.016
+    const loopY = floorY + ropeTubeR + k * ropeTubeR * 1.82
+    out.push({
+      id: 'strider-remains',
+      part: k === 0 ? 'rope' : 'rope-coil',
+      shape: 'torus',
+      centre: [cx + rx + ox, loopY, cz + rz + oz],
+      size: [(majorR + ropeTubeR) * 2, ropeTubeR * 2, (majorR + ropeTubeR) * 2],
+      rotation: [0, 0, 0],
+      material: 'rope',
+      square,
+      torusTubeRadius: ropeTubeR,
+    })
+  }
+
+  const tailLim = Math.max(0.05, SQUARE_HALF_LIMIT - ropeTubeR - 0.01)
+  const tailAngle = clusterYaw + Math.PI * 0.62 + (rnd() - 0.5) * 0.45
+  const tailPerpX = -Math.sin(tailAngle)
+  const tailPerpZ = Math.cos(tailAngle)
+  const tailPts: [number, number, number][] = []
+  for (let k = 0; k < 4; k++) {
+    const t = k / 3
+    const dist = baseMajor + ropeTubeR * 0.2 + t * cfg.ropeTailLength
+    const wave = Math.sin(t * Math.PI * 1.2) * 0.032
+    const tx = clamp(rx + Math.cos(tailAngle) * dist + tailPerpX * wave, -tailLim, tailLim)
+    const tz = clamp(rz + Math.sin(tailAngle) * dist + tailPerpZ * wave, -tailLim, tailLim)
+    tailPts.push([cx + tx, floorY + ropeTubeR, cz + tz])
+  }
   out.push({
     id: 'strider-remains',
-    part: 'rope',
-    shape: 'torus',
+    part: 'rope-tail',
+    shape: 'tube',
     centre: [cx + rx, floorY + ropeTubeR, cz + rz],
-    size: [(majorR + ropeTubeR) * 2, ropeTubeR * 2, (majorR + ropeTubeR) * 2],
+    size: [cfg.ropeTailLength, ropeTubeR * 2, cfg.ropeTailLength],
     rotation: [0, 0, 0],
-    material: 'canvas',
+    material: 'rope',
     square,
-    torusTubeRadius: ropeTubeR,
-    color: ropeColor,
-  })
-  const topMajorR = majorR * 0.84
-  out.push({
-    id: 'strider-remains',
-    part: 'rope-coil',
-    shape: 'torus',
-    centre: [cx + rx, floorY + ropeTubeR * 2.6, cz + rz],
-    size: [(topMajorR + ropeTubeR) * 2, ropeTubeR * 2, (topMajorR + ropeTubeR) * 2],
-    rotation: [0, 0, 0],
-    material: 'canvas',
-    square,
-    torusTubeRadius: ropeTubeR,
-    color: ropeColor,
+    points: tailPts,
+    tubeRadius: ropeTubeR,
   })
 
-  // Brass lantern lying on its side (cylinder + cap box).
-  const [lx, lz] = place(-0.13, 0.14)
-  const lanternYaw = clusterYaw + (rnd() - 0.5) * 1.1
-  const cylD = cfg.lanternSize * 0.82
+  // Brass lantern lying on its side: brass body & end caps, glass panel, frame bars, handle loop.
+  const [lx, lz] = place(-0.16, 0.18)
+  const lanternYaw = clusterYaw + (rnd() - 0.5) * 0.9
+  const cylD = cfg.lanternSize * 0.78
   const cylL = cfg.lanternSize
-  out.push({
-    id: 'strider-remains',
-    part: 'lantern',
-    shape: 'cylinder',
-    centre: [cx + lx, floorY + cylD * 0.5, cz + lz],
-    size: [cylD, cylL, cylD],
-    rotation: [0, lanternYaw, Math.PI * 0.5],
-    material: 'brass',
-    square,
-  })
-
-  const capL = cfg.lanternSize * 0.26
-  const capD = cylD * 0.72
+  const baseCapD = cylD * 1.04
+  const midY = floorY + baseCapD * 0.5
   const axisX = -Math.cos(lanternYaw)
   const axisZ = Math.sin(lanternYaw)
+
+  const addLanternCyl = (part: string, along: number, diam: number, len: number, material: PropMaterial) => {
+    out.push({
+      id: 'strider-remains',
+      part,
+      shape: 'cylinder',
+      centre: [cx + lx + axisX * along, midY, cz + lz + axisZ * along],
+      size: [diam, len, diam],
+      rotation: [0, lanternYaw, Math.PI * 0.5],
+      material,
+      square,
+    })
+  }
+
+  addLanternCyl('lantern', 0, cylD * 0.76, cylL * 0.84, 'brass')
+  addLanternCyl('lantern-glass', 0, cylD * 0.9, cylL * 0.5, 'lanternGlass')
+  addLanternCyl('lantern-base', -cylL * 0.39, baseCapD, cylL * 0.22, 'brass')
+  addLanternCyl('lantern-cap', cylL * 0.36, cylD, cylL * 0.18, 'brass')
+  addLanternCyl('lantern-chimney', cylL * 0.48, cylD * 0.62, cylL * 0.1, 'brass')
+
+  for (const side of [-1, 1] as const) {
+    const [gx, gz] = rotY(0, side * cylD * 0.25, lanternYaw)
+    out.push({
+      id: 'strider-remains',
+      part: 'lantern-guard',
+      shape: 'box',
+      centre: [cx + lx + gx, midY + cylD * 0.42, cz + lz + gz],
+      size: [cylL * 0.56, 0.008, 0.008],
+      rotation: [0, lanternYaw, 0],
+      material: 'brass',
+      square,
+    })
+  }
+
+  const handleTubeR = 0.006
+  const handleMajorR = cylD * 0.32
+  const handleOffset = cylL * 0.53 + handleMajorR * 0.7
   out.push({
     id: 'strider-remains',
-    part: 'lantern-cap',
-    shape: 'box',
-    centre: [cx + lx + axisX * (cylL * 0.5 + capL * 0.35), floorY + cylD * 0.5, cz + lz + axisZ * (cylL * 0.5 + capL * 0.35)],
-    size: [capL, capD, capD],
-    rotation: [0, lanternYaw, 0],
+    part: 'lantern-handle',
+    shape: 'torus',
+    centre: [cx + lx + axisX * handleOffset, midY, cz + lz + axisZ * handleOffset],
+    size: [(handleMajorR + handleTubeR) * 2, handleTubeR * 2, (handleMajorR + handleTubeR) * 2],
+    rotation: [0, 0, 0],
     material: 'brass',
     square,
+    torusTubeRadius: handleTubeR,
   })
 
-  // One boot (two boxes in darkened leather).
-  const [bx, bz] = place(0.14, 0.13)
-  const bootYaw = clusterYaw + (rnd() - 0.5) * 0.9
+  // Two worn leather boots (sole + foot box + cylindrical shaft): one upright, one fallen on its side.
   const [bl, bh, bw] = cfg.bootSize
-  const leatherColor: RgbColor = [cfg.canvasColor[0] * 0.38, cfg.canvasColor[1] * 0.32, cfg.canvasColor[2] * 0.26]
-  const soleH = bh * 0.45
-  const cuffH = bh * 0.55
-  const cuffL = bl * 0.48
+  const shaftH = cfg.bootShaftHeight
+  const soleH = bh * 0.25
+  const footH = bh * 0.55
+
+  const [b1x, b1z] = place(0.2, 0.13)
+  const boot1Yaw = clusterYaw + (rnd() - 0.5) * 0.7
+  const [b1ShaftX, b1ShaftZ] = rotY(-bl * 0.23, 0, boot1Yaw)
+  out.push({
+    id: 'strider-remains',
+    part: 'boot-sole',
+    shape: 'box',
+    centre: [cx + b1x, floorY + soleH * 0.5, cz + b1z],
+    size: [bl * 1.04, soleH, bw * 1.06],
+    rotation: [0, boot1Yaw, 0],
+    material: 'leather',
+    square,
+    color: cfg.soleColor,
+  })
   out.push({
     id: 'strider-remains',
     part: 'boot-foot',
     shape: 'box',
-    centre: [cx + bx, floorY + soleH * 0.5, cz + bz],
-    size: [bl, soleH, bw],
-    rotation: [0, bootYaw, 0],
-    material: 'canvas',
+    centre: [cx + b1x, floorY + soleH + footH * 0.5, cz + b1z],
+    size: [bl, footH, bw],
+    rotation: [0, boot1Yaw, 0],
+    material: 'leather',
     square,
-    color: leatherColor,
   })
   out.push({
     id: 'strider-remains',
-    part: 'boot-cuff',
-    shape: 'box',
-    centre: [cx + bx - Math.cos(bootYaw) * bl * 0.24, floorY + soleH + cuffH * 0.5, cz + bz + Math.sin(bootYaw) * bl * 0.24],
-    size: [cuffL, cuffH, bw * 0.92],
-    rotation: [0, bootYaw, 0],
-    material: 'canvas',
+    part: 'boot-shaft',
+    shape: 'cylinder',
+    centre: [cx + b1x + b1ShaftX, floorY + soleH + footH * 0.55 + shaftH * 0.5, cz + b1z + b1ShaftZ],
+    size: [bw * 0.94, shaftH, bw * 0.94],
+    rotation: [0, boot1Yaw, 0],
+    material: 'leather',
     square,
-    color: leatherColor,
+  })
+
+  const [b2x, b2z] = place(0.05, 0.23)
+  const boot2Yaw = boot1Yaw + 0.8 + (rnd() - 0.5) * 0.45
+  const qRoll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI * 0.5)
+  const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), boot2Yaw)
+  const boot2Euler = new THREE.Euler().setFromQuaternion(qYaw.multiply(qRoll), 'XYZ')
+  const boot2Rot: [number, number, number] = [boot2Euler.x, boot2Euler.y, boot2Euler.z]
+  const boot2MidY = floorY + (bw * 1.06) * 0.5
+  const dir2X = [Math.cos(boot2Yaw), -Math.sin(boot2Yaw)] as const
+  const dir2Y = [Math.sin(boot2Yaw), Math.cos(boot2Yaw)] as const
+  const yAnchor = -(soleH + footH * 0.55 + shaftH * 0.5) * 0.45
+
+  out.push({
+    id: 'strider-remains',
+    part: 'boot-sole',
+    shape: 'box',
+    centre: [cx + b2x + dir2Y[0] * (yAnchor + soleH * 0.5), boot2MidY, cz + b2z + dir2Y[1] * (yAnchor + soleH * 0.5)],
+    size: [bl * 1.04, soleH, bw * 1.06],
+    rotation: boot2Rot,
+    material: 'leather',
+    square,
+    color: cfg.soleColor,
+  })
+  out.push({
+    id: 'strider-remains',
+    part: 'boot-foot',
+    shape: 'box',
+    centre: [
+      cx + b2x + dir2Y[0] * (yAnchor + soleH + footH * 0.5),
+      boot2MidY,
+      cz + b2z + dir2Y[1] * (yAnchor + soleH + footH * 0.5),
+    ],
+    size: [bl, footH, bw],
+    rotation: boot2Rot,
+    material: 'leather',
+    square,
+  })
+  const shaftOffsetY = yAnchor + soleH + footH * 0.55 + shaftH * 0.5
+  out.push({
+    id: 'strider-remains',
+    part: 'boot-shaft',
+    shape: 'cylinder',
+    centre: [
+      cx + b2x + dir2Y[0] * shaftOffsetY + dir2X[0] * (-bl * 0.23),
+      boot2MidY,
+      cz + b2z + dir2Y[1] * shaftOffsetY + dir2X[1] * (-bl * 0.23),
+    ],
+    size: [bw * 0.94, shaftH, bw * 0.94],
+    rotation: [0, boot2Yaw + Math.PI * 0.5, Math.PI * 0.5],
+    material: 'leather',
+    square,
   })
 }
 
@@ -872,82 +1080,174 @@ function layoutHangingCables(
   rnd: () => number,
   out: PropSpec[],
 ): void {
-  const coneH = 0.035
-  const coneR = cfg.radius * 1.45
+  const strandR = cfg.radius * 0.54
+  const helixR = cfg.radius * 0.46
   const ferruleR = cfg.radius * 1.22
-  const maxHorizR = Math.max(cfg.radius, coneR, ferruleR)
-  const maxOff = Math.max(0, SQUARE_HALF_LIMIT - maxHorizR - 0.02)
+  const bandR = cfg.radius * 1.18
+  const frayTubeR = cfg.radius * 0.22
+  const maxReach = Math.max(cfg.radius, ferruleR, bandR, cfg.fraySpread[1] + frayTubeR)
+  const maxOff = Math.max(0, SQUARE_HALF_LIMIT - maxReach - 0.015)
   const baseAngle = rnd() * Math.PI * 2
+  const bandCables = Math.min(cfg.count, cfg.bandCount)
+  const cableSamples = 36
 
   for (let i = 0; i < cfg.count; i++) {
     const angle = baseAngle + (i / Math.max(1, cfg.count)) * Math.PI * 2 + (rnd() - 0.5) * 0.45
-    const topDist = cfg.spread * (0.2 + rnd() * 0.3)
-    const botDist = cfg.spread * (0.55 + rnd() * 0.45)
+    const topDist = cfg.spread * (0.15 + rnd() * 0.25)
+    const botDist = cfg.spread * (0.6 + rnd() * 0.5)
     const topOx = clamp(Math.cos(angle) * topDist, -maxOff, maxOff)
     const topOz = clamp(Math.sin(angle) * topDist, -maxOff, maxOff)
     const botOx = clamp(Math.cos(angle) * botDist, -maxOff, maxOff)
     const botOz = clamp(Math.sin(angle) * botDist, -maxOff, maxOff)
 
-    const sagAngle = angle + (rnd() < 0.5 ? -1 : 1) * (0.5 + rnd() * 0.9)
-    const sagMag = cfg.sag * (0.5 + rnd() * 0.5)
+    const sagAngle = angle + (rnd() < 0.5 ? -1 : 1) * (0.65 + rnd() * 0.85)
+    const sagMag = cfg.sag * (0.6 + rnd() * 0.4)
     const sagX = Math.cos(sagAngle) * sagMag
     const sagZ = Math.sin(sagAngle) * sagMag
 
+    const kinkAngle = sagAngle + (rnd() < 0.5 ? 1 : -1) * (0.8 + rnd() * 0.8)
+    const kinkMag = 0.045 + rnd() * 0.035
+    const kinkX = Math.cos(kinkAngle) * kinkMag
+    const kinkZ = Math.sin(kinkAngle) * kinkMag
+
     const clearance = randRange(rnd, cfg.bottomClearance)
-    const tipY = floorY + clearance
-    const coneCentreY = tipY + coneH * 0.5
-    const ferruleBottomY = tipY + coneH * 0.7
+    const tipMinY = floorY + clearance + frayTubeR
+    const ferruleBottomY = tipMinY + cfg.frayLength[1]
     const ferruleCentreY = ferruleBottomY + cfg.ferruleLength * 0.5
-    const tubeBottomY = ferruleCentreY
+    const cableBottomY = ferruleCentreY
     const topY = floorY + cfg.top
 
-    const pt = (t: number, sagScale: number): [number, number, number] => [
-      cx + clamp(lerp(topOx, botOx, t) + sagX * sagScale, -maxOff, maxOff),
-      lerp(topY, tubeBottomY, t),
-      cz + clamp(lerp(topOz, botOz, t) + sagZ * sagScale, -maxOff, maxOff),
-    ]
-    const points: [number, number, number][] = [
-      [cx + topOx, topY, cz + topOz],
-      pt(0.3, 0.6),
-      pt(0.65, 1.0),
-      pt(0.88, 0.3),
-      [cx + botOx, tubeBottomY, cz + botOz],
-    ]
+    const centerAt = (t: number): THREE.Vector3 => {
+      const sway = Math.sin(t * Math.PI * 2)
+      const kt = clamp((t - 0.78) / 0.22, 0, 1)
+      const kinkEase = kt * kt * (3 - 2 * kt)
+      return new THREE.Vector3(
+        cx + clamp(lerp(topOx, botOx, t) + sagX * sway + kinkX * kinkEase, -maxOff, maxOff),
+        lerp(topY, cableBottomY, t),
+        cz + clamp(lerp(topOz, botOz, t) + sagZ * sway + kinkZ * kinkEase, -maxOff, maxOff),
+      )
+    }
 
-    out.push({
-      id: 'hanging-cables',
-      part: 'cable',
-      shape: 'tube',
-      centre: [cx + botOx, (topY + tubeBottomY) * 0.5, cz + botOz],
-      size: [cfg.radius * 2, topY - tubeBottomY, cfg.radius * 2],
-      rotation: [0, 0, 0],
-      material: 'cable',
-      square,
-      points,
-      tubeRadius: cfg.radius,
-    })
+    const tangentAt = (t: number): THREE.Vector3 => {
+      const t0 = Math.max(0, t - 0.01)
+      const t1 = Math.min(1, t + 0.01)
+      return centerAt(t1).sub(centerAt(t0)).normalize()
+    }
 
+    // Two twisted braided strands around the cable centerline.
+    const twists = randRange(rnd, cfg.braidTwists)
+    const braidPhase = rnd() * Math.PI * 2
+    const strandPts: [[number, number, number][], [number, number, number][]] = [[], []]
+    const xAxis = new THREE.Vector3(1, 0, 0)
+    const binormal = new THREE.Vector3()
+    const normal = new THREE.Vector3()
+
+    for (let k = 0; k <= cableSamples; k++) {
+      const t = k / cableSamples
+      const p = centerAt(t)
+      const tan = tangentAt(t)
+      binormal.crossVectors(tan, xAxis).normalize()
+      normal.crossVectors(binormal, tan).normalize()
+
+      for (let s = 0; s < 2; s++) {
+        const theta = braidPhase + t * twists * Math.PI * 2 + s * Math.PI
+        const c = Math.cos(theta) * helixR
+        const sn = Math.sin(theta) * helixR
+        const sx = clamp(p.x + normal.x * c + binormal.x * sn, cx - SQUARE_HALF_LIMIT + strandR + 0.002, cx + SQUARE_HALF_LIMIT - strandR - 0.002)
+        const sz = clamp(p.z + normal.z * c + binormal.z * sn, cz - SQUARE_HALF_LIMIT + strandR + 0.002, cz + SQUARE_HALF_LIMIT - strandR - 0.002)
+        strandPts[s].push([sx, p.y, sz])
+      }
+    }
+
+    const botCenter = centerAt(1)
+    for (let s = 0; s < 2; s++) {
+      out.push({
+        id: 'hanging-cables',
+        part: 'cable',
+        shape: 'tube',
+        centre: [botCenter.x, (topY + cableBottomY) * 0.5, botCenter.z],
+        size: [cfg.radius * 2, topY - cableBottomY, cfg.radius * 2],
+        rotation: [0, 0, 0],
+        material: 'cable',
+        square,
+        points: strandPts[s],
+        tubeRadius: strandR,
+      })
+    }
+
+    // One or two small brass bands where the cables pass ~1.5 units above the floor.
+    if (i < bandCables) {
+      const bandTargetY = floorY + cfg.bandHeight + (i === 0 ? -0.06 : 0.12)
+      const tBand = clamp((topY - bandTargetY) / (topY - cableBottomY), 0.1, 0.9)
+      const bandPos = centerAt(tBand)
+      const upBand = tangentAt(tBand).negate().normalize()
+      out.push({
+        id: 'hanging-cables',
+        part: 'band',
+        shape: 'cylinder',
+        centre: [bandPos.x, bandPos.y, bandPos.z],
+        size: [bandR * 2, cfg.bandLength, bandR * 2],
+        rotation: eulerForUpAxis(upBand),
+        material: 'brass',
+        square,
+      })
+    }
+
+    // Brass ferrule at the bottom, aligned with the lower cable tangent.
+    const upBot = tangentAt(1).negate().normalize()
     out.push({
       id: 'hanging-cables',
       part: 'ferrule',
       shape: 'cylinder',
-      centre: [cx + botOx, ferruleCentreY, cz + botOz],
+      centre: [botCenter.x, botCenter.y, botCenter.z],
       size: [ferruleR * 2, cfg.ferruleLength, ferruleR * 2],
-      rotation: [0, 0, 0],
+      rotation: eulerForUpAxis(upBot),
       material: 'brass',
       square,
     })
 
-    out.push({
-      id: 'hanging-cables',
-      part: 'fray',
-      shape: 'cone',
-      centre: [cx + botOx, coneCentreY, cz + botOz],
-      size: [coneR * 2, coneH, coneR * 2],
-      rotation: [0, 0, 0],
-      material: 'cable',
-      square,
-    })
+    // 4 to 6 frayed strand tips splaying outward and down below the ferrule.
+    const ferruleBase = botCenter.clone().addScaledVector(upBot, -cfg.ferruleLength * 0.5)
+    const frayStartY = Math.min(ferruleBase.y, ferruleCentreY - cfg.ferruleLength * 0.5)
+    const frayCount = randInt(rnd, cfg.frayCount)
+    const frayLim = Math.max(0, SQUARE_HALF_LIMIT - frayTubeR - 0.005)
+    const frayStartR = cfg.radius * 0.35
+
+    for (let f = 0; f < frayCount; f++) {
+      const fAngle = (f / Math.max(1, frayCount)) * Math.PI * 2 + (rnd() - 0.5) * 0.45
+      const endAngle = fAngle + (rnd() - 0.5) * 0.25
+      const splayR = randRange(rnd, cfg.fraySpread)
+      const drop = randRange(rnd, cfg.frayLength)
+
+      const p0: [number, number, number] = [
+        cx + clamp(ferruleBase.x - cx + Math.cos(fAngle) * frayStartR, -frayLim, frayLim),
+        frayStartY,
+        cz + clamp(ferruleBase.z - cz + Math.sin(fAngle) * frayStartR, -frayLim, frayLim),
+      ]
+      const p1: [number, number, number] = [
+        cx + clamp(ferruleBase.x - cx + Math.cos(fAngle) * (frayStartR + splayR * 0.45), -frayLim, frayLim),
+        frayStartY - drop * 0.48,
+        cz + clamp(ferruleBase.z - cz + Math.sin(fAngle) * (frayStartR + splayR * 0.45), -frayLim, frayLim),
+      ]
+      const p2: [number, number, number] = [
+        cx + clamp(ferruleBase.x - cx + Math.cos(endAngle) * (frayStartR + splayR), -frayLim, frayLim),
+        frayStartY - drop,
+        cz + clamp(ferruleBase.z - cz + Math.sin(endAngle) * (frayStartR + splayR), -frayLim, frayLim),
+      ]
+
+      out.push({
+        id: 'hanging-cables',
+        part: 'fray',
+        shape: 'tube',
+        centre: [ferruleBase.x, frayStartY - drop * 0.5, ferruleBase.z],
+        size: [(frayStartR + splayR) * 2, drop, (frayStartR + splayR) * 2],
+        rotation: [0, 0, 0],
+        material: 'cable',
+        square,
+        points: [p0, p1, p2],
+        tubeRadius: frayTubeR,
+      })
+    }
   }
 }
 
@@ -1392,12 +1692,15 @@ export class TerrainProps {
     let brassMat: THREE.MeshStandardMaterial | null = null
     let chalkMat: THREE.MeshStandardMaterial | null = null
     let cableMat: THREE.MeshStandardMaterial | null = null
+    let ropeMat: THREE.MeshStandardMaterial | null = null
+    let lanternGlassMat: THREE.MeshStandardMaterial | null = null
     let glassMat: THREE.MeshPhysicalMaterial | null = null
     let grassMat: THREE.MeshStandardMaterial | null = null
     let vineMat: THREE.MeshStandardMaterial | null = null
     const goldMats = new Map<string, THREE.MeshStandardMaterial>()
     const flameMats = new Map<string, THREE.MeshBasicMaterial>()
     const canvasMats = new Map<string, THREE.MeshStandardMaterial>()
+    const leatherMats = new Map<string, THREE.MeshStandardMaterial>()
     const flowerMats = new Map<string, THREE.MeshStandardMaterial>()
     const runeMats = new Map<string, THREE.MeshStandardMaterial>()
     const strideMats = new Map<string, THREE.ShaderMaterial>()
@@ -1607,6 +1910,48 @@ export class TerrainProps {
       return cableMat
     }
 
+    const getRopeMat = (): THREE.MeshStandardMaterial => {
+      if (!ropeMat) {
+        ropeMat = new THREE.MeshStandardMaterial({
+          color: srgbColor(ROPE_COLOR),
+          roughness: 0.92,
+          metalness: 0,
+        })
+        this.materials.push(ropeMat)
+      }
+      return ropeMat
+    }
+
+    const getLeatherMat = (color: RgbColor): THREE.MeshStandardMaterial => {
+      const key = rgbKey(color)
+      let m = leatherMats.get(key)
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color: srgbColor(color),
+          roughness: 0.72,
+          metalness: 0.04,
+        })
+        leatherMats.set(key, m)
+        this.materials.push(m)
+      }
+      return m
+    }
+
+    const getLanternGlassMat = (): THREE.MeshStandardMaterial => {
+      if (!lanternGlassMat) {
+        const col = srgbColor(LANTERN_GLASS_COLOR)
+        const glow = Math.min(0.2, Math.max(0, LANTERN_GLASS_GLOW))
+        lanternGlassMat = new THREE.MeshStandardMaterial({
+          color: col,
+          emissive: col.clone().multiplyScalar(glow),
+          roughness: 0.25,
+          metalness: 0.05,
+        })
+        this.materials.push(lanternGlassMat)
+      }
+      return lanternGlassMat
+    }
+
     const getRuneMat = (glow: number): THREE.MeshStandardMaterial => {
       const key = glow.toFixed(4)
       let m = runeMats.get(key)
@@ -1775,6 +2120,12 @@ export class TerrainProps {
           return getFlowerMat(spec.color ?? [0.72, 0.16, 0.14], isFlat)
         case 'cable':
           return getCableMat()
+        case 'rope':
+          return getRopeMat()
+        case 'leather':
+          return getLeatherMat(spec.color ?? LEATHER_COLOR)
+        case 'lanternGlass':
+          return getLanternGlassMat()
         case 'rune':
           return getRuneMat(spec.glow ?? PROPS['transit-rune-pair']?.glow ?? 0.9)
         case 'glass':
@@ -1872,7 +2223,7 @@ export class TerrainProps {
             spec.material === 'strideCrackle'
               ? new THREE.CatmullRomCurve3(vectors, false, 'catmullrom', 0.1)
               : new THREE.CatmullRomCurve3(vectors)
-          const tubularSegs = pts.length > 10 ? 48 : 20
+          const tubularSegs = pts.length > 10 ? Math.min(96, Math.max(48, pts.length * 2)) : 20
           const radialSegs = pts.length > 10 ? 6 : 8
           geometry = new THREE.TubeGeometry(curve, tubularSegs, spec.tubeRadius ?? 0.01, radialSegs, false)
           this.geometries.push(geometry)

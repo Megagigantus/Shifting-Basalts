@@ -326,18 +326,66 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
     }
   })
 
-  it('keeps strider-remains on sq.h and under 0.3 tall', () => {
+  it('keeps strider-remains on sq.h, under 0.3 tall, spread at least 0.5 across, with pack, rope coil, lantern, and pair of boots', () => {
+    const cfg = map3dData.props['strider-remains']
     for (let seed = 120; seed <= 125; seed++) {
       const { look, plan } = makePropsRoom(seed, ['strider-remains'])
       const specs = propLayout(plan, look, look.seed)
-      expect(specs.length).toBeGreaterThan(0)
+      const squares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'strider-remains')
+      expect(squares.length).toBeGreaterThan(0)
 
-      for (const spec of specs) {
-        const [gx, gy] = spec.square
-        const sq = plan.sq[gy * plan.n + gx]
-        const halfY = specVerticalHalfSize(spec)
-        expect(spec.centre[1] - halfY).toBeGreaterThanOrEqual(sq.h - 0.01)
-        expect(spec.centre[1] + halfY - sq.h).toBeLessThan(0.3)
+      for (const sqPiece of squares) {
+        const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+        const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
+        expect(sqSpecs.length).toBeGreaterThan(0)
+
+        let minX = Infinity
+        let maxX = -Infinity
+        let minZ = Infinity
+        let maxZ = -Infinity
+
+        for (const spec of sqSpecs) {
+          if (spec.shape === 'tube') {
+            const r = spec.tubeRadius ?? 0
+            for (const [px, py, pz] of spec.points ?? []) {
+              expect(py - r).toBeGreaterThanOrEqual(sq.h - 0.01)
+              expect(py + r - sq.h).toBeLessThan(0.3)
+              minX = Math.min(minX, px - r)
+              maxX = Math.max(maxX, px + r)
+              minZ = Math.min(minZ, pz - r)
+              maxZ = Math.max(maxZ, pz + r)
+            }
+          } else {
+            const halfY = specVerticalHalfSize(spec)
+            expect(spec.centre[1] - halfY).toBeGreaterThanOrEqual(sq.h - 0.01)
+            expect(spec.centre[1] + halfY - sq.h).toBeLessThan(0.3)
+            const [hx, hz] = specHorizontalHalfSizes(spec)
+            minX = Math.min(minX, spec.centre[0] - hx)
+            maxX = Math.max(maxX, spec.centre[0] + hx)
+            minZ = Math.min(minZ, spec.centre[2] - hz)
+            maxZ = Math.max(maxZ, spec.centre[2] + hz)
+          }
+        }
+
+        expect(maxX - minX).toBeGreaterThanOrEqual(0.5)
+        expect(maxZ - minZ).toBeGreaterThanOrEqual(0.5)
+
+        const packBody = sqSpecs.filter((s) => s.part === 'backpack' || s.part === 'backpack-upper' || s.part === 'backpack-pocket')
+        expect(packBody.length).toBeGreaterThanOrEqual(2)
+        expect(sqSpecs.filter((s) => s.part === 'backpack-flap')).toHaveLength(1)
+        expect(sqSpecs.filter((s) => s.part === 'backpack-strap' && s.material === 'leather')).toHaveLength(2)
+        expect(sqSpecs.filter((s) => s.part === 'buckle' && s.material === 'brass')).toHaveLength(2)
+
+        const ropeLoops = sqSpecs.filter((s) => s.shape === 'torus' && s.material === 'rope')
+        expect(ropeLoops).toHaveLength(cfg.ropeLoops)
+        expect(sqSpecs.filter((s) => s.part === 'rope-tail' && s.shape === 'tube' && s.material === 'rope')).toHaveLength(1)
+
+        expect(sqSpecs.filter((s) => s.part === 'lantern-glass' && s.material === 'lanternGlass')).toHaveLength(1)
+        expect(sqSpecs.filter((s) => s.part === 'lantern-handle' && s.shape === 'torus')).toHaveLength(1)
+
+        expect(sqSpecs.filter((s) => s.part === 'boot-sole' && s.material === 'leather')).toHaveLength(2)
+        expect(sqSpecs.filter((s) => s.part === 'boot-foot' && s.material === 'leather')).toHaveLength(2)
+        expect(sqSpecs.filter((s) => s.part === 'boot-shaft' && s.material === 'leather')).toHaveLength(2)
       }
     }
   })
@@ -379,7 +427,7 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
     }
   })
 
-  it('gives hanging-cables count tubes with lowest points at least bottomClearance[0] above sq.h', () => {
+  it('gives hanging-cables count braided swaying cables with ferrules, brass bands, and fray tips below the ferrule', () => {
     const cfg = map3dData.props['hanging-cables']
     for (let seed = 140; seed <= 145; seed++) {
       const { look, plan } = makePropsRoom(seed, ['hanging-cables'])
@@ -390,13 +438,50 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
       for (const sqPiece of squares) {
         const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
         const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
-        const tubes = sqSpecs.filter((s) => s.shape === 'tube')
-        expect(tubes).toHaveLength(cfg.count)
+        const cableStrands = sqSpecs.filter((s) => s.part === 'cable' && s.shape === 'tube')
+        const ferrules = sqSpecs.filter((s) => s.part === 'ferrule' && s.material === 'brass')
+        const bands = sqSpecs.filter((s) => s.part === 'band' && s.material === 'brass')
+        const frays = sqSpecs.filter((s) => s.part === 'fray' && s.shape === 'tube')
 
-        for (const tube of tubes) {
-          const minPtY = Math.min(...(tube.points ?? []).map((p) => p[1]))
+        expect(cableStrands).toHaveLength(cfg.count * 2)
+        expect(ferrules).toHaveLength(cfg.count)
+        expect(bands.length).toBeGreaterThanOrEqual(1)
+        expect(bands.length).toBeLessThanOrEqual(2)
+        expect(frays.length).toBeGreaterThanOrEqual(cfg.count * cfg.frayCount[0])
+        expect(frays.length).toBeLessThanOrEqual(cfg.count * cfg.frayCount[1])
+
+        for (const strand of cableStrands) {
+          const pts = strand.points ?? []
+          expect(pts.length).toBeGreaterThanOrEqual(8)
+          const xs = pts.map((p) => p[0])
+          const zs = pts.map((p) => p[2])
+          const horizSpan = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs))
+          expect(horizSpan).toBeGreaterThanOrEqual(0.05)
+
+          const minPtY = Math.min(...pts.map((p) => p[1]))
           expect(minPtY - sq.h).toBeGreaterThanOrEqual(cfg.bottomClearance[0] - 1e-6)
         }
+
+        for (const fray of frays) {
+          const pts = fray.points ?? []
+          const minPtY = Math.min(...pts.map((p) => p[1]))
+          const maxPtY = Math.max(...pts.map((p) => p[1]))
+          expect(minPtY - sq.h).toBeGreaterThanOrEqual(cfg.bottomClearance[0] - 1e-6)
+
+          // Match this fray tip to its cable's ferrule horizontally and verify it sits below the ferrule.
+          let nearestFerrule = ferrules[0]
+          let bestDist = Infinity
+          for (const fer of ferrules) {
+            const d = Math.hypot(pts[0][0] - fer.centre[0], pts[0][2] - fer.centre[2])
+            if (d < bestDist) {
+              bestDist = d
+              nearestFerrule = fer
+            }
+          }
+          expect(maxPtY).toBeLessThanOrEqual(nearestFerrule.centre[1] - cfg.ferruleLength * 0.5 + 1e-6)
+          expect(minPtY).toBeLessThan(nearestFerrule.centre[1] - cfg.ferruleLength * 0.5)
+        }
+
         for (const spec of sqSpecs) {
           if (spec.shape !== 'tube') {
             const halfY = specVerticalHalfSize(spec)
@@ -457,6 +542,12 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
           expect(mat.emissive.r).toBeLessThan(0.6)
           expect(mat.emissive.g).toBeLessThan(0.6)
           expect(mat.emissive.b).toBeLessThan(0.6)
+        }
+        if (spec.material === 'lanternGlass') {
+          const mat = mesh.material as THREE.MeshStandardMaterial
+          expect(mat.emissive.r).toBeLessThanOrEqual(0.2 + 1e-6)
+          expect(mat.emissive.g).toBeLessThanOrEqual(0.2 + 1e-6)
+          expect(mat.emissive.b).toBeLessThanOrEqual(0.2 + 1e-6)
         }
       }
     }
