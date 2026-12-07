@@ -386,9 +386,10 @@ const BASALT_COLOR_CHUNK = /* glsl */ `#include <color_fragment>
   diffuseColor.rgb *= basaltTone;
 `
 
-export function makeBasaltMaterial(): THREE.MeshStandardMaterial {
+/** Carved basalt stone; props pass their own stone colour so they match the lit floor. */
+export function makeBasaltMaterial(color?: THREE.Color): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
-    color: linearColor(SIDE_COLOR),
+    color: color ?? linearColor(SIDE_COLOR),
     roughness: 0.85,
     metalness: 0.05,
   })

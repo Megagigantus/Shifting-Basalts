@@ -1171,7 +1171,7 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
   const pm = (map3d as unknown as Record<string, unknown>).propMaterials as Record<string, unknown> | undefined
   if (!pm || typeof pm !== "object") fail("map-3d.json propMaterials: missing")
   else {
-    for (const key of ["wax", "brass", "chalk", "cable", "rune", "glass", "strideCore", "strideEdge", "grass", "vine"]) {
+    for (const key of ["wax", "brass", "chalk", "cable", "rune", "glass", "strideCore", "strideEdge", "grass", "vine", "stone"]) {
       checkColor(`map-3d.json propMaterials.${key}`, pm[key])
     }
     if (!isFiniteNum(pm.chalkGlow) || (pm.chalkGlow as number) < 0) fail("map-3d.json propMaterials.chalkGlow: must be a number >= 0")
@@ -1261,6 +1261,8 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
       fail(`${field}: must be a finite number`)
     } else if (k === 'floorEmissive') {
       if (v < 0) fail(`${field}: must be >= 0`)
+    } else if (k === 'cardAnchor') {
+      if (v < 0 || v > 0.5) fail(`${field}: must be from 0 to 0.5`)
     } else if (k === 'cardTint') {
       if (v <= 0 || v > 1) fail(`${field}: must be > 0 and <= 1`)
     } else if (v <= 0) {

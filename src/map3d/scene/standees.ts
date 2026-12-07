@@ -16,6 +16,7 @@ export interface StandeesConfig {
   baseHeight: number
   cardHeight: number
   cardTint: number
+  cardAnchor: number
 }
 
 export const STANDEES = map3dData.standees as unknown as StandeesConfig
@@ -190,7 +191,7 @@ export class Standees {
 
     const getBaseMat = (): THREE.MeshStandardMaterial => {
       if (!baseMat) {
-        baseMat = makeBasaltMaterial()
+        baseMat = makeBasaltMaterial(new THREE.Color().setRGB(...(map3dData.propMaterials.stone as [number, number, number]), THREE.SRGBColorSpace))
         this.materials.push(baseMat)
       }
       return baseMat
@@ -269,9 +270,9 @@ export class Standees {
         this.group.add(base)
 
         const sprite = new THREE.Sprite(spriteMat)
-        // Centre-anchored so the card sits over its base from the top camera; its bottom edge rests on the base.
-        sprite.center.set(0.5, 0.5)
-        sprite.position.set(spec.centre[0], spec.floor + baseHeight + cardSize * 0.5, spec.centre[2])
+        // Anchored a little above its bottom edge so the card overlaps its base from the play camera and stays near it from the top camera.
+        sprite.center.set(0.5, STANDEES.cardAnchor)
+        sprite.position.set(spec.centre[0], spec.floor + baseHeight, spec.centre[2])
         sprite.scale.set(cardSize, cardSize, 1)
         sprite.userData.noGBuffer = true
         this.group.add(sprite)

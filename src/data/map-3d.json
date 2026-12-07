@@ -279,7 +279,7 @@
     "shrine-to-thils": {
       "profile": "disc",
       "radius": 0.36,
-      "height": 0.3,
+      "height": 0.1,
       "jitter": 0.4,
       "limit": 0.3
     },
@@ -531,14 +531,15 @@
     "strideCore": [0.92, 0.94, 1.0],
     "strideEdge": [0.5, 0.42, 1.0],
     "grass": [0.72, 0.6, 0.22],
-    "vine": [0.42, 0.45, 0.16]
+    "vine": [0.42, 0.45, 0.16],
+    "stone": [0.36, 0.41, 0.47]
   },
   "props": {
     "_note": "Terrain feature 3D props (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max].",
     "broken-column-field": {
       "drums": [4, 6],
-      "drumRadius": [0.12, 0.16],
-      "drumLength": [0.32, 0.5],
+      "drumRadius": [0.14, 0.17],
+      "drumLength": [0.45, 0.7],
       "chips": [6, 10],
       "chipSize": [0.04, 0.08]
     },
@@ -557,11 +558,11 @@
       "grooveGlow": 0.3
     },
     "echoing-chamber": {
-      "rings": 4,
+      "rings": 6,
       "innerRadius": 0.1,
       "outerRadius": 0.45,
-      "lineWidth": 0.016,
-      "glow": 0.35
+      "lineWidth": 0.012,
+      "glow": 0.22
     },
     "shrine-to-thils": {
       "baseRadius": 0.3,
@@ -569,30 +570,30 @@
       "topRadius": 0.22,
       "topHeight": 0.1,
       "candles": 4,
-      "candleRadius": 0.025,
+      "candleRadius": 0.04,
       "candleHeight": [0.07, 0.12],
       "flameColor": [1.0, 0.72, 0.38],
       "flameGlow": 2.2,
-      "lightIntensity": 0.6,
-      "lightDistance": 1.6,
+      "lightIntensity": 1.1,
+      "lightDistance": 2.2,
       "flowers": 9,
       "flowerColors": [[0.72, 0.16, 0.14], [0.92, 0.86, 0.72], [0.55, 0.36, 0.7]],
       "chalkMarks": 3
     },
     "strider-remains": {
-      "packSize": [0.22, 0.12, 0.16],
+      "packSize": [0.34, 0.18, 0.24],
       "canvasColor": [0.78, 0.72, 0.6],
-      "ropeRadius": 0.08,
-      "lanternSize": 0.07,
-      "bootSize": [0.12, 0.07, 0.05]
+      "ropeRadius": 0.12,
+      "lanternSize": 0.1,
+      "bootSize": [0.17, 0.1, 0.07]
     },
     "hanging-cables": {
       "count": 3,
-      "radius": 0.035,
+      "radius": 0.045,
       "top": 5,
-      "bottomClearance": [0.35, 0.6],
-      "spread": 0.18,
-      "sag": 0.12,
+      "bottomClearance": [0.9, 1.3],
+      "spread": 0.22,
+      "sag": 0.22,
       "ferruleLength": 0.05
     },
     "transit-rune-pair": {
@@ -601,34 +602,34 @@
       "lineWidth": 0.02,
       "glyphs": 10,
       "glyphSize": 0.045,
-      "glow": 0.9
+      "glow": 1.3
     },
     "gate-glass-shards": {
-      "count": [6, 9],
-      "height": [0.14, 0.32],
-      "radius": [0.045, 0.08],
+      "count": [8, 11],
+      "height": [0.18, 0.33],
+      "radius": [0.06, 0.1],
       "tilt": [0.2, 0.7],
       "spread": 0.36
     },
     "pool-of-raw-stride-energy": {
       "radius": 0.42,
-      "glow": 1.6,
+      "glow": 1.0,
       "crackles": 5,
       "lightIntensity": 0.5,
       "lightDistance": 1.8
     },
     "inverted-overgrowth": {
       "top": 3.2,
-      "blades": 70,
+      "blades": 140,
       "bladeLength": [0.25, 0.7],
-      "vines": 6,
+      "vines": 9,
       "vineLength": [0.8, 1.5],
       "leavesPerVine": 6,
       "lowest": 1.6
     }
   },
   "standees": {
-    "_note": "Object standees from icon art (proposed). Sizes in squares. floorLift is above heights.floorJitter. skip: objects drawn another way.",
+    "_note": "Object standees from icon art (proposed). Sizes in squares. floorLift is above heights.floorJitter. cardAnchor: fraction of the card height below its pivot on the base top (0 to 0.5). skip: objects drawn another way.",
     "skip": ["darkness", "tall-column"],
     "floorLift": 0.02,
     "floorInset": 0.04,
@@ -636,17 +637,18 @@
     "baseRadius": 0.38,
     "baseHeight": 0.07,
     "cardHeight": 0.9,
-    "cardTint": 0.85
+    "cardTint": 0.85,
+    "cardAnchor": 0.25
   },
   "falseWall": {
     "_note": "Revealed false wall overlay (proposed). Sizes in squares.",
     "openingWidth": 0.62,
     "openingHeight": 1.15,
     "openingDepth": 0.3,
-    "openingColor": [0.02, 0.02, 0.03],
+    "openingColor": [0.02, 0.03, 0.06],
     "jambRadius": 0.09,
     "lintelHeight": 0.14,
     "fallenStones": [3, 5],
-    "stoneSize": [0.06, 0.14]
+    "stoneSize": [0.08, 0.16]
   }
 }

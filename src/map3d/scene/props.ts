@@ -214,6 +214,7 @@ const PROP_MATERIALS = map3dData.propMaterials as unknown as {
   strideEdge: RgbColor
   grass: RgbColor
   vine: RgbColor
+  stone: RgbColor
 }
 const WAX_COLOR = PROP_MATERIALS.wax
 const BRASS_COLOR = PROP_MATERIALS.brass
@@ -1487,7 +1488,7 @@ export class TerrainProps {
 
     const getBasaltMat = (): THREE.MeshStandardMaterial => {
       if (!basaltMat) {
-        basaltMat = makeBasaltMaterial()
+        basaltMat = makeBasaltMaterial(srgbColor(PROP_MATERIALS.stone))
         this.materials.push(basaltMat)
       }
       return basaltMat

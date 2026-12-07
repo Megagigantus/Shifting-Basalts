@@ -134,8 +134,8 @@ describe('standeeLayout', () => {
 
       const standees = new Standees([spec])
       const sprite = standees.group.children.find((c): c is THREE.Sprite => c instanceof THREE.Sprite)!
-      // The card's bottom edge rests on the base top.
-      expect(sprite.position.y - sprite.scale.y * sprite.center.y).toBeCloseTo(spec.floor + cfg.baseHeight, 6)
+      // The card's pivot sits on the base top; cardAnchor of it hangs below so it overlaps the base.
+      expect(sprite.position.y).toBeCloseTo(spec.floor + cfg.baseHeight, 6)
       standees.dispose()
     }
   })
@@ -225,7 +225,7 @@ describe('Standees', () => {
     expect(sprites).toHaveLength(2)
     for (const sprite of sprites) {
       expect(sprite.center.x).toBeCloseTo(0.5, 6)
-      expect(sprite.center.y).toBeCloseTo(0.5, 6)
+      expect(sprite.center.y).toBeCloseTo(map3dData.standees.cardAnchor, 6)
       expect(sprite.userData.noGBuffer).toBe(true)
       const mat = sprite.material as THREE.SpriteMaterial
       expect(mat.transparent).toBe(true)
