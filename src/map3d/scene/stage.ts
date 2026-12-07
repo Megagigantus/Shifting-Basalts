@@ -12,6 +12,7 @@ import { buildStone, type Stone } from '../plan/build'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
 import { ColumnField } from './field'
+import { propLayout, TerrainProps } from './props'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
 
@@ -269,6 +270,7 @@ export class Stage {
   private doorways: Doorways | null = null
   private darkness: DarknessVolumes | null = null
   private shafts: LightShafts | null = null
+  private props: TerrainProps | null = null
   private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
   private manualPose: StagePose | null = null
@@ -443,6 +445,7 @@ export class Stage {
     this.rebuildDoorways(stone, look)
     this.rebuildDarkness(stone, look)
     this.rebuildShafts(stone, look)
+    this.rebuildProps(stone, look)
 
     this.applyLighting(look.lighting, this.floor)
 
@@ -606,6 +609,11 @@ export class Stage {
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.resizeObserver.disconnect()
 
+    if (this.props) {
+      this.scene.remove(this.props.group)
+      this.props.dispose()
+      this.props = null
+    }
     if (this.shafts) {
       this.scene.remove(this.shafts.group)
       this.shafts.dispose()
@@ -706,6 +714,19 @@ export class Stage {
     }
     this.shafts = shafts
     this.scene.add(shafts.group)
+  }
+
+  private rebuildProps(stone: Stone, look: RoomLook): void {
+    if (this.props) {
+      this.scene.remove(this.props.group)
+      this.props.dispose()
+      this.props = null
+    }
+    const specs = propLayout(stone.plan, look, stone.seed)
+    if (specs.length === 0) return
+    const props = new TerrainProps(specs)
+    this.props = props
+    this.scene.add(props.group)
   }
 
   private disposeComposer(): void {

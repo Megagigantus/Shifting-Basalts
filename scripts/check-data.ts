@@ -802,6 +802,7 @@ const extra = map3d as unknown as {
   darkness?: Record<string, unknown>
   shafts?: Record<string, unknown>
   atmosphere?: Record<string, unknown>
+  props?: Record<string, unknown>
 }
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
@@ -1159,6 +1160,48 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
         continue
       }
       checkLightingFields(where, cfg as Record<string, unknown>, false)
+    }
+  }
+}
+
+// 3D terrain feature props (map-3d.json props). Keep in sync with src/map3d/scene/props.ts.
+const PROP_INT_KEYS = new Set(['count', 'rings', 'drums', 'chips', 'fallenStones'])
+const isGlowKey = (k: string) => k === 'glow' || k.endsWith('Glow')
+if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props)) {
+  fail('map-3d.json: missing props section')
+} else {
+  for (const [id, cfg] of Object.entries(extra.props)) {
+    if (id === '_note') continue
+    const where = `map-3d.json props "${id}"`
+    if (!terrainIds.has(id)) {
+      fail(`${where}: unknown terrain id`)
+    }
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+      fail(`${where}: must be an object`)
+      continue
+    }
+    for (const [k, v] of Object.entries(cfg as Record<string, unknown>)) {
+      if (k === '_note') continue
+      const field = `${where}.${k}`
+      const whole = PROP_INT_KEYS.has(k)
+      if (Array.isArray(v)) {
+        if (v.length !== 2 || !isFiniteNum(v[0]) || !isFiniteNum(v[1]) || v[0] > v[1] || v[0] <= 0 || v[1] <= 0) {
+          fail(`${field}: expected [min, max] with 0 < min <= max`)
+        } else if (whole && (!Number.isInteger(v[0]) || !Number.isInteger(v[1]))) {
+          fail(`${field}: range entries must be whole numbers`)
+        }
+      } else if (isFiniteNum(v)) {
+        if (isGlowKey(k)) {
+          if (v < 0) fail(`${field}: must be a number >= 0`)
+        } else if (v <= 0) {
+          fail(`${field}: must be a number > 0`)
+        }
+        if (whole && !Number.isInteger(v)) {
+          fail(`${field}: must be a whole number`)
+        }
+      } else {
+        fail(`${field}: must be a number or [min, max] range`)
+      }
     }
   }
 }

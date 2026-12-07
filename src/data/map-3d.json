@@ -518,5 +518,36 @@
         "shaftCount": 0
       }
     }
+  },
+  "props": {
+    "_note": "Terrain feature 3D props (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max].",
+    "broken-column-field": {
+      "drums": [4, 6],
+      "drumRadius": [0.12, 0.16],
+      "drumLength": [0.32, 0.5],
+      "chips": [6, 10],
+      "chipSize": [0.04, 0.08]
+    },
+    "collapsed-archway": {
+      "fallenStones": [3, 5],
+      "stoneSize": [0.1, 0.18],
+      "pierRadius": 0.13,
+      "pierHeight": [0.9, 1.5]
+    },
+    "rotating-column-ring": {
+      "count": 7,
+      "ringRadius": 0.36,
+      "columnRadius": 0.075,
+      "height": [0.3, 0.5],
+      "grooveWidth": 0.025,
+      "grooveGlow": 0.3
+    },
+    "echoing-chamber": {
+      "rings": 4,
+      "innerRadius": 0.1,
+      "outerRadius": 0.45,
+      "lineWidth": 0.016,
+      "glow": 0.35
+    }
   }
 }

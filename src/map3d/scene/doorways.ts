@@ -386,7 +386,7 @@ const BASALT_COLOR_CHUNK = /* glsl */ `#include <color_fragment>
   diffuseColor.rgb *= basaltTone;
 `
 
-function makeBasaltMaterial(): THREE.MeshStandardMaterial {
+export function makeBasaltMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: linearColor(SIDE_COLOR),
     roughness: 0.85,
