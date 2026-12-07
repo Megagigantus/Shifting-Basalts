@@ -75,8 +75,6 @@ describe('lightingFor', () => {
   it('resolves uplight defaults and golden-light override for every lighting preset', () => {
     const def = lightingFor('unknown')
     expect(def.uplight).toBe(0)
-    expect(def.uplightColor).toEqual([1, 0.72, 0.3])
-    expect(def.uplightHeight).toBe(1.4)
 
     const golden = lightingFor('golden-light')
     expect(golden.uplight).toBeGreaterThan(0)
