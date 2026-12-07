@@ -10,11 +10,13 @@ export type Map3DProps = BattleBoardProps & {
   camera?: CameraMode
   /** Which exit is true and whether it is revealed; kept apart from the look, which never changes on a reveal. */
   exitState?: ExitState | null
+  /** Revealed false wall square; kept apart from the look, which never changes on a reveal. */
+  falseWall?: { x: number; y: number } | null
   /** The fight round (flickering rooms swell dim and dark each round); kept apart from the look. */
   round?: number | null
 }
 
-export default function Map3D({ look, camera, exitState, round, style }: Map3DProps) {
+export default function Map3D({ look, camera, exitState, falseWall, round, style }: Map3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Stage | null>(null)
   const appliedLookRef = useRef<RoomLook | null>(null)
@@ -32,6 +34,9 @@ export default function Map3D({ look, camera, exitState, round, style }: Map3DPr
   const exitRevealed = exitState?.revealed ?? false
   const exitDm = exitState?.dm ?? false
   const hasExitState = Boolean(exitState)
+  const falseWallX = falseWall?.x ?? null
+  const falseWallY = falseWall?.y ?? null
+  const hasFalseWall = Boolean(falseWall)
 
   useEffect(() => {
     if (!hasLook) return
@@ -85,6 +90,12 @@ export default function Map3D({ look, camera, exitState, round, style }: Map3DPr
       hasExitState ? { trueExit: exitTrue, revealed: exitRevealed, dm: exitDm } : null,
     )
   }, [hasLook, hasExitState, exitTrue, exitRevealed, exitDm])
+
+  useEffect(() => {
+    stageRef.current?.setFalseWall(
+      hasFalseWall && falseWallX !== null && falseWallY !== null ? { x: falseWallX, y: falseWallY } : null,
+    )
+  }, [hasLook, hasFalseWall, falseWallX, falseWallY])
 
   const roundValue = round ?? null
   useEffect(() => {

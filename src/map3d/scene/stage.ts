@@ -12,8 +12,11 @@ import { buildStone, type Stone } from '../plan/build'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
 import { ColumnField } from './field'
+import { falseWallLayout } from './falseWall'
+import { propLayout, TerrainProps } from './props'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
+import { standeeLayout, Standees } from './standees'
 
 export type { ExitState } from './doorways'
 
@@ -269,6 +272,10 @@ export class Stage {
   private doorways: Doorways | null = null
   private darkness: DarknessVolumes | null = null
   private shafts: LightShafts | null = null
+  private props: TerrainProps | null = null
+  private falseWall: TerrainProps | null = null
+  private falseWallSquare: { x: number; y: number } | null = null
+  private standees: Standees | null = null
   private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
   private manualPose: StagePose | null = null
@@ -443,6 +450,9 @@ export class Stage {
     this.rebuildDoorways(stone, look)
     this.rebuildDarkness(stone, look)
     this.rebuildShafts(stone, look)
+    this.rebuildProps(stone, look)
+    this.rebuildFalseWall(stone.plan, this.falseWallSquare)
+    this.rebuildStandees(stone, look)
 
     this.applyLighting(look.lighting, this.floor)
 
@@ -508,6 +518,16 @@ export class Stage {
     if (this.disposed) return
     this.exitState = state ? { ...state } : null
     this.doorways?.setExitState(this.exitState)
+    this.requestRender()
+  }
+
+  /** Set the revealed false wall square (passed separately from public RoomLook). */
+  setFalseWall(square: { x: number; y: number } | null): void {
+    if (this.disposed) return
+    this.falseWallSquare = square ? { x: square.x, y: square.y } : null
+    if (this.stone) {
+      this.rebuildFalseWall(this.stone.plan, this.falseWallSquare)
+    }
     this.requestRender()
   }
 
@@ -606,6 +626,21 @@ export class Stage {
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.resizeObserver.disconnect()
 
+    if (this.standees) {
+      this.scene.remove(this.standees.group)
+      this.standees.dispose()
+      this.standees = null
+    }
+    if (this.falseWall) {
+      this.scene.remove(this.falseWall.group)
+      this.falseWall.dispose()
+      this.falseWall = null
+    }
+    if (this.props) {
+      this.scene.remove(this.props.group)
+      this.props.dispose()
+      this.props = null
+    }
     if (this.shafts) {
       this.scene.remove(this.shafts.group)
       this.shafts.dispose()
@@ -706,6 +741,45 @@ export class Stage {
     }
     this.shafts = shafts
     this.scene.add(shafts.group)
+  }
+
+  private rebuildProps(stone: Stone, look: RoomLook): void {
+    if (this.props) {
+      this.scene.remove(this.props.group)
+      this.props.dispose()
+      this.props = null
+    }
+    const specs = propLayout(stone.plan, look, stone.seed)
+    if (specs.length === 0) return
+    const props = new TerrainProps(specs)
+    this.props = props
+    this.scene.add(props.group)
+  }
+
+  private rebuildFalseWall(plan: Stone['plan'], square: { x: number; y: number } | null): void {
+    if (this.falseWall) {
+      this.scene.remove(this.falseWall.group)
+      this.falseWall.dispose()
+      this.falseWall = null
+    }
+    const specs = falseWallLayout(plan, square)
+    if (specs.length === 0) return
+    const falseWall = new TerrainProps(specs)
+    this.falseWall = falseWall
+    this.scene.add(falseWall.group)
+  }
+
+  private rebuildStandees(stone: Stone, look: RoomLook): void {
+    if (this.standees) {
+      this.scene.remove(this.standees.group)
+      this.standees.dispose()
+      this.standees = null
+    }
+    const specs = standeeLayout(stone.plan, look)
+    if (specs.length === 0) return
+    const standees = new Standees(specs, { onLoad: () => this.requestRender() })
+    this.standees = standees
+    this.scene.add(standees.group)
   }
 
   private disposeComposer(): void {

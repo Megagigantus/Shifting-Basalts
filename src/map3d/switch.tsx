@@ -43,6 +43,7 @@ export type LazyMap3DProps = BattleBoardProps & {
   look: RoomLook | null
   camera?: 'play' | 'top'
   exitState?: ExitState | null
+  falseWall?: { x: number; y: number } | null
   round?: number | null
 }
 

@@ -802,6 +802,9 @@ const extra = map3d as unknown as {
   darkness?: Record<string, unknown>
   shafts?: Record<string, unknown>
   atmosphere?: Record<string, unknown>
+  props?: Record<string, unknown>
+  standees?: Record<string, unknown>
+  falseWall?: Record<string, unknown>
 }
 if (!extra.grout || typeof extra.grout !== 'object') {
   fail('map-3d.json: missing grout section')
@@ -1159,6 +1162,298 @@ if (!extra.lighting || typeof extra.lighting !== 'object' || Array.isArray(extra
         continue
       }
       checkLightingFields(where, cfg as Record<string, unknown>, false)
+    }
+  }
+}
+
+// 3D terrain prop material colours (map-3d.json propMaterials).
+{
+  const pm = (map3d as unknown as Record<string, unknown>).propMaterials as Record<string, unknown> | undefined
+  if (!pm || typeof pm !== "object") fail("map-3d.json propMaterials: missing")
+  else {
+    for (const key of ["wax", "brass", "placardInset", "chalk", "cable", "iron", "rope", "leather", "lanternGlass", "rune", "glass", "strideCore", "strideEdge", "strideRim", "grass", "grassDeep", "rootMat", "vine", "flowerLeaf", "stone", "stoneCut"]) {
+      checkColor(`map-3d.json propMaterials.${key}`, pm[key])
+    }
+    if (!isFiniteNum(pm.chalkGlow) || (pm.chalkGlow as number) < 0) fail("map-3d.json propMaterials.chalkGlow: must be a number >= 0")
+    if (!isFiniteNum(pm.lanternGlassGlow) || (pm.lanternGlassGlow as number) < 0 || (pm.lanternGlassGlow as number) > 0.2) {
+      fail("map-3d.json propMaterials.lanternGlassGlow: must be a number from 0 to 0.2")
+    }
+  }
+}
+
+// 3D terrain feature props (map-3d.json props). Keep in sync with src/map3d/scene/props.ts.
+const PROP_NONNEG_INT_KEYS = new Set(['candles', 'flowers', 'chalkMarks', 'count', 'glyphs', 'crackles', 'rimStones', 'matLobes', 'blades', 'vines', 'leavesPerVine', 'bandCount'])
+const PROP_INT_KEYS = new Set([...PROP_NONNEG_INT_KEYS, 'rings', 'drums', 'chips', 'fallenStones', 'ropeLoops', 'frayCount', 'dripRuns'])
+const PROP_SIZE3_KEYS = new Set(['packSize', 'bootSize', 'placardSize'])
+const isNonNegScalarKey = (k: string) =>
+  k === 'glow' || k.endsWith('Glow') || k === 'lightIntensity' || k.endsWith('Intensity')
+const isColorKey = (k: string) => k === 'color' || k.endsWith('Color')
+if (!extra.props || typeof extra.props !== 'object' || Array.isArray(extra.props)) {
+  fail('map-3d.json: missing props section')
+} else {
+  for (const [id, cfg] of Object.entries(extra.props)) {
+    if (id === '_note') continue
+    const where = `map-3d.json props "${id}"`
+    if (!terrainIds.has(id)) {
+      fail(`${where}: unknown terrain id`)
+    }
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) {
+      fail(`${where}: must be an object`)
+      continue
+    }
+    for (const [k, v] of Object.entries(cfg as Record<string, unknown>)) {
+      if (k === '_note') continue
+      const field = `${where}.${k}`
+      const whole = PROP_INT_KEYS.has(k)
+      if (k === 'flowerColors') {
+        if (!Array.isArray(v) || v.length === 0) {
+          fail(`${field}: must be a non-empty array of [r, g, b] colours`)
+        } else {
+          for (let i = 0; i < v.length; i++) checkColor(`${field}[${i}]`, v[i])
+        }
+      } else if (isColorKey(k)) {
+        checkColor(field, v)
+      } else if (PROP_SIZE3_KEYS.has(k)) {
+        if (!Array.isArray(v) || v.length !== 3 || !v.every((n) => isFiniteNum(n) && n > 0)) {
+          fail(`${field}: expected [x, y, z] with numbers > 0`)
+        }
+      } else if (Array.isArray(v)) {
+        if (v.length !== 2 || !isFiniteNum(v[0]) || !isFiniteNum(v[1]) || v[0] > v[1] || v[0] <= 0 || v[1] <= 0) {
+          fail(`${field}: expected [min, max] with 0 < min <= max`)
+        } else if (whole && (!Number.isInteger(v[0]) || !Number.isInteger(v[1]))) {
+          fail(`${field}: range entries must be whole numbers`)
+        }
+      } else if (isFiniteNum(v)) {
+        if (PROP_NONNEG_INT_KEYS.has(k)) {
+          if (!Number.isInteger(v) || v < 0) fail(`${field}: must be a whole number >= 0`)
+        } else if (isNonNegScalarKey(k)) {
+          if (v < 0) fail(`${field}: must be a number >= 0`)
+        } else if (v <= 0) {
+          fail(`${field}: must be a number > 0`)
+        } else if (whole && !Number.isInteger(v)) {
+          fail(`${field}: must be a whole number`)
+        }
+      } else {
+        fail(`${field}: must be a number, range, colour, or size vector`)
+      }
+    }
+  }
+  const shrine = extra.props['shrine-to-thils'] as Record<string, unknown> | undefined
+  if (shrine && typeof shrine === 'object') {
+    for (const reqKey of ['spiralGlow', 'spiralRoughness', 'lightLift', 'flowerSize', 'placardSize', 'placardTilt', 'dripRuns', 'dripRunRadius', 'dripPoolRadius', 'dripPoolHeight']) {
+      if (!(reqKey in shrine)) fail(`map-3d.json props "shrine-to-thils": missing ${reqKey}`)
+    }
+    if (isFiniteNum(shrine.spiralGlow) && shrine.spiralGlow > 0.12) {
+      fail('map-3d.json props "shrine-to-thils".spiralGlow: must be <= 0.12')
+    }
+    if (isFiniteNum(shrine.spiralRoughness) && (shrine.spiralRoughness < 0 || shrine.spiralRoughness > 1)) {
+      fail('map-3d.json props "shrine-to-thils".spiralRoughness: must be from 0 to 1')
+    }
+    if (isFiniteNum(shrine.placardTilt) && shrine.placardTilt > Math.PI * 0.5) {
+      fail('map-3d.json props "shrine-to-thils".placardTilt: must be <= pi/2')
+    }
+  }
+  const remains = extra.props['strider-remains'] as Record<string, unknown> | undefined
+  if (remains && typeof remains === 'object') {
+    for (const reqKey of ['packFlapThickness', 'bootShaftFlare']) {
+      if (!(reqKey in remains)) fail(`map-3d.json props "strider-remains": missing ${reqKey}`)
+    }
+    if (isFiniteNum(remains.bootShaftFlare) && remains.bootShaftFlare < 1) {
+      fail('map-3d.json props "strider-remains".bootShaftFlare: must be >= 1')
+    }
+  }
+  const bcf = extra.props['broken-column-field'] as Record<string, unknown> | undefined
+  if (bcf && typeof bcf === 'object') {
+    for (const reqKey of ['chipHeightRatio', 'chipTilt']) {
+      if (!(reqKey in bcf)) fail(`map-3d.json props "broken-column-field": missing ${reqKey}`)
+    }
+    if (isFiniteNum(bcf.chipTilt) && bcf.chipTilt > Math.PI * 0.5) {
+      fail('map-3d.json props "broken-column-field".chipTilt: must be <= pi/2')
+    }
+  }
+  const ca = extra.props['collapsed-archway'] as Record<string, unknown> | undefined
+  if (ca && typeof ca === 'object') {
+    for (const reqKey of ['stoneLengthScale', 'stoneTilt', 'pierDrumShare', 'pierCapHeight', 'pierCapTilt', 'lintelRadius', 'lintelLength']) {
+      if (!(reqKey in ca)) fail(`map-3d.json props "collapsed-archway": missing ${reqKey}`)
+    }
+    if (Array.isArray(ca.pierDrumShare) && isFiniteNum(ca.pierDrumShare[1]) && ca.pierDrumShare[1] >= 1) {
+      fail('map-3d.json props "collapsed-archway".pierDrumShare: max must be < 1')
+    }
+    for (const tiltKey of ['stoneTilt', 'pierCapTilt']) {
+      const val = ca[tiltKey]
+      const maxTilt = Array.isArray(val) ? val[1] : val
+      if (isFiniteNum(maxTilt) && maxTilt > Math.PI * 0.5) {
+        fail(`map-3d.json props "collapsed-archway".${tiltKey}: must be <= pi/2`)
+      }
+    }
+  }
+  const trp = extra.props['transit-rune-pair'] as Record<string, unknown> | undefined
+  if (trp && typeof trp === 'object') {
+    for (const reqKey of ['glyphSize', 'lightIntensity', 'lightDistance']) {
+      if (!(reqKey in trp)) fail(`map-3d.json props "transit-rune-pair": missing ${reqKey}`)
+    }
+    if (isFiniteNum(trp.glyphSize) && trp.glyphSize < 0.05) {
+      fail('map-3d.json props "transit-rune-pair".glyphSize: must be >= 0.05')
+    }
+  }
+  const rcr = extra.props['rotating-column-ring'] as Record<string, unknown> | undefined
+  if (rcr && typeof rcr === 'object') {
+    for (const reqKey of ['topCapScale', 'arrowRadius', 'arrowWidth', 'arrowArcDegrees', 'arrowHeadLength', 'arrowHeadWidth', 'arrowGlow']) {
+      if (!(reqKey in rcr)) fail(`map-3d.json props "rotating-column-ring": missing ${reqKey}`)
+    }
+    if (isFiniteNum(rcr.arrowGlow) && rcr.arrowGlow > 0.35) {
+      fail('map-3d.json props "rotating-column-ring".arrowGlow: must be <= 0.35')
+    }
+  }
+  const ggs = extra.props['gate-glass-shards'] as Record<string, unknown> | undefined
+  if (ggs && typeof ggs === 'object') {
+    for (const reqKey of ['envMapIntensity', 'opacity', 'outerHeight', 'outerTilt', 'iridescenceIOR', 'iridescenceThicknessRange']) {
+      if (!(reqKey in ggs)) fail(`map-3d.json props "gate-glass-shards": missing ${reqKey}`)
+    }
+    if (isFiniteNum(ggs.opacity) && (ggs.opacity <= 0 || ggs.opacity > 1)) {
+      fail('map-3d.json props "gate-glass-shards".opacity: must be > 0 and <= 1')
+    }
+    if (isFiniteNum(ggs.iridescenceIOR) && ggs.iridescenceIOR < 1) {
+      fail('map-3d.json props "gate-glass-shards".iridescenceIOR: must be >= 1')
+    }
+    if (Array.isArray(ggs.outerTilt) && isFiniteNum(ggs.outerTilt[1]) && ggs.outerTilt[1] > Math.PI * 0.5) {
+      fail('map-3d.json props "gate-glass-shards".outerTilt: max must be <= pi/2')
+    }
+  }
+  const pool = extra.props['pool-of-raw-stride-energy'] as Record<string, unknown> | undefined
+  if (pool && typeof pool === 'object') {
+    for (const reqKey of ['rimRadius', 'rimStones', 'rimStoneRadius', 'rimStoneHeight']) {
+      if (!(reqKey in pool)) fail(`map-3d.json props "pool-of-raw-stride-energy": missing ${reqKey}`)
+    }
+    if (isFiniteNum(pool.rimStones) && (pool.rimStones < 8 || pool.rimStones > 10)) {
+      fail('map-3d.json props "pool-of-raw-stride-energy".rimStones: must be from 8 to 10')
+    }
+    if (isFiniteNum(pool.rimRadius) && isFiniteNum(pool.rimStoneRadius) && pool.rimRadius + pool.rimStoneRadius > 0.495) {
+      fail('map-3d.json props "pool-of-raw-stride-energy": rimRadius + rimStoneRadius must be <= 0.495')
+    }
+    if (isFiniteNum(pool.radius) && isFiniteNum(pool.rimRadius) && pool.radius >= pool.rimRadius) {
+      fail('map-3d.json props "pool-of-raw-stride-energy": radius must be < rimRadius')
+    }
+  }
+  const hc = extra.props['hanging-cables'] as Record<string, unknown> | undefined
+  if (hc && typeof hc === 'object') {
+    for (const reqKey of ['bracketLength', 'bracketThickness', 'strutHeight', 'strutWidth', 'collarLength', 'collarRadius']) {
+      if (!(reqKey in hc)) fail(`map-3d.json props "hanging-cables": missing ${reqKey}`)
+    }
+    if (isFiniteNum(hc.bracketLength) && hc.bracketLength > 0.99) {
+      fail('map-3d.json props "hanging-cables".bracketLength: must be <= 0.99')
+    }
+  }
+  const io = extra.props['inverted-overgrowth'] as Record<string, unknown> | undefined
+  if (io && typeof io === 'object') {
+    for (const reqKey of ['bladeWidth', 'spread', 'matSpan', 'matThickness', 'matLobes', 'vineRadius', 'leafSize']) {
+      if (!(reqKey in io)) fail(`map-3d.json props "inverted-overgrowth": missing ${reqKey}`)
+    }
+    if (isFiniteNum(io.spread) && io.spread > 0.495) {
+      fail('map-3d.json props "inverted-overgrowth".spread: must be <= 0.495')
+    }
+    if (Array.isArray(io.matSpan) && (io.matSpan[0] < 0.7 || io.matSpan[1] > 0.9)) {
+      fail('map-3d.json props "inverted-overgrowth".matSpan: values must be from 0.7 to 0.9')
+    }
+    if (isFiniteNum(io.top) && isFiniteNum(io.lowest) && io.top <= io.lowest) {
+      fail('map-3d.json props "inverted-overgrowth": top must be > lowest')
+    }
+  }
+}
+
+// 3D object standees (map-3d.json standees). Keep in sync with src/map3d/scene/standees.ts.
+if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra.standees)) {
+  fail('map-3d.json: missing standees section')
+} else {
+  const s = extra.standees
+  if (!Array.isArray(s.skip) || !s.skip.every((id): id is string => typeof id === 'string')) {
+    fail('map-3d.json standees.skip: must be an array of strings')
+  } else {
+    for (const id of s.skip) {
+      if (!paletteArts.has(id)) {
+        fail(`map-3d.json standees.skip: "${id}" is not a palette art name in arenas.json`)
+      }
+    }
+  }
+  for (const reqKey of ['floorLift', 'floorInset', 'floorEmissive', 'baseRadius', 'baseHeight', 'cardHeight', 'cardTint']) {
+    if (!(reqKey in s)) fail(`map-3d.json standees: missing ${reqKey}`)
+  }
+  for (const [k, v] of Object.entries(s)) {
+    if (k === '_note' || k === 'skip') continue
+    const field = `map-3d.json standees.${k}`
+    if (!isFiniteNum(v)) {
+      fail(`${field}: must be a finite number`)
+    } else if (k === 'floorEmissive') {
+      if (v < 0) fail(`${field}: must be >= 0`)
+    } else if (k === 'cardAnchor') {
+      if (v < 0 || v > 0.5) fail(`${field}: must be from 0 to 0.5`)
+    } else if (k === 'cardTint') {
+      if (v <= 0 || v > 1) fail(`${field}: must be > 0 and <= 1`)
+    } else if (v <= 0) {
+      fail(`${field}: must be > 0`)
+    }
+  }
+}
+
+// 3D revealed false wall overlay (map-3d.json falseWall). Keep in sync with src/map3d/scene/falseWall.ts.
+if (!extra.falseWall || typeof extra.falseWall !== 'object' || Array.isArray(extra.falseWall)) {
+  fail('map-3d.json: missing falseWall section')
+} else {
+  const fw = extra.falseWall
+  const scalarKeys = [
+    'openingWidth',
+    'openingHeight',
+    'openingDepth',
+    'innerWidthScale',
+    'innerHeightScale',
+    'innerInset',
+    'jambRadius',
+    'jambMaxTilt',
+    'jambOffset',
+    'lintelHeight',
+    'lintelMainShare',
+    'passageFloorWidthScale',
+    'passageFloorDepth',
+    'passageFloorHeight',
+    'passageFloorOutset',
+    'lightIntensity',
+    'lightDistance',
+    'lightHeightRatio',
+    'lightOffset',
+  ]
+  const rangeKeys = ['jambSegments', 'fallenStones', 'stoneSize', 'stoneLengthScale']
+  for (const reqKey of [...scalarKeys, 'openingColor', 'innerColor', 'passageFloorColor', 'lightColor', ...rangeKeys]) {
+    if (!(reqKey in fw)) fail(`map-3d.json falseWall: missing ${reqKey}`)
+  }
+  for (const key of scalarKeys) {
+    if (key in fw && (!isFiniteNum(fw[key]) || (fw[key] as number) <= 0)) {
+      fail(`map-3d.json falseWall.${key}: must be a number > 0`)
+    }
+  }
+  for (const scaleKey of ['innerWidthScale', 'innerHeightScale', 'lintelMainShare', 'passageFloorWidthScale', 'lightHeightRatio']) {
+    if (isFiniteNum(fw[scaleKey]) && (fw[scaleKey] as number) > 1) {
+      fail(`map-3d.json falseWall.${scaleKey}: must be <= 1`)
+    }
+  }
+  if (isFiniteNum(fw.jambMaxTilt) && fw.jambMaxTilt >= 0.03) {
+    fail('map-3d.json falseWall.jambMaxTilt: must be < 0.03')
+  }
+  for (const colorKey of ['openingColor', 'innerColor', 'passageFloorColor', 'lightColor']) {
+    if (colorKey in fw) {
+      checkColor(`map-3d.json falseWall.${colorKey}`, fw[colorKey])
+    }
+  }
+  for (const key of rangeKeys) {
+    if (!(key in fw)) continue
+    const r = fw[key]
+    if (!Array.isArray(r) || r.length !== 2 || !isFiniteNum(r[0]) || !isFiniteNum(r[1]) || r[0] <= 0 || r[0] > r[1]) {
+      fail(`map-3d.json falseWall.${key}: expected [min, max] with 0 < min <= max`)
+    } else if (key === 'fallenStones' || key === 'jambSegments') {
+      if (!Number.isInteger(r[0]) || !Number.isInteger(r[1])) {
+        fail(`map-3d.json falseWall.${key}: range entries must be whole numbers`)
+      } else if (key === 'jambSegments' && r[0] < 2) {
+        fail('map-3d.json falseWall.jambSegments: min must be >= 2')
+      }
     }
   }
 }

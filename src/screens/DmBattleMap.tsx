@@ -6,7 +6,7 @@
 import { useState } from 'react'
 import type { RunState } from '../model/run'
 import { playerView, type Room } from '../rules/rooms'
-import { roomLook } from '../rules/map3dLook'
+import { falseWallSquare, roomLook } from '../rules/map3dLook'
 import { bossBloodied, hpTrackers } from '../rules/hp'
 import { ringOf } from '../rules/closingRing'
 import { arenaOf, currentForm, inPhase, mapPhase, PALETTE, type MapPiece } from '../rules/battleMap'
@@ -195,6 +195,7 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
           {...boardProps}
           look={roomLook(playerView(room), state.run.id)}
           exitState={{ trueExit: room.trueExit, revealed: room.revealed.trueExit, dm: true }}
+          falseWall={falseWallSquare(playerView(room))}
           round={room.ring?.round ?? room.round ?? null}
         />
       ) : (

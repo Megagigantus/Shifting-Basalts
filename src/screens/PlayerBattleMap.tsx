@@ -6,7 +6,7 @@ import type { RunState } from '../model/run'
 import { moveToken, roomKeyOf, useTokens } from '../runStore'
 import { artUrl } from '../art'
 import { inPhase, mapPhase } from '../rules/battleMap'
-import { roomLook } from '../rules/map3dLook'
+import { falseWallSquare, roomLook } from '../rules/map3dLook'
 import { LazyMap3D, MapViewSwitch } from '../map3d/switch'
 import { useMapView } from '../map3d/mapView'
 import { BattleBoard, type BattleBoardProps } from './BattleBoard'
@@ -101,6 +101,7 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
           {...boardProps}
           look={roomLook(view, run.id)}
           exitState={{ trueExit: view.trueExit, revealed: view.trueExit !== null, dm: false }}
+          falseWall={falseWallSquare(view)}
           round={view.round ?? null}
         />
       ) : (
