@@ -1375,7 +1375,21 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
       }
     }
   }
-  for (const reqKey of ['floorLift', 'floorInset', 'floorEmissive', 'baseRadius', 'baseHeight', 'cardHeight', 'cardTint']) {
+  for (const reqKey of [
+    'floorLift',
+    'floorInset',
+    'floorEmissive',
+    'baseRadius',
+    'baseHeight',
+    'baseBevel',
+    'baseTone',
+    'cardHeight',
+    'cardTint',
+    'cardSink',
+    'cardLean',
+    'flatLean',
+    'topPitchDeg',
+  ]) {
     if (!(reqKey in s)) fail(`map-3d.json standees: missing ${reqKey}`)
   }
   for (const [k, v] of Object.entries(s)) {
@@ -1385,10 +1399,20 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
       fail(`${field}: must be a finite number`)
     } else if (k === 'floorEmissive') {
       if (v < 0) fail(`${field}: must be >= 0`)
-    } else if (k === 'cardAnchor') {
+    } else if (k === 'cardSink') {
       if (v < 0 || v > 0.5) fail(`${field}: must be from 0 to 0.5`)
     } else if (k === 'cardTint') {
       if (v <= 0 || v > 1) fail(`${field}: must be > 0 and <= 1`)
+    } else if (k === 'baseBevel') {
+      if (v < 0.5 || v > 1) fail(`${field}: must be from 0.5 to 1`)
+    } else if (k === 'baseTone') {
+      if (v <= 0 || v > 3) fail(`${field}: must be > 0 and <= 3`)
+    } else if (k === 'cardLean') {
+      if (v < 0 || v > 15) fail(`${field}: must be from 0 to 15`)
+    } else if (k === 'flatLean') {
+      if (v < 45 || v > 90) fail(`${field}: must be from 45 to 90`)
+    } else if (k === 'topPitchDeg') {
+      if (v < 45 || v > 89) fail(`${field}: must be from 45 to 89`)
     } else if (v <= 0) {
       fail(`${field}: must be > 0`)
     }

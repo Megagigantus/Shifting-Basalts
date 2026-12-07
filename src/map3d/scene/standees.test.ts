@@ -133,9 +133,12 @@ describe('standeeLayout', () => {
       expect(spec.cardSize).toBeCloseTo(cfg.cardHeight * Math.max(obj.w, obj.h), 6)
 
       const standees = new Standees([spec])
-      const sprite = standees.group.children.find((c): c is THREE.Sprite => c instanceof THREE.Sprite)!
-      // The card's pivot sits on the base top; cardAnchor of it hangs below so it overlaps the base.
-      expect(sprite.position.y).toBeCloseTo(spec.floor + cfg.baseHeight, 6)
+      const card = standees.group.children.find(
+        (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+      )!
+      expect(card).toBeDefined()
+      // The card's bottom-edge pivot sits cardSink below the base top so it stands in the base.
+      expect(card.position.y).toBeCloseTo(spec.floor + cfg.baseHeight - cfg.cardSink, 6)
       standees.dispose()
     }
   })
@@ -180,7 +183,7 @@ describe('standeeLayout', () => {
 })
 
 describe('Standees', () => {
-  it('builds floor decals, hex bases, and upright sprites with proper G-buffer, shadow, and tone-mapping settings and disposes cleanly', () => {
+  it('builds floor decals, bevelled hex bases, and upright card meshes with proper G-buffer, shadow, and tone-mapping settings and disposes cleanly', () => {
     const { look, plan } = makeStandeesRoom(50, [
       { art: 'pit', x: 2, y: 2, w: 2, h: 2 },
       { art: 'brazier', x: 5, y: 5, w: 1, h: 1 },
@@ -190,7 +193,7 @@ describe('Standees', () => {
     expect(specs).toHaveLength(3)
 
     const standees = new Standees(specs)
-    // 1 floor mesh + 2 * (1 base mesh + 1 sprite) = 5 children
+    // 1 floor mesh + 2 * (1 base mesh + 1 card mesh) = 5 children
     expect(standees.group.children).toHaveLength(5)
 
     const floorMesh = standees.group.children.find(
@@ -215,20 +218,34 @@ describe('Standees', () => {
     )
     expect(baseMeshes).toHaveLength(2)
     for (const base of baseMeshes) {
-      expect((base.geometry as THREE.CylinderGeometry).parameters.radialSegments).toBe(6)
+      const geom = base.geometry as THREE.CylinderGeometry
+      expect(geom.parameters.radialSegments).toBe(6)
+      expect(geom.parameters.radiusTop).toBeCloseTo(cfg.baseBevel, 6)
+      expect(geom.parameters.radiusBottom).toBeCloseTo(1, 6)
       expect(base.castShadow).toBe(true)
       expect(base.receiveShadow).toBe(true)
       expect(base.userData.noGBuffer).not.toBe(true)
+      const baseMat = base.material as THREE.MeshStandardMaterial
+      const stone = map3dData.propMaterials.stone as [number, number, number]
+      const expectedColor = new THREE.Color().setRGB(...stone, THREE.SRGBColorSpace).multiplyScalar(cfg.baseTone)
+      expect(baseMat.color.r).toBeCloseTo(expectedColor.r, 6)
+      expect(baseMat.color.g).toBeCloseTo(expectedColor.g, 6)
+      expect(baseMat.color.b).toBeCloseTo(expectedColor.b, 6)
     }
 
     const sprites = standees.group.children.filter((c): c is THREE.Sprite => c instanceof THREE.Sprite)
-    expect(sprites).toHaveLength(2)
-    for (const sprite of sprites) {
-      expect(sprite.center.x).toBeCloseTo(0.5, 6)
-      expect(sprite.center.y).toBeCloseTo(map3dData.standees.cardAnchor, 6)
-      expect(sprite.userData.noGBuffer).toBe(true)
-      const mat = sprite.material as THREE.SpriteMaterial
-      expect(mat.transparent).toBe(true)
+    expect(sprites).toHaveLength(0)
+
+    const cards = standees.group.children.filter(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry && c !== floorMesh,
+    )
+    expect(cards).toHaveLength(2)
+    for (const card of cards) {
+      expect(card.userData.noGBuffer).toBe(true)
+      const mat = card.material as THREE.MeshBasicMaterial
+      expect(mat.transparent).toBe(false)
+      expect(mat.alphaTest).toBeGreaterThan(0)
+      expect(mat.side).toBe(THREE.DoubleSide)
       expect(mat.fog).toBe(true)
       expect(mat.toneMapped).toBe(true)
     }
@@ -240,5 +257,95 @@ describe('Standees', () => {
     const empty = new Standees([])
     expect(empty.group.children).toHaveLength(0)
     empty.dispose()
+  })
+
+  it('turns upright cards horizontally toward a play-like camera with <= 15 deg lean and bottom edge over the base', () => {
+    const { look, plan } = makeStandeesRoom(60, [
+      { art: 'brazier', x: 3, y: 4, w: 1, h: 1 },
+      { art: 'wall-segment', x: 6, y: 5, w: 2, h: 1 },
+    ])
+    const specs = standeeLayout(plan, look)
+    const standees = new Standees(specs)
+    const cards = standees.group.children.filter(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+    )
+    expect(cards).toHaveLength(2)
+
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200)
+    camera.position.set(8, 13, 9)
+    camera.lookAt(0, 0.4, 0)
+    standees.faceCamera(camera)
+    standees.group.updateMatrixWorld(true)
+
+    const camDir = new THREE.Vector3()
+    camera.getWorldDirection(camDir)
+    const expectedHoriz = new THREE.Vector2(-camDir.x, -camDir.z).normalize()
+    const worldNormal = new THREE.Vector3()
+    const worldUp = new THREE.Vector3()
+    const bottomEdge = new THREE.Vector3()
+
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i]
+      const spec = specs[i]
+      worldNormal.set(0, 0, 1).transformDirection(card.matrixWorld)
+      const cardHoriz = new THREE.Vector2(worldNormal.x, worldNormal.z).normalize()
+      expect(cardHoriz.dot(expectedHoriz)).toBeCloseTo(1, 5)
+
+      worldUp.set(0, 1, 0).transformDirection(card.matrixWorld)
+      const leanDeg = THREE.MathUtils.radToDeg(Math.acos(Math.min(1, Math.max(-1, worldUp.y))))
+      expect(leanDeg).toBeLessThanOrEqual(15)
+      expect(leanDeg).toBeCloseTo(cfg.cardLean, 4)
+      // The card leans straight back, away from the camera, not sideways.
+      const leanHoriz = new THREE.Vector2(worldUp.x, worldUp.z).normalize()
+      expect(leanHoriz.dot(expectedHoriz)).toBeCloseTo(-1, 4)
+
+      bottomEdge.set(0, 0, 0).applyMatrix4(card.matrixWorld)
+      const horizDist = Math.hypot(bottomEdge.x - spec.centre[0], bottomEdge.z - spec.centre[2])
+      expect(horizDist).toBeLessThanOrEqual(spec.baseRadius!)
+    }
+
+    standees.dispose()
+  })
+
+  it('lays upright cards nearly flat (>= 45 deg lean) under a top-down camera while keeping the bottom edge within the base radius', () => {
+    const { look, plan } = makeStandeesRoom(70, [
+      { art: 'brazier', x: 4, y: 4, w: 1, h: 1 },
+      { art: 'statue', x: 7, y: 6, w: 1, h: 1 },
+    ])
+    const specs = standeeLayout(plan, look)
+    const standees = new Standees(specs)
+    const cards = standees.group.children.filter(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+    )
+    expect(cards).toHaveLength(2)
+
+    const camera = new THREE.PerspectiveCamera(24, 1, 0.1, 200)
+    const worldUp = new THREE.Vector3()
+    const bottomEdge = new THREE.Vector3()
+
+    for (const pos of [
+      new THREE.Vector3(0, 28, 0.02),
+      new THREE.Vector3(0, 28, 0),
+    ]) {
+      camera.position.copy(pos)
+      camera.lookAt(0, 0, 0)
+      standees.faceCamera(camera)
+      standees.group.updateMatrixWorld(true)
+
+      for (let i = 0; i < cards.length; i++) {
+        const card = cards[i]
+        const spec = specs[i]
+        worldUp.set(0, 1, 0).transformDirection(card.matrixWorld)
+        const leanDeg = THREE.MathUtils.radToDeg(Math.acos(Math.min(1, Math.max(-1, worldUp.y))))
+        expect(leanDeg).toBeGreaterThanOrEqual(45)
+        expect(leanDeg).toBeCloseTo(cfg.flatLean, 4)
+
+        bottomEdge.set(0, 0, 0).applyMatrix4(card.matrixWorld)
+        const horizDist = Math.hypot(bottomEdge.x - spec.centre[0], bottomEdge.z - spec.centre[2])
+        expect(horizDist).toBeLessThanOrEqual(spec.baseRadius!)
+      }
+    }
+
+    standees.dispose()
   })
 })

@@ -1136,6 +1136,7 @@ export class Stage {
     if (this.width <= 0 || this.height <= 0 || !this.composer) return
     this.needsRender = false
     this.updateCameraUniforms()
+    this.standees?.faceCamera(this.camera)
     if (this.gbufferTarget) {
       this.renderGBuffer()
     }

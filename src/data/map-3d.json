@@ -707,16 +707,21 @@
     }
   },
   "standees": {
-    "_note": "Object standees from icon art (proposed). Sizes in squares. floorLift is above heights.floorJitter. cardAnchor: fraction of the card height below its pivot on the base top (0 to 0.5). skip: objects drawn another way.",
+    "_note": "Object standees from icon art (proposed). Sizes in squares; angles in degrees. floorLift is above heights.floorJitter. cardSink is below the base top. baseTone multiplies propMaterials.stone. skip: objects drawn another way.",
     "skip": ["darkness", "tall-column"],
     "floorLift": 0.02,
     "floorInset": 0.04,
     "floorEmissive": 0.25,
     "baseRadius": 0.38,
     "baseHeight": 0.07,
+    "baseBevel": 0.85,
+    "baseTone": 1.25,
     "cardHeight": 0.9,
     "cardTint": 0.85,
-    "cardAnchor": 0.25
+    "cardSink": 0.02,
+    "cardLean": 12,
+    "flatLean": 80,
+    "topPitchDeg": 72
   },
   "falseWall": {
     "_note": "Revealed false wall overlay (proposed). Sizes in squares.",

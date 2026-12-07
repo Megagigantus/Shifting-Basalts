@@ -1,5 +1,5 @@
 // Object standees from icon art: floor objects lie flat as decals,
-// and upright objects stand as camera-facing cards on small basalt hex bases.
+// and upright objects stand as Y-turning cards on bevelled basalt hex bases.
 import * as THREE from 'three'
 import map3dData from '../../data/map-3d.json'
 import { isFloorObject } from '../../rules/battleMap'
@@ -14,9 +14,14 @@ export interface StandeesConfig {
   floorEmissive: number
   baseRadius: number
   baseHeight: number
+  baseBevel: number
+  baseTone: number
   cardHeight: number
   cardTint: number
-  cardAnchor: number
+  cardSink: number
+  cardLean: number
+  flatLean: number
+  topPitchDeg: number
 }
 
 export const STANDEES = map3dData.standees as unknown as StandeesConfig
@@ -134,12 +139,14 @@ export function standeeLayout(
   return specs
 }
 
-/** Three.js floor decals, upright camera-facing sprites, and basalt hex bases for object standees. */
+/** Three.js floor decals, upright Y-turning card meshes, and bevelled basalt hex bases for object standees. */
 export class Standees {
   readonly group = new THREE.Group()
   private readonly geometries: THREE.BufferGeometry[] = []
   private readonly materials: THREE.Material[] = []
   private readonly textures = new Map<string, THREE.Texture>()
+  private readonly cards: THREE.Mesh[] = []
+  private readonly camDir = new THREE.Vector3()
   private disposed = false
 
   constructor(specs: readonly StandeeSpec[], opts?: StandeesOptions) {
@@ -167,10 +174,11 @@ export class Standees {
     }
 
     let floorGeom: THREE.PlaneGeometry | null = null
+    let cardGeom: THREE.PlaneGeometry | null = null
     let baseGeom: THREE.CylinderGeometry | null = null
     let baseMat: THREE.MeshStandardMaterial | null = null
     const floorMats = new Map<string, THREE.MeshStandardMaterial>()
-    const spriteMats = new Map<string, THREE.SpriteMaterial>()
+    const cardMats = new Map<string, THREE.MeshBasicMaterial>()
 
     const getFloorGeom = (): THREE.PlaneGeometry => {
       if (!floorGeom) {
@@ -181,9 +189,19 @@ export class Standees {
       return floorGeom
     }
 
+    const getCardGeom = (): THREE.PlaneGeometry => {
+      if (!cardGeom) {
+        cardGeom = new THREE.PlaneGeometry(1, 1)
+        // Pivot on the bottom edge so leaning back keeps the card seated over its base.
+        cardGeom.translate(0, 0.5, 0)
+        this.geometries.push(cardGeom)
+      }
+      return cardGeom
+    }
+
     const getBaseGeom = (): THREE.CylinderGeometry => {
       if (!baseGeom) {
-        baseGeom = new THREE.CylinderGeometry(1, 1, 1, BASE_RADIAL_SEGMENTS)
+        baseGeom = new THREE.CylinderGeometry(STANDEES.baseBevel, 1, 1, BASE_RADIAL_SEGMENTS)
         this.geometries.push(baseGeom)
       }
       return baseGeom
@@ -191,7 +209,9 @@ export class Standees {
 
     const getBaseMat = (): THREE.MeshStandardMaterial => {
       if (!baseMat) {
-        baseMat = makeBasaltMaterial(new THREE.Color().setRGB(...(map3dData.propMaterials.stone as [number, number, number]), THREE.SRGBColorSpace))
+        const stone = map3dData.propMaterials.stone as [number, number, number]
+        const color = new THREE.Color().setRGB(...stone, THREE.SRGBColorSpace).multiplyScalar(STANDEES.baseTone)
+        baseMat = makeBasaltMaterial(color)
         this.materials.push(baseMat)
       }
       return baseMat
@@ -222,22 +242,23 @@ export class Standees {
       return mat
     }
 
-    const getSpriteMat = (id: string): THREE.SpriteMaterial | null => {
-      const existing = spriteMats.get(id)
+    const getCardMat = (id: string): THREE.MeshBasicMaterial | null => {
+      const existing = cardMats.get(id)
       if (existing) return existing
       const tex = getTexture(id)
       if (!tex) return null
 
       const tint = STANDEES.cardTint
-      const mat = new THREE.SpriteMaterial({
+      const mat = new THREE.MeshBasicMaterial({
         map: tex,
-        transparent: true,
+        transparent: false,
         alphaTest: ALPHA_TEST,
+        side: THREE.DoubleSide,
         color: new THREE.Color().setRGB(tint, tint, tint, THREE.SRGBColorSpace),
         fog: true,
         toneMapped: true,
       })
-      spriteMats.set(id, mat)
+      cardMats.set(id, mat)
       this.materials.push(mat)
       return mat
     }
@@ -256,8 +277,8 @@ export class Standees {
         mesh.userData.noGBuffer = true
         this.group.add(mesh)
       } else {
-        const spriteMat = getSpriteMat(spec.id)
-        if (!spriteMat) continue
+        const cardMat = getCardMat(spec.id)
+        if (!cardMat) continue
         const baseRadius = spec.baseRadius ?? STANDEES.baseRadius * Math.min(spec.footprint[0], spec.footprint[1])
         const baseHeight = spec.baseHeight ?? STANDEES.baseHeight
         const cardSize = spec.cardSize ?? STANDEES.cardHeight * Math.max(spec.footprint[0], spec.footprint[1])
@@ -269,14 +290,44 @@ export class Standees {
         base.receiveShadow = true
         this.group.add(base)
 
-        const sprite = new THREE.Sprite(spriteMat)
-        // Anchored a little above its bottom edge so the card overlaps its base from the play camera and stays near it from the top camera.
-        sprite.center.set(0.5, STANDEES.cardAnchor)
-        sprite.position.set(spec.centre[0], spec.floor + baseHeight, spec.centre[2])
-        sprite.scale.set(cardSize, cardSize, 1)
-        sprite.userData.noGBuffer = true
-        this.group.add(sprite)
+        const card = new THREE.Mesh(getCardGeom(), cardMat)
+        card.rotation.order = 'YXZ'
+        card.position.set(spec.centre[0], spec.floor + baseHeight - STANDEES.cardSink, spec.centre[2])
+        card.scale.set(cardSize, cardSize, 1)
+        card.userData.noGBuffer = true
+        this.cards.push(card)
+        this.group.add(card)
       }
+    }
+  }
+
+  /** Turn upright cards around world Y toward the camera, leaning back slightly or flat under a steep top view. */
+  faceCamera(camera: THREE.Camera): void {
+    if (this.disposed || this.cards.length === 0) return
+    camera.getWorldDirection(this.camDir)
+    let dirX = -this.camDir.x
+    let dirZ = -this.camDir.z
+    let horiz = Math.hypot(dirX, dirZ)
+    const pitchDeg = THREE.MathUtils.radToDeg(Math.atan2(-this.camDir.y, horiz))
+
+    if (horiz <= 1e-6) {
+      // Looking straight up or down: fall back to the camera's world-up axis so cards align with screen-up.
+      const e = camera.matrixWorld.elements
+      dirX = -e[4]
+      dirZ = -e[6]
+      horiz = Math.hypot(dirX, dirZ)
+      if (horiz <= 1e-6) {
+        dirX = 0
+        dirZ = 1
+      }
+    }
+
+    const yaw = Math.atan2(dirX, dirZ)
+    const leanDeg = pitchDeg > STANDEES.topPitchDeg ? STANDEES.flatLean : STANDEES.cardLean
+    const leanRad = THREE.MathUtils.degToRad(leanDeg)
+
+    for (const card of this.cards) {
+      card.rotation.set(-leanRad, yaw, 0)
     }
   }
 
@@ -285,6 +336,7 @@ export class Standees {
     if (this.disposed) return
     this.disposed = true
     this.group.clear()
+    this.cards.length = 0
     for (const g of this.geometries) g.dispose()
     for (const m of this.materials) m.dispose()
     for (const t of this.textures.values()) t.dispose()
