@@ -402,6 +402,37 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
   - Phone framing: frame the room a little tighter in Play view on phones held upright, without cutting off any square.
 - **Done when:** every kind and trick plays from a real state change on every connected device, routes stay open after every shift, and the R1 shift frame and R4 trap frame pass review.
 
+#### What exists today (Dec 8, 2026)
+
+- Shift effects are boss-only: `ShiftEffect` in `src/rules/battleMap.ts`, data in `src/data/arenas.json`, applied by `planShift` (`src/rules/shiftEffects.ts`) through `useShiftMap`. Applying one only replaces the map; nothing tells other devices which kind ran, and a repeat of the same shift leaves no trace.
+- Tricks are `{id, revealed}` in `room.tricks` with a 1x1 `trick:<id>` piece. The DM's single "Spring / reveal" button only toggles `revealed`. There is no `sprung` flag and nowhere to keep a trap result. The pit is not a trick: it is an arena area (the Warden's sections outcome).
+- The 3D map rebuilds the whole room on any look change (`stage.setRoom`), draws no tricks, and `ColumnField` can only `snap` heights. Concept 2's `field.ts` has the wave, drop and shake to port.
+
+#### P3 decisions (Brian, Dec 8, 2026)
+
+| Question | Decision |
+| --- | --- |
+| How devices know a shift happened | The DM's device writes a small public **shift stamp** with each applied shift (a counter, the boss and the shift kind) into the room view. Every device plays that kind's motion, repeats included. No Firestore rules change |
+| Spring and Show | **Spring** adds to a per-trick counter every device watches, so the motion replays each time the trick fires. **Show** reveals with no motion. Both reveal the trick to players |
+| Gate Shear's chasm | A straight 5 ft line through the trick's square, wall to wall, in a direction the app rolls (N-S, E-W or a diagonal); the DM can change it before confirming. It stays on the synced map until the room ends or a shift closes it |
+| Restless Stone in ordinary rooms | Unchanged: no map moves. P3 animates only shifts that change the map (boss arenas) |
+
+**Defaults (not asked):** unsprung tricks stay DM-only exactly as now; the player and Table scenes get a trick only once it is revealed, and the leak test grows to cover the stamp and spring counters. Motion recipes (wave speed, overshoot, dust, flare, per-kind and per-trick styles) live in `map-3d.json` under `shifts` and `tricks` and are checked by `check-data`. Reduced motion plays each change as a short settle with no shake. The existing `shift` and `trap` cues fire from the stamp and the spring counter; the designed per-trick cues stay in P5.
+
+#### P3 tasks (`feature/3d-map-p3-shifts`)
+
+1. **State: shift stamp, Spring and Show (Hydrogen):** add the stamp to the room view when `useShiftMap` applies a shift; split the DM's trick button into Spring (counter) and Show; Gate Shear's rolled line with a DM picker, kept as synced squares. Rules tests prove players still never see an unrevealed trick. Sound cues fire from the stamp and counter.
+2. **Column motion API (Hydrogen):** port Concept 2's per-column animation into `ColumnField`: `wave` from an origin with delay by distance, rising overshoot and sinking ease, `drop` for pits, `shake`, an on-land hook, and a snap path for reduced motion. Unit tests on the timing math.
+3. **Animate instead of rebuild (neon):** when only heights, areas or objects change, the Stage animates from the old room to the new one with the column API instead of `setRoom`; tokens ride their columns; dust from the seams, gold veins flare, a small shake. This is the generic shift wave every kind builds on.
+4. **Shift kinds, part 1 (Hydrogen):** data-keyed motions for `conveyor`, `march`, `mirror`, `push`, `tilt`.
+5. **Shift kinds, part 2 (Hydrogen):** `rotate`, `gravity`, `sections` (the Warden's Piston Floor, including the pit drop), `tracks`, `orbit`.
+6. **Shift kinds, part 3 (Hydrogen):** `chasms`, `halves`, `eclipse`, `highlight`, `place`.
+7. **Trick pieces in 3D (Hydrogen):** revealed tricks drawn as objects modeled on their icon art (`src/art/objects/`, for example `armed-trick`, `snare-shard`, `stride-pool`, `statue`), in their sprung after-state once sprung; DM sees unrevealed ones as faint ghosts like hidden tokens.
+8. **Trick springs, part 1 (Hydrogen):** spring motions from the art bible table for Snap-Pillar, Static Vent, Shatter-Step, Crushing Columns, Ricochet Monolith, Magnetic Floor.
+9. **Trick springs, part 2 (Hydrogen):** Gate Shear (the chasm line opening), Stride Vent, Gravity Inversion Tile, Unseen Aperture, Looping Corridor, Memory Drain.
+10. **P2 polish (Hydrogen):** smooth the template fill on column sides, keep tokens drawn above the fill, tighter phone framing in Play view.
+11. **Review and ship:** review-tool shots of the R1 shift frame and the R4 trap frame with the virtual clock, reviewer rounds, a live check with the DM and a player in two browsers on the `local` emulator (every kind and trick plays on both), the **Final Gate** and the PR.
+
 ### P4. Boss arenas
 
 - The Tessellated Warden first: arena, Piston Floor, Columnar Slam, Bloodied phase change with the one-time reveal, rune hum and lens.
