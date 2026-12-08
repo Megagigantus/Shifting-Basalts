@@ -18,7 +18,8 @@
     ],
     "allow": [
       "Bash(timeout *)",
-      "Bash(agy *)"
+      "Bash(agy *)",
+      "Bash(opencode run *)"
     ]
   }
 }
