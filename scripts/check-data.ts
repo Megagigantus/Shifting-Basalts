@@ -1945,6 +1945,10 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     'cardHeight',
     'cardLift',
     'rimWidth',
+    'kindRim',
+    'outlineOnly',
+    'maxGateLights',
+    'families',
     'mineColor',
     'honorGold',
     'honorGreen',
@@ -1966,6 +1970,136 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   }
   for (const colorKey of ['mineColor', 'honorGreen', 'honorBlue', 'bloodiedColor', 'downColor']) {
     if (colorKey in t) checkColor(`map-3d.json tokens.${colorKey}`, t[colorKey])
+  }
+  if ('kindRim' in t) {
+    const kr = t.kindRim as Record<string, unknown> | undefined
+    if (!kr || typeof kr !== 'object' || Array.isArray(kr)) {
+      fail('map-3d.json tokens.kindRim: must be an object')
+    } else {
+      const TOKEN_KINDS_CHECK = ['player', 'summon', 'enemy', 'boss']
+      for (const k of TOKEN_KINDS_CHECK) {
+        if (!(k in kr)) fail(`map-3d.json tokens.kindRim: missing "${k}"`)
+        else checkColor(`map-3d.json tokens.kindRim.${k}`, kr[k])
+      }
+      for (const k of Object.keys(kr)) {
+        if (!TOKEN_KINDS_CHECK.includes(k)) fail(`map-3d.json tokens.kindRim: unknown kind "${k}"`)
+      }
+    }
+  }
+  if ('outlineOnly' in t) {
+    if (!Array.isArray(t.outlineOnly) || !t.outlineOnly.every((id) => typeof id === 'string')) {
+      fail('map-3d.json tokens.outlineOnly: must be an array of creature ids')
+    } else {
+      for (const id of t.outlineOnly) {
+        if (!creatureIds.has(id)) fail(`map-3d.json tokens.outlineOnly: unknown creature "${id}"`)
+      }
+    }
+  }
+  if ('maxGateLights' in t) {
+    if (!Number.isInteger(t.maxGateLights) || (t.maxGateLights as number) < 0) {
+      fail('map-3d.json tokens.maxGateLights: must be a whole number >= 0')
+    }
+  }
+  if ('families' in t) {
+    const famMap = t.families as Record<string, unknown> | undefined
+    if (!famMap || typeof famMap !== 'object' || Array.isArray(famMap)) {
+      fail('map-3d.json tokens.families: must be an object')
+    } else {
+      for (const fid of familyIds) {
+        if (!(fid in famMap)) fail(`map-3d.json tokens.families: missing entry for family "${fid}"`)
+      }
+      const FAMILY_EFFECTS = ['none', 'fade', 'echo', 'gateLight', 'shimmer', 'petals'] as const
+      const EFFECT_PARAMS: Record<string, { scalars: { key: string; min: number; max?: number; inclusiveMin?: boolean; integer?: boolean }[]; colors: string[] }> = {
+        none: { scalars: [], colors: [] },
+        fade: {
+          scalars: [
+            { key: 'minOpacity', min: 0, max: 1, inclusiveMin: false },
+            { key: 'period', min: 0, inclusiveMin: false },
+            { key: 'slip', min: 0, max: 1, inclusiveMin: true },
+          ],
+          colors: [],
+        },
+        echo: {
+          scalars: [
+            { key: 'pale', min: 0, max: 1, inclusiveMin: true },
+            { key: 'runeStrength', min: 0, inclusiveMin: true },
+            { key: 'period', min: 0, inclusiveMin: false },
+          ],
+          colors: ['runeColor'],
+        },
+        gateLight: {
+          scalars: [
+            { key: 'intensity', min: 0, inclusiveMin: true },
+            { key: 'distance', min: 0, inclusiveMin: false },
+          ],
+          colors: ['lightColor'],
+        },
+        shimmer: {
+          scalars: [
+            { key: 'amount', min: 0, max: 0.25, inclusiveMin: true },
+            { key: 'speed', min: 0, inclusiveMin: true },
+          ],
+          colors: [],
+        },
+        petals: {
+          scalars: [
+            { key: 'count', min: 1, inclusiveMin: true, integer: true },
+            { key: 'petalSize', min: 0, inclusiveMin: false },
+            { key: 'fallHeight', min: 0, inclusiveMin: false },
+            { key: 'speed', min: 0, inclusiveMin: false },
+            { key: 'intensity', min: 0, inclusiveMin: true },
+            { key: 'distance', min: 0, inclusiveMin: false },
+          ],
+          colors: ['petalColor', 'warmLightColor'],
+        },
+      }
+      for (const [fid, rawCfg] of Object.entries(famMap)) {
+        const where = `map-3d.json tokens.families "${fid}"`
+        if (!familyIds.has(fid)) fail(`${where}: unknown enemy family`)
+        if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) {
+          fail(`${where}: must be an object`)
+          continue
+        }
+        const cfg = rawCfg as Record<string, unknown>
+        if (!('color' in cfg)) fail(`${where}: missing color`)
+        else checkColor(`${where}.color`, cfg.color)
+        if (!('glow' in cfg) || !isFiniteNum(cfg.glow) || cfg.glow < 0) {
+          fail(`${where}.glow: must be a finite number >= 0`)
+        }
+        if (typeof cfg.effect !== 'string' || !(FAMILY_EFFECTS as readonly string[]).includes(cfg.effect)) {
+          fail(`${where}.effect: unknown effect "${String(cfg.effect)}"`)
+          continue
+        }
+        const spec = EFFECT_PARAMS[cfg.effect]
+        const allowedFamKeys = new Set(['color', 'glow', 'effect', ...spec.scalars.map((s) => s.key), ...spec.colors])
+        for (const k of Object.keys(cfg)) {
+          if (!allowedFamKeys.has(k)) fail(`${where}: unknown parameter "${k}" for effect "${cfg.effect}"`)
+        }
+        for (const cKey of spec.colors) {
+          if (!(cKey in cfg)) fail(`${where}: missing ${cKey}`)
+          else checkColor(`${where}.${cKey}`, cfg[cKey])
+        }
+        for (const s of spec.scalars) {
+          if (!(s.key in cfg)) {
+            fail(`${where}: missing ${s.key}`)
+            continue
+          }
+          const v = cfg[s.key]
+          if (!isFiniteNum(v)) {
+            fail(`${where}.${s.key}: must be a finite number`)
+            continue
+          }
+          if (s.integer && !Number.isInteger(v)) {
+            fail(`${where}.${s.key}: must be a whole number`)
+          }
+          const tooLow = s.inclusiveMin ? v < s.min : v <= s.min
+          const tooHigh = s.max !== undefined && v > s.max
+          if (tooLow || tooHigh) {
+            fail(`${where}.${s.key}: out of range`)
+          }
+        }
+      }
+    }
   }
   if ('honorGold' in t) {
     const hg = t.honorGold

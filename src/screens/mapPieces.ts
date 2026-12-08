@@ -59,6 +59,7 @@ export function roomPieces(
   const phase = opts.phase ?? 1
   return pieces.filter((p) => inPhase(p, phase)).map((p) => {
     const isTrue = p.kind === 'exit' && Number(p.id) === opts.trueExit
+    const enemyCreature = p.kind === 'enemy' ? creatureOf(p.id) : null
     const name =
       p.kind === 'exit'
         ? `Doorway ${p.id}${isTrue ? ' (true exit)' : ''}`
@@ -66,8 +67,8 @@ export function roomPieces(
           ? terrainOf(p.id).name
           : p.kind === 'trick'
             ? `${trickOf(p.id).name} (trick)`
-            : p.kind === 'enemy'
-              ? creatureOf(p.id).name
+            : enemyCreature
+              ? enemyCreature.name
               : (p.name ?? p.id)
     const art =
       p.kind === 'boss'
@@ -94,6 +95,10 @@ export function roomPieces(
     }
     if (p.w !== undefined) piece.w = p.w
     if (p.h !== undefined) piece.h = p.h
+    if (enemyCreature) {
+      piece.creature = p.id
+      piece.family = enemyCreature.family
+    }
     return piece
   })
 }

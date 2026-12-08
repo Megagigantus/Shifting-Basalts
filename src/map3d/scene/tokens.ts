@@ -6,12 +6,80 @@ import map3dData from '../../data/map-3d.json'
 import { dims } from '../../rules/battleMap'
 import type { BoardPiece } from '../../screens/BattleBoard'
 import type { Plan } from '../plan/layout'
+import { seeded } from '../plan/seeded'
 import { makeBasaltMaterial } from './doorways'
 
 export const TOKEN_KINDS = ['player', 'summon', 'enemy', 'boss'] as const
 export type TokenKind = (typeof TOKEN_KINDS)[number]
 
+export const TOKEN_FAMILY_EFFECTS = ['none', 'fade', 'echo', 'gateLight', 'shimmer', 'petals'] as const
+export type TokenFamilyEffect = (typeof TOKEN_FAMILY_EFFECTS)[number]
+
 export type RgbColor = [number, number, number]
+
+export interface FamilyNoneConfig {
+  color: RgbColor
+  glow: number
+  effect: 'none'
+}
+
+export interface FamilyFadeConfig {
+  color: RgbColor
+  glow: number
+  effect: 'fade'
+  minOpacity: number
+  period: number
+  slip: number
+}
+
+export interface FamilyEchoConfig {
+  color: RgbColor
+  glow: number
+  effect: 'echo'
+  pale: number
+  runeColor: RgbColor
+  runeStrength: number
+  period: number
+}
+
+export interface FamilyGateLightConfig {
+  color: RgbColor
+  glow: number
+  effect: 'gateLight'
+  lightColor: RgbColor
+  intensity: number
+  distance: number
+}
+
+export interface FamilyShimmerConfig {
+  color: RgbColor
+  glow: number
+  effect: 'shimmer'
+  amount: number
+  speed: number
+}
+
+export interface FamilyPetalsConfig {
+  color: RgbColor
+  glow: number
+  effect: 'petals'
+  count: number
+  petalColor: RgbColor
+  petalSize: number
+  fallHeight: number
+  speed: number
+  warmLightColor: RgbColor
+  intensity: number
+  distance: number
+}
+
+export type FamilyEffectConfig =
+  | FamilyNoneConfig
+  | FamilyFadeConfig
+  | FamilyEchoConfig
+  | FamilyGateLightConfig
+  | FamilyShimmerConfig
+  | FamilyPetalsConfig
 
 export interface TokensConfig {
   baseRadius: number
@@ -20,6 +88,10 @@ export interface TokensConfig {
   cardHeight: number
   cardLift: number
   rimWidth: number
+  kindRim: Record<TokenKind, RgbColor>
+  outlineOnly: string[]
+  maxGateLights: number
+  families: Record<string, FamilyEffectConfig>
   mineColor: RgbColor
   honorGold: [number, number, number, number, number]
   honorGreen: RgbColor
@@ -51,6 +123,8 @@ export interface TokenSpec {
   art: string | null
   fallback: string
   label: string
+  family: string | null
+  outlineOnly: boolean
   mine: boolean
   honor: TokenHonor
   state: 'bloodied' | 'down' | null
@@ -63,6 +137,7 @@ export interface TokensOptions {
 }
 
 const CREATURE_KIND_SET = new Set<string>(TOKEN_KINDS)
+const OUTLINE_ONLY_SET = new Set<string>(TOKENS.outlineOnly)
 const STANDEES_LEAN = map3dData.standees as unknown as {
   cardLean: number
   flatLean: number
@@ -75,14 +150,8 @@ const RING_RADIAL_SEGMENTS = 40
 const RING_LIFT = 0.012
 const CARD_TEX_SIZE = 256
 const ALPHA_TEST = 0.4
+const TRANSPARENT_ALPHA_TEST = 0.02
 const BLOODIED_TINT_MIX = 0.35
-
-const KIND_RIM_CSS: Record<TokenKind, string> = {
-  player: '#c9a35a',
-  summon: '#6ab98a',
-  enemy: '#c96a5a',
-  boss: '#9a5ac9',
-}
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
@@ -90,6 +159,31 @@ function prefersReducedMotion(): boolean {
 
 function srgbColor(rgb: RgbColor): THREE.Color {
   return new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace)
+}
+
+function rgbCss(rgb: RgbColor): string {
+  const r = Math.round(Math.min(1, Math.max(0, rgb[0])) * 255)
+  const g = Math.round(Math.min(1, Math.max(0, rgb[1])) * 255)
+  const b = Math.round(Math.min(1, Math.max(0, rgb[2])) * 255)
+  return `rgb(${r}, ${g}, ${b})`
+}
+
+function hashKey(key: string): number {
+  let h = 2166136261
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return h >>> 0
+}
+
+function keyPhase(key: string): number {
+  return (hashKey(key) / 4294967296) * Math.PI * 2
+}
+
+function familyConfigFor(spec: TokenSpec): FamilyEffectConfig | null {
+  if (spec.kind !== 'enemy' || !spec.family) return null
+  return Object.hasOwn(TOKENS.families, spec.family) ? TOKENS.families[spec.family] : null
 }
 
 function highestFloorInFootprint(plan: Plan, x: number, y: number, w: number, h: number): number | null {
@@ -177,6 +271,7 @@ export function tokenSpecs(pieces: readonly BoardPiece[], plan: Plan, opts: { dm
     const span = Math.min(fp.w, fp.h)
     const baseRadius = TOKENS.baseRadius * span * (piece.size < 1 ? 0.5 : 1)
 
+    const isEnemy = piece.kind === 'enemy'
     const spec: TokenSpec = {
       key: piece.key,
       kind: piece.kind as TokenKind,
@@ -187,6 +282,8 @@ export function tokenSpecs(pieces: readonly BoardPiece[], plan: Plan, opts: { dm
       art: piece.art,
       fallback: piece.fallback,
       label: piece.label,
+      family: isEnemy ? (piece.family ?? null) : null,
+      outlineOnly: isEnemy && Boolean(piece.creature && OUTLINE_ONLY_SET.has(piece.creature)),
       mine: Boolean(piece.mine),
       honor: parseHonorClass(piece.honorClass),
       state: piece.state ?? null,
@@ -265,12 +362,130 @@ function drawPortraitDisc(canvas: HTMLCanvasElement, img: HTMLImageElement, rimC
   ctx.restore()
 }
 
+function drawOutlineFallbackDisc(canvas: HTMLCanvasElement, fallback: string, down: boolean): void {
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const size = canvas.width
+  const half = size * 0.5
+  const rimPx = Math.max(2, half * TOKENS.rimWidth)
+  const radius = half - rimPx * 0.5 - 1
+
+  ctx.clearRect(0, 0, size, size)
+  ctx.save()
+  ctx.lineWidth = rimPx
+  ctx.strokeStyle = down ? 'rgba(200, 200, 210, 0.7)' : '#ffffff'
+  ctx.beginPath()
+  ctx.arc(half, half, radius, 0, Math.PI * 2)
+  ctx.stroke()
+
+  if (typeof ctx.strokeText === 'function') {
+    const initials = fallback.trim().slice(0, 2).toUpperCase() || '?'
+    ctx.font = `700 ${Math.round(size * 0.36)}px Cinzel, Georgia, serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.lineWidth = Math.max(2, size * 0.015)
+    ctx.strokeText(initials, half, half + size * 0.02)
+  }
+  ctx.restore()
+}
+
+function drawOutlinePortraitDisc(canvas: HTMLCanvasElement, img: HTMLImageElement, fallback: string, down: boolean): void {
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const size = canvas.width
+  const half = size * 0.5
+  const rimPx = Math.max(2, half * TOKENS.rimWidth)
+  const radius = half - rimPx * 0.5 - 1
+
+  ctx.clearRect(0, 0, size, size)
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(half, half, radius, 0, Math.PI * 2)
+  ctx.clip()
+  const iw = img.naturalWidth || img.width || size
+  const ih = img.naturalHeight || img.height || size
+  const scale = Math.max((radius * 2) / iw, (radius * 2) / ih)
+  const dw = iw * scale
+  const dh = ih * scale
+  ctx.drawImage(img, half - dw * 0.5, half - dh * 0.5, dw, dh)
+  ctx.restore()
+
+  try {
+    const imgData = ctx.getImageData(0, 0, size, size)
+    const data = imgData.data
+    const lum = new Float32Array(size * size)
+    const alpha = new Float32Array(size * size)
+    let hasAlpha = false
+    const innerR = radius - 3
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const idx = y * size + x
+        const p = idx * 4
+        const a = data[p + 3] / 255
+        alpha[idx] = a
+        lum[idx] = (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) / 255
+        if (a > 0.02 && a < 0.96) {
+          const d = Math.hypot(x - half, y - half)
+          if (d < innerR) hasAlpha = true
+        }
+      }
+    }
+
+    const src = hasAlpha ? alpha : lum
+    const lo = hasAlpha ? 0.12 : 0.15
+    const hi = hasAlpha ? 0.35 : 0.38
+    const out = ctx.createImageData(size, size)
+    const dst = out.data
+    const maxR2 = innerR * innerR
+
+    for (let y = 1; y < size - 1; y++) {
+      const dy = y - half
+      for (let x = 1; x < size - 1; x++) {
+        const dx = x - half
+        if (dx * dx + dy * dy > maxR2) continue
+
+        const row0 = (y - 1) * size
+        const row1 = y * size
+        const row2 = (y + 1) * size
+        const tl = src[row0 + x - 1]
+        const tc = src[row0 + x]
+        const tr = src[row0 + x + 1]
+        const ml = src[row1 + x - 1]
+        const mr = src[row1 + x + 1]
+        const bl = src[row2 + x - 1]
+        const bc = src[row2 + x]
+        const br = src[row2 + x + 1]
+
+        const gx = -tl + tr - 2 * ml + 2 * mr - bl + br
+        const gy = -tl - 2 * tc - tr + bl + 2 * bc + br
+        const grad = Math.hypot(gx, gy) * 0.25
+        if (grad <= lo) continue
+
+        const t = Math.min(1, (grad - lo) / (hi - lo))
+        const edgeAlpha = t * t * (3 - 2 * t)
+        const p = (row1 + x) * 4
+        dst[p] = 255
+        dst[p + 1] = 255
+        dst[p + 2] = 255
+        dst[p + 3] = Math.round(edgeAlpha * 255)
+      }
+    }
+
+    ctx.putImageData(out, 0, 0)
+  } catch {
+    drawOutlineFallbackDisc(canvas, fallback, down)
+  }
+}
+
 function sameVisuals(a: TokenSpec, b: TokenSpec): boolean {
   return (
     a.kind === b.kind &&
     a.baseRadius === b.baseRadius &&
     a.art === b.art &&
     a.fallback === b.fallback &&
+    a.family === b.family &&
+    a.outlineOnly === b.outlineOnly &&
     a.mine === b.mine &&
     a.honor.gold === b.honor.gold &&
     a.honor.green === b.honor.green &&
@@ -287,12 +502,63 @@ interface HopState {
   durationSec: number
 }
 
+interface FadeAnim {
+  mat: THREE.MeshBasicMaterial
+  minOpacity: number
+  period: number
+  slip: number
+  scaleFactor: number
+  phase: number
+}
+
+interface EchoAnim {
+  mat: THREE.MeshStandardMaterial
+  baseStrength: number
+  period: number
+  phase: number
+}
+
+interface CardShaderUniforms {
+  uTokenTime: THREE.IUniform<number>
+  uShimmerAmp: THREE.IUniform<number>
+  uShimmerSpeed: THREE.IUniform<number>
+  uTokenPhase: THREE.IUniform<number>
+  uEchoPale: THREE.IUniform<number>
+  uGlowMult: THREE.IUniform<number>
+}
+
+interface ShimmerAnim {
+  uniforms: CardShaderUniforms
+  amount: number
+}
+
+interface PetalAnim {
+  mesh: THREE.Mesh
+  angle0: number
+  radius: number
+  phase: number
+  driftAmp: number
+  spinSpeed: number
+  tilt0: number
+  yaw0: number
+  baseY: number
+  fallHeight: number
+  speed: number
+  size: number
+}
+
 interface TokenEntry {
   spec: TokenSpec
   group: THREE.Group
   card: THREE.Mesh
+  baseCardY: number
   materials: THREE.Material[]
   hop: HopState | null
+  fade: FadeAnim | null
+  echo: EchoAnim | null
+  shimmer: ShimmerAnim | null
+  petals: PetalAnim[]
+  light: THREE.PointLight | null
 }
 
 /** Owns 3D creature token meshes, shared portrait textures, camera facing, and move hops. */
@@ -309,6 +575,7 @@ export class Tokens {
   private baseGeom: THREE.CylinderGeometry | null = null
   private cardGeom: THREE.PlaneGeometry | null = null
   private markerGeom: THREE.OctahedronGeometry | null = null
+  private petalGeom: THREE.PlaneGeometry | null = null
   private baseMat: THREE.MeshStandardMaterial | null = null
   private hiddenBaseMat: THREE.MeshStandardMaterial | null = null
   private disposed = false
@@ -374,40 +641,77 @@ export class Tokens {
       this.disposeEntry(entry)
       this.entries.delete(key)
     }
+
+    this.reconcileLights(specs)
   }
 
-  /** Advance active move hops at virtual time `nowSec`. Returns true while any token is hopping. */
+  /** Advance active move hops and family animations at virtual time `nowSec`. Returns true while animating. */
   update(nowSec: number): boolean {
     if (this.disposed) return false
 
     const reduced = prefersReducedMotion()
-    let moving = false
+    let animating = false
 
     for (const entry of this.entries.values()) {
       const hop = entry.hop
-      if (!hop) continue
-
-      if (reduced || hop.durationSec <= 0) {
-        entry.group.position.copy(hop.to)
-        entry.hop = null
-        continue
+      if (hop) {
+        if (reduced || hop.durationSec <= 0) {
+          entry.group.position.copy(hop.to)
+          entry.hop = null
+        } else {
+          const raw = (nowSec - hop.startSec) / hop.durationSec
+          if (raw >= 1) {
+            entry.group.position.copy(hop.to)
+            entry.hop = null
+          } else {
+            const k = Math.max(0, raw)
+            const eased = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2
+            entry.group.position.lerpVectors(hop.from, hop.to, eased)
+            entry.group.position.y += Math.sin(k * Math.PI) * TOKENS.hopHeight
+            animating = true
+          }
+        }
       }
 
-      const raw = (nowSec - hop.startSec) / hop.durationSec
-      if (raw >= 1) {
-        entry.group.position.copy(hop.to)
-        entry.hop = null
-        continue
+      const hiddenMult = entry.spec.hidden ? TOKENS.hiddenOpacity : 1
+
+      if (entry.fade) {
+        const fade = entry.fade
+        const frac = reduced
+          ? 0.5
+          : 0.5 + 0.5 * Math.cos((2 * Math.PI * nowSec) / Math.max(1e-4, fade.period) + fade.phase)
+        const opacity = fade.minOpacity + (1 - fade.minOpacity) * frac
+        fade.mat.opacity = opacity * hiddenMult
+        entry.card.position.y = entry.baseCardY - (1 - frac) * fade.slip * fade.scaleFactor
+        if (!reduced) animating = true
       }
 
-      const k = Math.max(0, raw)
-      const eased = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2
-      entry.group.position.lerpVectors(hop.from, hop.to, eased)
-      entry.group.position.y += Math.sin(k * Math.PI) * TOKENS.hopHeight
-      moving = true
+      if (entry.echo) {
+        const echo = entry.echo
+        const pulse = reduced
+          ? 0.7
+          : 0.65 + 0.35 * Math.sin((2 * Math.PI * nowSec) / Math.max(1e-4, echo.period) + echo.phase)
+        echo.mat.emissiveIntensity = echo.baseStrength * pulse * hiddenMult
+        if (!reduced) animating = true
+      }
+
+      if (entry.shimmer) {
+        if (reduced) {
+          entry.shimmer.uniforms.uShimmerAmp.value = 0
+        } else {
+          entry.shimmer.uniforms.uShimmerAmp.value = entry.shimmer.amount
+          entry.shimmer.uniforms.uTokenTime.value = nowSec
+          animating = true
+        }
+      }
+
+      if (entry.petals.length > 0) {
+        this.positionPetals(entry, reduced ? 0 : nowSec)
+        if (!reduced) animating = true
+      }
     }
 
-    return moving
+    return animating
   }
 
   /** Turn every portrait card around world Y toward the camera; Down tokens keep their tilt. */
@@ -442,7 +746,7 @@ export class Tokens {
     }
   }
 
-  /** Dispose all token meshes, shared geometries, materials, and portrait textures. */
+  /** Dispose all token meshes, shared geometries, materials, lights, and portrait textures. */
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
@@ -467,6 +771,7 @@ export class Tokens {
     this.baseGeom = null
     this.cardGeom = null
     this.markerGeom = null
+    this.petalGeom = null
     this.baseMat = null
     this.hiddenBaseMat = null
   }
@@ -477,8 +782,14 @@ export class Tokens {
       spec,
       group,
       card: new THREE.Mesh(),
+      baseCardY: TOKENS.baseHeight + TOKENS.cardLift,
       materials: [],
       hop: null,
+      fade: null,
+      echo: null,
+      shimmer: null,
+      petals: [],
+      light: null,
     }
     this.buildEntryContents(entry, spec)
     return entry
@@ -502,12 +813,16 @@ export class Tokens {
 
     const scaleFactor = spec.baseRadius / TOKENS.baseRadius
     const cardSize = TOKENS.cardHeight * scaleFactor
-    const cardMat = this.makeCardMaterial(spec)
+    const fam = familyConfigFor(spec)
+    const { mat: cardMat, uniforms: cardUniforms } = this.makeCardMaterial(spec, fam)
     entry.materials.push(cardMat)
+
+    const baseCardY = TOKENS.baseHeight + TOKENS.cardLift
+    entry.baseCardY = baseCardY
 
     const card = new THREE.Mesh(this.getCardGeom(), cardMat)
     card.rotation.order = 'YXZ'
-    card.position.set(0, TOKENS.baseHeight + TOKENS.cardLift, 0)
+    card.position.set(0, baseCardY, 0)
     card.scale.set(cardSize, cardSize, 1)
     card.userData.noGBuffer = true
     if (spec.state === 'down') {
@@ -515,6 +830,36 @@ export class Tokens {
     }
     entry.card = card
     entry.group.add(card)
+
+    if (fam?.effect === 'fade') {
+      const hiddenMult = spec.hidden ? TOKENS.hiddenOpacity : 1
+      const midFrac = 0.5
+      const midOpacity = fam.minOpacity + (1 - fam.minOpacity) * midFrac
+      cardMat.opacity = midOpacity * hiddenMult
+      card.position.y = baseCardY - (1 - midFrac) * fam.slip * scaleFactor
+      entry.fade = {
+        mat: cardMat,
+        minOpacity: fam.minOpacity,
+        period: fam.period,
+        slip: fam.slip,
+        scaleFactor,
+        phase: keyPhase(spec.key),
+      }
+    }
+
+    if (fam?.effect === 'shimmer' && cardUniforms) {
+      entry.shimmer = {
+        uniforms: cardUniforms,
+        amount: fam.amount,
+      }
+      if (prefersReducedMotion()) {
+        cardUniforms.uShimmerAmp.value = 0
+      }
+    }
+
+    if (fam?.effect === 'petals') {
+      this.buildPetals(entry, spec, fam, scaleFactor)
+    }
 
     if (spec.state === 'bloodied' || spec.state === 'down') {
       const marker = this.buildStateMarker(entry, spec, cardSize, scaleFactor)
@@ -526,7 +871,12 @@ export class Tokens {
     const opacityMult = spec.hidden ? TOKENS.hiddenOpacity : 1
     let r = spec.baseRadius * 1.01
 
-    const addRing = (width: number, colorRgb: RgbColor, emissiveIntensity: number, opacity: number) => {
+    const addRing = (
+      width: number,
+      colorRgb: RgbColor,
+      emissiveIntensity: number,
+      opacity: number,
+    ): THREE.MeshStandardMaterial => {
       const inner = r
       const outer = r + width
       r = outer + spec.baseRadius * 0.015
@@ -549,6 +899,22 @@ export class Tokens {
       ring.position.set(0, RING_LIFT, 0)
       ring.userData.noGBuffer = true
       entry.group.add(ring)
+      return mat
+    }
+
+    const fam = familyConfigFor(spec)
+    if (fam) {
+      addRing(spec.baseRadius * 0.1, fam.color, fam.glow, 0.95)
+      if (fam.effect === 'echo') {
+        const runeMat = addRing(spec.baseRadius * 0.055, fam.runeColor, fam.runeStrength, 0.95)
+        entry.echo = {
+          mat: runeMat,
+          baseStrength: fam.runeStrength,
+          period: fam.period,
+          phase: keyPhase(spec.key),
+        }
+        runeMat.emissiveIntensity = fam.runeStrength * 0.7 * opacityMult
+      }
     }
 
     if (spec.mine) {
@@ -563,6 +929,120 @@ export class Tokens {
     }
     if (spec.honor.blue) {
       addRing(spec.baseRadius * 0.06, TOKENS.honorBlue, 0.85, 0.92)
+    }
+  }
+
+  private buildPetals(entry: TokenEntry, spec: TokenSpec, cfg: FamilyPetalsConfig, scaleFactor: number): void {
+    const color = srgbColor(cfg.petalColor)
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: spec.hidden ? 0.25 * TOKENS.hiddenOpacity : 0.25,
+      roughness: 0.6,
+      metalness: 0,
+      side: THREE.DoubleSide,
+      transparent: spec.hidden,
+      opacity: spec.hidden ? TOKENS.hiddenOpacity : 1,
+      depthWrite: !spec.hidden,
+    })
+    entry.materials.push(mat)
+
+    const geom = this.getPetalGeom()
+    const rnd = seeded(hashKey(spec.key))
+    const baseY = TOKENS.baseHeight + 0.03
+    const fallHeight = cfg.fallHeight * scaleFactor
+    const petalSize = cfg.petalSize * scaleFactor
+
+    for (let i = 0; i < cfg.count; i++) {
+      const mesh = new THREE.Mesh(geom, mat)
+      mesh.userData.noGBuffer = true
+      mesh.castShadow = false
+      mesh.receiveShadow = false
+      entry.group.add(mesh)
+
+      entry.petals.push({
+        mesh,
+        angle0: rnd() * Math.PI * 2,
+        radius: spec.baseRadius * (0.45 + rnd() * 0.75),
+        phase: rnd(),
+        driftAmp: (0.04 + rnd() * 0.05) * scaleFactor,
+        spinSpeed: (rnd() < 0.5 ? -1 : 1) * (1.2 + rnd() * 1.8),
+        tilt0: (rnd() - 0.5) * 0.8,
+        yaw0: rnd() * Math.PI * 2,
+        baseY,
+        fallHeight,
+        speed: cfg.speed * scaleFactor,
+        size: petalSize,
+      })
+    }
+
+    this.positionPetals(entry, 0)
+  }
+
+  private positionPetals(entry: TokenEntry, nowSec: number): void {
+    for (const p of entry.petals) {
+      const span = Math.max(1e-4, p.fallHeight)
+      const raw = p.phase + (nowSec * p.speed) / span
+      const frac = raw - Math.floor(raw)
+      const y = p.baseY + (1 - frac) * span
+      const x = Math.cos(p.angle0 + nowSec * 0.4) * p.radius + Math.sin(nowSec * 1.7 + p.phase * 6.28) * p.driftAmp
+      const z = Math.sin(p.angle0 + nowSec * 0.4) * p.radius + Math.cos(nowSec * 1.3 + p.phase * 6.28) * p.driftAmp
+      p.mesh.position.set(x, y, z)
+      p.mesh.rotation.set(
+        p.tilt0 + Math.sin(nowSec * 2.1 + p.phase * 6.28) * 0.35,
+        p.yaw0 + nowSec * p.spinSpeed,
+        Math.sin(nowSec * 1.5 + p.angle0) * 0.25,
+      )
+      const edgeFade = Math.min(1, frac / 0.12) * Math.min(1, (1 - frac) / 0.12)
+      const s = p.size * (0.4 + 0.6 * edgeFade)
+      p.mesh.scale.set(s, s, s)
+    }
+  }
+
+  private reconcileLights(specs: readonly TokenSpec[]): void {
+    let usedLights = 0
+    for (const spec of specs) {
+      const entry = this.entries.get(spec.key)
+      if (!entry) continue
+      const fam = familyConfigFor(spec)
+      let lightColor: RgbColor | null = null
+      let intensity = 0
+      let distance = 0
+
+      if (fam?.effect === 'gateLight') {
+        lightColor = fam.lightColor
+        intensity = fam.intensity
+        distance = fam.distance
+      } else if (fam?.effect === 'petals') {
+        lightColor = fam.warmLightColor
+        intensity = fam.intensity
+        distance = fam.distance
+      }
+
+      if (lightColor && usedLights < TOKENS.maxGateLights) {
+        usedLights++
+        const scaleFactor = spec.baseRadius / TOKENS.baseRadius
+        const effIntensity = intensity * (spec.hidden ? TOKENS.hiddenOpacity : 1)
+        const effDistance = distance * Math.max(0.8, scaleFactor)
+        const lightY = TOKENS.baseHeight + 0.16 * scaleFactor
+
+        if (!entry.light) {
+          const light = new THREE.PointLight(srgbColor(lightColor), effIntensity, effDistance)
+          light.castShadow = false
+          light.position.set(0, lightY, 0)
+          entry.light = light
+          entry.group.add(light)
+        } else {
+          entry.light.color.copy(srgbColor(lightColor))
+          entry.light.intensity = effIntensity
+          entry.light.distance = effDistance
+          entry.light.position.set(0, lightY, 0)
+        }
+      } else if (entry.light) {
+        entry.group.remove(entry.light)
+        entry.light.dispose()
+        entry.light = null
+      }
     }
   }
 
@@ -594,30 +1074,103 @@ export class Tokens {
     return marker
   }
 
-  private makeCardMaterial(spec: TokenSpec): THREE.MeshBasicMaterial {
+  private makeCardMaterial(
+    spec: TokenSpec,
+    fam: FamilyEffectConfig | null,
+  ): { mat: THREE.MeshBasicMaterial; uniforms: CardShaderUniforms | null } {
     const down = spec.state === 'down'
-    const tex = this.getCardTexture(spec.art, spec.fallback, spec.kind, down)
+    const tex = this.getCardTexture(spec.art, spec.fallback, spec.kind, down, spec.outlineOnly)
     const tint = new THREE.Color(1, 1, 1)
-    if (down) {
+    if (spec.outlineOnly && fam) {
+      tint.copy(srgbColor(fam.color))
+      if (down) {
+        tint.lerp(srgbColor(TOKENS.downColor), 0.6)
+      } else if (spec.state === 'bloodied') {
+        tint.lerp(srgbColor(TOKENS.bloodiedColor), BLOODIED_TINT_MIX)
+      }
+    } else if (down) {
       tint.copy(srgbColor(TOKENS.downColor))
     } else if (spec.state === 'bloodied') {
       tint.lerp(srgbColor(TOKENS.bloodiedColor), BLOODIED_TINT_MIX)
     }
 
-    return new THREE.MeshBasicMaterial({
+    const isFade = fam?.effect === 'fade'
+    const transparent = spec.hidden || isFade || spec.outlineOnly
+    const mat = new THREE.MeshBasicMaterial({
       map: tex,
       color: tint,
-      transparent: spec.hidden,
+      transparent,
       opacity: spec.hidden ? TOKENS.hiddenOpacity : 1,
-      alphaTest: ALPHA_TEST,
+      alphaTest: transparent ? TRANSPARENT_ALPHA_TEST : ALPHA_TEST,
+      depthWrite: !transparent,
       side: THREE.DoubleSide,
       fog: true,
       toneMapped: true,
     })
+
+    const needsShader = fam?.effect === 'shimmer' || fam?.effect === 'echo' || spec.outlineOnly
+    if (!needsShader) {
+      return { mat, uniforms: null }
+    }
+
+    const uniforms: CardShaderUniforms = {
+      uTokenTime: { value: 0 },
+      uShimmerAmp: { value: fam?.effect === 'shimmer' ? fam.amount : 0 },
+      uShimmerSpeed: { value: fam?.effect === 'shimmer' ? fam.speed : 0 },
+      uTokenPhase: { value: keyPhase(spec.key) },
+      uEchoPale: { value: fam?.effect === 'echo' ? fam.pale : 0 },
+      uGlowMult: {
+        value: spec.outlineOnly && fam ? 1 + (spec.hidden ? fam.glow * TOKENS.hiddenOpacity : fam.glow) : 1,
+      },
+    }
+
+    mat.customProgramCacheKey = () => 'token-card-effect-v1'
+    mat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, uniforms)
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <map_pars_fragment>',
+          /* glsl */ `#include <map_pars_fragment>
+uniform float uTokenTime;
+uniform float uShimmerAmp;
+uniform float uShimmerSpeed;
+uniform float uTokenPhase;
+uniform float uEchoPale;
+uniform float uGlowMult;`,
+        )
+        .replace(
+          '#include <map_fragment>',
+          /* glsl */ `#ifdef USE_MAP
+  vec2 tokenUv = vMapUv;
+  if (uShimmerAmp > 0.0) {
+    float w1 = sin(tokenUv.y * 14.0 + uTokenTime * uShimmerSpeed + uTokenPhase);
+    float w2 = sin(tokenUv.y * 27.0 - uTokenTime * uShimmerSpeed * 1.37 + uTokenPhase * 1.7);
+    tokenUv.x += (w1 * 0.65 + w2 * 0.35) * uShimmerAmp;
+    tokenUv.y += cos(tokenUv.x * 11.0 + uTokenTime * uShimmerSpeed * 0.83 + uTokenPhase) * uShimmerAmp * 0.4;
+  }
+  vec4 sampledDiffuseColor = texture2D( map, tokenUv );
+  if (uEchoPale > 0.0) {
+    float lum = dot(sampledDiffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+    vec3 paleCol = mix(vec3(lum), vec3(0.88, 0.94, 1.0), 0.55);
+    sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, paleCol, uEchoPale);
+  }
+  diffuseColor *= sampledDiffuseColor;
+  diffuseColor.rgb *= uGlowMult;
+#endif`,
+        )
+    }
+
+    return { mat, uniforms }
   }
 
-  private getCardTexture(art: string | null, fallback: string, kind: TokenKind, down: boolean): THREE.Texture {
-    const suffix = down ? '|down' : ''
+  private getCardTexture(
+    art: string | null,
+    fallback: string,
+    kind: TokenKind,
+    down: boolean,
+    outlineOnly: boolean,
+  ): THREE.Texture {
+    const suffix = `${down ? '|down' : ''}${outlineOnly ? '|outline' : ''}`
     const key = art ? `${art}${suffix}` : `fallback:${kind}:${fallback}${suffix}`
     const existing = this.textures.get(key)
     if (existing) return existing
@@ -637,15 +1190,23 @@ export class Tokens {
     tex.anisotropy = 4
     this.textures.set(key, tex)
 
-    const rim = KIND_RIM_CSS[kind]
-    drawFallbackDisc(canvas, fallback, rim, down)
+    const rim = rgbCss(TOKENS.kindRim[kind])
+    if (outlineOnly) {
+      drawOutlineFallbackDisc(canvas, fallback, down)
+    } else {
+      drawFallbackDisc(canvas, fallback, rim, down)
+    }
     tex.needsUpdate = true
 
     if (art) {
       const img = new Image()
       img.onload = () => {
         if (this.disposed) return
-        drawPortraitDisc(canvas, img, rim, down)
+        if (outlineOnly) {
+          drawOutlinePortraitDisc(canvas, img, fallback, down)
+        } else {
+          drawPortraitDisc(canvas, img, rim, down)
+        }
         tex.needsUpdate = true
         this.opts.onLoad?.()
       }
@@ -684,6 +1245,14 @@ export class Tokens {
     return this.markerGeom
   }
 
+  private getPetalGeom(): THREE.PlaneGeometry {
+    if (!this.petalGeom) {
+      this.petalGeom = new THREE.PlaneGeometry(1, 0.6)
+      this.sharedGeometries.push(this.petalGeom)
+    }
+    return this.petalGeom
+  }
+
   private getRingGeom(inner: number, outer: number): THREE.BufferGeometry {
     const key = `${inner.toFixed(4)}:${outer.toFixed(4)}`
     const existing = this.ringGeometries.get(key)
@@ -718,5 +1287,14 @@ export class Tokens {
   private disposeEntry(entry: TokenEntry): void {
     for (const mat of entry.materials) mat.dispose()
     entry.materials.length = 0
+    if (entry.light) {
+      entry.group.remove(entry.light)
+      entry.light.dispose()
+      entry.light = null
+    }
+    entry.fade = null
+    entry.echo = null
+    entry.shimmer = null
+    entry.petals.length = 0
   }
 }
