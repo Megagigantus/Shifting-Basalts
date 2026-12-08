@@ -611,7 +611,20 @@
     "minSpacing": 3,
     "wallClearance": 2,
     "stairBias": true,
-    "dust": { "perShaft": 35, "size": 0.035, "brightness": 0.25, "drift": 0.06, "sway": 0.08 }
+    "dust": { "perShaft": 35, "size": 0.035, "brightness": 0.25, "drift": 0.06, "sway": 0.08 },
+    "boss": {
+      "_note": "The hard shaft every boss arena gets (proposed; easy to tune): a sharp-edged, slanted pillar of pale light with dust that lands on the open floor in front of the boss, toward the middle of the room, on top of any ordinary shafts the room's lighting rolls. Fields replace the matching ordinary ones: radius [min, max] and length in squares, tiltDeg, color sRGB, opacity (scaled by the room's shaftStrength), edgeSoftness (low = harder edge), floorPool (brightness of the lit patch on the floor). frontDistance is squares from the boss token's edge. enabled false turns it off.",
+      "enabled": true,
+      "frontDistance": 3,
+      "radius": [0.95, 1.1],
+      "length": 8,
+      "tiltDeg": 32,
+      "color": [1.0, 0.96, 0.88],
+      "opacity": 0.34,
+      "edgeSoftness": 0.2,
+      "floorPool": 0.3,
+      "dust": { "perShaft": 90, "size": 0.04, "brightness": 0.55, "drift": 0.07, "sway": 0.1 }
+    }
   },
   "atmosphere": {
     "_note": "Room atmosphere, distance fog, and island-of-light falloff beyond the walls (proposed; easy to tune). Colours sRGB 0 to 1.",
@@ -637,7 +650,7 @@
     "portraitMarginSquares": 0.3
   },
   "lighting": {
-    "_note": "Per-room lighting (proposed; easy to tune). Colours are [r, g, b] sRGB values from 0 to 1. Rooms override only the fields that differ from default.",
+    "_note": "Per-room lighting (proposed; easy to tune). Colours are [r, g, b] sRGB values from 0 to 1. Rooms override only the fields that differ from default. topShadowIntensity (0 to 1): how dark the key light's shadows are from the top camera; the play and low cameras always show full shadows.",
     "default": {
       "keyColor": [1, 0.89, 0.753],
       "keyIntensity": 2.2,
@@ -657,7 +670,8 @@
       "shaftStrength": 1,
       "stairFill": 0.45,
       "stairFillColor": [0.72, 0.78, 0.92],
-      "stairFillElevation": 0.6
+      "stairFillElevation": 0.6,
+      "topShadowIntensity": 0.55
     },
     "floors": {
       "_note": "Per-floor lighting tone overrides (proposed; easy to tune). Sits between default and the room's lighting roll so room rolls still win.",
@@ -935,7 +949,7 @@
     }
   },
   "standees": {
-    "_note": "Object standees from icon art (proposed). Sizes in squares; angles in degrees. floorLift is above heights.floorJitter. cardSink is below the base top. baseTone multiplies propMaterials.stone. skip: objects drawn another way (darkness volumes; tall-column, pillar and low-column raised as 3D stone). cardHeight (proposed): upright object cards stand about 1.4 squares tall so statues and tether pillars read from the play camera; cardTint above 1 brightens the unlit card to match the lit look of portrait tokens (it may go up to 2). lift (proposed): squares a floating object's card hovers above the floor with no base, by object art id (Blind Architect shards); liftBob is the bob height (squares) and liftBobSeconds its period; liftShadowRadius and liftShadowOpacity set the soft floor shadow. fadeSeconds and fadeSink (proposed): objects that leave or join the room at a phase change fade and sink or rise over this long.",
+    "_note": "Object standees from icon art (proposed). Sizes in squares; angles in degrees. floorLift is above heights.floorJitter. cardSink is below the base top. baseTone multiplies propMaterials.stone. skip: objects drawn another way (darkness volumes; tall-column, pillar and low-column raised as 3D stone). cardHeight (proposed): upright object cards stand about 1.4 squares tall so statues and tether pillars read from the play camera; cardTint above 1 brightens the unlit card to match the lit look of portrait tokens (it may go up to 2). lift (proposed): squares a floating object's card hovers above the floor with no base, by object art id (Blind Architect shards); liftBob is the bob height (squares) and liftBobSeconds its period; liftShadowRadius and liftShadowOpacity set the soft floor shadow. fadeSeconds and fadeSink (proposed): objects that leave or join the room at a phase change fade and sink or rise over this long. glow (proposed): glowing objects by art id; color is the gold of the palette (sRGB), a soft flame sprite (flameSize squares across, flameOpacity, at flameHeight of the card's height) sits over the card and an additive warm pool (poolRadius squares, poolOpacity) lights the stone round it; a real light is never used.",
     "skip": ["darkness", "tall-column", "pillar", "low-column"],
     "floorLift": 0.02,
     "floorInset": 0.04,
@@ -956,10 +970,20 @@
     "liftShadowRadius": 0.34,
     "liftShadowOpacity": 0.35,
     "fadeSeconds": 0.7,
-    "fadeSink": 0.4
+    "fadeSink": 0.4,
+    "glow": {
+      "brazier": {
+        "color": [1.0, 0.83, 0.46],
+        "flameHeight": 0.34,
+        "flameSize": 1.5,
+        "flameOpacity": 0.6,
+        "poolRadius": 1.9,
+        "poolOpacity": 0.38
+      }
+    }
   },
   "tokens": {
-    "_note": "Creature portrait tokens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; colours are [r, g, b] sRGB in [0, 1]. portraitSwap: when a token's picture changes (phase 2 portrait, Kaelen and Vyr form swap) the card turns edge-on, swaps and turns back over seconds, with a rim flash of strength flashPeak. wallFusedSetback: squares a wall-fused boss's card is moved back toward the nearest wall (see tokenWallFused).",
+    "_note": "Creature portrait tokens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; colours are [r, g, b] sRGB in [0, 1]. portraitSwap: when a token's picture changes (phase 2 portrait, Kaelen and Vyr form swap) the card turns edge-on, swaps and turns back over seconds, with a rim flash of strength flashPeak. wallFusedSetback: squares a wall-fused boss's card is moved back toward the nearest wall (see tokenWallFused), held back so the card's top (leaning back wallFusedLeanDeg) stays wallFusedClearance squares clear of the wall stone; the ring and a soft contact shadow (opacity wallFusedShadowOpacity, radius wallFusedShadowRadius x the base radius) sit under the card's foot.",
     "baseRadius": 0.42,
     "baseHeight": 0.06,
     "baseTone": 0.55,
@@ -1083,6 +1107,10 @@
     "hopHeight": 0.45,
     "portraitSwap": { "seconds": 0.7, "flashPeak": 1.6 },
     "wallFusedSetback": 0.35,
+    "wallFusedLeanDeg": 4,
+    "wallFusedClearance": 0.15,
+    "wallFusedShadowOpacity": 0.5,
+    "wallFusedShadowRadius": 1.2,
     "markerSize": 0.18,
     "markerMinPx": 22
   },
@@ -1424,7 +1452,7 @@
     "chasm": { "hole": true }
   },
   "zones": {
-    "_note": "Public map area overlays drawn on column tops (proposed; easy to tune). Units: 1 = one 5 ft square; colours are sRGB [r, g, b] 0..1 matching the 2D map.",
+    "_note": "Public map area overlays drawn on column tops (proposed; easy to tune). Units: 1 = one 5 ft square; colours are sRGB [r, g, b] 0..1 matching the 2D map. Fills are blended over a dark floor in linear light, so even a small fillOpacity reads strongly: raised sections keep only a faint pale wash (slightly brighter tops) so the raised basalt shows. raised baseShadow: a dark contact shadow round the section's base on the floor (width in squares, opacity at the foot). pit sunk: the dark fill also paints the dropped squares, at their lowered height, so the pit reads darker and lower.",
     "lift": 0.03,
     "outlineWidth": 0.07,
     "softEdge": 0.35,
@@ -1438,14 +1466,16 @@
       "raised": {
         "outline": [0.788, 0.639, 0.353],
         "outlineOpacity": 0.85,
-        "fill": [0.788, 0.639, 0.353],
-        "fillOpacity": 0.18
+        "fill": [0.8, 0.86, 0.95],
+        "fillOpacity": 0.035,
+        "baseShadow": { "width": 0.55, "opacity": 0.7, "color": [0.008, 0.01, 0.02] }
       },
       "pit": {
-        "outline": [0.471, 0.431, 0.392],
-        "outlineOpacity": 0.9,
-        "fill": [0.039, 0.035, 0.047],
-        "fillOpacity": 0.55
+        "outline": [0.36, 0.34, 0.32],
+        "outlineOpacity": 0.4,
+        "fill": [0.016, 0.014, 0.024],
+        "fillOpacity": 0.7,
+        "sunk": true
       },
       "chasm": {
         "outline": [0.549, 0.392, 0.784],
@@ -1539,31 +1569,111 @@
   },
   "tokenWallFused": ["bosses:sun-eaters-husk"],
   "arenaDecor": {
-    "_note": "Look-only decor drawn on the floor of one boss arena in one phase (proposed; easy to tune). Keys are boss arena ids. phase 2 shows only once Bloodied. center and radius are in squares from the map's top-left (as the 2D art). It never changes floor heights, walls or areas. crater: a dark scorched rim band (rimWidth squares wide, inside radius), a ring of translucent glass shards, and a warm glow that pulses. glow is sRGB [r, g, b]; shardColor is sRGB; shardSize is [min, max] squares; pulseSeconds and pulseAmount set the glow pulse; fadeSeconds is the fade-in when it appears.",
-    "sun-eaters-husk": {
-      "phase": 2,
-      "kind": "crater",
-      "center": [7, 7],
-      "radius": 4,
-      "glow": [1.0, 0.86, 0.55],
-      "rimWidth": 0.9,
-      "rimColor": [0.07, 0.05, 0.045],
-      "rimOpacity": 0.85,
-      "shards": 34,
-      "shardSize": [0.16, 0.4],
-      "shardColor": [0.9, 0.78, 0.5],
-      "shardOpacity": 0.5,
-      "glowOpacity": 0.7,
-      "pulseSeconds": 4,
-      "pulseAmount": 0.25,
-      "fadeSeconds": 1.2
-    }
+    "_note": "Look-only decor on the floor of one boss arena in one phase (proposed; easy to tune). Keys are boss arena ids; each holds a list of entries, so an arena can have several. phase 2 shows only once Bloodied. Positions are in squares from the map's top-left (as the 2D art). It never changes floor heights, walls, areas, picking or dragging, and anything that would sit on a token or object square is left out. crater: a dark scorched rim band (rimWidth squares wide, inside radius), a ring of translucent glass shards, and a warm glow that pulses; glow and shardColor are sRGB; shardSize is [min, max] squares; pulseSeconds and pulseAmount set the glow pulse. stone-ring: count upright basalt slabs round center at radius, open over gapDeg degrees facing gapAngleDeg (0 east, 90 south, 180 west, 270 north); height, width (along the ring) and depth (across it) are [min, max] squares; radialJitter squares and tiltDeg degrees wobble each slab; the two slabs beside the gap are gapStoneScale times bigger. boulders: spots are [x, y, radius] squares; squash is height as a share of radius; lumpiness 0 to 1 roughens them. antler-roots: spots are [x, y]; prongs [min, max] bone-coloured spikes of height [min, max] and radius [min, max] squares rise from each, and tendrils low roots reach [min, max] squares along the floor. tone multiplies propMaterials.stone, toneJitter is the seeded spread. fadeSeconds is the fade-in when it appears (stone rises from the floor).",
+    "sun-eaters-husk": [
+      {
+        "phase": 2,
+        "kind": "crater",
+        "center": [7, 7],
+        "radius": 4,
+        "glow": [1.0, 0.86, 0.55],
+        "rimWidth": 0.9,
+        "rimColor": [0.07, 0.05, 0.045],
+        "rimOpacity": 0.85,
+        "shards": 34,
+        "shardSize": [0.16, 0.4],
+        "shardColor": [0.9, 0.78, 0.5],
+        "shardOpacity": 0.5,
+        "glowOpacity": 0.7,
+        "pulseSeconds": 4,
+        "pulseAmount": 0.25,
+        "fadeSeconds": 1.2
+      },
+      {
+        "phase": 1,
+        "kind": "stone-ring",
+        "center": [7, 7.6],
+        "radius": 3.4,
+        "count": 25,
+        "gapDeg": 56,
+        "gapAngleDeg": 90,
+        "height": [0.5, 0.9],
+        "width": [0.5, 0.72],
+        "depth": [0.34, 0.5],
+        "radialJitter": 0.1,
+        "tiltDeg": 4,
+        "gapStoneScale": 1.3,
+        "tone": 0.85,
+        "toneJitter": 0.22,
+        "fadeSeconds": 1.2
+      },
+      {
+        "phase": 1,
+        "kind": "boulders",
+        "spots": [
+          [2.2, 3.0, 0.85],
+          [3.7, 2.1, 0.55],
+          [9.9, 1.7, 0.75],
+          [11.5, 2.7, 0.8],
+          [12.4, 3.9, 0.5],
+          [1.9, 9.9, 0.7],
+          [4.2, 11.4, 0.8],
+          [11.6, 10.6, 0.9],
+          [12.4, 8.9, 0.45]
+        ],
+        "squash": 0.8,
+        "lumpiness": 0.14,
+        "tone": 0.9,
+        "toneJitter": 0.2,
+        "fadeSeconds": 1.2
+      },
+      {
+        "phase": 1,
+        "kind": "antler-roots",
+        "spots": [
+          [4.3, 1.6],
+          [1.7, 5.2],
+          [1.7, 8.6],
+          [12.3, 5.0],
+          [12.3, 8.3],
+          [9.6, 10.4]
+        ],
+        "prongs": [4, 6],
+        "height": [0.25, 0.45],
+        "radius": [0.035, 0.06],
+        "tendrils": 3,
+        "reach": [0.3, 0.55],
+        "color": [0.78, 0.73, 0.6],
+        "fadeSeconds": 1.2
+      }
+    ]
   },
   "builtCreatures": {
     "_note": "Creatures drawn as code-built 3D bodies instead of portrait cards when render quality meets minQuality (proposed; easy to tune). Keys are <art folder>:<file>.",
     "bosses:tessellated-warden": {
       "builder": "warden",
       "minQuality": "medium"
+    }
+  },
+  "topViewAids": {
+    "_note": "Marks that make a code-built creature read from straight above (proposed; easy to tune). Keys are <art folder>:<file>. They show only when the camera is steeply overhead (standees.topPitchDeg), so the play camera look is unchanged. Units: 1 = one 5 ft square, scaled with the body (the Warden is built for a 2 x 2 footprint); color is sRGB. shadow: dark soft disc on the floor, radius as a share of half the footprint. ring: gold footprint ring, width in squares. bandRings: flat gold rings at the given heights standing for the rune bands. lensGlow: gold glow over the chest lens (height, diameter, opacity).",
+    "bosses:tessellated-warden": {
+      "shadowOpacity": 0.55,
+      "shadowRadius": 1.05,
+      "color": [1.0, 0.78, 0.36],
+      "ringOpacity": 0.6,
+      "ringWidth": 0.07,
+      "ringRadius": 0.96,
+      "bandRings": [
+        { "height": 0.95, "radius": 0.5 },
+        { "height": 1.45, "radius": 0.52 },
+        { "height": 1.95, "radius": 0.46 }
+      ],
+      "bandOpacity": 0.5,
+      "bandWidth": 0.045,
+      "lensGlowHeight": 2.0,
+      "lensGlowSize": 1.2,
+      "lensGlowOpacity": 0.7
     }
   },
   "warden": {

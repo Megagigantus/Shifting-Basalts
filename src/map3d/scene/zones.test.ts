@@ -376,8 +376,8 @@ describe('Zones', () => {
     const zones = new Zones(specs, plan, {})
 
     const meshes = zones.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
-    // 2 fill meshes + 2 outline meshes
-    expect(meshes).toHaveLength(4)
+    // 2 fill meshes + 2 outline meshes + the raised section's soft base shadow
+    expect(meshes).toHaveLength(5)
     for (const mesh of meshes) {
       expect(mesh.userData.noGBuffer).toBe(true)
       expect(mesh.renderOrder).toBeLessThan(9)
@@ -641,5 +641,100 @@ describe('Zones', () => {
 
     zones.dispose()
     wallZones.dispose()
+  })
+})
+
+describe('Zones raised sections and pits read from above', () => {
+  const raised = map3dData.zones.kinds.raised as {
+    outline: number[]
+    outlineOpacity: number
+    fill?: number[]
+    fillOpacity?: number
+    baseShadow?: { width: number; opacity: number; color: number[] }
+  }
+  const pit = map3dData.zones.kinds.pit as { outlineOpacity: number; fill: number[]; fillOpacity: number; sunk?: boolean }
+
+  it('keeps only a faint cool wash and a gold outline on raised sections, with no heavy tan fill', () => {
+    // The old fill was gold at 0.18, which blends to a flat tan in linear light.
+    expect(raised.fillOpacity ?? 0).toBeLessThanOrEqual(0.06)
+    if (raised.fill) {
+      // Cool and pale, not the warm gold of the outline.
+      expect(raised.fill[2]).toBeGreaterThanOrEqual(raised.fill[0])
+    }
+    // The outline stays the gold of the palette.
+    expect(raised.outline[0]).toBeGreaterThan(raised.outline[2])
+    expect(raised.outlineOpacity).toBeGreaterThan(0.5)
+  })
+
+  it('adds a soft dark contact shadow on the floor round a raised section, darkest at its foot', () => {
+    const look: RoomLook = { ...makeFlatLook(3, 'medium'), areas: [{ kind: 'raised', x: 4, y: 4, w: 2, h: 2 }] }
+    const stone = buildStone(look)
+    const specs = zoneLayout(stone.plan, stone.holes, look.areas)
+    const zones = new Zones(specs, stone.plan, {})
+    const shadow = zones.group.children.find((c): c is THREE.Mesh => c.name === 'zone-base-shadow')!
+    expect(shadow).toBeDefined()
+    // Drawn under the fill and outline, never picked.
+    expect(shadow.renderOrder).toBeLessThan(ZONES.renderOrder)
+    expect(shadow.raycast).not.toBe(THREE.Mesh.prototype.raycast)
+    const pos = shadow.geometry.getAttribute('position')
+    const col = shadow.geometry.getAttribute('color')
+    expect(col.itemSize).toBe(4)
+    const half = stone.plan.n / 2
+    const area = { x0: 4 - half, x1: 6 - half, z0: 4 - half, z1: 6 - half }
+    let dark = 0
+    let clear = 0
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i)
+      const z = pos.getZ(i)
+      // On the floor beside the section, not up on its top (height 3).
+      expect(pos.getY(i)).toBeLessThan(1)
+      const outside = x <= area.x0 + 1e-4 || x >= area.x1 - 1e-4 || z <= area.z0 + 1e-4 || z >= area.z1 - 1e-4
+      expect(outside).toBe(true)
+      if (col.getW(i) > 0) dark++
+      else clear++
+    }
+    expect(dark).toBeGreaterThan(0)
+    expect(clear).toBe(dark)
+    // Foot opacity is as in data; the colour is near black, never warm.
+    let maxAlpha = 0
+    for (let i = 0; i < col.count; i++) maxAlpha = Math.max(maxAlpha, col.getW(i))
+    expect(maxAlpha).toBeCloseTo(raised.baseShadow!.opacity, 6)
+    expect(col.getX(0)).toBeLessThan(0.05)
+    // The strip stays within its width of the area.
+    for (let i = 0; i < pos.count; i++) {
+      const dx = Math.max(area.x0 - pos.getX(i), 0, pos.getX(i) - area.x1)
+      const dz = Math.max(area.z0 - pos.getZ(i), 0, pos.getZ(i) - area.z1)
+      expect(Math.hypot(dx, dz)).toBeLessThanOrEqual(raised.baseShadow!.width * 1.5 + 1e-6)
+    }
+    zones.dispose()
+    expect(zones.group.children).toHaveLength(0)
+  })
+
+  it('paints the dropped squares of a pit with a dark fill at their lowered height, and softens its outline', () => {
+    expect(pit.sunk).toBe(true)
+    expect(pit.outlineOpacity).toBeLessThanOrEqual(0.5)
+    const look: RoomLook = { ...makeFlatLook(3, 'medium'), areas: [{ kind: 'pit', x: 4, y: 4, w: 2, h: 2 }] }
+    const stone = buildStone(look)
+    const dropped = stone.plan.sq.filter((s) => s.kind === 'drop')
+    expect(dropped).toHaveLength(4)
+    const specs = zoneLayout(stone.plan, stone.holes, look.areas)
+    expect(specs[0].fillSquares).toHaveLength(4)
+    const zones = new Zones(specs, stone.plan, {})
+    const fill = zones.group.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.renderOrder === ZONES.renderOrder)!
+    expect(fill).toBeDefined()
+    const pos = fill.geometry.getAttribute('position')
+    const floorH = dropped[0].h
+    expect(floorH).toBeLessThan(0)
+    for (let i = 0; i < pos.count; i++) expect(pos.getY(i)).toBeCloseTo(floorH + ZONES.lift, 6)
+    const mat = fill.material as THREE.MeshBasicMaterial
+    expect(mat.opacity).toBeCloseTo(pit.fillOpacity, 6)
+    // Dark: every channel of the fill is near black.
+    expect(Math.max(mat.color.r, mat.color.g, mat.color.b)).toBeLessThan(0.05)
+    zones.dispose()
+  })
+
+  it('leaves other zones without a base shadow, and non-sunk zones off dropped squares', () => {
+    expect(Object.entries(map3dData.zones.kinds).filter(([, v]) => 'baseShadow' in v).map(([k]) => k)).toEqual(['raised'])
+    expect(Object.entries(map3dData.zones.kinds).filter(([, v]) => 'sunk' in v).map(([k]) => k)).toEqual(['pit'])
   })
 })

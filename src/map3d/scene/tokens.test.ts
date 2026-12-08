@@ -1419,6 +1419,111 @@ describe('Tokens built creature bodies (Warden)', () => {
     tokens.dispose()
   })
 
+  describe('read from straight above (topViewAids)', () => {
+    const arena = reviewArena({ bossId: 'tessellated-warden', seed: 707, shift: true })
+    const arenaPlan = makePlan(arena.look)
+    const arenaSpecs = tokenSpecs(arena.pieces, arenaPlan, { dm: false })
+    const aid = (map3dData as unknown as { topViewAids: Record<string, { bandRings: unknown[] }> }).topViewAids[
+      'bosses:tessellated-warden'
+    ]
+
+    const topCamera = (): THREE.PerspectiveCamera => {
+      const cam = new THREE.PerspectiveCamera(map3dData.camera.topFov, 16 / 9, 0.1, 200)
+      cam.position.set(0, 36, 0.02)
+      cam.lookAt(0, 0, 0)
+      cam.updateMatrixWorld(true)
+      return cam
+    }
+    const playCamera = (): THREE.PerspectiveCamera => {
+      const cam = new THREE.PerspectiveCamera(map3dData.camera.playFov, 16 / 9, 0.1, 200)
+      cam.position.set(0, 14, 12)
+      cam.lookAt(0, 0.8, -1)
+      cam.updateMatrixWorld(true)
+      return cam
+    }
+
+    it('keeps the body over its 2 x 2 token at (6, 3), not shifted toward the north wall, in the top view', () => {
+      expect(arenaSpecs).toHaveLength(1)
+      const spec = arenaSpecs[0]
+      expect(spec.square).toEqual({ x: 6, y: 3 })
+      const tokens = new Tokens()
+      tokens.setQualityLevel('high')
+      tokens.setSpecs(arenaSpecs, 0)
+      tokens.faceCamera(topCamera())
+      tokens.update(0.1)
+      tokens.group.updateMatrixWorld(true)
+      const group = tokens.group.children[0]
+      const body = group.getObjectByName('warden')!
+      const box = new THREE.Box3().setFromObject(body)
+      const centre = box.getCenter(new THREE.Vector3())
+      // The body's footprint is centred on the token's centre (world 0, -3) and stays inside its 2 x 2 squares.
+      expect(centre.x).toBeCloseTo(spec.centre[0], 0)
+      expect(centre.z).toBeCloseTo(spec.centre[2], 0)
+      expect(box.min.z).toBeGreaterThan(spec.centre[2] - 1)
+      expect(box.max.z).toBeLessThan(spec.centre[2] + 1)
+      expect(box.min.x).toBeGreaterThan(spec.centre[0] - 1.3)
+      expect(box.max.x).toBeLessThan(spec.centre[0] + 1.3)
+      tokens.dispose()
+    })
+
+    it('adds a footprint ring, contact shadow, band rings and a lens glow that show only from the top camera', () => {
+      const tokens = new Tokens()
+      tokens.setQualityLevel('high')
+      tokens.setSpecs(arenaSpecs, 0)
+      const group = tokens.group.children[0]
+      const marks = group.getObjectByName('top-view-aid')!
+      expect(marks).toBeDefined()
+      const names = marks.children.map((c) => c.name).sort()
+      expect(names).toEqual([
+        'top-view-band-0',
+        'top-view-band-1',
+        'top-view-band-2',
+        'top-view-lens-glow',
+        'top-view-ring',
+        'top-view-shadow',
+      ])
+      expect(aid.bandRings).toHaveLength(3)
+
+      // Hidden from the play camera, so its look is unchanged; shown from straight above.
+      tokens.faceCamera(playCamera())
+      expect(marks.visible).toBe(false)
+      tokens.faceCamera(topCamera())
+      expect(marks.visible).toBe(true)
+      tokens.faceCamera(playCamera())
+      expect(marks.visible).toBe(false)
+
+      // Footprint-sized ring in the gold of the palette, dark shadow, additive gold glow; nothing is pickable.
+      const ring = marks.getObjectByName('top-view-ring') as THREE.Mesh
+      const ringGeom = ring.geometry as THREE.RingGeometry
+      expect(ringGeom.parameters.outerRadius).toBeLessThanOrEqual(1)
+      expect(ringGeom.parameters.outerRadius).toBeGreaterThan(0.85)
+      const ringMat = ring.material as THREE.MeshBasicMaterial
+      expect(ringMat.blending).toBe(THREE.AdditiveBlending)
+      expect(ringMat.color.r).toBeGreaterThan(ringMat.color.b)
+      const shadow = marks.getObjectByName('top-view-shadow') as THREE.Mesh
+      expect((shadow.material as THREE.MeshBasicMaterial).color.getHex()).toBe(0)
+      const glow = marks.getObjectByName('top-view-lens-glow') as THREE.Sprite
+      expect((glow.material as THREE.SpriteMaterial).blending).toBe(THREE.AdditiveBlending)
+      marks.updateMatrixWorld(true)
+      const ray = new THREE.Raycaster(new THREE.Vector3(0, 10, -3), new THREE.Vector3(0, -1, 0))
+      expect(ray.intersectObject(marks, true)).toHaveLength(0)
+      tokens.dispose()
+    })
+
+    it('has no top-view marks on the low-quality portrait card or on other bosses, and drops them with the body', () => {
+      const tokens = new Tokens()
+      tokens.setQualityLevel('low')
+      tokens.setSpecs(arenaSpecs, 0)
+      const group = tokens.group.children[0]
+      expect(group.getObjectByName('top-view-aid')).toBeUndefined()
+      tokens.setQualityLevel('high')
+      expect(group.getObjectByName('top-view-aid')).toBeDefined()
+      tokens.setQualityLevel('low')
+      expect(group.getObjectByName('top-view-aid')).toBeUndefined()
+      tokens.dispose()
+    })
+  })
+
   it('builds a portrait card for a different boss', () => {
     const plan = makeFlatPlan(10)
     const tokens = new Tokens()
@@ -2022,6 +2127,81 @@ describe('Tokens wall-fused bosses (tokenWallFused)', () => {
     expect(badge.position.z).toBeCloseTo(card.position.z, 1)
     tokens.update(1 + map3dData.tokens.portraitSwap.seconds + 0.01)
     tokens.dispose()
+  })
+
+  it('puts the ring and a soft contact shadow directly under the card foot, not the footprint centre', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs(tokenSpecs([boss], plan, { dm: false }), 0)
+    const group = tokens.group.children[0]
+    const card = cardOf(group)
+    const ring = group.children.find((c) => c.name === 'wall-fused-ring') as THREE.Mesh
+    const shadow = group.children.find((c) => c.name === 'wall-fused-shadow') as THREE.Mesh
+    expect(ring).toBeDefined()
+    expect(shadow).toBeDefined()
+    // The card's foot is at the ring and the shadow, on the floor under it.
+    expect(ring.position.x).toBeCloseTo(card.position.x, 6)
+    expect(ring.position.z).toBeCloseTo(card.position.z, 6)
+    expect(shadow.position.x).toBeCloseTo(card.position.x, 6)
+    expect(shadow.position.z).toBeCloseTo(card.position.z, 6)
+    expect(shadow.position.y).toBeLessThan(0.05)
+    const mat = shadow.material as THREE.MeshBasicMaterial
+    expect(mat.transparent).toBe(true)
+    expect(mat.opacity).toBeCloseTo(map3dData.tokens.wallFusedShadowOpacity, 6)
+    expect(mat.opacity).toBeLessThan(1)
+    tokens.dispose()
+  })
+
+  it('stands the Husk card clear of the wall stone: its leaning top stays in front of the wall face from the play camera', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs([spec], 0)
+    // A play-like camera south of the room, looking north and down.
+    const camera = new THREE.PerspectiveCamera(map3dData.camera.playFov, 16 / 9, 0.1, 200)
+    camera.position.set(0, 14, 12)
+    camera.lookAt(0, 0.8, -1)
+    camera.updateMatrixWorld(true)
+    tokens.faceCamera(camera)
+    const group = tokens.group.children[0]
+    group.updateMatrixWorld(true)
+    const card = cardOf(group)
+    const cardSize = card.scale.y
+    const top = new THREE.Vector3(0, 1, 0).applyMatrix4(card.matrixWorld)
+    const foot = new THREE.Vector3(0, 0, 0).applyMatrix4(card.matrixWorld)
+    // The wall's inner face: row 0 is wall, so it sits one square in from the map edge (world z = -n / 2 + 1).
+    const wallFace = -plan.n / 2 + 1
+    expect(plan.sq[boss.x].kind).toBe('wall')
+    expect(plan.sq[1 * plan.n + boss.x].kind).toBe('floor')
+    expect(foot.z).toBeGreaterThan(wallFace)
+    expect(top.z).toBeGreaterThan(wallFace + map3dData.tokens.wallFusedClearance - 1e-6)
+    // The card is close to the wall though: its top is within a square and a half of it.
+    expect(top.z).toBeLessThan(wallFace + 1.5)
+    // It leans back only a few degrees, so it stands almost upright.
+    expect(Math.hypot(top.x - foot.x, top.z - foot.z) / cardSize).toBeLessThan(Math.sin((map3dData.tokens.wallFusedLeanDeg + 1) * (Math.PI / 180)))
+    tokens.dispose()
+  })
+
+  it('holds the card back so its top never reaches wall stone, even toward the room when the wall is close', () => {
+    // A 2 x 2 fused boss at the top edge, with wall squares right under it and floor from row 2.
+    const plan = makeFlatPlan(14)
+    for (let x = 0; x < 14; x++) Object.assign(plan.sq[x], { kind: 'wall', h: 0, top: 5 })
+    const boss = makePiece({ key: 'boss:w', kind: 'boss', x: 5, y: 0, size: 2, art: huskArt })
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
+    // Wall face at y = 1, footprint centre at y = 1: no room at all, so the card moves toward the room (dz > 0).
+    const cardSize = map3dData.tokens.cardHeight * 2
+    const reach = cardSize * Math.sin((map3dData.tokens.wallFusedLeanDeg * Math.PI) / 180)
+    expect(spec.wallFused!.dx).toBeCloseTo(0, 9)
+    expect(spec.wallFused!.dz).toBeCloseTo(-(0 - reach - map3dData.tokens.wallFusedClearance), 6)
+    expect(spec.wallFused!.dz).toBeGreaterThan(0)
+    // With the full 0.35 setback it would have reached into the wall.
+    expect(-setback - reach).toBeLessThan(0)
   })
 
   it('moves the card toward whichever map edge is nearest', () => {

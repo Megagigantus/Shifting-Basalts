@@ -7,6 +7,20 @@ import type { RoomLook } from '../../rules/map3dLook'
 import type { Plan } from '../plan/layout'
 import { makeBasaltMaterial } from './doorways'
 
+/** A glowing object (a brazier): a soft gold flame sprite over its card and a warm pool of light on the floor around it. */
+export interface StandeeGlowConfig {
+  /** sRGB colour of both glows (the gold of the palette, never ember orange). */
+  color: [number, number, number]
+  /** Where the flame sprite sits, as a share of the card's height above its foot. */
+  flameHeight: number
+  /** Flame sprite diameter in squares, and its additive opacity. */
+  flameSize: number
+  flameOpacity: number
+  /** Radius in squares of the warm pool on the floor around the object, and its additive opacity. */
+  poolRadius: number
+  poolOpacity: number
+}
+
 export interface StandeesConfig {
   skip: string[]
   floorLift: number
@@ -31,6 +45,8 @@ export interface StandeesConfig {
   /** Objects that leave or join at a phase change fade (and sink or rise) over this long. */
   fadeSeconds: number
   fadeSink: number
+  /** Objects that glow, by object art id. */
+  glow: Record<string, StandeeGlowConfig>
 }
 
 export const STANDEES = map3dData.standees as unknown as StandeesConfig
@@ -216,6 +232,7 @@ export class Standees {
   private readonly entries: StandeeEntry[] = []
   private readonly camDir = new THREE.Vector3()
   private shadowTex: THREE.Texture | null = null
+  private glowTex: THREE.Texture | null = null
   private disposed = false
 
   constructor(specs: readonly StandeeSpec[], opts?: StandeesOptions) {
@@ -361,6 +378,10 @@ export class Standees {
       return shadowMat
     }
 
+    const glowGeoms = new Map<string, THREE.CircleGeometry>()
+    const glowMats = new Map<string, THREE.MeshBasicMaterial>()
+    const flameMats = new Map<string, THREE.SpriteMaterial>()
+
     for (const spec of specs) {
       const key = standeeKey(spec)
       const entry: StandeeEntry = {
@@ -428,8 +449,90 @@ export class Standees {
         entry.card = card
         entry.cardBaseY = cardY
         entry.lift = lift
+
+        const glow = Object.hasOwn(STANDEES.glow, spec.id) ? STANDEES.glow[spec.id] : null
+        if (glow) this.addGlow(entry, spec, glow, cardY, cardSize, glowGeoms, glowMats, flameMats)
       }
       this.entries.push(entry)
+    }
+  }
+
+  /** A soft gold pool on the floor around a glowing object, and a flame sprite over its card; both additive and look-only. */
+  private addGlow(
+    entry: StandeeEntry,
+    spec: StandeeSpec,
+    glow: StandeeGlowConfig,
+    cardY: number,
+    cardSize: number,
+    glowGeoms: Map<string, THREE.CircleGeometry>,
+    glowMats: Map<string, THREE.MeshBasicMaterial>,
+    flameMats: Map<string, THREE.SpriteMaterial>,
+  ): void {
+    const tex = this.getGlowTexture()
+    const color = new THREE.Color().setRGB(glow.color[0], glow.color[1], glow.color[2], THREE.SRGBColorSpace)
+
+    if (glow.poolOpacity > 0 && glow.poolRadius > 0) {
+      let geom = glowGeoms.get(spec.id)
+      if (!geom) {
+        geom = new THREE.CircleGeometry(1, SHADOW_SEGMENTS)
+        geom.rotateX(-Math.PI * 0.5)
+        this.geometries.push(geom)
+        glowGeoms.set(spec.id, geom)
+      }
+      let mat = glowMats.get(spec.id)
+      if (!mat) {
+        mat = new THREE.MeshBasicMaterial({
+          color,
+          ...(tex ? { map: tex } : {}),
+          transparent: true,
+          opacity: glow.poolOpacity,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -3,
+          polygonOffsetUnits: -3,
+          toneMapped: false,
+        })
+        this.materials.push(mat)
+        glowMats.set(spec.id, mat)
+      }
+      const pool = new THREE.Mesh(geom, mat)
+      pool.name = 'standee-glow-pool'
+      pool.position.set(spec.centre[0], spec.floor + FLOOR_JITTER + STANDEES.floorLift * 1.5, spec.centre[2])
+      pool.scale.set(glow.poolRadius, 1, glow.poolRadius)
+      pool.castShadow = false
+      pool.receiveShadow = false
+      pool.renderOrder = 2
+      pool.userData.noGBuffer = true
+      pool.raycast = () => {}
+      this.group.add(pool)
+      entry.parts.push({ mesh: pool, baseY: pool.position.y, sinks: false, fades: true })
+    }
+
+    if (glow.flameOpacity > 0 && glow.flameSize > 0) {
+      let mat = flameMats.get(spec.id)
+      if (!mat) {
+        mat = new THREE.SpriteMaterial({
+          color,
+          ...(tex ? { map: tex } : {}),
+          transparent: true,
+          opacity: glow.flameOpacity,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+        })
+        this.materials.push(mat)
+        flameMats.set(spec.id, mat)
+      }
+      const flame = new THREE.Sprite(mat)
+      flame.name = 'standee-glow-flame'
+      const y = cardY + cardSize * glow.flameHeight
+      flame.position.set(spec.centre[0], y, spec.centre[2])
+      flame.scale.set(glow.flameSize, glow.flameSize, 1)
+      flame.userData.noGBuffer = true
+      flame.raycast = () => {}
+      this.group.add(flame)
+      entry.parts.push({ mesh: flame as unknown as THREE.Mesh, baseY: y, sinks: true, fades: true })
     }
   }
 
@@ -486,7 +589,7 @@ export class Standees {
         const k = smooth01(raw)
         const alpha = fade.mode === 'out' ? 1 - k : k
         sink = (fade.mode === 'out' ? k : 1 - k) * STANDEES.fadeSink
-        for (const mat of fade.clones) mat.opacity = alpha
+        for (const mat of fade.clones) mat.opacity = alpha * (Number(mat.userData.baseOpacity) || 1)
         animating = true
       }
       const bob =
@@ -513,6 +616,7 @@ export class Standees {
       clone.transparent = true
       clone.depthWrite = false
       if ('alphaTest' in clone) clone.alphaTest = FADE_ALPHA_TEST
+      clone.userData.baseOpacity = source.opacity
       clone.opacity = mode === 'in' ? 0 : source.opacity
       originals.set(part.mesh, part.mesh.material)
       part.mesh.material = clone
@@ -541,6 +645,30 @@ export class Standees {
     this.endFade(entry)
     entry.gone = true
     for (const part of entry.parts) part.mesh.visible = false
+  }
+
+  private getGlowTexture(): THREE.Texture | null {
+    if (this.glowTex) return this.glowTex
+    if (typeof document === 'undefined') return null
+    const canvas = document.createElement('canvas')
+    canvas.width = SHADOW_TEX_SIZE
+    canvas.height = SHADOW_TEX_SIZE
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      const half = SHADOW_TEX_SIZE * 0.5
+      const grad = ctx.createRadialGradient(half, half, 0, half, half, half)
+      grad.addColorStop(0, 'rgba(255, 255, 255, 1)')
+      grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.55)')
+      grad.addColorStop(0.7, 'rgba(255, 255, 255, 0.15)')
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, SHADOW_TEX_SIZE, SHADOW_TEX_SIZE)
+    }
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.needsUpdate = true
+    this.glowTex = tex
+    return tex
   }
 
   private getShadowTexture(): THREE.Texture | null {
@@ -611,5 +739,7 @@ export class Standees {
     this.textures.clear()
     this.shadowTex?.dispose()
     this.shadowTex = null
+    this.glowTex?.dispose()
+    this.glowTex = null
   }
 }

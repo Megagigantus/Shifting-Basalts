@@ -232,8 +232,8 @@ describe('Standees', () => {
     expect(specs).toHaveLength(3)
 
     const standees = new Standees(specs)
-    // 1 floor mesh + 2 * (1 base mesh + 1 card mesh) = 5 children
-    expect(standees.group.children).toHaveLength(5)
+    // 1 floor mesh + 2 * (1 base mesh + 1 card mesh) + the brazier's glow pool and flame sprite = 7 children
+    expect(standees.group.children).toHaveLength(7)
 
     const floorMesh = standees.group.children.find(
       (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
@@ -272,11 +272,16 @@ describe('Standees', () => {
       expect(baseMat.color.b).toBeCloseTo(expectedColor.b, 6)
     }
 
+    // Only the brazier glows: one flame sprite, no other sprites.
     const sprites = standees.group.children.filter((c): c is THREE.Sprite => c instanceof THREE.Sprite)
-    expect(sprites).toHaveLength(0)
+    expect(sprites).toHaveLength(1)
 
     const cards = standees.group.children.filter(
-      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry && c !== floorMesh,
+      (c): c is THREE.Mesh =>
+        c instanceof THREE.Mesh &&
+        c.geometry instanceof THREE.PlaneGeometry &&
+        c !== floorMesh &&
+        c.name !== 'standee-glow-pool',
     )
     expect(cards).toHaveLength(2)
     for (const card of cards) {
@@ -551,5 +556,95 @@ describe('Standees floating shards (standees.lift)', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('Standees glow (braziers)', () => {
+  const glow = cfg.glow.brazier
+
+  it('reads a gold glow for the brazier from data, never ember orange', () => {
+    expect(Object.keys(cfg.glow)).toEqual(['brazier'])
+    // Gold of the palette: strong red, green well above orange's, blue lowest.
+    expect(glow.color[0]).toBeGreaterThan(0.9)
+    expect(glow.color[1]).toBeGreaterThan(0.75)
+    expect(glow.color[2]).toBeLessThan(glow.color[1])
+    expect(glow.poolRadius).toBeGreaterThan(1)
+    expect(glow.poolOpacity).toBeGreaterThan(0)
+    expect(glow.flameOpacity).toBeGreaterThan(0)
+  })
+
+  it('gives each brazier a warm floor pool round its base and a gold flame sprite, and no real light', () => {
+    const { look, plan } = makeStandeesRoom(60, [
+      { art: 'brazier', x: 5, y: 5, w: 1, h: 1 },
+      { art: 'statue', x: 8, y: 8, w: 1, h: 1 },
+    ])
+    const specs = standeeLayout(plan, look)
+    const brazier = specs.find((s) => s.id === 'brazier')!
+    const standees = new Standees(specs)
+    const pools = standees.group.children.filter((c): c is THREE.Mesh => c.name === 'standee-glow-pool')
+    const flames = standees.group.children.filter((c): c is THREE.Sprite => c.name === 'standee-glow-flame')
+    // Only the brazier glows; the statue does not.
+    expect(pools).toHaveLength(1)
+    expect(flames).toHaveLength(1)
+    const pool = pools[0]
+    expect(pool.position.x).toBeCloseTo(brazier.centre[0], 6)
+    expect(pool.position.z).toBeCloseTo(brazier.centre[2], 6)
+    // Lies on the floor, wider than the base, additive and look-only.
+    expect(pool.position.y).toBeGreaterThan(brazier.floor)
+    expect(pool.position.y).toBeLessThan(brazier.floor + 0.2)
+    expect(pool.scale.x).toBeCloseTo(glow.poolRadius, 6)
+    expect(pool.scale.x).toBeGreaterThan(brazier.baseRadius!)
+    const poolMat = pool.material as THREE.MeshBasicMaterial
+    expect(poolMat.blending).toBe(THREE.AdditiveBlending)
+    expect(poolMat.depthWrite).toBe(false)
+    expect(poolMat.opacity).toBeCloseTo(glow.poolOpacity, 6)
+    expect(poolMat.color.r).toBeGreaterThan(poolMat.color.g)
+    expect(poolMat.color.g).toBeGreaterThan(poolMat.color.b)
+    const flameMat = flames[0].material as THREE.SpriteMaterial
+    expect(flameMat.blending).toBe(THREE.AdditiveBlending)
+    expect(flames[0].scale.x).toBeCloseTo(glow.flameSize, 6)
+    // The flame sits over the card, above the floor.
+    expect(flames[0].position.y).toBeGreaterThan(brazier.floor + brazier.baseHeight!)
+    // Nothing in the glow answers a ray, and no real light is added.
+    standees.group.updateMatrixWorld(true)
+    const ray = new THREE.Raycaster(new THREE.Vector3(brazier.centre[0], 10, brazier.centre[2]), new THREE.Vector3(0, -1, 0))
+    const hits = ray.intersectObjects([pool, flames[0]], false)
+    expect(hits).toHaveLength(0)
+    standees.group.traverse((o) => expect(o instanceof THREE.Light).toBe(false))
+    standees.dispose()
+  })
+
+  it('fades the glow with its brazier at a phase change without ever exceeding its own opacity', () => {
+    const { look, plan } = makeStandeesRoom(61, [{ art: 'brazier', x: 5, y: 5, w: 1, h: 1 }])
+    const standees = new Standees(standeeLayout(plan, look))
+    standees.fadeOut(0, new Set())
+    standees.update(cfg.fadeSeconds * 0.5)
+    const pool = standees.group.children.find((c) => c.name === 'standee-glow-pool') as THREE.Mesh
+    const flame = standees.group.children.find((c) => c.name === 'standee-glow-flame') as THREE.Sprite
+    expect((pool.material as THREE.MeshBasicMaterial).opacity).toBeLessThan(glow.poolOpacity)
+    expect((pool.material as THREE.MeshBasicMaterial).opacity).toBeGreaterThan(0)
+    expect((flame.material as THREE.SpriteMaterial).opacity).toBeLessThan(glow.flameOpacity)
+    standees.update(cfg.fadeSeconds + 0.1)
+    expect(pool.visible).toBe(false)
+    expect(flame.visible).toBe(false)
+    standees.dispose()
+  })
+
+  it('frees the glow textures, geometries and materials on dispose', () => {
+    const { look, plan } = makeStandeesRoom(62, [
+      { art: 'brazier', x: 4, y: 4, w: 1, h: 1 },
+      { art: 'brazier', x: 7, y: 4, w: 1, h: 1 },
+    ])
+    const standees = new Standees(standeeLayout(plan, look))
+    const pools = standees.group.children.filter((c): c is THREE.Mesh => c.name === 'standee-glow-pool')
+    expect(pools).toHaveLength(2)
+    // Both braziers share one pool geometry and material.
+    expect(pools[0].geometry).toBe(pools[1].geometry)
+    expect(pools[0].material).toBe(pools[1].material)
+    let disposed = 0
+    pools[0].geometry.addEventListener('dispose', () => disposed++)
+    ;(pools[0].material as THREE.Material).addEventListener('dispose', () => disposed++)
+    standees.dispose()
+    expect(disposed).toBe(2)
   })
 })

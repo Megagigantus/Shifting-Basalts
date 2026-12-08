@@ -2,6 +2,8 @@
 // confined strictly inside each shaft volume. All tunable values live in map-3d.json.
 import * as THREE from 'three'
 import map3dData from '../../data/map-3d.json'
+import { arenaOf } from '../../rules/battleMap'
+import type { RoomLook } from '../../rules/map3dLook'
 import type { Plan } from '../plan/layout'
 import { seeded } from '../plan/seeded'
 
@@ -11,6 +13,22 @@ export interface ShaftsDustConfig {
   brightness: number
   drift: number
   sway: number
+}
+
+/** The hard shaft boss arenas get on the open floor in front of the boss; fields here replace the matching ones in ShaftsConfig for it. */
+export interface ShaftsBossConfig {
+  /** Whether boss arenas get the shaft at all. */
+  enabled: boolean
+  /** Squares in front of the boss (toward the room's middle) where the shaft lands, measured from the boss token's edge. */
+  frontDistance: number
+  radius: [number, number]
+  length: number
+  tiltDeg: number
+  color: [number, number, number]
+  opacity: number
+  edgeSoftness: number
+  floorPool: number
+  dust: ShaftsDustConfig
 }
 
 export interface ShaftsConfig {
@@ -28,6 +46,7 @@ export interface ShaftsConfig {
   wallClearance: number
   stairBias: boolean
   dust: ShaftsDustConfig
+  boss: ShaftsBossConfig
 }
 
 export const SHAFTS = map3dData.shafts as unknown as ShaftsConfig
@@ -37,11 +56,14 @@ export interface ShaftPlacement {
   z: number
   floor: number
   radius: number
+  /** A boss arena's hard shaft: drawn with the shafts.boss settings (sharper edge, brighter, more dust). */
+  hard?: boolean
 }
 
 const SHAFT_LAYOUT_SALT = 0x51a7f3c9
 const SHAFT_AXIS_SALT = 0x3f8c2a51
 const SHAFT_DUST_SALT = 0x2d4e8b17
+const BOSS_SHAFT_SALT = 0x7b3e19d5
 const SHAFT_RADIAL_SEGMENTS = 24
 const SHAFT_TOP_FLARE = 1.3
 const FLOOR_POOL_RADIUS_SCALE = 1.3
@@ -167,6 +189,94 @@ export function shaftLayout(plan: Plan, seed: number, count: number, data: Shaft
     floor: p.h,
     radius: rMin + rand() * (rMax - rMin),
   }))
+}
+
+/** The settings of a boss arena's hard shaft: the ordinary ones with the shafts.boss fields laid over them. */
+export function hardShaftData(data: ShaftsConfig = SHAFTS): ShaftsConfig {
+  const { boss } = data
+  return {
+    ...data,
+    radius: boss.radius,
+    length: boss.length,
+    tiltDeg: boss.tiltDeg,
+    color: boss.color,
+    opacity: boss.opacity,
+    edgeSoftness: boss.edgeSoftness,
+    floorPool: boss.floorPool,
+    dust: boss.dust,
+  }
+}
+
+/**
+ * The hard shaft of a boss arena: it lands on the open floor in front of the boss token (toward the room's middle),
+ * on the walkable square nearest that point that is clear of walls, tokens and objects. Null outside a boss arena.
+ */
+export function bossShaftPlacement(
+  plan: Plan,
+  look: Pick<RoomLook, 'arena' | 'structure'>,
+  seed: number,
+  data: ShaftsConfig = SHAFTS,
+): ShaftPlacement | null {
+  if (!data.boss.enabled || !look.arena) return null
+  const arena = arenaOf(look.arena)
+  const boss = arena?.tokens[0]
+  if (!boss) return null
+
+  const { n, sq } = plan
+  const half = n / 2
+  const size = Math.max(1, Math.ceil(boss.size))
+  const bx = boss.x + size / 2
+  const by = boss.y + size / 2
+  const dx = half - bx
+  const dy = half - by
+  const alongY = Math.abs(dy) >= Math.abs(dx)
+  const reach = size / 2 + data.boss.frontDistance
+  const tx = alongY ? bx : bx + Math.sign(dx || 1) * reach
+  const ty = alongY ? by + Math.sign(dy || 1) * reach : by
+
+  const keepOff: { x: number; y: number; w: number; h: number }[] = [{ x: boss.x, y: boss.y, w: size, h: size }]
+  for (const t of arena?.tokens ?? []) {
+    const s = Math.max(1, Math.ceil(t.size))
+    keepOff.push({ x: t.x, y: t.y, w: s, h: s })
+  }
+  for (const s of look.structure) {
+    if (s.kind === 'object') keepOff.push({ x: s.x, y: s.y, w: s.w, h: s.h })
+  }
+
+  let best: { gx: number; gy: number; h: number; dist: number } | null = null
+  for (let gy = 0; gy < n; gy++) {
+    for (let gx = 0; gx < n; gx++) {
+      const s = sq[gy * n + gx]
+      if (!s || !isWalkableKind(s.kind)) continue
+      if (!hasWallClearance(plan, gx, gy, data.wallClearance)) continue
+      if (keepOff.some((r) => gx >= r.x && gx < r.x + r.w && gy >= r.y && gy < r.y + r.h)) continue
+      const dist = Math.hypot(gx + 0.5 - tx, gy + 0.5 - ty)
+      if (!best || dist < best.dist - 1e-9) best = { gx, gy, h: s.h, dist }
+    }
+  }
+  if (!best) return null
+
+  const rand = seeded((seed ^ BOSS_SHAFT_SALT) >>> 0)
+  const [rMin, rMax] = data.boss.radius
+  return { x: best.gx - half + 0.5, z: best.gy - half + 0.5, floor: best.h, radius: rMin + rand() * (rMax - rMin), hard: true }
+}
+
+/**
+ * Every shaft of a room: the ordinary ones (up to `count`), plus, in a boss arena, the hard shaft in front of the boss,
+ * which comes first. An ordinary shaft too close to the hard one is left out.
+ */
+export function shaftLayoutFor(
+  plan: Plan,
+  look: Pick<RoomLook, 'arena' | 'structure'>,
+  seed: number,
+  count: number,
+  data: ShaftsConfig = SHAFTS,
+): ShaftPlacement[] {
+  const ambient = shaftLayout(plan, seed, count, data)
+  const hard = bossShaftPlacement(plan, look, seed, data)
+  if (!hard) return ambient
+  const spaced = ambient.filter((s) => Math.max(Math.abs(s.x - hard.x), Math.abs(s.z - hard.z)) >= data.minSpacing)
+  return [hard, ...spaced]
 }
 
 function srgbToLinearVec3(c: [number, number, number]): THREE.Vector3 {
@@ -435,23 +545,43 @@ export class LightShafts {
   ) {
     if (layout.length === 0) return
 
-    const axis = shaftAxis(keyDir, data.tiltDeg, seed)
-    const quat = new THREE.Quaternion().setFromUnitVectors(UP, axis)
-
-    const color = srgbToLinearVec3(data.color)
-    const beamMat = makeBeamMaterial(color, data, this.uStrength)
-    const poolMat = makeFloorPoolMaterial(color, data, this.uStrength)
     const poolGeom = new THREE.CircleGeometry(1, 32)
-    this.materials.push(beamMat, poolMat)
     this.geometries.push(poolGeom)
+
+    // Ordinary shafts share one look; a boss arena's hard shaft has its own (sharper, brighter, dustier).
+    interface ShaftSet {
+      data: ShaftsConfig
+      quat: THREE.Quaternion
+      color: THREE.Vector3
+      beamMat: THREE.ShaderMaterial
+      poolMat: THREE.ShaderMaterial
+    }
+    const sets = new Map<boolean, ShaftSet>()
+    const setFor = (hard: boolean): ShaftSet => {
+      const existing = sets.get(hard)
+      if (existing) return existing
+      const d = hard ? hardShaftData(data) : data
+      const color = srgbToLinearVec3(d.color)
+      const set: ShaftSet = {
+        data: d,
+        quat: new THREE.Quaternion().setFromUnitVectors(UP, shaftAxis(keyDir, d.tiltDeg, seed)),
+        color,
+        beamMat: makeBeamMaterial(color, d, this.uStrength),
+        poolMat: makeFloorPoolMaterial(color, d, this.uStrength),
+      }
+      this.materials.push(set.beamMat, set.poolMat)
+      sets.set(hard, set)
+      return set
+    }
 
     for (let i = 0; i < layout.length; i++) {
       const s = layout[i]
+      const { data: d, quat, color, beamMat, poolMat } = setFor(Boolean(s.hard))
       const rBottom = s.radius
       const rTop = s.radius * SHAFT_TOP_FLARE
 
-      const beamGeom = new THREE.CylinderGeometry(rTop, rBottom, data.length, SHAFT_RADIAL_SEGMENTS, 1, true)
-      beamGeom.translate(0, data.length * 0.5, 0)
+      const beamGeom = new THREE.CylinderGeometry(rTop, rBottom, d.length, SHAFT_RADIAL_SEGMENTS, 1, true)
+      beamGeom.translate(0, d.length * 0.5, 0)
       this.geometries.push(beamGeom)
 
       const beam = new THREE.Mesh(beamGeom, beamMat)
@@ -469,11 +599,11 @@ export class LightShafts {
       pool.userData.noGBuffer = true
       this.group.add(pool)
 
-      const dustCount = Math.max(0, Math.floor(data.dust.perShaft))
+      const dustCount = Math.max(0, Math.floor(d.dust.perShaft))
       if (dustCount > 0) {
         const dustSeed = (seed ^ SHAFT_DUST_SALT ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0
-        const dustGeom = buildDustGeometry(dustCount, rBottom, rTop, data.length, dustSeed)
-        const dustMat = makeDustMaterial(color, data, rBottom, rTop, this.uStrength, uTime, this.uPixelScale)
+        const dustGeom = buildDustGeometry(dustCount, rBottom, rTop, d.length, dustSeed)
+        const dustMat = makeDustMaterial(color, d, rBottom, rTop, this.uStrength, uTime, this.uPixelScale)
         this.geometries.push(dustGeom)
         this.materials.push(dustMat)
 

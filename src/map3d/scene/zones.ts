@@ -21,6 +21,13 @@ export interface ZoneStyle {
   soft?: true
   outside?: true
   shape?: 'rect' | 'ellipse'
+  /** Sunken area (a pit): the fill also paints its dropped squares, at their lowered height, so the pit reads darker and lower. */
+  sunk?: true
+  /**
+   * Raised area: a soft dark contact shadow on the floor round its base, `width` squares wide and `opacity` dark at the
+   * foot, fading outward, so the height reads from above.
+   */
+  baseShadow?: { width: number; opacity: number; color: RgbColor }
 }
 
 export interface ZonesConfig {
@@ -67,6 +74,11 @@ export interface ZonesOptions {
 
 /** Plan square kinds a zone fill paints (walkable stone); walls, blocks, voids and drops stay bare. */
 const ZONE_FILL_KINDS: ReadonlySet<string> = new Set(['floor', 'door', 'entry'])
+/** A sunken zone (a pit) also paints its dropped squares. */
+const ZONE_FILL_SUNK_KINDS: ReadonlySet<string> = new Set(['floor', 'door', 'entry', 'drop'])
+const BASE_SHADOW_LIFT_FACTOR = 1.2
+const BASE_SHADOW_PROBE = 0.02
+const BASE_SHADOW_RENDER_STEP = 1
 const ELLIPSE_SEGMENTS = 32
 const OUTLINE_SAMPLE_STEP = 0.25
 const SOFT_GRID_POINTS = 4
@@ -348,6 +360,7 @@ export function zoneLayout(
     const style = resolveZoneStyle(area.kind)
 
     const hasFill = Boolean((style.fill && (style.fillOpacity ?? 0) > 0) || style.art)
+    const fillKinds = style.sunk ? ZONE_FILL_SUNK_KINDS : ZONE_FILL_KINDS
     const fillSquares: ZoneSquare[] = []
     if (hasFill) {
       if (style.outside) {
@@ -357,7 +370,7 @@ export function zoneLayout(
             if (insideBox) continue
             if (holes.has(`${gx},${gy}`)) continue
             const s = sq[gy * n + gx]
-            if (!s || !ZONE_FILL_KINDS.has(s.kind)) continue
+            if (!s || !fillKinds.has(s.kind)) continue
             fillSquares.push({ x: gx, y: gy })
           }
         }
@@ -372,7 +385,7 @@ export function zoneLayout(
             if (!insideBox) continue
             if (holes.has(`${gx},${gy}`)) continue
             const s = sq[gy * n + gx]
-            if (!s || !ZONE_FILL_KINDS.has(s.kind)) continue
+            if (!s || !fillKinds.has(s.kind)) continue
             fillSquares.push({ x: gx, y: gy })
           }
         }
@@ -708,6 +721,114 @@ function drapeClosedOutline(
   return out
 }
 
+/**
+ * A soft dark strip on the floor just outside each closed outline: full `opacity` at the foot of the area, fading to nothing
+ * `width` squares out, at the floor height of the stone it lies on. Outlines run with the covered square on their right, so
+ * outside is their left.
+ */
+function buildBaseShadowGeometry(
+  paths: readonly ZoneOutlinePath[],
+  width: number,
+  opacity: number,
+  color: RgbColor,
+  plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
+  surface?: ColumnSurface,
+): THREE.BufferGeometry | null {
+  if (width <= 0 || opacity <= 0) return null
+  const half = plan.n * 0.5
+  const rgb = srgbColor(color)
+  const positions: number[] = []
+  const colors: number[] = []
+  const rideCells: number[] = []
+  const rideBases: number[] = []
+  const indices: number[] = []
+  const lift = ZONES.lift * BASE_SHADOW_LIFT_FACTOR
+
+  for (const path of paths) {
+    if (!path.closed || path.points.length < 3) continue
+    // Sample each edge so the strip follows height changes along it.
+    const pts: [number, number][] = []
+    const m0 = path.points.length
+    for (let i = 0; i < m0; i++) {
+      const a = path.points[i]
+      const b = path.points[(i + 1) % m0]
+      const dist = Math.hypot(b[0] - a[0], b[1] - a[1])
+      const steps = Math.max(1, Math.ceil(dist / OUTLINE_SAMPLE_STEP))
+      for (let s = 0; s < steps; s++) {
+        const t = s / steps
+        pts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
+      }
+    }
+    const m = pts.length
+    const base = positions.length / 3
+    for (let i = 0; i < m; i++) {
+      const prev = pts[(i - 1 + m) % m]
+      const curr = pts[i]
+      const next = pts[(i + 1) % m]
+      let t1x = curr[0] - prev[0]
+      let t1y = curr[1] - prev[1]
+      const l1 = Math.hypot(t1x, t1y) || 1
+      t1x /= l1
+      t1y /= l1
+      let t2x = next[0] - curr[0]
+      let t2y = next[1] - curr[1]
+      const l2 = Math.hypot(t2x, t2y) || 1
+      t2x /= l2
+      t2y /= l2
+      // Outward (left of travel) normals of both edges, then their mitred average.
+      let ox = t1y + t2y
+      let oy = -t1x - t2x
+      const ol = Math.hypot(ox, oy)
+      if (ol < 1e-6) {
+        ox = t2y
+        oy = -t2x
+      } else {
+        ox /= ol
+        oy /= ol
+      }
+      const dot = ox * t2y + oy * -t2x
+      const miter = Math.min(MAX_MITER_SCALE, 1 / Math.max(MIN_MITER_DOT, dot))
+      // Walls and blocks beside the area are not ground: the strip stays at their base, hidden in the stone.
+      const groundAt = (sx: number, sy: number): number => {
+        const gx = Math.min(plan.n - 1, Math.max(0, Math.floor(sx)))
+        const gy = Math.min(plan.n - 1, Math.max(0, Math.floor(sy)))
+        return isObstacleSquare(plan, sx, sy) ? (plan.sq[gy * plan.n + gx]?.h ?? 0) : surfaceHeightAt(plan, sx, sy)
+      }
+      const innerY = groundAt(curr[0] + ox * BASE_SHADOW_PROBE, curr[1] + oy * BASE_SHADOW_PROBE)
+      const outerX = curr[0] + ox * width * miter
+      const outerY = curr[1] + oy * width * miter
+      const outerH = groundAt(outerX, outerY)
+      positions.push(curr[0] - half, innerY + lift, curr[1] - half, outerX - half, outerH + lift, outerY - half)
+      colors.push(rgb.r, rgb.g, rgb.b, opacity, rgb.r, rgb.g, rgb.b, 0)
+      if (surface) {
+        // The strip lies on the floor outside the area, so it rides the floor columns there.
+        for (const [wx, wz] of [
+          [curr[0] - half, curr[1] - half],
+          [outerX - half, outerY - half],
+        ] as const) {
+          const [cell, baseH] = columnRideEntry(surface, columnIndexAt(surface, wx, wz, { skipWall: true }))
+          rideCells.push(cell)
+          rideBases.push(baseH)
+        }
+      }
+    }
+    for (let i = 0; i < m; i++) {
+      const j = (i + 1) % m
+      const a = base + 2 * i
+      const c = base + 2 * j
+      indices.push(a, a + 1, c, a + 1, c + 1, c)
+    }
+  }
+  if (indices.length === 0) return null
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4))
+  if (surface) addColumnRideAttributes(geom, new Float32Array(rideCells), new Float32Array(rideBases))
+  geom.setIndex(indices)
+  geom.computeVertexNormals()
+  return geom
+}
+
 function buildRibbonGeometry(
   draped: readonly [number, number, number][],
   width: number,
@@ -921,6 +1042,39 @@ export class Zones {
           fillMesh.renderOrder = ZONES.renderOrder
           fillMesh.userData.noGBuffer = true
           this.group.add(fillMesh)
+        }
+      }
+
+      const baseShadow = spec.style.baseShadow
+      if (baseShadow && spec.outlinePaths.length > 0) {
+        const shadowGeom = buildBaseShadowGeometry(
+          spec.outlinePaths,
+          baseShadow.width,
+          baseShadow.opacity,
+          baseShadow.color,
+          plan,
+          surface,
+        )
+        if (shadowGeom) {
+          this.geometries.push(shadowGeom)
+          const mat = new THREE.MeshBasicMaterial({
+            color: new THREE.Color(1, 1, 1),
+            vertexColors: true,
+            transparent: true,
+            opacity: this.opacityScale,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            toneMapped: false,
+          })
+          if (surface) applyColumnRideShader(mat)
+          this.materials.push(mat)
+          this.materialEntries.push({ mat, baseOpacity: 1 })
+          const shadowMesh = new THREE.Mesh(shadowGeom, mat)
+          shadowMesh.name = 'zone-base-shadow'
+          shadowMesh.renderOrder = ZONES.renderOrder - BASE_SHADOW_RENDER_STEP
+          shadowMesh.userData.noGBuffer = true
+          shadowMesh.raycast = () => {}
+          this.group.add(shadowMesh)
         }
       }
 

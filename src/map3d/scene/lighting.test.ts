@@ -191,6 +191,19 @@ describe('lightingFor', () => {
   })
 })
 
+describe('topShadowIntensity', () => {
+  it('softens the key light shadows from the top camera only, by a default every lighting roll shares', () => {
+    const def = map3dData.lighting.default as { topShadowIntensity: number }
+    expect(def.topShadowIntensity).toBeGreaterThan(0)
+    expect(def.topShadowIntensity).toBeLessThan(1)
+    const rooms = map3dData.lighting.rooms as Record<string, { topShadowIntensity?: number }>
+    for (const id of ['unknown', ...Object.keys(rooms)]) {
+      const cfg = lightingFor(id)
+      expect(cfg.topShadowIntensity).toBe(rooms[id]?.topShadowIntensity ?? def.topShadowIntensity)
+    }
+  })
+})
+
 describe('flickerMultiplier', () => {
   it('alternates dim on odd rounds and dark on even rounds for flickering, with null as round 1', () => {
     const flickering = lightingFor('flickering')

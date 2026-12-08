@@ -4,25 +4,48 @@ import arenaData from '../../data/arenas.json'
 import map3dData from '../../data/map-3d.json'
 import { makePlan } from '../plan/layout'
 import { reviewArena } from '../review/room'
-import { ARENA_DECOR, arenaDecorFor, buildArenaDecor, craterShards } from './arenaDecor'
+import {
+  ARENA_DECOR,
+  arenaDecorFor,
+  buildArenaDecor,
+  craterShards,
+  decorBlockedRects,
+  type BouldersDecorConfig,
+  type CraterDecorConfig,
+  type StoneRingDecorConfig,
+} from './arenaDecor'
 import arenaDecorText from './arenaDecor.ts?raw'
 
-const husk = ARENA_DECOR['sun-eaters-husk']
+const huskEntries = ARENA_DECOR['sun-eaters-husk']
+const husk = huskEntries.find((c) => c.kind === 'crater') as CraterDecorConfig
+const ring = huskEntries.find((c) => c.kind === 'stone-ring') as StoneRingDecorConfig
+const boulderCfg = huskEntries.find((c) => c.kind === 'boulders') as BouldersDecorConfig
+
+const phase1Look = reviewArena({ bossId: 'sun-eaters-husk', seed: 606 }).look
+const bloodiedLook = reviewArena({ bossId: 'sun-eaters-husk', bloodied: true }).look
 
 describe('arenaDecorFor', () => {
-  it('reads the Husk crater from data: phase 2, centred on (7, 7), radius 4', () => {
-    expect(map3dData.arenaDecor['sun-eaters-husk']).toMatchObject({ phase: 2, kind: 'crater', center: [7, 7], radius: 4 })
+  it('reads the Husk decor from data as a list: a phase 2 crater centred on (7, 7) plus phase 1 stones, boulders and roots', () => {
+    expect(Array.isArray(map3dData.arenaDecor['sun-eaters-husk'])).toBe(true)
+    expect(huskEntries.map((c) => `${c.kind}:${c.phase}`).sort()).toEqual([
+      'antler-roots:1',
+      'boulders:1',
+      'crater:2',
+      'stone-ring:1',
+    ])
+    expect(husk).toMatchObject({ phase: 2, kind: 'crater', center: [7, 7], radius: 4 })
     expect(husk.glow).toEqual([1.0, 0.86, 0.55])
   })
 
-  it('applies only to the Husk arena, and only in phase 2 (Bloodied)', () => {
+  it('applies only to the Husk arena: the crater in phase 2 (Bloodied), the stones, boulders and roots in phase 1', () => {
     for (const bossId of Object.keys(arenaData.arenas)) {
-      expect(arenaDecorFor(reviewArena({ bossId }).look), `${bossId} phase 1`).toBeNull()
+      const phase1 = arenaDecorFor(reviewArena({ bossId }).look)
       const bloodied = arenaDecorFor(reviewArena({ bossId, bloodied: true }).look)
       if (bossId === 'sun-eaters-husk') {
-        expect(bloodied?.arenaId).toBe('sun-eaters-husk')
-        expect(bloodied?.config.kind).toBe('crater')
+        expect(phase1?.configs.map((c) => c.kind).sort()).toEqual(['antler-roots', 'boulders', 'stone-ring'])
+        expect(bloodied?.configs.map((c) => c.kind)).toEqual(['crater'])
       } else {
+        expect(phase1, `${bossId} phase 1`).toBeNull()
         expect(bloodied, `${bossId} bloodied`).toBeNull()
       }
     }
@@ -30,35 +53,35 @@ describe('arenaDecorFor', () => {
 
   it('applies to nothing outside a boss arena, and treats an absent phase as phase 1', () => {
     expect(arenaDecorFor({ arena: undefined, phase: undefined })).toBeNull()
-    expect(arenaDecorFor({ arena: 'sun-eaters-husk', phase: undefined })).toBeNull()
-    expect(arenaDecorFor({ arena: 'sun-eaters-husk', phase: 2 })).not.toBeNull()
+    expect(arenaDecorFor({ arena: 'sun-eaters-husk', phase: undefined })?.configs.every((c) => c.phase === 1)).toBe(true)
+    expect(arenaDecorFor({ arena: 'sun-eaters-husk', phase: 2 })?.configs.every((c) => c.phase === 2)).toBe(true)
     expect(arenaDecorFor({ arena: 'not-an-arena', phase: 2 })).toBeNull()
   })
 })
 
-describe('buildArenaDecor', () => {
-  const bloodiedLook = reviewArena({ bossId: 'sun-eaters-husk', bloodied: true }).look
-
-  it('builds nothing in phase 1 and the crater when Bloodied, centred on (7, 7)', () => {
-    const phase1 = reviewArena({ bossId: 'sun-eaters-husk' }).look
-    expect(buildArenaDecor(phase1, makePlan(phase1))).toBeNull()
-
+describe('buildArenaDecor crater (phase 2)', () => {
+  it('builds only the crater when Bloodied, centred on (7, 7)', () => {
     const plan = makePlan(bloodiedLook)
     const decor = buildArenaDecor(bloodiedLook, plan)!
     expect(decor).not.toBeNull()
     expect(decor.key).toBe('sun-eaters-husk:2')
-    expect(decor.group.position.x).toBeCloseTo(7 - plan.n / 2, 6)
-    expect(decor.group.position.z).toBeCloseTo(7 - plan.n / 2, 6)
+    expect(decor.stones).toHaveLength(0)
+    expect(decor.boulders).toHaveLength(0)
+    expect(decor.roots).toHaveLength(0)
+    expect(decor.group.children.map((c) => c.name)).toEqual(['decor-crater'])
+    const crater = decor.group.children[0]
+    expect(crater.position.x).toBeCloseTo(7 - plan.n / 2, 6)
+    expect(crater.position.z).toBeCloseTo(7 - plan.n / 2, 6)
 
-    const names = decor.group.children.map((c) => c.name).sort()
+    const names = crater.children.map((c) => c.name).sort()
     expect(names).toEqual(['crater-glow', 'crater-rim', 'crater-shards'])
-    const rim = decor.group.children.find((c) => c.name === 'crater-rim') as THREE.Mesh
+    const rim = crater.children.find((c) => c.name === 'crater-rim') as THREE.Mesh
     const rimGeom = rim.geometry as THREE.RingGeometry
     expect(rimGeom.parameters.outerRadius).toBeCloseTo(husk.radius, 6)
     expect(rimGeom.parameters.innerRadius).toBeCloseTo(husk.radius - husk.rimWidth, 6)
     // A flat decal just above the floor.
-    expect(decor.group.position.y).toBeGreaterThan(0)
-    expect(decor.group.position.y).toBeLessThan(0.2)
+    expect(crater.position.y).toBeGreaterThan(0)
+    expect(crater.position.y).toBeLessThan(0.2)
     decor.dispose()
   })
 
@@ -74,9 +97,8 @@ describe('buildArenaDecor', () => {
     expect(JSON.stringify(bloodiedLook)).toBe(lookBefore)
 
     // The plan comes from the look alone, so phase 2's crater leaves the Husk floor heights as they were.
-    const phase1 = reviewArena({ bossId: 'sun-eaters-husk' }).look
     const heights = (p: ReturnType<typeof makePlan>) => p.sq.map((s) => [s.kind, s.h])
-    expect(heights(makePlan(bloodiedLook))).toEqual(heights(makePlan(phase1)))
+    expect(heights(makePlan(bloodiedLook))).toEqual(heights(makePlan(phase1Look)))
   })
 
   it('has deterministic shards for a seed, all inside the crater', () => {
@@ -92,7 +114,7 @@ describe('buildArenaDecor', () => {
 
     const positions = (look: typeof bloodiedLook) => {
       const decor = buildArenaDecor(look, makePlan(look))!
-      const shards = decor.group.children.find((c) => c.name === 'crater-shards') as THREE.Mesh
+      const shards = decor.group.getObjectByName('crater-shards') as THREE.Mesh
       const out = Array.from(shards.geometry.getAttribute('position').array)
       decor.dispose()
       return out
@@ -106,17 +128,18 @@ describe('buildArenaDecor', () => {
     decor.group.updateMatrixWorld(true)
     const ray = new THREE.Raycaster(new THREE.Vector3(0, 10, 0), new THREE.Vector3(0, -1, 0))
     expect(ray.intersectObject(decor.group, true)).toHaveLength(0)
-    for (const child of decor.group.children) {
+    decor.group.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return
       expect(child.userData.noGBuffer).toBe(true)
-      expect((child as THREE.Mesh).castShadow).toBe(false)
-    }
+      expect(child.castShadow).toBe(false)
+    })
     decor.dispose()
   })
 
   it('pulses the glow softly and fades every layer with setOpacity', () => {
     const decor = buildArenaDecor(bloodiedLook, makePlan(bloodiedLook))!
-    const glow = decor.group.children.find((c) => c.name === 'crater-glow') as THREE.Mesh
-    const rim = decor.group.children.find((c) => c.name === 'crater-rim') as THREE.Mesh
+    const glow = decor.group.getObjectByName('crater-glow') as THREE.Mesh
+    const rim = decor.group.getObjectByName('crater-rim') as THREE.Mesh
     const glowMat = glow.material as THREE.MeshBasicMaterial
     const rimMat = rim.material as THREE.MeshBasicMaterial
 
@@ -142,7 +165,7 @@ describe('buildArenaDecor', () => {
     try {
       const decor = buildArenaDecor(bloodiedLook, makePlan(bloodiedLook))!
       expect(decor.update(1)).toBe(false)
-      const glow = decor.group.children.find((c) => c.name === 'crater-glow') as THREE.Mesh
+      const glow = decor.group.getObjectByName('crater-glow') as THREE.Mesh
       expect((glow.material as THREE.MeshBasicMaterial).opacity).toBeCloseTo(husk.glowOpacity, 6)
       decor.dispose()
     } finally {
@@ -175,5 +198,175 @@ describe('buildArenaDecor', () => {
 
   it('never uses Math.random', () => {
     expect(arenaDecorText).not.toMatch(/\bMath\.random\b/)
+  })
+})
+
+describe('buildArenaDecor painted cover (phase 1)', () => {
+  const plan = makePlan(phase1Look)
+
+  it('builds the stones, boulders and roots in phase 1 only, and no crater', () => {
+    const decor = buildArenaDecor(phase1Look, plan)!
+    expect(decor.key).toBe('sun-eaters-husk:1')
+    expect(decor.group.children.map((c) => c.name).sort()).toEqual(['decor-boulders', 'decor-roots', 'decor-stones'])
+    expect(decor.group.getObjectByName('crater-glow')).toBeUndefined()
+    expect(decor.fadeSeconds).toBeGreaterThan(0)
+    decor.dispose()
+
+    const phase2 = buildArenaDecor(bloodiedLook, makePlan(bloodiedLook))!
+    expect(phase2.group.getObjectByName('decor-stones')).toBeUndefined()
+    expect(phase2.group.getObjectByName('decor-boulders')).toBeUndefined()
+    expect(phase2.group.getObjectByName('decor-roots')).toBeUndefined()
+    phase2.dispose()
+  })
+
+  it('has the painted counts: 22 to 28 standing stones, 8 to 10 boulders and 6 antler roots', () => {
+    const decor = buildArenaDecor(phase1Look, plan)!
+    expect(decor.stones.length).toBeGreaterThanOrEqual(22)
+    expect(decor.stones.length).toBeLessThanOrEqual(28)
+    expect(decor.boulders.length).toBeGreaterThanOrEqual(8)
+    expect(decor.boulders.length).toBeLessThanOrEqual(10)
+    expect(decor.roots).toHaveLength(6)
+    decor.dispose()
+  })
+
+  it('stands the stones as chunky slabs 0.5 to 0.9 squares tall on a ring of radius about 3.5 with a gap facing south', () => {
+    const decor = buildArenaDecor(phase1Look, plan)!
+    let southStones = 0
+    for (const s of decor.stones) {
+      // The two stones beside the gap are bigger, by gapStoneScale.
+      expect(s.height).toBeGreaterThanOrEqual(ring.height[0] - 1e-9)
+      expect(s.height).toBeLessThanOrEqual(ring.height[1] * ring.gapStoneScale + 1e-9)
+      const dx = s.x - ring.center[0]
+      const dy = s.y - ring.center[1]
+      expect(Math.hypot(dx, dy)).toBeGreaterThan(ring.radius - ring.radialJitter - 1e-9)
+      expect(Math.hypot(dx, dy)).toBeLessThan(ring.radius + ring.radialJitter + 1e-9)
+      // South is +y; nothing stands in the middle of the gap.
+      const southAngle = Math.abs((Math.atan2(dy, dx) * 180) / Math.PI - ring.gapAngleDeg)
+      if (southAngle < ring.gapDeg * 0.45) southStones++
+    }
+    expect(southStones).toBe(0)
+    // Centred near (7, 7), inside the room.
+    expect(Math.abs(ring.center[0] - 7)).toBeLessThanOrEqual(1)
+    expect(Math.abs(ring.center[1] - 7)).toBeLessThanOrEqual(1)
+    expect(ring.radius).toBeGreaterThan(3.2)
+    expect(ring.radius).toBeLessThan(4)
+    decor.dispose()
+  })
+
+  it('keeps every stone, boulder and root off the squares of the boss token and the braziers', () => {
+    const decor = buildArenaDecor(phase1Look, plan)!
+    const rects = decorBlockedRects(phase1Look)
+    // The Husk (4 x 4 at 5, 0) and the four braziers.
+    expect(rects).toContainEqual({ x: 5, y: 0, w: 4, h: 4 })
+    expect(rects.filter((r) => r.w === 1 && r.h === 1)).toHaveLength(4)
+    const onRect = (x: number, y: number) => rects.some((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+    for (const s of decor.stones) expect(onRect(s.x, s.y), `stone at ${s.x},${s.y}`).toBe(false)
+    for (const b of decor.boulders) expect(onRect(b.x, b.y), `boulder at ${b.x},${b.y}`).toBe(false)
+    for (const r of decor.roots) expect(onRect(r.x, r.y), `root at ${r.x},${r.y}`).toBe(false)
+    // Everything stands on the walkable floor, inside the walls.
+    const inside = (x: number, y: number) => x > 1 && y > 1 && x < plan.n - 1 && y < plan.n - 1
+    for (const s of decor.stones) expect(inside(s.x, s.y)).toBe(true)
+    for (const b of decor.boulders) expect(inside(b.x, b.y)).toBe(true)
+    for (const r of decor.roots) expect(inside(r.x, r.y)).toBe(true)
+    decor.dispose()
+  })
+
+  it('drops a stone that would stand on a blocked square', () => {
+    const free = buildArenaDecor(phase1Look, plan)!
+    const stone = free.stones[3]
+    free.dispose()
+    const blocked = { ...phase1Look, structure: [...phase1Look.structure, { kind: 'object' as const, id: 'brazier', x: Math.floor(stone.x), y: Math.floor(stone.y), w: 1, h: 1 }] }
+    const decor = buildArenaDecor(blocked, plan)!
+    expect(decor.stones.length).toBeLessThan(25)
+    expect(decor.stones.some((s) => s.x === stone.x && s.y === stone.y)).toBe(false)
+    decor.dispose()
+  })
+
+  it('leaves plan floor heights, walls and the look unchanged', () => {
+    const planBefore = JSON.stringify(plan.sq)
+    const lookBefore = JSON.stringify(phase1Look)
+    const decor = buildArenaDecor(phase1Look, plan)!
+    decor.update(1)
+    decor.setOpacity(0.5)
+    decor.dispose()
+    expect(JSON.stringify(plan.sq)).toBe(planBefore)
+    expect(JSON.stringify(phase1Look)).toBe(lookBefore)
+  })
+
+  it('is deterministic: the same look builds the same stones, and another seed builds different ones', () => {
+    const geometryOf = (look: typeof phase1Look) => {
+      const decor = buildArenaDecor(look, makePlan(look))!
+      const out: Record<string, number[]> = {}
+      for (const name of ['decor-stones', 'decor-boulders', 'decor-roots']) {
+        const mesh = decor.group.getObjectByName(`${name}-mesh`) as THREE.Mesh
+        out[name] = Array.from(mesh.geometry.getAttribute('position').array)
+      }
+      const layout = JSON.stringify([decor.stones, decor.boulders, decor.roots])
+      decor.dispose()
+      return { out, layout }
+    }
+    const a = geometryOf(phase1Look)
+    const b = geometryOf(phase1Look)
+    expect(b).toEqual(a)
+    const other = geometryOf({ ...phase1Look, seed: phase1Look.seed + 1 })
+    expect(other.layout).not.toBe(a.layout)
+  })
+
+  it('draws solid stone with basalt colours from the palette, as shadow casters nothing can pick', () => {
+    const decor = buildArenaDecor(phase1Look, plan)!
+    decor.group.updateMatrixWorld(true)
+    const ray = new THREE.Raycaster(new THREE.Vector3(7 - plan.n / 2, 10, 7.6 - plan.n / 2 + 3.4), new THREE.Vector3(0, -1, 0))
+    expect(ray.intersectObject(decor.group, true)).toHaveLength(0)
+    decor.group.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return
+      expect(obj.castShadow).toBe(true)
+      const mat = obj.material as THREE.MeshStandardMaterial
+      expect(mat.vertexColors).toBe(true)
+      const colors = obj.geometry.getAttribute('color')
+      expect(colors.count).toBe(obj.geometry.getAttribute('position').count)
+    })
+    // Stone and boulder colours stay cool and dark, never warm like gold or lava.
+    const stoneColors = (decor.group.getObjectByName('decor-stones-mesh') as THREE.Mesh).geometry.getAttribute('color')
+    const boulderColors = (decor.group.getObjectByName('decor-boulders-mesh') as THREE.Mesh).geometry.getAttribute('color')
+    for (const colors of [stoneColors, boulderColors]) {
+      for (let i = 0; i < colors.count; i++) {
+        expect(colors.getZ(i)).toBeGreaterThanOrEqual(colors.getX(i))
+      }
+    }
+    expect(boulderCfg.spots.length).toBeGreaterThanOrEqual(8)
+    decor.dispose()
+  })
+
+  it('fades in by rising from the floor, hidden at opacity 0', () => {
+    const decor = buildArenaDecor(phase1Look, plan)!
+    const stones = decor.group.getObjectByName('decor-stones')!
+    decor.setOpacity(0)
+    expect(stones.visible).toBe(false)
+    decor.setOpacity(0.5)
+    expect(stones.visible).toBe(true)
+    expect(stones.scale.y).toBeCloseTo(0.5, 6)
+    decor.setOpacity(1)
+    expect(stones.scale.y).toBe(1)
+    decor.dispose()
+  })
+
+  it('frees every geometry and material on dispose', () => {
+    const decor = buildArenaDecor(phase1Look, plan)!
+    const geometries = new Set<THREE.BufferGeometry>()
+    const materials = new Set<THREE.Material>()
+    decor.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        geometries.add(obj.geometry)
+        materials.add(obj.material as THREE.Material)
+      }
+    })
+    expect(geometries.size).toBe(3)
+    expect(materials.size).toBe(3)
+    const freed: unknown[] = []
+    for (const g of geometries) g.addEventListener('dispose', () => freed.push(g))
+    for (const m of materials) m.addEventListener('dispose', () => freed.push(m))
+    decor.dispose()
+    expect(freed).toHaveLength(6)
+    expect(decor.group.children).toHaveLength(0)
   })
 })

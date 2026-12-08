@@ -122,8 +122,15 @@ export interface TokensConfig {
   hopHeight: number
   /** A token whose picture changes (phase 2 portrait, form swap) turns edge-on, swaps and turns back over `seconds`, with a rim flash of `flashPeak`. */
   portraitSwap: { seconds: number; flashPeak: number }
-  /** Squares a wall-fused boss's card is moved back toward the nearest wall. */
+  /** Squares a wall-fused boss's card is moved back toward the nearest wall (never so far that its top touches the wall stone). */
   wallFusedSetback: number
+  /** How far (degrees) a wall-fused boss's card leans back from the play camera; small, so the card stands clear of the wall. */
+  wallFusedLeanDeg: number
+  /** Squares of open air kept between the top of a wall-fused card and the wall stone. */
+  wallFusedClearance: number
+  /** Soft contact shadow under a wall-fused card's ring: opacity 0 to 1 and radius as a share of the base radius. */
+  wallFusedShadowOpacity: number
+  wallFusedShadowRadius: number
   markerSize: number
   markerMinPx: number
 }
@@ -178,6 +185,40 @@ interface BuiltCreatureConfig {
 }
 
 const QUALITY_RANK: Record<QualityLevel, number> = { low: 0, medium: 1, high: 2 }
+
+/** Extra marks that make a code-built body read from straight above (map-3d.json topViewAids); heights and radii scale with the body. */
+export interface TopViewAidConfig {
+  /** Dark soft disc on the floor under the body: opacity 0 to 1, radius as a share of half the footprint. */
+  shadowOpacity: number
+  shadowRadius: number
+  /** Gold ring on the floor marking the footprint: colour sRGB, opacity, width in squares, radius as a share of half the footprint. */
+  color: RgbColor
+  ringOpacity: number
+  ringWidth: number
+  ringRadius: number
+  /** Flat gold rings round the torso standing for the rune bands: height and radius in body units (squares at footprint 2). */
+  bandRings: { height: number; radius: number }[]
+  bandOpacity: number
+  bandWidth: number
+  /** A gold glow over the chest lens: its height (body units), diameter (squares) and opacity. */
+  lensGlowHeight: number
+  lensGlowSize: number
+  lensGlowOpacity: number
+}
+
+const TOP_VIEW_AIDS_BY_URL = (() => {
+  const map = new Map<string, TopViewAidConfig>()
+  const raw = (map3dData as unknown as { topViewAids?: Record<string, unknown> }).topViewAids
+  if (!raw || typeof raw !== 'object') return map
+  for (const [artKey, val] of Object.entries(raw)) {
+    if (artKey === '_note' || !val || typeof val !== 'object') continue
+    const sep = artKey.indexOf(':')
+    if (sep <= 0) continue
+    const url = artUrl(artKey.slice(0, sep) as ArtKind, artKey.slice(sep + 1))
+    if (url) map.set(url, val as TopViewAidConfig)
+  }
+  return map
+})()
 
 const BUILT_CREATURES_BY_URL = (() => {
   const map = new Map<string, BuiltCreatureConfig>()
@@ -363,8 +404,20 @@ function highestFloorInFootprint(
   return Number.isFinite(highest) ? highest : null
 }
 
-/** Offset toward the map edge nearest the footprint (north, south, west, then east on ties) by the wall-fused setback. */
-function wallFusedSetback(n: number, x: number, y: number, w: number, h: number): { dx: number; dz: number } {
+/**
+ * Offset toward the map edge nearest the footprint (north, south, west, then east on ties) by the wall-fused setback.
+ * When the footprint covers wall squares on that side, the offset is held back so the card's top (which leans back by
+ * wallFusedLeanDeg) stays wallFusedClearance clear of the wall's inner face; it can even move toward the room.
+ */
+function wallFusedSetback(
+  plan: Pick<Plan, 'n' | 'sq'>,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  cardSize: number,
+): { dx: number; dz: number } {
+  const n = plan.n
   const edges: { dist: number; dx: number; dz: number }[] = [
     { dist: y, dx: 0, dz: -1 },
     { dist: n - (y + h), dx: 0, dz: 1 },
@@ -375,7 +428,27 @@ function wallFusedSetback(n: number, x: number, y: number, w: number, h: number)
   for (const edge of edges) {
     if (edge.dist < best.dist) best = edge
   }
-  return { dx: best.dx * TOKENS.wallFusedSetback, dz: best.dz * TOKENS.wallFusedSetback }
+  let setback = TOKENS.wallFusedSetback
+  // Distance from the footprint centre to the inner face of the wall stone on the side the card is pushed toward.
+  let face: number | null = null
+  const cx = x + w * 0.5
+  const cy = y + h * 0.5
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      const gx = x + dx
+      const gy = y + dy
+      if (gx < 0 || gy < 0 || gx >= n || gy >= n) continue
+      if (plan.sq[gy * n + gx]?.kind !== 'wall') continue
+      const dist =
+        best.dz < 0 ? cy - (gy + 1) : best.dz > 0 ? gy - cy : best.dx < 0 ? cx - (gx + 1) : gx - cx
+      if (face === null || dist < face) face = dist
+    }
+  }
+  if (face !== null) {
+    const reach = cardSize * Math.sin(THREE.MathUtils.degToRad(TOKENS.wallFusedLeanDeg))
+    setback = Math.min(setback, face - reach - TOKENS.wallFusedClearance)
+  }
+  return { dx: best.dx * setback, dz: best.dz * setback }
 }
 
 function footprintHasStair(plan: Plan, x: number, y: number, w: number, h: number): boolean {
@@ -476,7 +549,10 @@ export function tokenSpecs(pieces: readonly BoardPiece[], plan: Plan, opts: { dm
     }
     const lift = piece.art ? TOKEN_LIFT_BY_URL.get(piece.art) : undefined
     if (lift) spec.lift = lift
-    if (fused) spec.wallFused = wallFusedSetback(plan.n, piece.x, piece.y, fp.w, fp.h)
+    if (fused) {
+      const cardSize = TOKENS.cardHeight * (baseRadius / TOKENS.baseRadius)
+      spec.wallFused = wallFusedSetback(plan, piece.x, piece.y, fp.w, fp.h, cardSize)
+    }
     specs.push(spec)
   }
 
@@ -941,6 +1017,8 @@ interface TokenEntry {
   petals: PetalAnim[]
   light: THREE.PointLight | null
   swap: PortraitSwapAnim | null
+  /** Marks that show only from the top camera so a code-built body reads from above (null without a topViewAids entry). */
+  topAid: THREE.Group | null
 }
 
 /** Owns 3D creature token meshes, shared portrait textures, camera facing, and move hops. */
@@ -1321,7 +1399,9 @@ export class Tokens {
     }
 
     const yaw = Math.atan2(dirX, dirZ)
-    const uprightLeanDeg = pitchDeg > STANDEES_LEAN.topPitchDeg ? STANDEES_LEAN.flatLean : STANDEES_LEAN.cardLean
+    const topView = pitchDeg > STANDEES_LEAN.topPitchDeg
+    const uprightLeanDeg = topView ? STANDEES_LEAN.flatLean : STANDEES_LEAN.cardLean
+    const fusedLeanRad = THREE.MathUtils.degToRad(TOKENS.wallFusedLeanDeg)
     const uprightLeanRad = THREE.MathUtils.degToRad(uprightLeanDeg)
     const downLeanRad = THREE.MathUtils.degToRad(TOKENS.downTilt)
 
@@ -1336,8 +1416,10 @@ export class Tokens {
 
     const reduced = prefersReducedMotion()
     for (const entry of this.entries.values()) {
+      if (entry.topAid) entry.topAid.visible = topView
       if (entry.card) {
-        const leanRad = entry.spec.state === 'down' ? downLeanRad : uprightLeanRad
+        const leanRad =
+          entry.spec.state === 'down' ? downLeanRad : entry.spec.wallFused && !topView ? fusedLeanRad : uprightLeanRad
         entry.card.rotation.set(-leanRad, yaw, 0)
       } else if (entry.body) {
         entry.bodyTargetYaw = yaw
@@ -1451,6 +1533,7 @@ export class Tokens {
       petals: [],
       light: null,
       swap: null,
+      topAid: null,
     }
     this.buildEntryContents(entry, spec)
     return entry
@@ -1572,7 +1655,9 @@ export class Tokens {
     const chamferH = TOKENS.baseHeight * BASE_CHAMFER_SHARE
 
     if (fused) {
-      this.buildFlushRing(entry, spec, 'wall-fused-ring')
+      // The ring and a soft contact shadow sit directly under the card's foot, not the footprint centre.
+      this.buildFlushRing(entry, spec, 'wall-fused-ring', fused)
+      this.buildWallFusedShadow(entry, spec, fused)
     } else if (lift === 0) {
       const base = new THREE.Mesh(this.getBaseGeom(), baseMat)
       base.position.set(0, drumH * 0.5, 0)
@@ -1666,6 +1751,8 @@ export class Tokens {
       entry.bodyScale = bodyScale
       body.lens.setCrackWidth(isBloodiedOrDown(spec.state) ? WARDEN.bloodiedCrackWidth : 1)
       entry.group.add(body.group)
+      const aid = spec.art && !spec.hidden ? TOP_VIEW_AIDS_BY_URL.get(spec.art) : undefined
+      entry.topAid = aid ? this.buildTopViewAid(entry, spec, aid, bodyScale) : null
     } else {
       entry.body = null
       entry.builtBossId = null
@@ -1824,8 +1911,114 @@ export class Tokens {
     entry.group.add(shadow)
   }
 
+  /**
+   * Marks for the top camera only: a soft contact shadow and a gold footprint ring on the floor, flat gold rings round the
+   * torso for the rune bands, and a glow over the chest lens, so a dark body reads from straight above.
+   */
+  private buildTopViewAid(entry: TokenEntry, spec: TokenSpec, aid: TopViewAidConfig, bodyScale: number): THREE.Group {
+    const group = new THREE.Group()
+    group.name = 'top-view-aid'
+    group.visible = false
+    const half = Math.min(spec.footprint.w, spec.footprint.h) * 0.5
+    const gold = srgbColor(aid.color)
+    const tex = this.getHaloTexture()
+    const flat = (mesh: THREE.Mesh | THREE.Sprite, name: string, y: number): void => {
+      mesh.name = name
+      mesh.position.y = y
+      mesh.userData.noGBuffer = true
+      mesh.raycast = () => {}
+      if (mesh instanceof THREE.Mesh) {
+        mesh.castShadow = false
+        mesh.receiveShadow = false
+      }
+      group.add(mesh)
+    }
+    const additive = (opacity: number): THREE.MeshBasicMaterial => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: gold,
+        transparent: true,
+        opacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      })
+      entry.materials.push(mat)
+      return mat
+    }
+
+    if (aid.shadowOpacity > 0) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0, 0, 0),
+        ...(tex ? { map: tex } : {}),
+        transparent: true,
+        opacity: aid.shadowOpacity,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+      entry.materials.push(mat)
+      flat(new THREE.Mesh(this.getRingGeomDisc(half * aid.shadowRadius), mat), 'top-view-shadow', LIFT_SHADOW_LIFT)
+    }
+
+    if (aid.ringOpacity > 0) {
+      const outer = half * aid.ringRadius
+      const ring = new THREE.Mesh(this.getRingGeom(Math.max(0, outer - aid.ringWidth), outer), additive(aid.ringOpacity))
+      flat(ring, 'top-view-ring', RING_LIFT * 2)
+    }
+
+    if (aid.bandOpacity > 0) {
+      aid.bandRings.forEach((b, i) => {
+        const outer = b.radius * bodyScale
+        const band = new THREE.Mesh(this.getRingGeom(Math.max(0, outer - aid.bandWidth), outer), additive(aid.bandOpacity))
+        flat(band, `top-view-band-${i}`, TOKENS.baseHeight + b.height * bodyScale)
+      })
+    }
+
+    if (aid.lensGlowOpacity > 0 && aid.lensGlowSize > 0) {
+      const mat = new THREE.SpriteMaterial({
+        color: gold,
+        ...(tex ? { map: tex } : {}),
+        transparent: true,
+        opacity: aid.lensGlowOpacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      })
+      entry.materials.push(mat)
+      const sprite = new THREE.Sprite(mat)
+      sprite.scale.set(aid.lensGlowSize * bodyScale, aid.lensGlowSize * bodyScale, 1)
+      flat(sprite, 'top-view-lens-glow', TOKENS.baseHeight + aid.lensGlowHeight * bodyScale)
+    }
+
+    entry.group.add(group)
+    return group
+  }
+
+  /** A soft dark contact shadow on the floor under a wall-fused card's foot, so the card reads as standing on its ring. */
+  private buildWallFusedShadow(entry: TokenEntry, spec: TokenSpec, at: { dx: number; dz: number }): void {
+    const opacity = TOKENS.wallFusedShadowOpacity * (spec.hidden ? TOKENS.ghostOpacity : 1)
+    if (opacity <= 0) return
+    const tex = this.getHaloTexture()
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0, 0, 0),
+      ...(tex ? { map: tex } : {}),
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    entry.materials.push(shadowMat)
+    const shadow = new THREE.Mesh(this.getRingGeomDisc(spec.baseRadius * TOKENS.wallFusedShadowRadius), shadowMat)
+    shadow.name = 'wall-fused-shadow'
+    shadow.position.set(at.dx, LIFT_SHADOW_LIFT, at.dz)
+    shadow.userData.noGBuffer = true
+    shadow.castShadow = false
+    shadow.receiveShadow = false
+    entry.group.add(shadow)
+  }
+
   /** A thin faint ring lying flush on the floor where a token's base would be (no stone drum). */
-  private buildFlushRing(entry: TokenEntry, spec: TokenSpec, name: string): void {
+  private buildFlushRing(entry: TokenEntry, spec: TokenSpec, name: string, at?: { dx: number; dz: number }): void {
     const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
 
     const ringMat = new THREE.MeshBasicMaterial({
@@ -1841,7 +2034,7 @@ export class Tokens {
       ringMat,
     )
     ring.name = name
-    ring.position.set(0, RING_LIFT, 0)
+    ring.position.set(at?.dx ?? 0, RING_LIFT, at?.dz ?? 0)
     ring.userData.noGBuffer = true
     ring.castShadow = false
     ring.receiveShadow = false
@@ -2597,6 +2790,7 @@ uniform float uGhost;`,
     entry.fade = null
     entry.echo = null
     entry.shimmer = null
+    entry.topAid = null
     entry.petals.length = 0
   }
 }

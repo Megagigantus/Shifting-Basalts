@@ -1,10 +1,12 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
+import arenaData from '../../data/arenas.json'
 import map3dData from '../../data/map-3d.json'
+import { arenaOf } from '../../rules/battleMap'
 import { makePlan, type Plan } from '../plan/layout'
-import { reviewLook } from '../review/room'
+import { reviewArena, reviewLook } from '../review/room'
 import { REVIEW_SHOTS, shotLook } from '../review/shots'
-import { LightShafts, SHAFTS, shaftLayout } from './shafts'
+import { LightShafts, SHAFTS, bossShaftPlacement, shaftLayout, shaftLayoutFor } from './shafts'
 import shaftsText from './shafts.ts?raw'
 
 const WALKABLE_KINDS = new Set(['floor', 'entry', 'door'])
@@ -339,5 +341,103 @@ describe('LightShafts', () => {
     }
 
     shafts.dispose()
+  })
+})
+
+describe('boss arena hard shaft', () => {
+  const bossIds = Object.keys(arenaData.arenas)
+
+  it('gives every boss arena at least one shaft, even when the room lighting rolls none', () => {
+    for (const bossId of bossIds) {
+      const { look } = reviewArena({ bossId, seed: 5 })
+      const plan = makePlan(look)
+      const layout = shaftLayoutFor(plan, look, look.seed, 0)
+      expect(layout.length, bossId).toBeGreaterThanOrEqual(1)
+      expect(layout[0].hard, bossId).toBe(true)
+      // An ordinary room with the same count has none.
+      expect(shaftLayoutFor(plan, { arena: undefined, structure: [] }, look.seed, 0), bossId).toEqual([])
+    }
+  })
+
+  it('lands on open floor in front of the boss, clear of the boss, objects and walls', () => {
+    for (const bossId of bossIds) {
+      const { look } = reviewArena({ bossId, seed: 5 })
+      const plan = makePlan(look)
+      const hard = bossShaftPlacement(plan, look, look.seed)!
+      expect(hard, bossId).not.toBeNull()
+      const gx = Math.floor(hard.x + plan.n / 2)
+      const gy = Math.floor(hard.z + plan.n / 2)
+      expect(WALKABLE_KINDS.has(plan.sq[gy * plan.n + gx].kind), bossId).toBe(true)
+      expect(minObstacleChebyshev(plan, gx, gy), bossId).toBeGreaterThanOrEqual(SHAFTS.wallClearance)
+      const boss = arenaOf(bossId)!.tokens[0]
+      const size = Math.max(1, Math.ceil(boss.size))
+      const onBoss = gx >= boss.x && gx < boss.x + size && gy >= boss.y && gy < boss.y + size
+      expect(onBoss, bossId).toBe(false)
+      for (const o of look.structure) {
+        expect(gx >= o.x && gx < o.x + o.w && gy >= o.y && gy < o.y + o.h, `${bossId} ${o.id}`).toBe(false)
+      }
+    }
+  })
+
+  it('puts the Husk shaft on the floor south of the Husk, toward the middle of the room', () => {
+    const { look } = reviewArena({ bossId: 'sun-eaters-husk', seed: 606 })
+    const plan = makePlan(look)
+    const hard = bossShaftPlacement(plan, look, look.seed)!
+    const gx = Math.floor(hard.x + plan.n / 2)
+    const gy = Math.floor(hard.z + plan.n / 2)
+    // The Husk is the 4 x 4 token at (5, 0): the shaft is in front of it, near its middle column.
+    expect(gy).toBeGreaterThanOrEqual(4 + Math.floor(SHAFTS.boss.frontDistance) - 1)
+    expect(Math.abs(gx - 7)).toBeLessThanOrEqual(2)
+    expect(hard.radius).toBeGreaterThanOrEqual(SHAFTS.boss.radius[0])
+    expect(hard.radius).toBeLessThanOrEqual(SHAFTS.boss.radius[1])
+  })
+
+  it('is deterministic and keeps ordinary shafts away from it', () => {
+    const { look } = reviewArena({ bossId: 'sun-eaters-husk', seed: 606 })
+    const plan = makePlan(look)
+    const a = shaftLayoutFor(plan, look, look.seed, 3)
+    expect(shaftLayoutFor(plan, look, look.seed, 3)).toEqual(a)
+    expect(a[0].hard).toBe(true)
+    for (const s of a.slice(1)) {
+      expect(s.hard).toBeUndefined()
+      expect(Math.max(Math.abs(s.x - a[0].x), Math.abs(s.z - a[0].z))).toBeGreaterThanOrEqual(SHAFTS.minSpacing)
+    }
+    expect(a.length).toBeLessThanOrEqual(SHAFTS.maxShafts + 1)
+  })
+
+  it('draws the hard shaft sharper and brighter than an ordinary one, with more dust, slanted', () => {
+    const { look } = reviewArena({ bossId: 'sun-eaters-husk', seed: 606 })
+    const plan = makePlan(look)
+    const layout = shaftLayoutFor(plan, look, look.seed, 1)
+    expect(layout.length).toBeGreaterThanOrEqual(1)
+    const shafts = new LightShafts(layout, new THREE.Vector3(-5, 18, -3.5).normalize(), SHAFTS, { value: 0 }, look.seed)
+    const beams = shafts.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry)
+    expect(beams).toHaveLength(layout.length)
+    const hardBeam = beams[0]
+    const mat = hardBeam.material as THREE.ShaderMaterial
+    expect(mat.uniforms.uOpacity.value).toBe(SHAFTS.boss.opacity)
+    expect(mat.uniforms.uEdgeSoftness.value).toBe(SHAFTS.boss.edgeSoftness)
+    expect(SHAFTS.boss.opacity).toBeGreaterThan(SHAFTS.opacity)
+    expect(SHAFTS.boss.edgeSoftness).toBeLessThan(SHAFTS.edgeSoftness)
+    const params = (hardBeam.geometry as THREE.CylinderGeometry).parameters
+    expect(params.height).toBe(SHAFTS.boss.length)
+    // Slanted: its axis leans off vertical by about boss.tiltDeg.
+    const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(hardBeam.quaternion)
+    expect((Math.acos(axis.y) * 180) / Math.PI).toBeCloseTo(SHAFTS.boss.tiltDeg, 3)
+    const dust = shafts.group.children.find((c): c is THREE.Points => c instanceof THREE.Points)!
+    expect(dust.geometry.getAttribute('position').count).toBe(SHAFTS.boss.dust.perShaft)
+    // The ordinary shaft (if any) keeps the ordinary look.
+    if (beams.length > 1) {
+      expect((beams[1].material as THREE.ShaderMaterial).uniforms.uOpacity.value).toBe(SHAFTS.opacity)
+    }
+    shafts.dispose()
+  })
+
+  it('can be switched off in data', () => {
+    const { look } = reviewArena({ bossId: 'sun-eaters-husk', seed: 606 })
+    const plan = makePlan(look)
+    const off = { ...SHAFTS, boss: { ...SHAFTS.boss, enabled: false } }
+    expect(bossShaftPlacement(plan, look, look.seed, off)).toBeNull()
+    expect(shaftLayoutFor(plan, look, look.seed, 0, off)).toEqual([])
   })
 })

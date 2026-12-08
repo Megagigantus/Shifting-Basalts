@@ -36,7 +36,7 @@ import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } 
 import { MOTION } from './motion'
 import { changedCells, changedSquares, keepChangedOnly, nearestCellIndex, remapTops, waveOrigin } from './remap'
 import { RuneBands } from './runeBands'
-import { LightShafts, SHAFTS, shaftLayout } from './shafts'
+import { LightShafts, SHAFTS, shaftLayoutFor } from './shafts'
 import { recipeFor, shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
 import { standeeLayout, Standees } from './standees'
 import { surfaceHeightAt, TEMPLATES, Templates, type ColumnSurface } from './templates'
@@ -101,6 +101,8 @@ export interface RoomLighting {
   stairFill: number
   stairFillColor: RgbColor
   stairFillElevation: number
+  /** How dark the key light's shadows are from the top camera (0 none, 1 full); the play and low cameras always use 1. */
+  topShadowIntensity: number
   flicker?: FlickerConfig
 }
 
@@ -513,6 +515,7 @@ export class Stage {
   private baseFogDensity = 0.03
   private floor: number | null = null
   private lighting: RoomLighting = lightingFor('')
+  private shadowFromTop = false
   private round: number | null = null
   private currentMultiplier = 1
   private flickerEase: FlickerEase | null = null
@@ -1603,7 +1606,7 @@ export class Stage {
       this.shafts = null
     }
     const lighting = lightingFor(flavorLighting(look) ?? look.lighting, look.floor)
-    const layout = shaftLayout(stone.plan, stone.seed, lighting.shaftCount)
+    const layout = shaftLayoutFor(stone.plan, look, stone.seed, lighting.shaftCount)
     if (layout.length === 0) return
     const keyDir = new THREE.Vector3(
       lighting.keyPosition[0],
@@ -1702,8 +1705,8 @@ export class Stage {
     this.decor = decor
     this.scene.add(decor.group)
     // Fade in over the room animation when it appears (a phase change), not on every rebuild.
-    if (canAnimate && hadKey !== decor.key && !prefersReducedMotion() && decor.config.fadeSeconds > 0) {
-      this.decorFade = { startSec: this.clockSeconds + delaySec, durationSec: decor.config.fadeSeconds }
+    if (canAnimate && hadKey !== decor.key && !prefersReducedMotion() && decor.fadeSeconds > 0) {
+      this.decorFade = { startSec: this.clockSeconds + delaySec, durationSec: decor.fadeSeconds }
       decor.setOpacity(0)
     }
     this.decorAnimating = this.updateDecor()
@@ -2194,7 +2197,13 @@ export class Stage {
     this.applyLightingMultiplier(mult)
   }
 
+  /** Shadows are fainter from straight above, where a long wall shadow with no caster in view reads as an error. */
+  private applyShadowIntensity(): void {
+    this.key.shadow.intensity = this.shadowFromTop ? Math.min(1, Math.max(0, this.lighting.topShadowIntensity)) : 1
+  }
+
   private applyLightingMultiplier(mult: number): void {
+    this.applyShadowIntensity()
     this.key.intensity = this.lighting.keyIntensity * mult
     this.hemi.intensity = this.lighting.hemiIntensity * mult
     this.rim.intensity = this.lighting.rimIntensity * mult
@@ -2828,6 +2837,8 @@ export class Stage {
   }
 
   private applyCameraPose(mode: CameraMode, instant: boolean): void {
+    this.shadowFromTop = mode === 'top'
+    this.applyShadowIntensity()
     if (this.manualPose) {
       this.applyDirectPose(this.manualPose)
       return
