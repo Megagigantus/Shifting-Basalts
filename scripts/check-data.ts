@@ -1040,6 +1040,7 @@ const extra = map3d as unknown as {
   tokens?: Record<string, unknown>
   picking?: Record<string, unknown>
   templates?: Record<string, unknown>
+  trickTiles?: Record<string, unknown>
   falseWall?: Record<string, unknown>
   flavor?: Record<string, unknown>
   flavorProps?: Record<string, unknown>
@@ -2324,6 +2325,48 @@ if (!extra.templates || typeof extra.templates !== 'object' || Array.isArray(ext
   }
   if ('handleRadius' in tpl && (!isFiniteNum(tpl.handleRadius) || tpl.handleRadius <= 0 || tpl.handleRadius > 1)) {
     fail('map-3d.json templates.handleRadius: must be a number > 0 and <= 1')
+  }
+}
+
+// 3D room trick icon tiles (map-3d.json trickTiles). Keep in sync with src/map3d/scene/trickTiles.ts.
+if (!extra.trickTiles || typeof extra.trickTiles !== 'object' || Array.isArray(extra.trickTiles)) {
+  fail('map-3d.json: missing trickTiles section')
+} else {
+  const tt = extra.trickTiles
+  const requiredKeys = [
+    'size',
+    'lift',
+    'rimColor',
+    'rimOpacity',
+    'rimWidth',
+    'ghostOpacity',
+    'sprungTint',
+    'sprungRimColor',
+    'sprungRimOpacity',
+  ]
+  for (const reqKey of requiredKeys) {
+    if (!(reqKey in tt)) fail(`map-3d.json trickTiles: missing ${reqKey}`)
+  }
+  const allowedKeys = new Set(['_note', ...requiredKeys])
+  for (const key of Object.keys(tt)) {
+    if (!allowedKeys.has(key)) fail(`map-3d.json trickTiles: unknown key "${key}"`)
+  }
+  for (const colorKey of ['rimColor', 'sprungTint', 'sprungRimColor']) {
+    if (colorKey in tt) checkColor(`map-3d.json trickTiles.${colorKey}`, tt[colorKey])
+  }
+  if ('size' in tt && (!isFiniteNum(tt.size) || tt.size <= 0 || tt.size > 1)) {
+    fail('map-3d.json trickTiles.size: must be a number > 0 and <= 1')
+  }
+  if ('lift' in tt && (!isFiniteNum(tt.lift) || tt.lift <= 0 || tt.lift > 1)) {
+    fail('map-3d.json trickTiles.lift: must be a number > 0 and <= 1')
+  }
+  if ('rimWidth' in tt && (!isFiniteNum(tt.rimWidth) || tt.rimWidth <= 0 || tt.rimWidth > 0.5)) {
+    fail('map-3d.json trickTiles.rimWidth: must be a number > 0 and <= 0.5')
+  }
+  for (const opKey of ['rimOpacity', 'ghostOpacity', 'sprungRimOpacity']) {
+    if (opKey in tt && (!isFiniteNum(tt[opKey]) || (tt[opKey] as number) <= 0 || (tt[opKey] as number) > 1)) {
+      fail(`map-3d.json trickTiles.${opKey}: must be a number > 0 and <= 1`)
+    }
   }
 }
 

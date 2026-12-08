@@ -96,6 +96,7 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
           falseWall={falseWallSquare(view)}
           round={view.round ?? null}
           shiftStamp={view.shiftStamp ?? null}
+          sprung={view.sprung ?? []}
         />
       ) : (
         <BattleBoard {...boardProps} />

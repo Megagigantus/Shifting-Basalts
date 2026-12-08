@@ -39,6 +39,7 @@ import { recipeFor, shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
 import { standeeLayout, Standees } from './standees'
 import { surfaceHeightAt, TEMPLATES, Templates } from './templates'
 import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
+import { TrickTiles, trickTileSpecs } from './trickTiles'
 import { zoneLayout, Zones, ZONES } from './zones'
 
 export type { ExitState } from './doorways'
@@ -430,6 +431,11 @@ export class Stage {
   private readonly tokenGroundOffsets = new Map<string, number>()
   private tokenDm = false
   private tokensAnimating = false
+  private trickTiles: TrickTiles | null = null
+  private trickPieces: BoardPiece[] = []
+  private trickDm = false
+  private trickSprung: { id: string; count: number }[] = []
+  private trickSpecsKey = ''
   private templates: Templates | null = null
   private templateList: SpellTemplate[] = []
   private templatesEditable = false
@@ -717,6 +723,7 @@ export class Stage {
       this.zones?.setOpacity(1)
     }
     this.applyTokens(true)
+    this.applyTrickTiles()
     this.applyTemplates()
     this.stairFillPos = stairFillLayout(stone.plan)
 
@@ -1005,6 +1012,18 @@ export class Stage {
     if (!this.stone) return
     this.applyTokens(false)
     this.requestRender()
+  }
+
+  /** Set the board pieces, viewer role, and sprung trick counts for 3D trick tiles. */
+  setTricks(pieces: BoardPiece[], dm: boolean, sprung: readonly { id: string; count: number }[]): void {
+    if (this.disposed) return
+    this.trickPieces = pieces
+    this.trickDm = dm
+    this.trickSprung = sprung.map((s) => ({ id: s.id, count: s.count }))
+    if (!this.stone) return
+    if (this.applyTrickTiles()) {
+      this.requestRender()
+    }
   }
 
   /** Set the spell area templates and whether DM origin handles are shown and pickable. */
@@ -1324,6 +1343,14 @@ export class Stage {
       this.tokens.dispose()
       this.tokens = null
     }
+    if (this.trickTiles) {
+      this.scene.remove(this.trickTiles.group)
+      this.trickTiles.dispose()
+      this.trickTiles = null
+    }
+    this.trickPieces = []
+    this.trickSprung = []
+    this.trickSpecsKey = ''
     if (this.zones) {
       this.scene.remove(this.zones.group)
       this.zones.dispose()
@@ -1555,6 +1582,28 @@ export class Stage {
       this.tokenGroundOffsets.set(key, curTop - finalTop)
     }
     this.tokens.setGroundOffsets(this.tokenGroundOffsets)
+  }
+
+  private applyTrickTiles(): boolean {
+    if (!this.stone) return false
+    const specs = trickTileSpecs(this.trickPieces, this.stone.plan, {
+      dm: this.trickDm,
+      sprung: this.trickSprung,
+    })
+    const key = JSON.stringify(specs)
+    if (key === this.trickSpecsKey) return false
+    this.trickSpecsKey = key
+    if (this.trickTiles) {
+      this.scene.remove(this.trickTiles.group)
+      this.trickTiles.dispose()
+      this.trickTiles = null
+    }
+    if (specs.length > 0) {
+      const trickTiles = new TrickTiles(specs, { onLoad: () => this.requestRender() })
+      this.trickTiles = trickTiles
+      this.scene.add(trickTiles.group)
+    }
+    return true
   }
 
   private applyTemplates(): void {

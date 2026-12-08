@@ -25,6 +25,8 @@ export type Map3DProps = BattleBoardProps & {
   round?: number | null
   /** Public stamp of the most recent applied boss map effect; kept apart from the look. */
   shiftStamp?: ShiftStamp | null
+  /** Sprung room trick counts (public for revealed tricks; never includes unrevealed ones for players). */
+  sprung?: readonly { id: string; count: number }[]
   /** DM view enables DM-only overlays (hidden tokens, HP markers). */
   dm?: boolean
 }
@@ -90,6 +92,7 @@ export default function Map3D({
   busy,
   onMove,
   onTemplateMove,
+  sprung = [],
   dm = false,
   style,
 }: Map3DProps) {
@@ -124,6 +127,8 @@ export default function Map3D({
   const stableTemplates = useMemo(() => JSON.parse(templatesKey) as SpellTemplate[], [templatesKey])
   const stampKey = shiftStamp ? JSON.stringify(shiftStamp) : null
   const stableStamp = useMemo(() => (stampKey ? (JSON.parse(stampKey) as ShiftStamp) : null), [stampKey])
+  const sprungKey = JSON.stringify(sprung)
+  const stableSprung = useMemo(() => JSON.parse(sprungKey) as { id: string; count: number }[], [sprungKey])
   const hasLook = stableLook !== null
   const canMoveTemplates = Boolean(onTemplateMove)
   const gridSquares = stableLook?.squares ?? squares
@@ -614,6 +619,10 @@ export default function Map3D({
   useEffect(() => {
     stageRef.current?.setTokens(stablePieces, dm)
   }, [hasLook, stablePieces, dm])
+
+  useEffect(() => {
+    stageRef.current?.setTricks(stablePieces, dm, stableSprung)
+  }, [hasLook, stablePieces, dm, stableSprung])
 
   useEffect(() => {
     applyTemplatesRef.current()

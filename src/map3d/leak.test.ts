@@ -10,6 +10,7 @@ import type { BoardPiece } from '../screens/BattleBoard'
 import { playerBoardPieces, playerPieces, roomPieces } from '../screens/mapPieces'
 import type { Plan, Sq } from './plan/layout'
 import { tokenSpecs, type TokenSpec } from './scene/tokens'
+import { trickTileSpecs } from './scene/trickTiles'
 
 function seeded(seed: number) {
   let s = seed >>> 0
@@ -222,5 +223,30 @@ describe('3D map player & Table leak protection', () => {
     }
     expect(dmSpecs.some((s) => s.hpPct !== undefined)).toBe(true)
     expect(dmJson).toContain('hpPct')
+  })
+
+  it('trickTileSpecs never leaks unrevealed tricks to players, and shows them as revealed once shown', () => {
+    const baseState = makeTestRun()
+    const dmRoom = baseState.dm!.room!
+    const plan = makeFlatPlan(dmRoom.map!.squares)
+    const unrevealedId = dmRoom.tricks.find((t) => !t.revealed)!.id
+
+    const playerBefore = playerBoardPieces({ state: baseState, myIds: ['a'], readOnly: false, tokens: {}, looks: {} })
+    const specsBefore = trickTileSpecs(playerBefore, plan, { dm: false, sprung: [] })
+    expect(specsBefore.some((s) => s.id === unrevealedId)).toBe(false)
+
+    // Defence in depth: even when fed DM pieces, dm: false drops hidden tricks.
+    const dmPieces = dmBoardPieces(baseState)
+    expect(trickTileSpecs(dmPieces, plan, { dm: false, sprung: [] }).some((s) => s.id === unrevealedId)).toBe(false)
+
+    const revealedState = reveal(baseState, { trick: unrevealedId })
+    const playerAfter = playerBoardPieces({ state: revealedState, myIds: ['a'], readOnly: false, tokens: {}, looks: {} })
+    const specsAfter = trickTileSpecs(playerAfter, plan, {
+      dm: false,
+      sprung: revealedState.run.roomView?.sprung ?? [],
+    })
+    const shown = specsAfter.find((s) => s.id === unrevealedId)
+    expect(shown).toBeDefined()
+    expect(shown!.state).toBe('revealed')
   })
 })

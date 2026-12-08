@@ -1,5 +1,6 @@
 // Dev-only entry point for map3d-review.html: mounts Stage directly and exposes window.__map3d.
 import type { RoomLook } from '../../rules/map3dLook'
+import type { BoardPiece } from '../../screens/BattleBoard'
 import { isQualityLevel, type QualityLevel } from '../scene/quality'
 import { Stage, type CameraMode, type ExitState, type ShiftMotionParams, type StagePose } from '../scene/stage'
 import { reviewLook, type ReviewRoomOpts } from './room'
@@ -20,6 +21,7 @@ export interface Map3DReviewHook {
   applyLook(look: RoomLook, animate?: boolean, shift?: ShiftMotionParams): void
   /** Play a shift sweep across the active room when the stone itself did not change. */
   playShift(shift: ShiftMotionParams): void
+  setTricks(pieces: BoardPiece[], dm: boolean, sprung: { id: string; count: number }[]): void
   setCamera(modeOrPose: CameraMode | StagePose): void
   getCameraPose(): StagePose
   setQuality(level: QualityLevel): void
@@ -78,6 +80,10 @@ const hook: Map3DReviewHook = {
 
   playShift(shift) {
     stage.playShift(shift)
+  },
+
+  setTricks(pieces, dm, sprung) {
+    stage.setTricks(pieces, dm, sprung)
   },
 
   setCamera(modeOrPose) {

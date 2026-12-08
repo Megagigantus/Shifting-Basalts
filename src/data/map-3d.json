@@ -1073,6 +1073,18 @@
     "handleRadius": 0.225,
     "handleColor": [0.984, 0.749, 0.141]
   },
+  "trickTiles": {
+    "_note": "Room trick pieces drawn as their icon tiles on the stone (proposed; easy to tune). Units: 1 = one 5 ft square; colours are sRGB [r, g, b] in [0, 1].",
+    "size": 0.92,
+    "lift": 0.025,
+    "rimColor": [0.788, 0.639, 0.353],
+    "rimOpacity": 0.55,
+    "rimWidth": 0.05,
+    "ghostOpacity": 0.3,
+    "sprungTint": [0.55, 0.55, 0.62],
+    "sprungRimColor": [0.549, 0.392, 0.784],
+    "sprungRimOpacity": 0.4
+  },
   "falseWall": {
     "_note": "Revealed false wall overlay (proposed). Sizes in squares.",
     "openingWidth": 0.62,

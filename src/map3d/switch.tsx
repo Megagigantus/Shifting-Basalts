@@ -47,6 +47,7 @@ export type LazyMap3DProps = BattleBoardProps & {
   falseWall?: { x: number; y: number } | null
   round?: number | null
   shiftStamp?: ShiftStamp | null
+  sprung?: readonly { id: string; count: number }[]
   dm?: boolean
 }
 
