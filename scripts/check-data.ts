@@ -1133,7 +1133,34 @@ if (!extra.void || typeof extra.void !== 'object' || Array.isArray(extra.void)) 
     return r
   }
   checkRim('rim', v.rim)
-  checkRim('chasmRim', v.chasmRim)
+  const cw = v.chasmWall as Record<string, unknown> | undefined
+  if (!cw || typeof cw !== 'object' || Array.isArray(cw)) {
+    fail('map-3d.json void: missing chasmWall object')
+  } else {
+    if (!isFiniteNum(cw.width) || cw.width < 0.05 || cw.width > 2) {
+      fail('map-3d.json void.chasmWall.width: must be a number from 0.05 to 2')
+    }
+    if (!isFiniteNum(cw.topDrop) || cw.topDrop < 0) {
+      fail('map-3d.json void.chasmWall.topDrop: must be a number >= 0')
+    }
+    if (
+      !isFiniteNum(cw.bottomDrop) ||
+      cw.bottomDrop > 12 ||
+      cw.bottomDrop <= 0 ||
+      (isFiniteNum(cw.topDrop) && cw.bottomDrop <= cw.topDrop)
+    ) {
+      fail('map-3d.json void.chasmWall.bottomDrop: must be > topDrop and <= 12')
+    }
+    if (!isFiniteNum(cw.curve) || cw.curve < 0.2 || cw.curve > 4) {
+      fail('map-3d.json void.chasmWall.curve: must be a number from 0.2 to 4')
+    }
+    if (!isFiniteNum(cw.jitter) || cw.jitter < 0 || cw.jitter > 1) {
+      fail('map-3d.json void.chasmWall.jitter: must be a number from 0 to 1')
+    }
+    if (!isFiniteNum(cw.across) || cw.across < 0.1 || cw.across > 1) {
+      fail('map-3d.json void.chasmWall.across: must be a number from 0.1 to 1')
+    }
+  }
   const dropRim = checkRim('dropRim', v.dropRim)
   if (dropRim) {
     if (!isFiniteNum(dropRim.clearRadius) || dropRim.clearRadius < 0 || dropRim.clearRadius >= 0.5) {

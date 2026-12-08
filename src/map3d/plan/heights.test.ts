@@ -7,6 +7,7 @@ import { generateEncounter } from '../../rules/encounters'
 import { roomLook } from '../../rules/map3dLook'
 import { generateRoom, playerView, type Room } from '../../rules/rooms'
 import { reviewLook } from '../review/room'
+import { REVIEW_SHOTS } from '../review/shots'
 import { buildStone } from './build'
 import { cellTop, heightSeams, sizeLimit, wallFaceDepth, type HeightCtx } from './heights'
 import { makeCells } from './lattice'
@@ -615,14 +616,14 @@ describe('heights', () => {
         voidChecked++
         const top = cellTop(c, ctx)
         const near = nearestWalkable(splitPlan, c.x, c.z, c.sx, c.sy, ctx.holes)
-        const chasm = map3dData.void.chasmRim
-        const lo = Math.min(...chasm.drops.map((d) => d[0]))
-        const hi = Math.max(...chasm.drops.map((d) => d[1]))
-        if (near.dist >= chasm.width) {
-          expect(top).toBeLessThanOrEqual(-10)
+        const cw = map3dData.void.chasmWall
+        const minTop = near.h - cw.bottomDrop - cw.jitter - 1e-9
+        const maxTop = near.h - cw.topDrop + 1e-9
+        if (near.dist >= cw.width) {
+          expect(top).toBe(map3dData.heights.voidDepth)
         } else {
-          const isLedge = top >= near.h - hi - 1e-9 && top <= near.h - lo + 1e-9
-          expect(isLedge || top <= -10).toBe(true)
+          expect(top).toBeGreaterThanOrEqual(minTop)
+          expect(top).toBeLessThanOrEqual(maxTop)
         }
       }
     }
@@ -720,7 +721,7 @@ describe('heights', () => {
     }
   })
 
-  it('follows void.rim.voidLedges on split-chamber void edges (clean sheer chasm when off)', () => {
+  it('gives split-chamber chasm edges a steep falling wall band', () => {
     const look = reviewLook({
       seed: 120,
       floor: 1,
@@ -742,7 +743,8 @@ describe('heights', () => {
     expect(lowestFloor).toBeLessThan(Infinity)
 
     const emptyHoles = new Set<string>()
-    let ledges = 0
+    const cw = map3dData.void.chasmWall
+    const bandCells: { d: number; top: number }[] = []
     let atVoidDepth = 0
     for (let i = 0; i < cells.length; i++) {
       const c = cells[i]
@@ -750,29 +752,54 @@ describe('heights', () => {
       const sq = plan.sq[c.sy * plan.n + c.sx]
       if (sq.kind !== 'void') continue
       const top = tops[i]
-      const chasm = map3dData.void.chasmRim
-      const minDrop = Math.min(...chasm.drops.map((d) => d[0]))
-      const maxDrop = Math.max(...chasm.drops.map((d) => d[1]))
-      expect(top).toBeLessThanOrEqual(lowestFloor - minDrop + 1e-9)
-      if (top === map3dData.heights.voidDepth) {
+      const near = nearestWalkable(plan, c.x, c.z, c.sx, c.sy, emptyHoles)
+      const inBand = near.dist < cw.width
+      if (!inBand) {
+        expect(top).toBe(map3dData.heights.voidDepth)
         atVoidDepth++
+        // Void cells inside the band fall from lowestFloor - topDrop.
       } else {
-        const near = nearestWalkable(plan, c.x, c.z, c.sx, c.sy, emptyHoles)
-        expect(near.dist).toBeLessThan(chasm.width)
-        expect(top).toBeGreaterThanOrEqual(near.h - maxDrop - 1e-9)
-        expect(top).toBeLessThanOrEqual(near.h - minDrop + 1e-9)
-        ledges++
+        const maxTop = lowestFloor - cw.topDrop + 1e-9
+        expect(top).toBeLessThanOrEqual(maxTop)
+        expect(top).toBeGreaterThanOrEqual(near.h - cw.bottomDrop - cw.jitter - 1e-9)
+        expect(top).toBeLessThanOrEqual(near.h - cw.topDrop + 1e-9)
+        bandCells.push({ d: near.dist, top })
       }
     }
 
-    if (map3dData.void.rim.voidLedges) {
-      expect(ledges).toBeGreaterThan(0)
-      expect(atVoidDepth).toBeGreaterThan(ledges)
-    } else {
-      // A clean chasm: every void column drops sheer to voidDepth, with no floating ledges.
-      expect(ledges).toBe(0)
-      expect(atVoidDepth).toBeGreaterThan(0)
+    expect(bandCells.length).toBeGreaterThan(0)
+    expect(atVoidDepth).toBeGreaterThan(0)
+    bandCells.sort((a, b) => a.d - b.d)
+    for (let i = 0; i < bandCells.length; i++) {
+      for (let j = i + 1; j < bandCells.length; j++) {
+        if (bandCells[j].d - bandCells[i].d > 0.1) {
+          expect(bandCells[i].top).toBeGreaterThanOrEqual(bandCells[j].top - cw.jitter - 1e-6)
+        }
+      }
     }
+  })
+
+  it('gives R2 split-chamber a dense chasm wall band without pulling floor or bridge cells down', () => {
+    const r2 = REVIEW_SHOTS.find((s) => s.id === 'r2')!
+    const { plan, cells, tops } = buildStone(reviewLook(r2.room))
+    const cw = map3dData.void.chasmWall
+    const emptyHoles = new Set<string>()
+    let bandCount = 0
+
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]
+      if (c.sx < 0) continue
+      const sq = plan.sq[c.sy * plan.n + c.sx]
+      const top = tops[i]
+      if (sq.kind === 'void') {
+        const near = nearestWalkable(plan, c.x, c.z, c.sx, c.sy, emptyHoles)
+        if (near.dist < cw.width) bandCount++
+      } else if (sq.kind === 'floor' || sq.kind === 'door' || sq.kind === 'entry') {
+        expect(top).toBeGreaterThanOrEqual(sq.h - 0.1)
+      }
+    }
+
+    expect(bandCount).toBeGreaterThanOrEqual(40)
   })
 
   it('gives a pit hole broken ledge columns near its edge and keeps holeDepth in the middle', () => {

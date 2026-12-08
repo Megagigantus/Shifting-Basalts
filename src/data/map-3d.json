@@ -249,17 +249,19 @@
     "contactHeight": 0.5,
     "contactStrength": 0.45,
     "rim": {
-      "_note": "Broken stepped ledges just inside chasm and pit edges (proposed). Width in squares from the walkable edge; drops measured down from the neighbouring floor. voidLedges: whether void squares (the chasm, the ring pit) get ledges too; false keeps chasms one clean sheer trench, while trap pit holes always get them. Void squares use the narrower chasmRim band so the trench stays one straight cut with a broken stepped lip.",
-      "voidLedges": false,
+      "_note": "Broken stepped ledges just inside pit hole edges (proposed). Width in squares from the walkable edge; drops measured down from the neighbouring floor.",
       "width": 0.5,
       "drops": [[0.45, 0.9], [1.1, 1.9]],
       "gapChance": 0.25
     },
-    "chasmRim": {
-      "_note": "Narrow broken stepped lip along chasm and ring-pit (void) edges when rim.voidLedges is on (proposed). Same fields as rim.",
-      "width": 0.24,
-      "drops": [[0.3, 0.7], [0.8, 1.5]],
-      "gapChance": 0.3
+    "chasmWall": {
+      "_note": "Visible upper chasm wall (proposed): inside each walkable edge of a void square, column tops fall from topDrop below the edge floor at the edge to bottomDrop at width squares in, following (d / width) ^ curve, plus up to jitter; across caps column width in the band so the descent looks continuous.",
+      "width": 0.75,
+      "topDrop": 0.12,
+      "bottomDrop": 3.6,
+      "curve": 1.6,
+      "jitter": 0.06,
+      "across": 0.24
     },
     "dropRim": {
       "_note": "Broken stepped hex ledges inside elevation drop pits and chipped floor columns along the walkable rim (proposed). width: how far inside a drop square ledges reach from the edge; drops: [inner, outer] ranges measured down from the rim floor; clearRadius: columns this close to a drop square centre stay open pit floor so a token always has floor; gapChance: chance a rim column stays at pit floor height; lipWidth/lipChance/lipDrop: chipped walkable floor columns along the pit rim.",

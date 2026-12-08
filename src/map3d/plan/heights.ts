@@ -35,7 +35,7 @@ const HEIGHTS = map3dData.heights
 const WALLS = map3dData.walls
 const RIM = map3dData.void.rim
 const DROP_RIM = map3dData.void.dropRim
-const CHASM_RIM = map3dData.void.chasmRim
+const CHASM_WALL = map3dData.void.chasmWall
 const PROFILES = map3dData.profiles as unknown as Record<string, ProfileConfig>
 
 const FISSURE_NOISE_SALT = 0x2c1b3c6d
@@ -111,7 +111,7 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
       break
     }
     case 'void':
-      h = (RIM.voidLedges ? rimLedge(c, plan, ctx.holes, CHASM_RIM) : null) ?? HEIGHTS.voidDepth
+      h = chasmWallHeight(c, plan, ctx.holes)
       break
     case 'drop':
       h = dropLedge(c, s, lx, lz, plan, ctx.holes) ?? s.h + j(HEIGHTS.dropJitter)
@@ -315,6 +315,9 @@ export function sizeLimit(plan: Plan): (x: number, z: number) => number {
     if (s.feature) {
       const prof = PROFILES[s.feature]
       if (prof?.limit !== undefined) lim = Math.min(lim, prof.limit)
+    }
+    if (s.kind === 'void' && nearestFloorFace(plan, x, z, sx, sy).dist < CHASM_WALL.width) {
+      lim = Math.min(lim, CHASM_WALL.across)
     }
 
     for (let dy = -1; dy <= 1; dy++) {
@@ -560,6 +563,16 @@ function ledgeFromRim(c: Cell, d: number, ref: number, cfg: RimBandConfig): numb
   const [lo, hi] = d < cfg.width / 2 || cfg.drops.length < 2 ? cfg.drops[0] : cfg.drops[1]
   const top = ref - (lo + (hi - lo) * c.r1)
   return Math.min(top, ref - cfg.drops[0][0])
+}
+
+/** Steep falling upper chasm wall inside a walkable void edge, dropping to voidDepth beyond width. */
+function chasmWallHeight(c: Cell, plan: Plan, holes: Set<string>): number {
+  const { width, topDrop, bottomDrop, curve, jitter } = CHASM_WALL
+  const { dist: d, h: ref } = nearestFloorFace(plan, c.x, c.z, c.sx, c.sy, holes)
+  if (d >= width) return HEIGHTS.voidDepth
+  const drop = topDrop + (bottomDrop - topDrop) * (d / width) ** curve
+  const h = ref - drop - c.r1 * jitter
+  return Math.max(HEIGHTS.voidDepth, Math.min(ref - topDrop, h))
 }
 
 /** Broken stepped ledge height near a walkable edge of a void or pit hole, or null for a sheer drop. */
