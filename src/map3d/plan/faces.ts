@@ -31,6 +31,12 @@ export interface FacesConfig {
   toneRange: number
   toneMinStep: number
   sideToneRange?: number
+  /** Soft low-contrast tone variation around column sides (0 to 1; 0 disables). */
+  sideFacetTone?: number
+  /** Soft irregular mottling strength on column sides (0 to 1). */
+  sideMottle?: number
+  /** Broken vertical edge wear brightening on column sides (0 to 1). */
+  sideEdgeWear?: number
   lowerDarken: number
   banding: number
   grit: number

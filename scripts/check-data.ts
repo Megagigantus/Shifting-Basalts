@@ -800,7 +800,7 @@ if (!faces || typeof faces !== 'object') {
   if (!Number.isInteger(faces.ringSegments) || (faces.ringSegments as number) < 1 || (faces.ringSegments as number) > 4) {
     fail('map-3d.json faces.ringSegments: must be a whole number from 1 to 4')
   }
-  for (const key of ['chipChance', 'floorChipChance', 'topCrackChance', 'secondCrackChance', 'brokenTopChance', 'sideChipChance', 'floorRoughness', 'gridStrength']) {
+  for (const key of ['chipChance', 'floorChipChance', 'topCrackChance', 'secondCrackChance', 'brokenTopChance', 'sideChipChance', 'sideFacetTone', 'sideMottle', 'sideEdgeWear', 'floorRoughness', 'gridStrength']) {
     const v = faces[key]
     if (!isFiniteNum(v) || v < 0 || v > 1) fail(`map-3d.json faces.${key}: must be a number from 0 to 1`)
   }

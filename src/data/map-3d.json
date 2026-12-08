@@ -403,7 +403,7 @@
     }
   },
   "faces": {
-    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters. floorRoughness is the walkable floor top roughness (lower = glossier); gridWidth is the 5 ft grid line half-width in squares and gridStrength how strongly it tints the stone. wallCapTone multiplies wall column tops and chamfers (linear RGB, 1 = same as floor tops).",
+    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, sideFacetTone, sideMottle, sideEdgeWear, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters. floorRoughness is the walkable floor top roughness (lower = glossier); gridWidth is the 5 ft grid line half-width in squares and gridStrength how strongly it tints the stone. wallCapTone multiplies wall column tops and chamfers (linear RGB, 1 = same as floor tops).",
     "chamfer": [0.008, 0.032],
     "chamferDrop": [0.02, 0.045],
     "ringSegments": 2,
@@ -420,6 +420,9 @@
     "toneRange": 0.15,
     "toneMinStep": 0.04,
     "sideToneRange": 0.15,
+    "sideFacetTone": 0.15,
+    "sideMottle": 0.18,
+    "sideEdgeWear": 0.35,
     "lowerDarken": 0.13,
     "banding": 0.6,
     "grit": 0.2,

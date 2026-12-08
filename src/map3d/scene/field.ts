@@ -382,7 +382,7 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v17-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v18-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.vertexShader =
       'varying vec3 vSideTan;\n' +
@@ -393,7 +393,7 @@ function makeMaterial(
     s.fragmentShader =
       /* glsl */ `
 uniform float uTime, uPulse, uGrid, uHalf, uVein, uSeam, uHalfN, uLowerDarken, uBanding, uGrit, uSideGrit, uFracture, uEdgeWear, uOutsideFade, uMottle, uHueMottle, uTopCrackChance, uSecondCrackChance;
-uniform float uToneRange, uSideToneRange, uSideChipChance, uJointWidth, uJointDarkness, uJointWobble;
+uniform float uToneRange, uSideToneRange, uSideFacetTone, uSideMottle, uSideEdgeWear, uSideChipChance, uJointWidth, uJointDarkness, uJointWobble;
 uniform vec2 uSideBevel, uSideChipSize, uJointCount, uJointDepth;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldWidthVar, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
 uniform float uGoldSideChance, uGoldSideWander, uGoldSeamGlow, uGoldSeamHalo;
@@ -551,20 +551,34 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   vec3 col = mix(uSideColor, uTopColor, isTop + isCham) * tone;
   float lowerT = smoothstep(0.0, 3.0, vDepth) * clamp(uLowerDarken * 7.0, 0.0, 1.0);
   col = mix(col, uSideColor * 0.35, lowerT * isSide);
+  // Sides (always on): soft, low-contrast tonal variation that blends across facet corners.
+  vec3 sfP = vec3((vWp.xz - vCtr) * 2.4 + vec2(seed * 17.3, seed * 29.1), vWp.y * 0.22 + seed * 13.7);
+  float sfFade = 1.0 - smoothstep(0.4, 1.2, length(fwidth(sfP)));
+  float softFacet = snoise(sfP) * sfFade;
+  col *= mix(1.0, 1.0 + softFacet * uSideFacetTone, isSide);
 #ifdef DETAIL_SURFACE
   vec3 colOff = vec3(seed * 37.1, seed * 19.3, seed * 53.7);
   vec3 tw = triWeights(vNo);
-  // Sides: per-facet tone offset plus very fine straight vertical streaks.
+  // Sides: broad, irregular vertical stone banding with slight vertical wander, plus blotchy world-space mottling.
   vec2 sideN = mix(vec2(1.0, 0.0), vNo.xz, isSide);
   float facetId = floor(atan(sideN.y, sideN.x) * 3.0);
-  float facetTone = hash12(vec2(seed * 97.3, facetId + 17.0)) * 2.0 - 1.0;
   vec2 sideTan = vec2(-sideN.y, sideN.x) / max(length(sideN), 1e-4);
   float faceU = dot(vTopXz - vCtr, sideTan);
-  vec2 streakP = vec2(faceU * 22.0 + seed * 31.7 + facetId * 7.3, vWp.y * 0.8 + seed * 13.1);
-  float streakFade = 1.0 - smoothstep(0.3, 1.1, length(fwidth(streakP)));
-  float streak = snoise(vec3(streakP, facetId * 0.37)) * streakFade;
-  float sideBand = facetTone * 0.5 + streak * 0.05;
-  col *= mix(1.0, 1.0 + sideBand * uBanding, isSide);
+  vec2 bandWarp = vec2(
+    snoise(vec3(vWp.y * 0.65 + seed * 11.3, seed * 23.1, 3.7)),
+    snoise(vec3(vWp.y * 0.65 + seed * 17.9, seed * 31.7, 9.1))
+  ) * 0.35;
+  vec3 bandP = vec3((vWp.xz - vCtr) * 4.8 + bandWarp + vec2(seed * 31.7, seed * 13.1), vWp.y * 0.35);
+  float bandFade = 1.0 - smoothstep(0.35, 1.1, length(fwidth(bandP)));
+  float sideBand = snoise(bandP) * bandFade;
+  col *= mix(1.0, 1.0 + sideBand * uBanding * 0.14, isSide);
+  vec3 smP1 = (vWp + colOff * 0.15) * 1.6;
+  vec3 smP2 = (vWp + colOff * 0.15) * 3.8 + vec3(5.3, 11.7, 2.9);
+  float smFade1 = 1.0 - smoothstep(0.35, 1.1, length(fwidth(smP1)));
+  float smFade2 = 1.0 - smoothstep(0.35, 1.1, length(fwidth(smP2)));
+  float sideMott = snoise(smP1) * 0.65 * smFade1 + snoise(smP2) * 0.35 * smFade2;
+  float sideBlotch = smoothstep(-0.3, -0.7, sideMott);
+  col *= mix(1.0, (1.0 + uSideMottle * sideMott) * (1.0 - 0.12 * sideBlotch * clamp(uSideMottle / 0.18, 0.0, 1.0)), isSide);
   // Tops: soft two-octave blotchy mottling, low-frequency teal/violet hue drift, and darker blotches.
   vec3 mp = vWp + colOff * 0.15;
   float mott = snoise(vec3(mp.xz * 1.4, seed * 3.0)) * 0.6 + snoise(vec3(mp.xz * 3.6, seed * 7.0 + 4.1)) * 0.3;
@@ -611,12 +625,11 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   float paleEdge = max(0.0, outerLine - coreLine);
   col = mix(col, col * 1.18 + vec3(0.018, 0.022, 0.025), paleEdge * uFracture);
   col = mix(col, col * 0.68, coreLine * uFracture);
-  // Sides: 1 to 3 thin, slightly wavy horizontal cross joints with faint pale upper lip, fading with fwidth.
+  // Sides: 1 to 3 thin, slightly wavy horizontal cross joints with irregular darkness along their length, fading with fwidth.
   float jCountF = floor(mix(uJointCount.x, uJointCount.y + 0.999, hash11(seed * 31.7 + 2.3)));
   float jFw = max(fwidth(vDepth), 1e-4);
   float jFade = (1.0 - smoothstep(0.03, 0.1, jFw)) * isSide;
   float jLineAcc = 0.0;
-  float jLipAcc = 0.0;
   for (int ji = 0; ji < 6; ji++) {
     if (float(ji) + 0.5 > jCountF) break;
     float jDepth = mix(uJointDepth.x, uJointDepth.y, hash12(vec2(seed * 47.3, float(ji) * 13.7 + 5.1)));
@@ -627,17 +640,14 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
     float jDist = abs(signedD);
     float hw = uJointWidth * 0.5;
     float jLine = (1.0 - smoothstep(hw, hw + jFw * 1.1, jDist)) * jFade;
-    float lipDist = abs(signedD + uJointWidth * 1.4);
-    float jLip = (1.0 - smoothstep(uJointWidth * 0.7, uJointWidth * 0.7 + jFw * 1.2, lipDist)) * step(signedD, 0.0) * jFade;
-    jLineAcc = max(jLineAcc, jLine);
-    jLipAcc = max(jLipAcc, jLip);
+    float jVar = mix(0.45, 1.15, vnoise(vec2(vSide.x * 11.0 + float(ji) * 13.1, seed * 41.3 + facetId * 9.7)));
+    jLineAcc = max(jLineAcc, clamp(jLine * jVar, 0.0, 1.0));
   }
-  col = mix(col, col * 1.16 + vec3(0.015, 0.018, 0.022), jLipAcc * 0.65);
   vec3 jointCol = max(col * (1.0 - uJointDarkness), uSideColor * 0.18 + vec3(0.005, 0.008, 0.014));
   col = mix(col, jointCol, jLineAcc);
 #endif
   col = mix(col, col * vec3(0.9, 1.03, 1.05), vB.y * isTop);
-  // Worn vertical edges (side bevel, always on): rounded corner normal bend + subtle worn stone lightening.
+  // Worn vertical edges (side bevel, always on): rounded corner normal bend + broken, patchy worn stone lightening.
   float sideEdgeDist = min(vSide.x, max(vSide.y - vSide.x, 0.0));
   bevelCornerSignF = vSide.x < vSide.y * 0.5 ? -1.0 : 1.0;
   float bevelBase = mix(uSideBevel.x, uSideBevel.y, hash11(seed * 29.3 + 4.7));
@@ -647,40 +657,62 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   float bevelFw = max(fwidth(vSide.x), 1e-4);
   float bevelDistFade = 1.0 - smoothstep(0.03, 0.11, bevelFw);
   bevelMaskF = (1.0 - smoothstep(0.0, max(bevelW, 1e-4), sideEdgeDist)) * isSide * bevelDistFade;
-  float sideBevelWear = bevelMaskF * (0.35 + 0.4 * vWear.z);
-  col = mix(col, col * 1.15 + vec3(0.014, 0.017, 0.020), sideBevelWear * clamp(uEdgeWear * 5.0, 0.3, 1.0));
+  float edgePatchN = snoise(vec3(vWp.x * 2.1 + vWp.z * 1.9, vWp.y * 1.35 + seed * 17.3, seed * 7.1)) * 0.7
+                   + snoise(vec3(vWp.x * 4.3, vWp.y * 3.4 + seed * 29.7, vWp.z * 4.3)) * 0.3;
+  float edgePatch = smoothstep(0.18, 0.58, edgePatchN);
+  float sideBevelWear = bevelMaskF * edgePatch * (0.35 + 0.4 * vWear.z) * uSideEdgeWear;
+  col = mix(col, col * 1.09 + vec3(0.005, 0.006, 0.008), clamp(sideBevelWear, 0.0, 1.0));
 #ifdef DETAIL_CHIPS
-  // Irregular chip notches along vertical edges and the top rim of side faces.
+  // Irregular angular chip spalls along vertical edges and the top rim of side faces.
   vec2 chipSideN = mix(vec2(1.0, 0.0), vNo.xz, isSide);
   float chipFacet = floor(atan(chipSideN.y, chipSideN.x) * 3.0);
   float chipFw = max(max(fwidth(vSide.x), fwidth(vDepth)), 1e-4);
   float chipFade = (1.0 - smoothstep(0.025, 0.065, chipFw)) * isSide;
-  float slotH = 0.55;
-  float vSlot = floor(vDepth / slotH);
-  float vLocal = vDepth - vSlot * slotH;
   float cornerId = vSide.x < vSide.y * 0.5 ? 0.0 : 1.0;
-  float vKey = vSlot * 31.0 + chipFacet * 7.3 + cornerId * 13.7;
+  float vEdgeSeed = chipFacet * 7.3 + cornerId * 13.7;
+  float slotH = mix(0.46, 0.78, hash12(vec2(vEdgeSeed + 2.1, seed * 59.3)));
+  float vOffY = hash12(vec2(vEdgeSeed + 5.7, seed * 71.9)) * slotH;
+  float vDepthShifted = vDepth + vOffY;
+  float vSlot = floor(vDepthShifted / slotH);
+  float vLocal = vDepthShifted - vSlot * slotH;
+  float vKey = vSlot * 31.0 + vEdgeSeed;
   float hasVChip = step(1.0 - uSideChipChance, hash12(vec2(vKey, seed * 83.1)));
-  float vChipSize = mix(uSideChipSize.x, uSideChipSize.y, hash12(vec2(vKey + 3.1, seed * 41.7)));
-  float vCenterY = mix(0.2, 0.8, hash12(vec2(vKey + 7.9, seed * 67.3))) * slotH;
-  vec2 vD = vec2(sideEdgeDist / max(vChipSize, 1e-4), (vLocal - vCenterY) / max(vChipSize * 1.4, 1e-4));
-  float vWarp = (vnoise(vec2(vWp.y * 24.0 + vKey, sideEdgeDist * 26.0)) - 0.5) * 0.55;
-  float vRad = mix(9.0, length(vD) + vWarp, hasVChip);
-  float slotU = 0.28;
-  float hSlot = floor(vSide.x / slotU);
-  float hLocal = vSide.x - hSlot * slotU;
+  float vSizeR = hash12(vec2(vKey + 3.1, seed * 41.7));
+  float vChipW = mix(uSideChipSize.x * 0.65, uSideChipSize.y * 1.35, vSizeR * vSizeR);
+  float vChipH = vChipW * mix(0.8, 2.3, hash12(vec2(vKey + 13.3, seed * 53.1)));
+  float vPad = min(slotH * 0.34, vChipH * 1.15);
+  float vCenterY = mix(vPad, slotH - vPad, hash12(vec2(vKey + 7.9, seed * 67.3)));
+  vec2 vP = vec2(sideEdgeDist / max(vChipW, 1e-4), (vLocal - vCenterY) / max(vChipH, 1e-4));
+  float vSlant = (hash12(vec2(vKey + 17.7, seed * 29.3)) - 0.5) * 1.1;
+  vP.x += vP.y * vSlant;
+  float vPoly = max(max(abs(vP.x) * 1.05 + abs(vP.y) * 0.45, abs(vP.y) * 0.95 + abs(vP.x) * 0.35), abs(vP.x - vP.y * 0.65) * 0.9);
+  float vWarp = (vnoise(vec2(vWp.y * 19.0 + vKey, sideEdgeDist * 23.0)) - 0.5) * 0.5
+              + (vnoise(vec2(vWp.y * 41.0 + vKey * 1.7, sideEdgeDist * 43.0)) - 0.5) * 0.25;
+  float vRad = mix(9.0, vPoly + vWarp, hasVChip);
+  float slotU = mix(0.24, 0.42, hash12(vec2(chipFacet * 11.3 + 4.1, seed * 61.7)));
+  float hOffU = hash12(vec2(chipFacet * 13.9 + 8.3, seed * 79.1)) * slotU;
+  float hSideShifted = vSide.x + hOffU;
+  float hSlot = floor(hSideShifted / slotU);
+  float hLocal = hSideShifted - hSlot * slotU;
   float hKey = hSlot * 29.0 + chipFacet * 19.0 + 100.0;
   float hasHChip = step(1.0 - uSideChipChance * 0.8, hash12(vec2(hKey, seed * 73.7)));
-  float hChipSize = mix(uSideChipSize.x, uSideChipSize.y, hash12(vec2(hKey + 5.3, seed * 47.9)));
-  float hCenterU = mix(0.22, 0.78, hash12(vec2(hKey + 11.1, seed * 61.3))) * slotU;
-  vec2 hD = vec2((hLocal - hCenterU) / max(hChipSize * 1.3, 1e-4), vRimDepth / max(hChipSize, 1e-4));
-  float hWarp = (vnoise(vec2(vSide.x * 26.0 + hKey, vRimDepth * 26.0)) - 0.5) * 0.55;
-  float hRad = mix(9.0, length(hD) + hWarp, hasHChip);
+  float hSizeR = hash12(vec2(hKey + 5.3, seed * 47.9));
+  float hChipH = mix(uSideChipSize.x * 0.65, uSideChipSize.y * 1.3, hSizeR * hSizeR);
+  float hChipW = hChipH * mix(0.85, 2.2, hash12(vec2(hKey + 15.1, seed * 37.3)));
+  float hPad = min(slotU * 0.34, hChipW * 1.15);
+  float hCenterU = mix(hPad, slotU - hPad, hash12(vec2(hKey + 11.1, seed * 61.3)));
+  vec2 hP = vec2((hLocal - hCenterU) / max(hChipW, 1e-4), vRimDepth / max(hChipH, 1e-4));
+  float hSlant = (hash12(vec2(hKey + 21.3, seed * 31.1)) - 0.5) * 1.1;
+  hP.y += hP.x * hSlant;
+  float hPoly = max(max(abs(hP.y) * 1.05 + abs(hP.x) * 0.45, abs(hP.x) * 0.95 + abs(hP.y) * 0.35), abs(hP.y - hP.x * 0.65) * 0.9);
+  float hWarp = (vnoise(vec2(vSide.x * 21.0 + hKey, vRimDepth * 23.0)) - 0.5) * 0.5
+              + (vnoise(vec2(vSide.x * 43.0 + hKey * 1.7, vRimDepth * 41.0)) - 0.5) * 0.25;
+  float hRad = mix(9.0, hPoly + hWarp, hasHChip);
   float cRad = min(vRad, hRad);
-  float cInner = (1.0 - smoothstep(0.65, 0.78, cRad)) * chipFade;
-  float cRim = smoothstep(0.65, 0.78, cRad) * (1.0 - smoothstep(0.92, 1.1, cRad)) * chipFade;
-  col = mix(col, max(col * 0.62, uSideColor * 0.24), cInner);
-  col = mix(col, col * 1.24 + vec3(0.022, 0.026, 0.03), cRim * 0.8);
+  float cInner = (1.0 - smoothstep(0.68, 0.80, cRad)) * chipFade;
+  float cRim = smoothstep(0.68, 0.80, cRad) * (1.0 - smoothstep(0.84, 0.96, cRad)) * chipFade;
+  col = mix(col, max(col * 0.68, uSideColor * 0.28), cInner);
+  col = mix(col, col * 1.07 + vec3(0.005, 0.006, 0.008), cRim * 0.45);
 #endif
   // Edge wear (always on): pale worn chamfer and tight top outer rim, modulated per column and along the rim, plus paler freshly broken chips.
   float wearNoise = mix(0.4, 1.0, clamp(snoise(vec3(vWp.xz * 3.0, 23.1)) * 0.5 + 0.5, 0.0, 1.0));
@@ -998,6 +1030,9 @@ export class ColumnField {
       uEdgeWear: { value: FACES.edgeWear },
       uToneRange: { value: FACES.toneRange },
       uSideToneRange: { value: FACES.sideToneRange ?? 0.15 },
+      uSideFacetTone: { value: FACES.sideFacetTone ?? 0.15 },
+      uSideMottle: { value: FACES.sideMottle ?? 0.18 },
+      uSideEdgeWear: { value: FACES.sideEdgeWear ?? 0.35 },
       uSideBevel: { value: new THREE.Vector2(sideBevel[0], sideBevel[1]) },
       uSideChipChance: { value: FACES.sideChipChance ?? 0.35 },
       uSideChipSize: { value: new THREE.Vector2(sideChipSize[0], sideChipSize[1]) },
