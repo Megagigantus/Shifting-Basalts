@@ -3202,8 +3202,28 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       'swayPeriod',
       'bobAmp',
       'turnSpeed',
+      'bandHeight',
+      'bandRadiusOffset',
+      'bandThickness',
+      'bandStroke',
+      'bandPulsePeriod',
+      'lensBulge',
+      'lensFlareGlow',
+      'lensGlowScale',
     ]
-    const allRequired = [...intKeys, ...rangeKeys, ...scalarKeys]
+    const nonNegKeys = ['bandPulseStagger', 'lensRestGlow', 'lensCrackGlow', 'lensCrackFlareGlow']
+    const unitKeys = ['bandMetalness', 'bandRoughness', 'lensRadiusScale', 'lensSheenStrength', 'lensGlowOpacity']
+    const colorKeys = [
+      'bandMetalColor',
+      'bandRuneColor',
+      'lensFallbackSky',
+      'lensFallbackMeadow',
+      'lensEmissiveColor',
+      'lensCrackColor',
+      'lensGlowColor',
+    ]
+    const extraKeys = ['bandTexture', 'bandGlow', 'lensCrop', 'lensDepthOffset', 'lensCrackTextureSize']
+    const allRequired = [...intKeys, ...rangeKeys, ...scalarKeys, ...nonNegKeys, ...unitKeys, ...colorKeys, ...extraKeys]
     const allowed = new Set(['_note', ...allRequired])
     for (const reqKey of allRequired) {
       if (!(reqKey in warden)) fail(`map-3d.json warden: missing ${reqKey}`)
@@ -3229,6 +3249,45 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       if (!isFiniteNum(v) || v <= 0) {
         fail(`map-3d.json warden.${k}: must be a finite number > 0`)
       }
+    }
+    for (const k of nonNegKeys) {
+      const v = warden[k]
+      if (!isFiniteNum(v) || v < 0) {
+        fail(`map-3d.json warden.${k}: must be a finite number >= 0`)
+      }
+    }
+    for (const k of unitKeys) {
+      const v = warden[k]
+      if (!isFiniteNum(v) || v < 0 || v > 1) {
+        fail(`map-3d.json warden.${k}: must be a number from 0 to 1`)
+      }
+    }
+    for (const k of colorKeys) {
+      checkColor(`map-3d.json warden.${k}`, warden[k])
+    }
+    if (!isFiniteNum(warden.lensDepthOffset)) {
+      fail('map-3d.json warden.lensDepthOffset: must be a finite number')
+    }
+    if (!Array.isArray(warden.bandTexture) || warden.bandTexture.length !== 2 || !warden.bandTexture.every(isPow2Tex)) {
+      fail('map-3d.json warden.bandTexture: must be two whole powers of two from 32 to 2048')
+    }
+    if (!isPow2Tex(warden.lensCrackTextureSize)) {
+      fail('map-3d.json warden.lensCrackTextureSize: must be a whole power of two from 32 to 2048')
+    }
+    checkRange('map-3d.json warden.bandGlow', warden.bandGlow)
+    const bg = warden.bandGlow as number[]
+    if (Array.isArray(bg) && bg.length === 2 && isFiniteNum(bg[0]) && isFiniteNum(bg[1]) && (bg[0] < 0 || bg[1] <= 0)) {
+      fail('map-3d.json warden.bandGlow: values must have min >= 0 and max > 0')
+    }
+    const lc = warden.lensCrop as number[]
+    if (
+      !Array.isArray(lc) ||
+      lc.length !== 4 ||
+      !lc.every((v) => isFiniteNum(v) && v >= 0 && v <= 1) ||
+      lc[0] >= lc[2] ||
+      lc[1] >= lc[3]
+    ) {
+      fail('map-3d.json warden.lensCrop: must be [x0, y0, x1, y1] in [0, 1] with x0 < x1 and y0 < y1')
     }
     if (isFiniteNum(warden.chamferRatio) && warden.chamferRatio >= 0.5) {
       fail('map-3d.json warden.chamferRatio: must be < 0.5')

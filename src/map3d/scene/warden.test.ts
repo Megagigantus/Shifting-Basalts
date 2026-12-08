@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
-import { buildWarden, WARDEN } from './warden'
+import { inscriptionFor } from '../plan/runes'
+import { buildWarden, WARDEN, type WardenParts } from './warden'
 import wardenText from './warden.ts?raw'
 
 function collectMeshes(root: THREE.Object3D): THREE.Mesh[] {
@@ -71,7 +72,7 @@ describe('buildWarden', () => {
 
   it('uses at least 150 prisms merged into no more than 12 meshes with shadows enabled', () => {
     const body = buildWarden(77)
-    const meshes = collectMeshes(body.group)
+    const meshes = collectMeshes(body.group).filter((m) => m.name.endsWith('-mesh'))
 
     expect(meshes.length).toBeGreaterThan(0)
     expect(meshes.length).toBeLessThanOrEqual(12)
@@ -159,6 +160,240 @@ describe('buildWarden', () => {
     }
 
     // Idempotent second dispose does not double-dispose.
+    body.dispose()
+    for (const spy of spies) {
+      expect(spy).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('adds one rune band per anchor parented under its named part in at most 2 extra meshes', () => {
+    const body = buildWarden(42)
+    body.group.updateMatrixWorld(true)
+
+    const bandNodes: THREE.Object3D[] = []
+    body.group.traverse((obj) => {
+      if (typeof obj.userData.bandIndex === 'number') {
+        bandNodes.push(obj)
+      }
+    })
+    expect(bandNodes).toHaveLength(body.anchors.bands.length)
+
+    for (let i = 0; i < body.anchors.bands.length; i++) {
+      const anchor = body.anchors.bands[i]
+      const node = bandNodes.find((n) => n.userData.bandIndex === i)
+      expect(node).toBeDefined()
+      const expectedParent = body.parts[anchor.part as keyof WardenParts]
+      expect(node!.parent).toBe(expectedParent)
+    }
+
+    const nonPrismMeshes = collectMeshes(body.group).filter((m) => !m.name.endsWith('-mesh'))
+    const bandMeshes = nonPrismMeshes.filter((m) => m.name.startsWith('rune-band'))
+    expect(bandMeshes.length).toBeGreaterThanOrEqual(1)
+    expect(bandMeshes.length).toBeLessThanOrEqual(2)
+
+    // Bands follow part rotations when update() animates the limbs.
+    const armBand = bandNodes.find((n) => n.parent === body.parts.armL)!
+    const beforePos = new THREE.Vector3().setFromMatrixPosition(armBand.matrixWorld)
+    body.update(1.2, false)
+    body.group.updateMatrixWorld(true)
+    const afterPos = new THREE.Vector3().setFromMatrixPosition(armBand.matrixWorld)
+    expect(afterPos.distanceTo(beforePos)).toBeGreaterThan(1e-4)
+
+    body.dispose()
+  })
+
+  it('assigns deterministic band texts in order for the same seed and distinct texts across band indices', () => {
+    const a = buildWarden(12345)
+    const b = buildWarden(12345)
+
+    const textsOf = (root: THREE.Object3D): string[] => {
+      const rows: { idx: number; text: string }[] = []
+      root.traverse((obj) => {
+        if (typeof obj.userData.bandIndex === 'number') {
+          rows.push({ idx: obj.userData.bandIndex as number, text: obj.userData.bandText as string })
+        }
+      })
+      rows.sort((x, y) => x.idx - y.idx)
+      return rows.map((r) => r.text)
+    }
+
+    const textsA = textsOf(a.group)
+    const textsB = textsOf(b.group)
+
+    expect(textsA).toEqual(textsB)
+    expect(textsA).toEqual(a.anchors.bands.map((_, i) => inscriptionFor(12345, i)))
+    expect(new Set(textsA).size).toBeGreaterThan(1)
+
+    a.dispose()
+    b.dispose()
+  })
+
+  it('maps the chest lens UVs to the portrait crop rectangle and provides a warm golden fallback texture', () => {
+    const body = buildWarden(777)
+    const lensMesh = body.parts.torso.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'chest-lens',
+    )!
+    expect(lensMesh).toBeDefined()
+
+    const uvAttr = lensMesh.geometry.getAttribute('uv') as THREE.BufferAttribute
+    let minU = Infinity
+    let maxU = -Infinity
+    let minV = Infinity
+    let maxV = -Infinity
+    for (let i = 0; i < uvAttr.count; i++) {
+      const u = uvAttr.getX(i)
+      const v = uvAttr.getY(i)
+      if (u < minU) minU = u
+      if (u > maxU) maxU = u
+      if (v < minV) minV = v
+      if (v > maxV) maxV = v
+    }
+
+    const [x0, y0, x1, y1] = WARDEN.lensCrop
+    expect(minU).toBeCloseTo(x0, 5)
+    expect(maxU).toBeCloseTo(x1, 5)
+    expect(minV).toBeCloseTo(1 - y1, 5)
+    expect(maxV).toBeCloseTo(1 - y0, 5)
+
+    const lensMat = lensMesh.material as THREE.MeshStandardMaterial
+    expect(lensMat.map).toBeInstanceOf(THREE.DataTexture)
+    const img = lensMat.map!.image as { data: Uint8Array; width: number; height: number }
+    const midIdx = (Math.floor(img.height / 2) * img.width + Math.floor(img.width / 2)) * 4
+    expect(img.data[midIdx]).toBeGreaterThanOrEqual(img.data[midIdx + 1])
+    expect(img.data[midIdx + 1]).toBeGreaterThan(img.data[midIdx + 2])
+
+    body.dispose()
+  })
+
+  it('changes crack and glow uniforms/material values via setCrackWidth and flare, and flare(0) restores rest', () => {
+    const body = buildWarden(888)
+    const lensMesh = body.parts.torso.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'chest-lens',
+    )!
+    const crackMesh = body.parts.torso.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'chest-lens-cracks',
+    )!
+    const glowSprite = body.parts.torso.children.find(
+      (c): c is THREE.Sprite => c instanceof THREE.Sprite && c.name === 'chest-lens-glow',
+    )!
+
+    expect(lensMesh).toBeDefined()
+    expect(crackMesh).toBeDefined()
+    expect(glowSprite).toBeDefined()
+
+    const lensMat = lensMesh.material as THREE.MeshStandardMaterial
+    const crackMat = crackMesh.material as THREE.MeshStandardMaterial
+    const crackUniforms = crackMat.userData.uniforms as {
+      uCrackWidth: { value: number }
+      uCrackGlow: { value: number }
+    }
+    const glowMat = glowSprite.material
+
+    const restEmissive = lensMat.emissiveIntensity
+    const restCrackWidth = crackUniforms.uCrackWidth.value
+    const restCrackGlow = crackUniforms.uCrackGlow.value
+    const restGlowOpacity = glowMat.opacity
+    const restGlowVisible = glowSprite.visible
+
+    expect(restEmissive).toBeGreaterThan(0)
+    expect(restEmissive).toBeLessThan(0.9)
+    expect(restGlowVisible).toBe(false)
+    expect(restGlowOpacity).toBe(0)
+
+    body.lens.setCrackWidth(2.4)
+    expect(crackUniforms.uCrackWidth.value).toBeCloseTo(2.4, 5)
+    body.lens.setCrackWidth(1)
+    expect(crackUniforms.uCrackWidth.value).toBeCloseTo(restCrackWidth, 5)
+
+    body.lens.flare(1.0)
+    expect(lensMat.emissiveIntensity).toBeGreaterThan(restEmissive)
+    expect(lensMat.emissiveIntensity).toBeGreaterThanOrEqual(0.9)
+    expect(crackUniforms.uCrackGlow.value).toBeGreaterThan(restCrackGlow)
+    expect(glowSprite.visible).toBe(true)
+    expect(glowMat.opacity).toBeGreaterThan(0)
+
+    body.lens.flare(0)
+    expect(lensMat.emissiveIntensity).toBeCloseTo(restEmissive, 5)
+    expect(crackUniforms.uCrackGlow.value).toBeCloseTo(restCrackGlow, 5)
+    expect(glowSprite.visible).toBe(restGlowVisible)
+    expect(glowMat.opacity).toBeCloseTo(restGlowOpacity, 5)
+
+    body.dispose()
+  })
+
+  it('holds band glow constant under reduced motion and reports no pulse animation', () => {
+    const body = buildWarden(515)
+    const bandMesh = collectMeshes(body.group).find((m) => m.name === 'rune-bands')!
+    expect(bandMesh).toBeDefined()
+
+    const bandUniforms = (bandMesh.material as THREE.MeshStandardMaterial).userData.uniforms as {
+      uGlowMid: { value: number }
+      uGlowAmp: { value: number }
+      uPulsePhase: { value: number }
+    }
+    const expectedMid = (WARDEN.bandGlow[0] + WARDEN.bandGlow[1]) * 0.5
+    expect(bandUniforms.uGlowMid.value).toBeCloseTo(expectedMid, 5)
+    expect(bandUniforms.uGlowAmp.value).toBe(0)
+
+    const initialPhase = bandUniforms.uPulsePhase.value
+    expect(body.update(0.75, true)).toBe(false)
+    expect(body.update(2.5, true)).toBe(false)
+    expect(bandUniforms.uGlowAmp.value).toBe(0)
+    expect(bandUniforms.uGlowMid.value).toBeCloseTo(expectedMid, 5)
+    expect(bandUniforms.uPulsePhase.value).toBe(initialPhase)
+
+    expect(body.update(1.5, false)).toBe(true)
+    expect(bandUniforms.uGlowAmp.value).toBeGreaterThan(0)
+    expect(bandUniforms.uPulsePhase.value).not.toBe(initialPhase)
+
+    expect(body.update(3.0, true)).toBe(false)
+    expect(bandUniforms.uGlowAmp.value).toBe(0)
+
+    body.dispose()
+  })
+
+  it('disposes band, lens, crack, and glow geometries, materials, and textures on dispose()', () => {
+    const body = buildWarden(999)
+    const bandMesh = collectMeshes(body.group).find((m) => m.name === 'rune-bands')!
+    const lensMesh = body.parts.torso.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'chest-lens',
+    )!
+    const crackMesh = body.parts.torso.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'chest-lens-cracks',
+    )!
+    const glowSprite = body.parts.torso.children.find(
+      (c): c is THREE.Sprite => c instanceof THREE.Sprite && c.name === 'chest-lens-glow',
+    )!
+
+    const bandMat = bandMesh.material as THREE.MeshStandardMaterial
+    const lensMat = lensMesh.material as THREE.MeshStandardMaterial
+    const crackMat = crackMesh.material as THREE.MeshStandardMaterial
+    const glowMat = glowSprite.material
+
+    const bandTex = (bandMat.userData.uniforms as { uRuneTex: { value: THREE.Texture } }).uRuneTex.value
+    const crackTex = (crackMat.userData.uniforms as { uCrackTex: { value: THREE.Texture } }).uCrackTex.value
+    const lensTex = lensMat.map!
+    const glowTex = glowMat.map!
+
+    const spies = [
+      vi.spyOn(bandMesh.geometry, 'dispose'),
+      vi.spyOn(lensMesh.geometry, 'dispose'),
+      vi.spyOn(crackMesh.geometry, 'dispose'),
+      vi.spyOn(bandMat, 'dispose'),
+      vi.spyOn(lensMat, 'dispose'),
+      vi.spyOn(crackMat, 'dispose'),
+      vi.spyOn(glowMat, 'dispose'),
+      vi.spyOn(bandTex, 'dispose'),
+      vi.spyOn(crackTex, 'dispose'),
+      vi.spyOn(lensTex, 'dispose'),
+      vi.spyOn(glowTex, 'dispose'),
+    ]
+
+    body.dispose()
+    for (const spy of spies) {
+      expect(spy).toHaveBeenCalledTimes(1)
+    }
+
     body.dispose()
     for (const spy of spies) {
       expect(spy).toHaveBeenCalledTimes(1)

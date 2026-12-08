@@ -1,10 +1,15 @@
 // The Tessellated Warden: code-built 3D basalt column figure in the silhouette
-// of its portrait, with joint pivots, chest lens socket, rune band anchors, and slow idle sway.
+// of its portrait, with joint pivots, gold-veined Archive rune bands, cracked chest
+// meadow lens, and slow idle sway.
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { artUrl } from '../../art'
 import map3dData from '../../data/map-3d.json'
+import { inscriptionFor, runeMask } from '../plan/runes'
 import { seeded } from '../plan/seeded'
 import { makeBasaltMaterial } from './doorways'
+
+export type Vec3Tuple = [number, number, number]
 
 export interface WardenConfig {
   height: number
@@ -40,6 +45,35 @@ export interface WardenConfig {
   swayPeriod: number
   bobAmp: number
   turnSpeed: number
+  bandHeight: number
+  bandRadiusOffset: number
+  bandThickness: number
+  bandTexture: [number, number]
+  bandStroke: number
+  bandMetalColor: Vec3Tuple
+  bandMetalness: number
+  bandRoughness: number
+  bandRuneColor: Vec3Tuple
+  bandGlow: [number, number]
+  bandPulsePeriod: number
+  bandPulseStagger: number
+  lensRadiusScale: number
+  lensBulge: number
+  lensDepthOffset: number
+  lensCrop: [number, number, number, number]
+  lensFallbackSky: Vec3Tuple
+  lensFallbackMeadow: Vec3Tuple
+  lensRestGlow: number
+  lensFlareGlow: number
+  lensEmissiveColor: Vec3Tuple
+  lensCrackColor: Vec3Tuple
+  lensCrackGlow: number
+  lensCrackFlareGlow: number
+  lensSheenStrength: number
+  lensCrackTextureSize: number
+  lensGlowColor: Vec3Tuple
+  lensGlowOpacity: number
+  lensGlowScale: number
 }
 
 export const WARDEN = map3dData.warden as unknown as WardenConfig
@@ -69,6 +103,15 @@ export interface WardenBandAnchor {
   radius: number
 }
 
+export interface WardenLensHandle {
+  setCrackWidth(scale: number): void
+  flare(strength: number): void
+}
+
+export interface WardenOptions {
+  onLoad?: () => void
+}
+
 export interface WardenBody {
   group: THREE.Group
   parts: WardenParts
@@ -76,13 +119,33 @@ export interface WardenBody {
     lens: WardenLensAnchor
     bands: WardenBandAnchor[]
   }
-  update(nowSec: number, reducedMotion: boolean): void
+  lens: WardenLensHandle
+  update(nowSec: number, reducedMotion: boolean): boolean
   dispose(): void
 }
 
 const HEX_SIDES = 6
 const UP = new THREE.Vector3(0, 1, 0)
 const BASE_REF_HEIGHT = 2.6
+const BAND_RADIAL_SEGMENTS = 32
+const LENS_RADIAL_SEGMENTS = 32
+const LENS_RING_SEGMENTS = 6
+const FALLBACK_TEX_SIZE = 64
+const GLOW_TEX_SIZE = 64
+const CRACK_Z_OFFSET = 0.004
+const GLOW_Z_OFFSET = 0.025
+const RUNE_GROOVE_THRESHOLD = 0.45
+const RUNE_CORE_THRESHOLD = RUNE_GROOVE_THRESHOLD * 0.4
+
+function linearColor(rgb: readonly [number, number, number]): THREE.Color {
+  return new THREE.Color(rgb[0], rgb[1], rgb[2])
+}
+
+function linearChannelToSrgbByte(c: number): number {
+  const clamped = Math.max(0, Math.min(1, c))
+  const srgb = clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055
+  return Math.max(0, Math.min(255, Math.round(srgb * 255)))
+}
 
 function lerpRange(range: readonly [number, number], t: number): number {
   return range[0] + (range[1] - range[0]) * t
@@ -335,19 +398,756 @@ function addBundle(
   }
 }
 
+/** Build one non-indexed cylindrical strap ring centered at (0, 0, 0) along +Y, bound to `bandIndex`. */
+function makeBandRingGeometry(
+  innerR: number,
+  outerR: number,
+  height: number,
+  bandIndex: number,
+  heightFrac: number,
+): THREE.BufferGeometry {
+  const halfH = height * 0.5
+  const segs = BAND_RADIAL_SEGMENTS
+  const pos: number[] = []
+  const norm: number[] = []
+  const uvs: number[] = []
+
+  const pushTri = (
+    ax: number, ay: number, az: number, anx: number, any: number, anz: number, au: number, av: number,
+    bx: number, by: number, bz: number, bnx: number, bny: number, bnz: number, bu: number, bv: number,
+    cx: number, cy: number, cz: number, cnx: number, cny: number, cnz: number, cu: number, cv: number,
+  ) => {
+    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz)
+    norm.push(anx, any, anz, bnx, bny, bnz, cnx, cny, cnz)
+    uvs.push(au, av, bu, bv, cu, cv)
+  }
+
+  for (let s = 0; s < segs; s++) {
+    const u0 = s / segs
+    const u1 = (s + 1) / segs
+    const a0 = -Math.PI + u0 * Math.PI * 2
+    const a1 = -Math.PI + u1 * Math.PI * 2
+    const s0 = Math.sin(a0)
+    const c0 = Math.cos(a0)
+    const s1 = Math.sin(a1)
+    const c1 = Math.cos(a1)
+
+    const ox0 = s0 * outerR
+    const oz0 = c0 * outerR
+    const ox1 = s1 * outerR
+    const oz1 = c1 * outerR
+    const ix0 = s0 * innerR
+    const iz0 = c0 * innerR
+    const ix1 = s1 * innerR
+    const iz1 = c1 * innerR
+
+    // Outer face: rune inscription UV with v = 0 at top (+halfH), 1 at bottom (-halfH).
+    pushTri(
+      ox0, halfH, oz0, s0, 0, c0, u0, 0,
+      ox0, -halfH, oz0, s0, 0, c0, u0, 1,
+      ox1, halfH, oz1, s1, 0, c1, u1, 0,
+    )
+    pushTri(
+      ox0, -halfH, oz0, s0, 0, c0, u0, 1,
+      ox1, -halfH, oz1, s1, 0, c1, u1, 1,
+      ox1, halfH, oz1, s1, 0, c1, u1, 0,
+    )
+
+    // Inner face, top rim, and bottom rim: bare bronze-gold metal (negative v).
+    pushTri(
+      ix0, halfH, iz0, -s0, 0, -c0, 0, -1,
+      ix1, halfH, iz1, -s1, 0, -c1, 0, -1,
+      ix0, -halfH, iz0, -s0, 0, -c0, 0, -1,
+    )
+    pushTri(
+      ix0, -halfH, iz0, -s0, 0, -c0, 0, -1,
+      ix1, halfH, iz1, -s1, 0, -c1, 0, -1,
+      ix1, -halfH, iz1, -s1, 0, -c1, 0, -1,
+    )
+
+    pushTri(
+      ix0, halfH, iz0, 0, 1, 0, 0, -1,
+      ox0, halfH, oz0, 0, 1, 0, 0, -1,
+      ox1, halfH, oz1, 0, 1, 0, 0, -1,
+    )
+    pushTri(
+      ix0, halfH, iz0, 0, 1, 0, 0, -1,
+      ox1, halfH, oz1, 0, 1, 0, 0, -1,
+      ix1, halfH, iz1, 0, 1, 0, 0, -1,
+    )
+
+    pushTri(
+      ix0, -halfH, iz0, 0, -1, 0, 0, -1,
+      ox1, -halfH, oz1, 0, -1, 0, 0, -1,
+      ox0, -halfH, oz0, 0, -1, 0, 0, -1,
+    )
+    pushTri(
+      ix0, -halfH, iz0, 0, -1, 0, 0, -1,
+      ix1, -halfH, iz1, 0, -1, 0, 0, -1,
+      ox1, -halfH, oz1, 0, -1, 0, 0, -1,
+    )
+  }
+
+  const vertCount = pos.length / 3
+  const skinIndices = new Uint16Array(vertCount * 4)
+  const skinWeights = new Float32Array(vertCount * 4)
+  const bandAttr = new Float32Array(vertCount * 2)
+  for (let i = 0; i < vertCount; i++) {
+    skinIndices[i * 4] = bandIndex
+    skinWeights[i * 4] = 1
+    bandAttr[i * 2] = bandIndex
+    bandAttr[i * 2 + 1] = heightFrac
+  }
+
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3))
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geom.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4))
+  geom.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4))
+  geom.setAttribute('aBand', new THREE.Float32BufferAttribute(bandAttr, 2))
+  return geom
+}
+
+interface BandUniforms {
+  uRuneTex: THREE.IUniform<THREE.DataTexture>
+  uRuneColor: THREE.IUniform<THREE.Vector3>
+  uGlowMid: THREE.IUniform<number>
+  uGlowAmp: THREE.IUniform<number>
+  uPulsePhase: THREE.IUniform<number>
+  uPulseStagger: THREE.IUniform<number>
+  uRowHeight: THREE.IUniform<number>
+  uAtlasHeight: THREE.IUniform<number>
+}
+
+/** Build one skinned mesh for all Archive rune bands, with one Bone parented under each band's part. */
+function buildRuneBands(
+  seed: number,
+  cfg: WardenConfig,
+  group: THREE.Group,
+  parts: WardenParts,
+  bands: readonly WardenBandAnchor[],
+  geometries: THREE.BufferGeometry[],
+  materials: THREE.Material[],
+  textures: THREE.Texture[],
+): { bandUniforms: BandUniforms; skeleton: THREE.Skeleton } {
+  const bandTexts = bands.map((_, i) => inscriptionFor(seed, i))
+  const [texW, rowH] = cfg.bandTexture
+  const rows = Math.max(1, bands.length)
+  let atlasH = 1
+  while (atlasH < rows * rowH) atlasH *= 2
+
+  const atlasData = new Uint8Array(texW * atlasH)
+  atlasData.fill(255)
+  for (let i = 0; i < bands.length; i++) {
+    const mask = runeMask(bandTexts[i], texW, rowH, cfg.bandStroke)
+    atlasData.set(mask, i * rowH * texW)
+  }
+
+  const bandAtlasTex = new THREE.DataTexture(atlasData, texW, atlasH, THREE.RedFormat, THREE.UnsignedByteType)
+  bandAtlasTex.minFilter = THREE.LinearFilter
+  bandAtlasTex.magFilter = THREE.LinearFilter
+  bandAtlasTex.generateMipmaps = false
+  bandAtlasTex.wrapS = THREE.ClampToEdgeWrapping
+  bandAtlasTex.wrapT = THREE.ClampToEdgeWrapping
+  bandAtlasTex.flipY = false
+  bandAtlasTex.needsUpdate = true
+  textures.push(bandAtlasTex)
+
+  const bones: THREE.Bone[] = []
+  const axisDir = new THREE.Vector3()
+  for (let i = 0; i < bands.length; i++) {
+    const anchor = bands[i]
+    const bone = new THREE.Bone()
+    bone.name = `rune-band-${i}`
+    bone.position.copy(anchor.position)
+    axisDir.copy(anchor.axis)
+    if (axisDir.lengthSq() < 1e-8) {
+      axisDir.copy(UP)
+    } else {
+      axisDir.normalize()
+    }
+    bone.quaternion.setFromUnitVectors(UP, axisDir)
+    bone.userData.bandIndex = i
+    bone.userData.bandText = bandTexts[i]
+    const partObj = parts[anchor.part as keyof WardenParts]
+    partObj.add(bone)
+    bones.push(bone)
+  }
+
+  group.updateMatrixWorld(true)
+  const boneWorldPos = new THREE.Vector3()
+  const boneYs: number[] = []
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const bone of bones) {
+    boneWorldPos.setFromMatrixPosition(bone.matrixWorld)
+    boneYs.push(boneWorldPos.y)
+    if (boneWorldPos.y < minY) minY = boneWorldPos.y
+    if (boneWorldPos.y > maxY) maxY = boneWorldPos.y
+  }
+  const ySpan = maxY - minY
+
+  const ringGeos: THREE.BufferGeometry[] = []
+  for (let i = 0; i < bands.length; i++) {
+    const anchor = bands[i]
+    const heightFrac = ySpan > 1e-5 ? (boneYs[i] - minY) / ySpan : 0
+    const innerR = anchor.radius + cfg.bandRadiusOffset
+    const outerR = innerR + cfg.bandThickness
+    const ringGeom = makeBandRingGeometry(innerR, outerR, cfg.bandHeight, i, heightFrac)
+    ringGeom.applyMatrix4(bones[i].matrixWorld)
+    ringGeos.push(ringGeom)
+  }
+
+  const mergedBands = mergeGeometries(ringGeos, false)
+  for (const g of ringGeos) g.dispose()
+  if (!mergedBands) {
+    throw new Error('Failed to merge Warden rune bands')
+  }
+  mergedBands.computeBoundingBox()
+  mergedBands.computeBoundingSphere()
+  geometries.push(mergedBands)
+
+  const midGlow = (cfg.bandGlow[0] + cfg.bandGlow[1]) * 0.5
+  const bandUniforms: BandUniforms = {
+    uRuneTex: { value: bandAtlasTex },
+    uRuneColor: { value: new THREE.Vector3(cfg.bandRuneColor[0], cfg.bandRuneColor[1], cfg.bandRuneColor[2]) },
+    uGlowMid: { value: midGlow },
+    uGlowAmp: { value: 0 },
+    uPulsePhase: { value: 0 },
+    uPulseStagger: { value: cfg.bandPulseStagger },
+    uRowHeight: { value: rowH },
+    uAtlasHeight: { value: atlasH },
+  }
+
+  const bandMat = new THREE.MeshStandardMaterial({
+    color: linearColor(cfg.bandMetalColor),
+    metalness: cfg.bandMetalness,
+    roughness: cfg.bandRoughness,
+  })
+  bandMat.userData.uniforms = bandUniforms
+  bandMat.customProgramCacheKey = () => 'warden-rune-band-v1'
+  bandMat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, bandUniforms)
+    shader.vertexShader =
+      /* glsl */ `attribute vec2 aBand;
+varying vec2 vBandUv;
+varying vec2 vBandMeta;
+` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        /* glsl */ `#include <begin_vertex>
+  vBandUv = uv;
+  vBandMeta = aBand;
+`,
+      )
+    shader.fragmentShader =
+      /* glsl */ `uniform sampler2D uRuneTex;
+uniform vec3 uRuneColor;
+uniform float uGlowMid;
+uniform float uGlowAmp;
+uniform float uPulsePhase;
+uniform float uPulseStagger;
+uniform float uRowHeight;
+uniform float uAtlasHeight;
+varying vec2 vBandUv;
+varying vec2 vBandMeta;
+` +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          /* glsl */ `#include <color_fragment>
+  float vLocal = vBandUv.y;
+  float bandRuneCore = 0.0;
+  if (vLocal >= 0.0) {
+    float bandIdx = floor(vBandMeta.x + 0.5);
+    float padV = 0.5 / uRowHeight;
+    float clampedV = clamp(vLocal, padV, 1.0 - padV);
+    float atlasV = (bandIdx * uRowHeight + clampedV * uRowHeight) / uAtlasHeight;
+    float runeDist = texture2D(uRuneTex, vec2(clamp(vBandUv.x, 0.0, 1.0), atlasV)).r;
+    float runeFw = max(fwidth(runeDist), 1e-4);
+    float grooveEdge0 = max(0.0, ${RUNE_GROOVE_THRESHOLD.toFixed(2)} - runeFw);
+    float grooveEdge1 = max(grooveEdge0 + 1e-4, min(1.0, ${RUNE_GROOVE_THRESHOLD.toFixed(2)} + runeFw));
+    float runeGroove = 1.0 - smoothstep(grooveEdge0, grooveEdge1, runeDist);
+    float coreEdge0 = max(0.0, ${RUNE_CORE_THRESHOLD.toFixed(2)} - runeFw);
+    float coreEdge1 = max(coreEdge0 + 1e-4, min(1.0, ${RUNE_CORE_THRESHOLD.toFixed(2)} + runeFw));
+    bandRuneCore = 1.0 - smoothstep(coreEdge0, coreEdge1, runeDist);
+    diffuseColor.rgb *= mix(1.0, 0.28, runeGroove);
+    diffuseColor.rgb = mix(diffuseColor.rgb, uRuneColor * 0.65, bandRuneCore);
+  }
+`,
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          /* glsl */ `#include <emissivemap_fragment>
+  float bandGlow = uGlowMid + uGlowAmp * sin(uPulsePhase - vBandMeta.y * uPulseStagger);
+  totalEmissiveRadiance += uRuneColor * bandGlow * bandRuneCore;
+`,
+        )
+  }
+  materials.push(bandMat)
+
+  const skeleton = new THREE.Skeleton(bones)
+  const bandMesh = new THREE.SkinnedMesh(mergedBands, bandMat)
+  bandMesh.name = 'rune-bands'
+  bandMesh.castShadow = false
+  bandMesh.receiveShadow = true
+  bandMesh.frustumCulled = false
+  group.add(bandMesh)
+  bandMesh.bind(skeleton)
+
+  return { bandUniforms, skeleton }
+}
+
+/** Build a slightly convex circular disc facing +Z with UVs mapped into `[uMin, vMin, uMax, vMax]`. */
+function makeConvexDiscGeometry(
+  radius: number,
+  bulge: number,
+  uvRect: readonly [number, number, number, number],
+): THREE.BufferGeometry {
+  const [uMin, vMin, uMax, vMax] = uvRect
+  const uMid = (uMin + uMax) * 0.5
+  const vMid = (vMin + vMax) * 0.5
+  const uSpan = (uMax - uMin) * 0.5
+  const vSpan = (vMax - vMin) * 0.5
+
+  const pos: number[] = []
+  const uvs: number[] = []
+
+  const pushVert = (nx: number, ny: number, frac: number) => {
+    const z = bulge * (1 - frac * frac)
+    pos.push(nx * radius, ny * radius, z)
+    uvs.push(uMid + nx * uSpan, vMid + ny * vSpan)
+  }
+
+  for (let r = 0; r < LENS_RING_SEGMENTS; r++) {
+    const f0 = r / LENS_RING_SEGMENTS
+    const f1 = (r + 1) / LENS_RING_SEGMENTS
+    for (let s = 0; s < LENS_RADIAL_SEGMENTS; s++) {
+      const a0 = (s / LENS_RADIAL_SEGMENTS) * Math.PI * 2
+      const a1 = ((s + 1) / LENS_RADIAL_SEGMENTS) * Math.PI * 2
+      const c0 = Math.cos(a0)
+      const s0 = Math.sin(a0)
+      const c1 = Math.cos(a1)
+      const s1 = Math.sin(a1)
+
+      if (r === 0) {
+        pushVert(0, 0, 0)
+        pushVert(c0 * f1, s0 * f1, f1)
+        pushVert(c1 * f1, s1 * f1, f1)
+      } else {
+        pushVert(c0 * f0, s0 * f0, f0)
+        pushVert(c0 * f1, s0 * f1, f1)
+        pushVert(c1 * f1, s1 * f1, f1)
+
+        pushVert(c0 * f0, s0 * f0, f0)
+        pushVert(c1 * f1, s1 * f1, f1)
+        pushVert(c1 * f0, s1 * f0, f0)
+      }
+    }
+  }
+
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+  geom.computeVertexNormals()
+  geom.computeBoundingBox()
+  geom.computeBoundingSphere()
+  return geom
+}
+
+/** Build a warm golden gradient fallback texture spanning the lens UV crop until the portrait loads. */
+function makeFallbackLensTexture(
+  sky: Vec3Tuple,
+  meadow: Vec3Tuple,
+  crop: readonly [number, number, number, number],
+): THREE.DataTexture {
+  const size = FALLBACK_TEX_SIZE
+  const data = new Uint8Array(size * size * 4)
+  const vMin = 1 - crop[3]
+  const vMax = 1 - crop[1]
+  const uCenter = (crop[0] + crop[2]) * 0.5
+  const uHalf = Math.max(1e-4, (crop[2] - crop[0]) * 0.5)
+  const vSpan = Math.max(1e-4, vMax - vMin)
+
+  for (let row = 0; row < size; row++) {
+    // flipY = true: row 0 is v = 0 (bottom), row size - 1 is v = 1 (top).
+    const v = row / (size - 1)
+    const t = Math.max(0, Math.min(1, (v - vMin) / vSpan))
+    const grad = t * t * (3 - 2 * t)
+    for (let col = 0; col < size; col++) {
+      const u = col / (size - 1)
+      const dx = (u - uCenter) / uHalf
+      const dy = (t - 0.55) * 2
+      const sunGlow = Math.max(0, 1 - Math.hypot(dx, dy)) * 0.14
+      const r = meadow[0] + (sky[0] - meadow[0]) * grad + sunGlow
+      const g = meadow[1] + (sky[1] - meadow[1]) * grad + sunGlow * 0.85
+      const b = meadow[2] + (sky[2] - meadow[2]) * grad + sunGlow * 0.45
+      const idx = (row * size + col) * 4
+      data[idx] = linearChannelToSrgbByte(r)
+      data[idx + 1] = linearChannelToSrgbByte(g)
+      data[idx + 2] = linearChannelToSrgbByte(b)
+      data[idx + 3] = 255
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.flipY = true
+  tex.needsUpdate = true
+  return tex
+}
+
+/** Draw seeded radial fractures and concentric arcs from an off-centre impact point once per body. */
+function makeCrackTexture(seed: number, size: number): THREE.Texture {
+  if (typeof document === 'undefined') {
+    const tex = new THREE.Texture()
+    tex.colorSpace = THREE.NoColorSpace
+    return tex
+  }
+
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (!ctx) {
+    const tex = new THREE.Texture()
+    tex.colorSpace = THREE.NoColorSpace
+    return tex
+  }
+
+  const rnd = seeded((seed ^ 0x51f2c9a3) >>> 0)
+  const impactAngle = rnd() * Math.PI * 2
+  const impactDist = size * (0.14 + rnd() * 0.12)
+  const ix = size * 0.5 + Math.cos(impactAngle) * impactDist
+  const iy = size * 0.5 + Math.sin(impactAngle) * impactDist
+
+  const rays: [number, number][][] = []
+  const rayCount = 8 + Math.floor(rnd() * 4)
+  for (let i = 0; i < rayCount; i++) {
+    const baseAngle = (i / rayCount) * Math.PI * 2 + (rnd() - 0.5) * 0.35
+    const segs = 3 + Math.floor(rnd() * 2)
+    const maxLen = size * (0.38 + rnd() * 0.24)
+    const pts: [number, number][] = [[ix, iy]]
+    let angle = baseAngle
+    for (let s = 1; s <= segs; s++) {
+      angle += (rnd() - 0.5) * 0.36
+      const r = (s / segs) * maxLen
+      const px = pts[s - 1][0] + Math.cos(angle) * (r / segs)
+      const py = pts[s - 1][1] + Math.sin(angle) * (r / segs)
+      pts.push([px, py])
+      if (s === 1 && rnd() < 0.45) {
+        const branchAngle = angle + (rnd() < 0.5 ? -1 : 1) * (0.45 + rnd() * 0.35)
+        const branchLen = size * (0.12 + rnd() * 0.12)
+        rays.push([
+          [px, py],
+          [px + Math.cos(branchAngle) * branchLen, py + Math.sin(branchAngle) * branchLen],
+        ])
+      }
+    }
+    rays.push(pts)
+  }
+
+  const arcs: { radius: number; start: number; end: number }[] = []
+  const arcCount = 2 + Math.floor(rnd() * 2)
+  for (let i = 0; i < arcCount; i++) {
+    const radius = size * (0.12 + i * 0.1 + rnd() * 0.04)
+    const start = rnd() * Math.PI * 2
+    const span = 0.65 + rnd() * 0.9
+    arcs.push({ radius, start, end: start + span })
+  }
+
+  ctx.fillStyle = '#000000'
+  ctx.fillRect(0, 0, size, size)
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+
+  const passes: [number, string][] = [
+    [Math.max(2, size * 0.042), '#262626'],
+    [Math.max(1.5, size * 0.025), '#4d4d4d'],
+    [Math.max(1, size * 0.014), '#8c8c8c'],
+    [Math.max(0.8, size * 0.007), '#ffffff'],
+  ]
+
+  for (const [width, stroke] of passes) {
+    ctx.lineWidth = width
+    ctx.strokeStyle = stroke
+    for (const pts of rays) {
+      ctx.beginPath()
+      ctx.moveTo(pts[0][0], pts[0][1])
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i][0], pts[i][1])
+      }
+      ctx.stroke()
+    }
+    for (const arc of arcs) {
+      ctx.beginPath()
+      ctx.arc(ix, iy, arc.radius, arc.start, arc.end)
+      ctx.stroke()
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.NoColorSpace
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.needsUpdate = true
+  return tex
+}
+
+/** Build a soft radial glow texture for the chest lens flare sprite. */
+function makeGlowSpriteTexture(): THREE.DataTexture {
+  const size = GLOW_TEX_SIZE
+  const data = new Uint8Array(size * size * 4)
+  const half = (size - 1) * 0.5
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dist = Math.hypot(x - half, y - half) / Math.max(1, half)
+      const falloff = dist >= 1 ? 0 : Math.pow(1 - dist, 2.2)
+      const idx = (y * size + x) * 4
+      data[idx] = 255
+      data[idx + 1] = 255
+      data[idx + 2] = 255
+      data[idx + 3] = Math.round(falloff * 255)
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.needsUpdate = true
+  return tex
+}
+
+interface ChestLensResult {
+  lens: WardenLensHandle
+  disposePortrait: () => void
+}
+
+function buildChestLens(
+  seed: number,
+  cfg: WardenConfig,
+  torso: THREE.Object3D,
+  socketLocalY: number,
+  socketZ: number,
+  geometries: THREE.BufferGeometry[],
+  materials: THREE.Material[],
+  textures: THREE.Texture[],
+  isDisposed: () => boolean,
+  onLoad?: () => void,
+): ChestLensResult {
+  const lensRadius = cfg.socketRadius * cfg.lensRadiusScale
+  const [x0, y0, x1, y1] = cfg.lensCrop
+  const lensUvRect: [number, number, number, number] = [x0, 1 - y1, x1, 1 - y0]
+  const lensGeom = makeConvexDiscGeometry(lensRadius, cfg.lensBulge, lensUvRect)
+  geometries.push(lensGeom)
+
+  const fallbackTex = makeFallbackLensTexture(cfg.lensFallbackSky, cfg.lensFallbackMeadow, cfg.lensCrop)
+  textures.push(fallbackTex)
+
+  const lensMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(1, 1, 1),
+    map: fallbackTex,
+    emissive: linearColor(cfg.lensEmissiveColor),
+    emissiveMap: fallbackTex,
+    emissiveIntensity: cfg.lensRestGlow,
+    roughness: 0.22,
+    metalness: 0.05,
+  })
+  materials.push(lensMat)
+
+  const lensZ = socketZ + cfg.lensDepthOffset
+  const lensMesh = new THREE.Mesh(lensGeom, lensMat)
+  lensMesh.name = 'chest-lens'
+  lensMesh.position.set(0, socketLocalY, lensZ)
+  lensMesh.castShadow = false
+  lensMesh.receiveShadow = true
+  torso.add(lensMesh)
+
+  const crackGeom = makeConvexDiscGeometry(lensRadius, cfg.lensBulge, [0, 0, 1, 1])
+  geometries.push(crackGeom)
+
+  const crackTex = makeCrackTexture(seed, cfg.lensCrackTextureSize)
+  textures.push(crackTex)
+
+  const crackUniforms = {
+    uCrackTex: { value: crackTex },
+    uCrackWidth: { value: 1 },
+    uCrackColor: { value: new THREE.Vector3(cfg.lensCrackColor[0], cfg.lensCrackColor[1], cfg.lensCrackColor[2]) },
+    uCrackGlow: { value: cfg.lensCrackGlow },
+    uSheenStrength: { value: cfg.lensSheenStrength },
+  }
+
+  const crackMat = new THREE.MeshStandardMaterial({
+    color: linearColor(cfg.lensCrackColor),
+    roughness: 0.14,
+    metalness: 0.12,
+    transparent: true,
+    depthWrite: false,
+  })
+  crackMat.userData.uniforms = crackUniforms
+  crackMat.customProgramCacheKey = () => 'warden-lens-cracks-v1'
+  crackMat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, crackUniforms)
+    shader.vertexShader =
+      /* glsl */ `varying vec2 vCrackUv;
+` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        /* glsl */ `#include <begin_vertex>
+  vCrackUv = uv;
+`,
+      )
+    shader.fragmentShader =
+      /* glsl */ `uniform sampler2D uCrackTex;
+uniform float uCrackWidth;
+uniform vec3 uCrackColor;
+uniform float uCrackGlow;
+uniform float uSheenStrength;
+varying vec2 vCrackUv;
+` +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          /* glsl */ `#include <color_fragment>
+  float crackField = texture2D(uCrackTex, vCrackUv).r;
+  float crackThresh = clamp(0.62 - (uCrackWidth - 1.0) * 0.24, 0.08, 0.92);
+  float crackMask = smoothstep(crackThresh - 0.12, crackThresh + 0.08, crackField);
+  float rimDist = clamp(length(vCrackUv - vec2(0.5)) * 2.0, 0.0, 1.0);
+  float sheen = pow(rimDist, 2.0) * uSheenStrength;
+  diffuseColor.rgb = uCrackColor;
+  diffuseColor.a *= clamp(max(crackMask * 0.92, sheen), 0.0, 1.0);
+`,
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          /* glsl */ `#include <emissivemap_fragment>
+  totalEmissiveRadiance += uCrackColor * uCrackGlow * crackMask;
+`,
+        )
+  }
+  materials.push(crackMat)
+
+  const crackMesh = new THREE.Mesh(crackGeom, crackMat)
+  crackMesh.name = 'chest-lens-cracks'
+  crackMesh.position.set(0, socketLocalY, lensZ + CRACK_Z_OFFSET)
+  crackMesh.castShadow = false
+  crackMesh.receiveShadow = false
+  crackMesh.userData.noGBuffer = true
+  torso.add(crackMesh)
+
+  const glowTex = makeGlowSpriteTexture()
+  textures.push(glowTex)
+
+  const glowMat = new THREE.SpriteMaterial({
+    map: glowTex,
+    color: linearColor(cfg.lensGlowColor),
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: true,
+  })
+  materials.push(glowMat)
+
+  const baseGlowScale = cfg.socketRadius * cfg.lensGlowScale
+  const glowSprite = new THREE.Sprite(glowMat)
+  glowSprite.name = 'chest-lens-glow'
+  glowSprite.position.set(0, socketLocalY, lensZ + cfg.lensBulge + GLOW_Z_OFFSET)
+  glowSprite.scale.set(baseGlowScale, baseGlowScale, 1)
+  glowSprite.visible = false
+  glowSprite.userData.noGBuffer = true
+  torso.add(glowSprite)
+
+  let portraitTex: THREE.Texture | null = null
+  const portraitUrl = artUrl('bosses', 'tessellated-warden')
+  if (portraitUrl && typeof document !== 'undefined') {
+    const loader = new THREE.TextureLoader()
+    const pendingTex = loader.load(
+      portraitUrl,
+      (loaded) => {
+        if (isDisposed()) {
+          loaded.dispose()
+          return
+        }
+        loaded.colorSpace = THREE.SRGBColorSpace
+        loaded.wrapS = THREE.ClampToEdgeWrapping
+        loaded.wrapT = THREE.ClampToEdgeWrapping
+        loaded.needsUpdate = true
+        portraitTex = loaded
+        lensMat.map = loaded
+        lensMat.emissiveMap = loaded
+        lensMat.needsUpdate = true
+        onLoad?.()
+      },
+      undefined,
+      () => {
+        if (isDisposed()) return
+        pendingTex.dispose()
+        if (portraitTex === pendingTex) portraitTex = null
+        onLoad?.()
+      },
+    )
+    portraitTex = pendingTex
+  }
+
+  const lens: WardenLensHandle = {
+    setCrackWidth(scale: number) {
+      if (isDisposed()) return
+      const clamped = Number.isFinite(scale) ? Math.max(0.1, scale) : 1
+      crackUniforms.uCrackWidth.value = clamped
+    },
+    flare(strength: number) {
+      if (isDisposed()) return
+      const s = Number.isFinite(strength) ? Math.max(0, strength) : 0
+      lensMat.emissiveIntensity = cfg.lensRestGlow + s * cfg.lensFlareGlow
+      crackUniforms.uCrackGlow.value = cfg.lensCrackGlow + s * cfg.lensCrackFlareGlow
+      if (s > 0) {
+        glowSprite.visible = true
+        glowMat.opacity = Math.min(1, s * cfg.lensGlowOpacity)
+        const sc = baseGlowScale * (0.85 + 0.3 * Math.min(2, s))
+        glowSprite.scale.set(sc, sc, 1)
+      } else {
+        glowSprite.visible = false
+        glowMat.opacity = 0
+        glowSprite.scale.set(baseGlowScale, baseGlowScale, 1)
+      }
+    },
+  }
+
+  return {
+    lens,
+    disposePortrait() {
+      if (portraitTex) {
+        portraitTex.dispose()
+        portraitTex = null
+      }
+    },
+  }
+}
+
 /**
  * Build the Tessellated Warden's 3D basalt column body deterministically from `seed`.
  * Feet rest on y = 0 of the returned group; the chest lens socket faces +Z.
  */
-export function buildWarden(seed: number, cfg: WardenConfig = WARDEN): WardenBody {
+export function buildWarden(seed: number, cfg: WardenConfig = WARDEN, opts?: WardenOptions): WardenBody {
   const rnd = seeded(seed >>> 0)
   const sY = cfg.height / BASE_REF_HEIGHT
   const geometries: THREE.BufferGeometry[] = []
+  const materials: THREE.Material[] = []
+  const textures: THREE.Texture[] = []
 
   const material = makeBasaltMaterial()
   material.vertexColors = true
   material.roughness = 0.86
   material.metalness = 0.05
+  materials.push(material)
 
   const group = new THREE.Group()
   group.name = 'warden'
@@ -791,13 +1591,44 @@ export function buildWarden(seed: number, cfg: WardenConfig = WARDEN): WardenBod
     bands,
   }
 
+  let disposed = false
+  const isDisposed = () => disposed
+
+  const { bandUniforms, skeleton } = buildRuneBands(
+    seed,
+    cfg,
+    group,
+    parts,
+    bands,
+    geometries,
+    materials,
+    textures,
+  )
+  const { lens, disposePortrait } = buildChestLens(
+    seed,
+    cfg,
+    torso,
+    socketLocalY,
+    socketZ,
+    geometries,
+    materials,
+    textures,
+    isDisposed,
+    opts?.onLoad,
+  )
+
   const baseTorsoY = torso.position.y
   const swayAmpRad = THREE.MathUtils.degToRad(cfg.swayAmpDeg)
   const omega = (Math.PI * 2) / Math.max(0.1, cfg.swayPeriod)
-  let disposed = false
+  const bandGlowAmp = (cfg.bandGlow[1] - cfg.bandGlow[0]) * 0.5
+  const bandOmega = (Math.PI * 2) / Math.max(0.1, cfg.bandPulsePeriod)
 
-  const update = (nowSec: number, reducedMotion: boolean): void => {
-    if (disposed || reducedMotion) return
+  const update = (nowSec: number, reducedMotion: boolean): boolean => {
+    if (disposed) return false
+    if (reducedMotion) {
+      bandUniforms.uGlowAmp.value = 0
+      return false
+    }
     const phase = nowSec * omega
     torso.rotation.z = Math.sin(phase) * swayAmpRad
     torso.rotation.y = Math.sin(phase * 0.5) * swayAmpRad * 0.55
@@ -807,6 +1638,9 @@ export function buildWarden(seed: number, cfg: WardenConfig = WARDEN): WardenBod
     armL.rotation.x = Math.sin(phase * 0.7) * swayAmpRad * 0.45
     armR.rotation.x = Math.sin(phase * 0.7 + 0.5) * swayAmpRad * 0.45
     head.rotation.y = -Math.sin(phase * 0.5) * swayAmpRad * 0.4
+    bandUniforms.uGlowAmp.value = bandGlowAmp
+    bandUniforms.uPulsePhase.value = nowSec * bandOmega
+    return true
   }
 
   const dispose = (): void => {
@@ -814,8 +1648,13 @@ export function buildWarden(seed: number, cfg: WardenConfig = WARDEN): WardenBod
     disposed = true
     for (const g of geometries) g.dispose()
     geometries.length = 0
-    material.dispose()
+    for (const m of materials) m.dispose()
+    materials.length = 0
+    for (const t of textures) t.dispose()
+    textures.length = 0
+    skeleton.dispose()
+    disposePortrait()
   }
 
-  return { group, parts, anchors, update, dispose }
+  return { group, parts, anchors, lens, update, dispose }
 }
