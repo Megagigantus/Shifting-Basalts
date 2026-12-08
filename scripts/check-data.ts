@@ -1536,6 +1536,9 @@ if (!extra.camera || typeof extra.camera !== 'object' || Array.isArray(extra.cam
       fail(`map-3d.json camera.${key}: must be a number >= 0`)
     }
   }
+  if (!isFiniteNum(c.portraitMarginSquares) || c.portraitMarginSquares < 0 || c.portraitMarginSquares > 2) {
+    fail('map-3d.json camera.portraitMarginSquares: must be a number from 0 to 2')
+  }
 }
 
 // 3D per-room lighting (map-3d.json lighting). Keep in sync with src/map3d/scene/stage.ts.

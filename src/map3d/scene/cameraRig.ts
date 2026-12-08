@@ -17,6 +17,7 @@ export interface CameraConfig {
   turnMs: number
   dragThresholdPx: number
   panMarginSquares: number
+  portraitMarginSquares: number
 }
 
 export const CAMERA_CONFIG = map3dData.camera as unknown as CameraConfig
@@ -90,6 +91,55 @@ export interface CameraPoseResult {
   fov: number
 }
 
+/** Project a world point into normalized device coordinates [-1, 1]^2, or null if behind the camera. */
+export function projectToNdc(pose: CameraPoseResult, aspect: number, p: Vec3): [number, number] | null {
+  if (!Number.isFinite(aspect) || aspect <= 0) return null
+  if (!Number.isFinite(pose.fov) || pose.fov <= 0 || pose.fov >= 180) return null
+
+  const fx0 = pose.target[0] - pose.pos[0]
+  const fy0 = pose.target[1] - pose.pos[1]
+  const fz0 = pose.target[2] - pose.pos[2]
+  const fLen = Math.hypot(fx0, fy0, fz0)
+  if (fLen === 0) return null
+  const fx = fx0 / fLen
+  const fy = fy0 / fLen
+  const fz = fz0 / fLen
+
+  // Right = normalize(forward x (0, 1, 0)) = normalize((-fz, 0, fx)).
+  let rx = -fz
+  let ry = 0
+  let rz = fx
+  const rLen = Math.hypot(rx, ry, rz)
+  if (rLen < 1e-12) {
+    rx = 1
+    ry = 0
+    rz = 0
+  } else {
+    rx /= rLen
+    ry /= rLen
+    rz /= rLen
+  }
+
+  const ux = ry * fz - rz * fy
+  const uy = rz * fx - rx * fz
+  const uz = rx * fy - ry * fx
+
+  const vx = p[0] - pose.pos[0]
+  const vy = p[1] - pose.pos[1]
+  const vz = p[2] - pose.pos[2]
+
+  const depth = vx * fx + vy * fy + vz * fz
+  if (depth <= 0) return null
+
+  const camX = vx * rx + vy * ry + vz * rz
+  const camY = vx * ux + vy * uy + vz * uz
+
+  const tanHalf = Math.tan(degToRad(pose.fov) / 2)
+  const ndcX = camX / (depth * tanHalf * aspect)
+  const ndcY = camY / (depth * tanHalf)
+  return [ndcX || 0, ndcY || 0]
+}
+
 /** Compute world camera position, target, and vertical FOV for a room and view state. */
 export function cameraPose(args: CameraPoseArgs): CameraPoseResult {
   const { mode, n, aspect, entrySide, isBoss } = args
@@ -138,10 +188,76 @@ export function cameraPose(args: CameraPoseArgs): CameraPoseResult {
   const tiltRad = degToRad(tiltDeg)
   const tanHalf = Math.tan(degToRad(CAMERA_CONFIG.playFov) / 2)
   const fitDist = halfSpan / (tanHalf * fitAspect) + (n / 2) * Math.cos(tiltRad)
-  const d = Math.max(n * 1.25 + 5, fitDist)
+  const baseD = Math.max(n * 1.25 + 5, fitDist)
   const targetOffset = isBoss ? -n * 0.1 : 0.6
   const targetY = isBoss ? 0.8 : 0.4
-  const baseTarget: Vec3 = [dx * targetOffset, targetY, dz * targetOffset]
+  const unshiftedTarget: Vec3 = [dx * targetOffset, targetY, dz * targetOffset]
+  let baseTarget: Vec3 = unshiftedTarget
+
+  let d = baseD
+  const safeAspect = aspect > 0 && Number.isFinite(aspect) ? aspect : 1
+  if (safeAspect < 1) {
+    const cornerSpan = n / 2 + CAMERA_CONFIG.portraitMarginSquares
+    const corners: readonly Vec3[] = [
+      [-cornerSpan, 0, -cornerSpan],
+      [cornerSpan, 0, -cornerSpan],
+      [-cornerSpan, 0, cornerSpan],
+      [cornerSpan, 0, cornerSpan],
+    ]
+    const cosTilt = Math.cos(tiltRad)
+    const sinTilt = Math.sin(tiltRad)
+    const poseAt = (target: Vec3, dist: number): CameraPoseResult => ({
+      pos: [target[0] + dx * cosTilt * dist, sinTilt * dist, target[2] + dz * cosTilt * dist],
+      target,
+      fov: CAMERA_CONFIG.playFov,
+    })
+    const midNdcY = (target: Vec3, dist: number): number => {
+      const pose = poseAt(target, dist)
+      let minY = Infinity
+      let maxY = -Infinity
+      for (const corner of corners) {
+        const ndc = projectToNdc(pose, safeAspect, corner)
+        if (!ndc) return -Infinity
+        if (ndc[1] < minY) minY = ndc[1]
+        if (ndc[1] > maxY) maxY = ndc[1]
+      }
+      return (minY + maxY) * 0.5
+    }
+    const centerTarget = (dist: number): Vec3 => {
+      let lo = -n / 2
+      let hi = n / 2
+      for (let i = 0; i < 30; i++) {
+        const mid = (lo + hi) * 0.5
+        const candidate: Vec3 = [unshiftedTarget[0] - dx * mid, unshiftedTarget[1], unshiftedTarget[2] - dz * mid]
+        if (midNdcY(candidate, dist) > 0) lo = mid
+        else hi = mid
+      }
+      const s = (lo + hi) * 0.5
+      return [unshiftedTarget[0] - dx * s, unshiftedTarget[1], unshiftedTarget[2] - dz * s]
+    }
+    const fits = (target: Vec3, dist: number): boolean => {
+      const pose = poseAt(target, dist)
+      for (const corner of corners) {
+        const ndc = projectToNdc(pose, safeAspect, corner)
+        if (!ndc || Math.abs(ndc[0]) > 1 || Math.abs(ndc[1]) > 1) return false
+      }
+      return true
+    }
+
+    const centeredBase = centerTarget(baseD)
+    if (fits(centeredBase, baseD)) {
+      let lo = baseD * 0.4
+      let hi = baseD
+      for (let i = 0; i < 30; i++) {
+        const mid = (lo + hi) * 0.5
+        if (fits(centeredBase, mid)) hi = mid
+        else lo = mid
+      }
+      d = hi
+    }
+    baseTarget = centerTarget(d)
+  }
+
   const basePos: Vec3 = [
     baseTarget[0] + dx * Math.cos(tiltRad) * d,
     Math.sin(tiltRad) * d,
