@@ -259,7 +259,7 @@
     },
     "chasmWall": {
       "_note": "Visible upper chasm wall (proposed): inside each walkable edge of a void square, column tops fall from topDrop below the edge floor at the edge to bottomDrop at width squares in, following (d / width) ^ curve, plus up to jitter; across caps column width in the band so the descent looks continuous.",
-      "width": 0.75,
+      "width": 0.4,
       "topDrop": 0.12,
       "bottomDrop": 3.6,
       "curve": 1.6,

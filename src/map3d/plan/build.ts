@@ -37,7 +37,7 @@ export function buildStone(look: RoomLook, dynamic: Partial<Pick<HeightCtx, 'rai
   }
   const lowEdge = (x: number, z: number): boolean => {
     const s = squareAt(x, z)
-    return !!s && (s.kind === 'drop' || s.kind === 'void')
+    return !!s && s.kind === 'drop'
   }
   const cells = makeCells(look.squares, look.seed, {
     limit,
