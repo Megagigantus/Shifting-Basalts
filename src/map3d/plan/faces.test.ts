@@ -5,7 +5,7 @@ import { generateEncounter } from '../../rules/encounters'
 import { roomLook } from '../../rules/map3dLook'
 import { generateRoom, playerView, type Room } from '../../rules/rooms'
 import { buildStone, type Stone } from './build'
-import { columnFaces, FACES } from './faces'
+import { columnFaces, FACES, type DrumKind } from './faces'
 import facesText from './faces.ts?raw'
 import type { Cell } from './lattice'
 import { seeded } from './seeded'
@@ -247,5 +247,88 @@ describe('columnFaces', () => {
     const rate = brokenTotal / nonWalkTotal
     expect(rate).toBeGreaterThanOrEqual(chance - 0.08)
     expect(rate).toBeLessThanOrEqual(chance + 0.08)
+  })
+})
+
+describe('column drums', () => {
+  const stone = buildStone(look(5))
+  const walk = (c: Cell) => isWalkable(c, stone.plan)
+
+  it('produces identical drums for two runs on the same cells', () => {
+    const a = columnFaces(stone.cells, walk)
+    const b = columnFaces(stone.cells, walk)
+    expect(a.map((f) => f.drums)).toEqual(b.map((f) => f.drums))
+  })
+
+  it('gives every column drum 0 with depth 0, inset 0, and shift [0, 0]', () => {
+    const faces = columnFaces(stone.cells, walk)
+    for (const f of faces) {
+      expect(f.drums.length).toBeGreaterThanOrEqual(1)
+      expect(f.drums[0].depth).toBe(0)
+      expect(f.drums[0].inset).toBe(0)
+      expect(f.drums[0].shift).toEqual([0, 0])
+    }
+  })
+
+  it('keeps break depths strictly increasing with consecutive gaps >= minLength', () => {
+    const minLength = FACES.drums!.minLength
+    const faces = columnFaces(stone.cells, walk)
+    for (const f of faces) {
+      for (let i = 1; i < f.drums.length; i++) {
+        const gap = f.drums[i].depth - f.drums[i - 1].depth
+        expect(f.drums[i].depth).toBeGreaterThan(f.drums[i - 1].depth)
+        expect(gap).toBeGreaterThanOrEqual(minLength - 1e-9)
+      }
+    }
+  })
+
+  it('keeps every break depth in range and break count at most the kind max', () => {
+    const cfg = FACES.drums!
+    const faces = columnFaces(stone.cells, walk)
+    for (let i = 0; i < stone.cells.length; i++) {
+      const kind: DrumKind = walk(stone.cells[i]) ? 'walk' : 'wall'
+      const breaks = faces[i].drums.slice(1)
+      expect(breaks.length).toBeLessThanOrEqual(cfg.count[kind][1])
+      for (const d of breaks) {
+        expect(d.depth).toBeGreaterThanOrEqual(cfg.depth[0] - 1e-9)
+        expect(d.depth).toBeLessThanOrEqual(cfg.depth[1] + 1e-9)
+      }
+    }
+  })
+
+  it('gives every column exactly one drum when kindOf returns outside', () => {
+    const faces = columnFaces(stone.cells, walk, FACES, true, () => 'outside')
+    expect(faces.length).toBeGreaterThan(0)
+    for (const f of faces) {
+      expect(f.drums).toHaveLength(1)
+    }
+  })
+
+  it('gives at least half the columns 2 or more drums when kindOf returns wall', () => {
+    const faces = columnFaces(stone.cells, walk, FACES, true, () => 'wall')
+    const multi = faces.filter((f) => f.drums.length >= 2).length
+    expect(multi).toBeGreaterThanOrEqual(faces.length / 2)
+  })
+
+  it('keeps drum insets within [0, 0.15 * across]', () => {
+    const faces = columnFaces(stone.cells, walk, FACES, true, () => 'wall')
+    for (let i = 0; i < stone.cells.length; i++) {
+      const maxInset = 0.15 * stone.cells[i].across
+      for (const d of faces[i].drums) {
+        expect(d.inset).toBeGreaterThanOrEqual(0)
+        expect(d.inset).toBeLessThanOrEqual(maxInset + 1e-9)
+      }
+    }
+  })
+
+  it('keeps drums when chips=false and falls back to drum 0 when cfg.drums is missing', () => {
+    const noChips = columnFaces(stone.cells, walk, FACES, false, () => 'wall')
+    expect(noChips.some((f) => f.drums.length >= 2)).toBe(true)
+
+    const withoutDrums = { ...FACES, drums: undefined }
+    const noDrums = columnFaces(stone.cells, walk, withoutDrums)
+    for (const f of noDrums) {
+      expect(f.drums).toEqual([{ depth: 0, inset: 0, shift: [0, 0], notch: 0 }])
+    }
   })
 })

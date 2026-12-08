@@ -844,6 +844,54 @@ if (!faces || typeof faces !== 'object') {
     }
     if (!isFiniteNum(sj.wobble) || sj.wobble < 0) fail('map-3d.json faces.sideJoints.wobble: must be a number >= 0')
   }
+  if (faces.drums !== undefined) {
+    const drums = faces.drums as Record<string, unknown>
+    if (!drums || typeof drums !== 'object' || Array.isArray(drums)) {
+      fail('map-3d.json faces.drums: must be an object')
+    } else {
+      const count = drums.count as Record<string, unknown> | undefined
+      if (!count || typeof count !== 'object' || Array.isArray(count)) {
+        fail('map-3d.json faces.drums.count: must be an object')
+      } else {
+        for (const kind of ['walk', 'wall', 'block', 'outside']) {
+          const r = count[kind]
+          if (
+            !Array.isArray(r) ||
+            r.length !== 2 ||
+            !Number.isInteger(r[0]) ||
+            !Number.isInteger(r[1]) ||
+            (r[0] as number) < 0 ||
+            (r[0] as number) > (r[1] as number) ||
+            (r[1] as number) > 8
+          ) {
+            fail(`map-3d.json faces.drums.count.${kind}: must be [min, max] whole numbers with 0 <= min <= max <= 8`)
+          }
+        }
+      }
+      checkRange('map-3d.json faces.drums.depth', drums.depth)
+      const drumDepth = drums.depth as number[]
+      if (Array.isArray(drumDepth) && drumDepth.length === 2 && isFiniteNum(drumDepth[0]) && drumDepth[0] <= 0) {
+        fail('map-3d.json faces.drums.depth: min must be > 0')
+      }
+      for (const key of ['minLength', 'notch', 'shift']) {
+        const v = drums[key]
+        if (!isFiniteNum(v) || v < 0 || v > 1) {
+          fail(`map-3d.json faces.drums.${key}: must be a number from 0 to 1`)
+        }
+      }
+      checkRange('map-3d.json faces.drums.inset', drums.inset)
+      const drumInset = drums.inset as number[]
+      if (
+        Array.isArray(drumInset) &&
+        drumInset.length === 2 &&
+        isFiniteNum(drumInset[0]) &&
+        isFiniteNum(drumInset[1]) &&
+        (drumInset[0] < 0 || drumInset[1] > 0.2)
+      ) {
+        fail('map-3d.json faces.drums.inset: values must be from 0 to 0.2')
+      }
+    }
+  }
 }
 
 for (const key of ['topColor', 'sideColor', 'outsideColor']) {

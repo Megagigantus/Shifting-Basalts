@@ -4,6 +4,19 @@
 import map3dData from '../../data/map-3d.json'
 import type { Cell } from './lattice'
 
+/** Column category controlling how many drum breaks it receives. */
+export type DrumKind = 'walk' | 'wall' | 'block' | 'outside'
+
+/** Tunable real drum-break parameters for basalt column sides. */
+export interface DrumsConfig {
+  count: Record<DrumKind, [number, number]>
+  depth: [number, number]
+  minLength: number
+  inset: [number, number]
+  shift: number
+  notch: number
+}
+
 /** Tunable horizontal cross-joint parameters for basalt column side faces. */
 export interface SideJointsConfig {
   count: [number, number]
@@ -46,6 +59,7 @@ export interface FacesConfig {
   sideChipChance?: number
   sideChipSize?: [number, number]
   sideJoints?: SideJointsConfig
+  drums?: DrumsConfig
   /** Top mottling strength (soft blotches, as in the painted pavers). */
   mottle: number
   hueMottle?: number
@@ -76,6 +90,18 @@ export interface RingVertex {
   drop: number
 }
 
+/** One stacked drum band on a basalt column side. */
+export interface Drum {
+  /** Depth where this drum starts, measured down from the column top. */
+  depth: number
+  /** How much narrower this drum is than the column footprint. */
+  inset: number
+  /** Sideways [x, z] offset of this drum relative to the column footprint. */
+  shift: [number, number]
+  /** Height of the small chamfered notch at this break (0 for drum 0). */
+  notch: number
+}
+
 /** Per-column weathered face geometry and tone parameters. */
 export interface ColumnFace {
   chamfer: number
@@ -85,6 +111,7 @@ export interface ColumnFace {
   tone: number
   wear: number
   ring: RingVertex[]
+  drums: Drum[]
 }
 
 /** Default column face configuration from src/data/map-3d.json. */
@@ -93,6 +120,11 @@ export const FACES: FacesConfig = map3dData.faces as unknown as FacesConfig
 /** Half-gap each column is shrunk by, so dark grout shows between tops (map-3d.json grout.gap). */
 export const GAP: number = map3dData.grout.gap
 const MAX_INSET_FRAC = 0.22
+const MAX_DRUM_INSET_ACROSS_FRAC = 0.15
+const DRUM_COUNT_CHANNEL = 800
+const DRUM_DEPTH_CHANNEL = 810
+const DRUM_STYLE_BASE_CHANNEL = 900
+const DRUM_STYLE_STRIDE = 40
 const TONE_CANDIDATES = 8
 const GOLDEN = 0.6180339887498949
 
@@ -166,6 +198,56 @@ function pickTone(salt: number, nbTones: number[], range: number, minStep: numbe
   return bestCand
 }
 
+function planDrums(
+  salt: number,
+  across: number,
+  sizeScale: number,
+  kind: DrumKind,
+  drumsCfg: DrumsConfig | undefined,
+): Drum[] {
+  const drums: Drum[] = [{ depth: 0, inset: 0, shift: [0, 0], notch: 0 }]
+  if (!drumsCfg) return drums
+
+  const [cMin, cMax] = drumsCfg.count[kind] ?? [0, 0]
+  const lo = Math.max(0, Math.round(cMin))
+  const hi = Math.max(lo, Math.round(cMax))
+  const count = lo >= hi ? lo : Math.min(hi, lo + Math.floor(hashU(salt, DRUM_COUNT_CHANNEL) * (hi - lo + 1)))
+  if (count <= 0) return drums
+
+  const rawDepths: number[] = new Array(count)
+  for (let k = 0; k < count; k++) {
+    rawDepths[k] = lerp(drumsCfg.depth[0], drumsCfg.depth[1], hashU(salt, DRUM_DEPTH_CHANNEL + k))
+  }
+  rawDepths.sort((a, b) => a - b)
+
+  const maxInset = MAX_DRUM_INSET_ACROSS_FRAC * across
+  let prevDepth = 0
+  let kept = 0
+  for (let k = 0; k < count; k++) {
+    const depth = rawDepths[k]
+    if (depth - prevDepth < drumsCfg.minLength) continue
+    prevDepth = depth
+
+    const base = DRUM_STYLE_BASE_CHANNEL + kept * DRUM_STYLE_STRIDE
+    const inset = clamp(
+      lerp(drumsCfg.inset[0], drumsCfg.inset[1], hashU(salt, base)) * sizeScale,
+      0,
+      maxInset,
+    )
+    const shiftMag = drumsCfg.shift * hashU(salt, base + 1)
+    const [sx, sz] = unitDir(salt, base + 2)
+    drums.push({
+      depth,
+      inset,
+      shift: [sx * shiftMag, sz * shiftMag],
+      notch: drumsCfg.notch,
+    })
+    kept++
+  }
+
+  return drums
+}
+
 /**
  * Computes deterministic weathered face geometry and tone for every column,
  * indexed identically to `cells`.
@@ -175,6 +257,7 @@ export function columnFaces(
   walkable: (c: Cell) => boolean,
   cfg: FacesConfig = FACES,
   chips = true,
+  kindOf?: (c: Cell) => DrumKind,
 ): ColumnFace[] {
   const segs = Math.max(1, Math.floor(cfg.ringSegments))
   const rimVar = cfg.rimVariation ?? 0.1
@@ -280,7 +363,10 @@ export function columnFaces(
       }
     }
 
-    out[idx] = { chamfer, drop, tilt, lean, tone, wear, ring }
+    const kind: DrumKind = kindOf ? kindOf(c) : isWalk ? 'walk' : 'wall'
+    const drums = planDrums(salt, c.across, sizeScale, kind, cfg.drums)
+
+    out[idx] = { chamfer, drop, tilt, lean, tone, wear, ring, drums }
   }
 
   return out
