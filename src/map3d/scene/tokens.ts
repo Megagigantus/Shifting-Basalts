@@ -93,8 +93,10 @@ export interface TokensConfig {
   cardEmissive: number
   haloOpacity: number
   kindRim: Record<TokenKind, RgbColor>
-  outlineOnly: string[]
+  outlineOnly: Record<string, { path: [number, number][] }>
   outlineWidth: number
+  outlineFillOpacity: number
+  outlineGlowPx: number
   maxGateLights: number
   families: Record<string, FamilyEffectConfig>
   mineColor: RgbColor
@@ -138,6 +140,7 @@ export interface TokenSpec {
   label: string
   family: string | null
   outlineOnly: boolean
+  outlinePath: [number, number][] | null
   mine: boolean
   honor: TokenHonor
   state: 'bloodied' | 'down' | null
@@ -150,7 +153,6 @@ export interface TokensOptions {
 }
 
 const CREATURE_KIND_SET = new Set<string>(TOKEN_KINDS)
-const OUTLINE_ONLY_SET = new Set<string>(TOKENS.outlineOnly)
 const STANDEES_LEAN = map3dData.standees as unknown as {
   cardLean: number
   flatLean: number
@@ -189,6 +191,8 @@ const CARD_TEX_SIZE = 256
 const ALPHA_TEST = 0.4
 const TRANSPARENT_ALPHA_TEST = 0.02
 const BLOODIED_TINT_MIX = 0.35
+const OUTLINE_TINT_MIX = 0.45
+const OUTLINE_HIGHLIGHT_MIX = 0.65
 const GHOST_RENDER_ORDER = 10
 const GHOST_DASH_COUNT = 12
 const GHOST_DASH_FILL = 0.55
@@ -318,6 +322,10 @@ export function tokenSpecs(pieces: readonly BoardPiece[], plan: Plan, opts: { dm
     const baseRadius = TOKENS.baseRadius * span * (piece.size < 1 ? 0.5 : 1)
 
     const isEnemy = piece.kind === 'enemy'
+    const outlineEntry =
+      isEnemy && piece.creature && Object.hasOwn(TOKENS.outlineOnly, piece.creature)
+        ? TOKENS.outlineOnly[piece.creature]
+        : null
     const spec: TokenSpec = {
       key: piece.key,
       kind: piece.kind as TokenKind,
@@ -329,7 +337,8 @@ export function tokenSpecs(pieces: readonly BoardPiece[], plan: Plan, opts: { dm
       fallback: piece.fallback,
       label: piece.label,
       family: isEnemy ? (piece.family ?? null) : null,
-      outlineOnly: isEnemy && Boolean(piece.creature && OUTLINE_ONLY_SET.has(piece.creature)),
+      outlineOnly: Boolean(outlineEntry),
+      outlinePath: outlineEntry ? outlineEntry.path.map(([x, y]): [number, number] => [x, y]) : null,
       mine: Boolean(piece.mine),
       honor: parseHonorClass(piece.honorClass),
       state: piece.state ?? null,
@@ -536,165 +545,138 @@ export function drawDownBadge(canvas: HTMLCanvasElement): void {
   ctx.restore()
 }
 
-function drawOutlineFallbackDisc(canvas: HTMLCanvasElement, fallback: string, down: boolean): void {
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-  const size = canvas.width
+/** Map a normalized [0..1] portrait polygon into card canvas coordinates as an open polyline (dropping the bottom closing segment). */
+export function outlinePathToCanvas(
+  path: readonly [number, number][],
+  size: number,
+  radius: number,
+): [number, number][] {
+  if (path.length === 0) return []
   const half = size * 0.5
-  const rimPx = Math.max(2, half * TOKENS.rimWidth)
-  const radius = half - rimPx * 0.5 - 1
+  const left = half - radius
+  const span = radius * 2
+  let pts: [number, number][] = path.map(([nx, ny]) => [left + nx * span, left + ny * span])
 
-  ctx.clearRect(0, 0, size, size)
-  ctx.save()
-  ctx.lineWidth = rimPx
-  ctx.strokeStyle = down ? 'rgba(200, 200, 210, 0.7)' : '#ffffff'
-  ctx.beginPath()
-  ctx.arc(half, half, radius, 0, Math.PI * 2)
-  ctx.stroke()
-
-  if (typeof ctx.strokeText === 'function') {
-    const initials = fallback.trim().slice(0, 2).toUpperCase() || '?'
-    ctx.font = `700 ${Math.round(size * 0.36)}px Cinzel, Georgia, serif`
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.lineWidth = Math.max(2, size * 0.015)
-    ctx.strokeText(initials, half, half + size * 0.02)
+  if (pts.length >= 2) {
+    const first = pts[0]
+    const last = pts[pts.length - 1]
+    if (Math.abs(last[0] - first[0]) < 1e-6 && Math.abs(last[1] - first[1]) < 1e-6) {
+      pts.pop()
+    }
   }
-  ctx.restore()
+
+  // If a bottom-edge closing segment sits inside the array, rotate so it becomes the dropped wrap-around gap.
+  const bottomY = left + span
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (pts[i][1] >= bottomY - 1e-4 && pts[i + 1][1] >= bottomY - 1e-4) {
+      pts = [...pts.slice(i + 1), ...pts.slice(0, i + 1)]
+      break
+    }
+  }
+
+  return pts
 }
 
-export function drawOutlinePortraitDisc(
+function traceOutlinePath(ctx: CanvasRenderingContext2D, pts: readonly [number, number][], closed: boolean): void {
+  ctx.beginPath()
+  ctx.moveTo(pts[0][0], pts[0][1])
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i][0], pts[i][1])
+  }
+  if (closed) ctx.closePath()
+}
+
+/** Draw an outline-only creature portrait: clipped faint tinted glass fill plus glowing family-colored stroke and bright inner highlight. */
+export function drawOutlinePortrait(
   canvas: HTMLCanvasElement,
-  img: HTMLImageElement | HTMLCanvasElement,
-  fallback: string,
-  down: boolean,
+  img: HTMLImageElement | HTMLCanvasElement | null,
+  path: readonly [number, number][],
+  familyColor: RgbColor,
+  down = false,
 ): void {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
   const size = canvas.width
+  ctx.clearRect(0, 0, size, size)
+  if (path.length < 2) return
+
   const half = size * 0.5
   const rimPx = Math.max(2, half * TOKENS.rimWidth)
   const radius = half - rimPx * 0.5 - 1
+  const pts = outlinePathToCanvas(path, size, radius)
+  if (pts.length < 2) return
 
-  ctx.clearRect(0, 0, size, size)
+  const famCss = rgbCss(familyColor)
+  const innerColor: RgbColor = [
+    familyColor[0] + (1 - familyColor[0]) * OUTLINE_HIGHLIGHT_MIX,
+    familyColor[1] + (1 - familyColor[1]) * OUTLINE_HIGHLIGHT_MIX,
+    familyColor[2] + (1 - familyColor[2]) * OUTLINE_HIGHLIGHT_MIX,
+  ]
+  const innerCss = rgbCss(innerColor)
+
+  if (img && pts.length >= 3) {
+    ctx.save()
+    traceOutlinePath(ctx, pts, true)
+    ctx.clip()
+
+    let usedFilter = false
+    if (down && typeof ctx.filter === 'string') {
+      ctx.filter = 'grayscale(1)'
+      usedFilter = ctx.filter !== 'none' && ctx.filter.includes('grayscale')
+    }
+
+    const iw = ('naturalWidth' in img ? img.naturalWidth : 0) || img.width || size
+    const ih = ('naturalHeight' in img ? img.naturalHeight : 0) || img.height || size
+    const scale = Math.max((radius * 2) / iw, (radius * 2) / ih)
+    const dw = iw * scale
+    const dh = ih * scale
+    ctx.globalAlpha = TOKENS.outlineFillOpacity
+    ctx.drawImage(img, half - dw * 0.5, half - dh * 0.5, dw, dh)
+    if (usedFilter) {
+      ctx.filter = 'none'
+    }
+
+    // Tint the faint glass fill toward the family color while preserving outlineFillOpacity alpha.
+    ctx.globalCompositeOperation = 'source-atop'
+    ctx.globalAlpha = OUTLINE_TINT_MIX
+    ctx.fillStyle = famCss
+    ctx.fillRect(0, 0, size, size)
+    ctx.restore()
+  }
+
+  const texScale = size / CARD_TEX_SIZE
+  const strokePx = Math.max(1, TOKENS.outlineWidth * texScale)
+  const glowPx = Math.max(0, TOKENS.outlineGlowPx * texScale)
+  const innerPx = Math.max(1, strokePx / 3)
+
   ctx.save()
-  ctx.beginPath()
-  ctx.arc(half, half, radius, 0, Math.PI * 2)
-  ctx.clip()
-  const iw = ('naturalWidth' in img ? img.naturalWidth : 0) || img.width || size
-  const ih = ('naturalHeight' in img ? img.naturalHeight : 0) || img.height || size
-  const scale = Math.max((radius * 2) / iw, (radius * 2) / ih)
-  const dw = iw * scale
-  const dh = ih * scale
-  ctx.drawImage(img, half - dw * 0.5, half - dh * 0.5, dw, dh)
+  traceOutlinePath(ctx, pts, false)
+  ctx.lineWidth = strokePx
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = famCss
+  ctx.shadowColor = famCss
+  ctx.shadowBlur = glowPx
+  ctx.stroke()
   ctx.restore()
 
-  try {
-    const imgData = ctx.getImageData(0, 0, size, size)
-    const data = imgData.data
-    const lum = new Float32Array(size * size)
-    const alpha = new Float32Array(size * size)
-    const innerR = radius - 3
-    const innerR2 = innerR * innerR
-    let minA = 1
-    let maxA = 0
+  ctx.save()
+  traceOutlinePath(ctx, pts, false)
+  ctx.lineWidth = innerPx
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = innerCss
+  ctx.stroke()
+  ctx.restore()
+}
 
-    for (let y = 0; y < size; y++) {
-      const dy = y - half
-      for (let x = 0; x < size; x++) {
-        const idx = y * size + x
-        const p = idx * 4
-        const a = data[p + 3] / 255
-        alpha[idx] = a
-        lum[idx] = (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) / 255
-        const dx = x - half
-        if (dx * dx + dy * dy < innerR2) {
-          if (a < minA) minA = a
-          if (a > maxA) maxA = a
-        }
-      }
-    }
-
-    const hasAlpha = minA < 0.9 && maxA > 0.1 && maxA - minA > 0.2
-    const src = hasAlpha ? alpha : lum
-    const lo = hasAlpha ? 0.08 : 0.05
-    const hi = hasAlpha ? 0.28 : 0.2
-    const rawEdge = new Float32Array(size * size)
-
-    for (let y = 1; y < size - 1; y++) {
-      const dy = y - half
-      for (let x = 1; x < size - 1; x++) {
-        const dx = x - half
-        if (dx * dx + dy * dy > innerR2) continue
-
-        const row0 = (y - 1) * size
-        const row1 = y * size
-        const row2 = (y + 1) * size
-        const tl = src[row0 + x - 1]
-        const tc = src[row0 + x]
-        const tr = src[row0 + x + 1]
-        const ml = src[row1 + x - 1]
-        const mr = src[row1 + x + 1]
-        const bl = src[row2 + x - 1]
-        const bc = src[row2 + x]
-        const br = src[row2 + x + 1]
-
-        const gx = -tl + tr - 2 * ml + 2 * mr - bl + br
-        const gy = -tl - 2 * tc - tr + bl + 2 * bc + br
-        const grad = Math.hypot(gx, gy) * 0.25
-        if (grad <= lo) continue
-
-        const t = Math.min(1, (grad - lo) / (hi - lo))
-        rawEdge[row1 + x] = Math.pow(t, 0.75)
-      }
-    }
-
-    const strokePx = Math.max(1, TOKENS.outlineWidth * (size / CARD_TEX_SIZE))
-    const dilateR = Math.max(1, strokePx * 0.5)
-    const maxOffset = Math.ceil(dilateR)
-    const offsets: { dx: number; dy: number; w: number }[] = []
-    for (let oy = -maxOffset; oy <= maxOffset; oy++) {
-      for (let ox = -maxOffset; ox <= maxOffset; ox++) {
-        const dist = Math.hypot(ox, oy)
-        if (dist > dilateR) continue
-        const w = dist <= dilateR - 1 ? 1 : Math.max(0.35, 1 - (dist - (dilateR - 1)) * 0.65)
-        offsets.push({ dx: ox, dy: oy, w })
-      }
-    }
-
-    const out = ctx.createImageData(size, size)
-    const dst = out.data
-    const clipR2 = (radius - 0.5) * (radius - 0.5)
-
-    for (let y = 0; y < size; y++) {
-      const dy = y - half
-      for (let x = 0; x < size; x++) {
-        const dx = x - half
-        if (dx * dx + dy * dy > clipR2) continue
-
-        let best = 0
-        for (let k = 0; k < offsets.length; k++) {
-          const o = offsets[k]
-          const sx = x + o.dx
-          const sy = y + o.dy
-          if (sx < 0 || sx >= size || sy < 0 || sy >= size) continue
-          const v = rawEdge[sy * size + sx] * o.w
-          if (v > best) best = v
-        }
-        if (best <= 0.04) continue
-
-        const p = (y * size + x) * 4
-        dst[p] = 255
-        dst[p + 1] = 255
-        dst[p + 2] = 255
-        dst[p + 3] = Math.round(Math.min(1, best) * 255)
-      }
-    }
-
-    ctx.putImageData(out, 0, 0)
-  } catch {
-    drawOutlineFallbackDisc(canvas, fallback, down)
+function sameOutlinePath(a: readonly [number, number][] | null, b: readonly [number, number][] | null): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return false
   }
+  return true
 }
 
 function sameNonHpVisuals(a: TokenSpec, b: TokenSpec): boolean {
@@ -705,6 +687,7 @@ function sameNonHpVisuals(a: TokenSpec, b: TokenSpec): boolean {
     a.fallback === b.fallback &&
     a.family === b.family &&
     a.outlineOnly === b.outlineOnly &&
+    sameOutlinePath(a.outlinePath, b.outlinePath) &&
     a.mine === b.mine &&
     a.honor.gold === b.honor.gold &&
     a.honor.green === b.honor.green &&
@@ -1655,17 +1638,10 @@ export class Tokens {
     fam: FamilyEffectConfig | null,
   ): { mat: THREE.MeshBasicMaterial; uniforms: CardShaderUniforms | null } {
     const down = spec.state === 'down'
-    const rim = rgbCss(cardRimColor(spec))
-    const tex = this.getCardTexture(spec.art, spec.fallback, rim, down, spec.outlineOnly)
+    const rimRgb = cardRimColor(spec)
+    const tex = this.getCardTexture(spec.art, spec.fallback, rimRgb, down, spec.outlinePath)
     const tint = new THREE.Color(1, 1, 1)
-    if (spec.outlineOnly && fam) {
-      tint.copy(srgbColor(fam.color))
-      if (down) {
-        tint.lerp(srgbColor(TOKENS.downColor), 0.6)
-      } else if (spec.state === 'bloodied') {
-        tint.lerp(srgbColor(TOKENS.bloodiedColor), BLOODIED_TINT_MIX)
-      }
-    } else if (down) {
+    if (down) {
       tint.copy(srgbColor(TOKENS.downColor))
     } else if (spec.state === 'bloodied') {
       tint.lerp(srgbColor(TOKENS.bloodiedColor), BLOODIED_TINT_MIX)
@@ -1759,14 +1735,20 @@ uniform float uGhost;`,
   private getCardTexture(
     art: string | null,
     fallback: string,
-    rimColor: string,
+    rimRgb: RgbColor,
     down: boolean,
-    outlineOnly: boolean,
+    outlinePath: readonly [number, number][] | null,
   ): THREE.Texture {
-    const suffix = `${down ? '|down' : ''}${outlineOnly ? '|outline' : ''}`
-    const key = art
-      ? `${art}${outlineOnly ? '' : `|${rimColor}`}${suffix}`
-      : `fallback:${outlineOnly ? 'outline' : rimColor}:${fallback}${suffix}`
+    const rimColor = rgbCss(rimRgb)
+    const suffix = down ? '|down' : ''
+    const pathKey = outlinePath ? outlinePath.map(([x, y]) => `${x},${y}`).join(';') : ''
+    const key = outlinePath
+      ? art
+        ? `${art}|${rimColor}|outline:${pathKey}${suffix}`
+        : `fallback:outline:${rimColor}:${pathKey}${suffix}`
+      : art
+        ? `${art}|${rimColor}${suffix}`
+        : `fallback:${rimColor}:${fallback}${suffix}`
     const existing = this.textures.get(key)
     if (existing) return existing
 
@@ -1785,8 +1767,8 @@ uniform float uGhost;`,
     tex.anisotropy = 4
     this.textures.set(key, tex)
 
-    if (outlineOnly) {
-      drawOutlineFallbackDisc(canvas, fallback, down)
+    if (outlinePath) {
+      drawOutlinePortrait(canvas, null, outlinePath, rimRgb, down)
     } else {
       drawFallbackDisc(canvas, fallback, rimColor, down)
     }
@@ -1796,8 +1778,8 @@ uniform float uGhost;`,
       const img = new Image()
       img.onload = () => {
         if (this.disposed) return
-        if (outlineOnly) {
-          drawOutlinePortraitDisc(canvas, img, fallback, down)
+        if (outlinePath) {
+          drawOutlinePortrait(canvas, img, outlinePath, rimRgb, down)
         } else {
           drawPortraitDisc(canvas, img, rimColor, down)
         }
@@ -1806,6 +1788,10 @@ uniform float uGhost;`,
       }
       img.onerror = () => {
         if (this.disposed) return
+        if (outlinePath) {
+          drawOutlinePortrait(canvas, null, outlinePath, rimRgb, down)
+          tex.needsUpdate = true
+        }
         this.opts.onLoad?.()
       }
       img.src = art

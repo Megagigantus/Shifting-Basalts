@@ -1993,6 +1993,8 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     'kindRim',
     'outlineOnly',
     'outlineWidth',
+    'outlineFillOpacity',
+    'outlineGlowPx',
     'maxGateLights',
     'families',
     'mineColor',
@@ -2052,11 +2054,37 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     }
   }
   if ('outlineOnly' in t) {
-    if (!Array.isArray(t.outlineOnly) || !t.outlineOnly.every((id) => typeof id === 'string')) {
-      fail('map-3d.json tokens.outlineOnly: must be an array of creature ids')
+    const oo = t.outlineOnly as Record<string, unknown> | undefined
+    if (!oo || typeof oo !== 'object' || Array.isArray(oo)) {
+      fail('map-3d.json tokens.outlineOnly: must be an object keyed by creature id')
     } else {
-      for (const id of t.outlineOnly) {
-        if (!creatureIds.has(id)) fail(`map-3d.json tokens.outlineOnly: unknown creature "${id}"`)
+      for (const [id, entry] of Object.entries(oo)) {
+        const where = `map-3d.json tokens.outlineOnly "${id}"`
+        if (!creatureIds.has(id)) fail(`${where}: unknown creature "${id}"`)
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          fail(`${where}: must be an object with a path array`)
+          continue
+        }
+        const path = (entry as Record<string, unknown>).path
+        if (!Array.isArray(path) || path.length < 3) {
+          fail(`${where}.path: must have at least 3 points`)
+          continue
+        }
+        for (let i = 0; i < path.length; i++) {
+          const pt = path[i]
+          if (
+            !Array.isArray(pt) ||
+            pt.length !== 2 ||
+            !isFiniteNum(pt[0]) ||
+            !isFiniteNum(pt[1]) ||
+            pt[0] < 0 ||
+            pt[0] > 1 ||
+            pt[1] < 0 ||
+            pt[1] > 1
+          ) {
+            fail(`${where}.path[${i}]: expected [x, y] with coordinates in 0..1`)
+          }
+        }
       }
     }
   }
@@ -2197,6 +2225,8 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   checkScalar('cardEmissive', 0, 0.5, true, true)
   checkScalar('haloOpacity', 0, 1, true, true)
   checkScalar('outlineWidth', 1, 24, true, true)
+  checkScalar('outlineFillOpacity', 0, 1, true, true)
+  checkScalar('outlineGlowPx', 0, 48, true, true)
   checkScalar('downTilt', 45, 90, true, true)
   checkScalar('ghostOpacity', 0, 1, false, false)
   checkScalar('hpRingWidth', 0, 0.25, false, true)

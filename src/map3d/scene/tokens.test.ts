@@ -11,9 +11,11 @@ import { reviewLook } from '../review/room'
 import {
   drawBloodiedBadge,
   drawDownBadge,
-  drawOutlinePortraitDisc,
+  drawOutlinePortrait,
   drawPortraitDisc,
+  outlinePathToCanvas,
   parseHonorClass,
+  type RgbColor,
   TOKEN_FAMILY_EFFECTS,
   TOKEN_KINDS,
   tokenSpecs,
@@ -388,12 +390,42 @@ describe('tokenSpecs family effects', () => {
 
     expect(byKey.get('enemy:stalker')?.family).toBe('mazework')
     expect(byKey.get('enemy:stalker')?.outlineOnly).toBe(true)
+    expect(byKey.get('enemy:stalker')?.outlinePath).toEqual(cfg.outlineOnly['wrong-turn-stalker'].path)
     expect(byKey.get('enemy:normal')?.family).toBe('mazework')
     expect(byKey.get('enemy:normal')?.outlineOnly).toBe(false)
+    expect(byKey.get('enemy:normal')?.outlinePath).toBeNull()
     expect(byKey.get('boss:0')?.family).toBeNull()
     expect(byKey.get('boss:0')?.outlineOnly).toBe(false)
+    expect(byKey.get('boss:0')?.outlinePath).toBeNull()
     expect(byKey.get('pc:1')?.family).toBeNull()
+    expect(byKey.get('pc:1')?.outlinePath).toBeNull()
     expect(byKey.get('sm:1')?.family).toBeNull()
+    expect(byKey.get('sm:1')?.outlinePath).toBeNull()
+  })
+
+  it('has valid outlineOnly creature paths and outline tunables in map-3d.json', () => {
+    expect(Array.isArray(cfg.outlineOnly)).toBe(false)
+    expect(typeof cfg.outlineOnly).toBe('object')
+    const creatureIds = new Set(enemiesData.creatures.map((c) => c.id))
+    const entries = Object.entries(cfg.outlineOnly as unknown as Record<string, { path: [number, number][] }>)
+    expect(entries.length).toBeGreaterThanOrEqual(1)
+    for (const [id, entry] of entries) {
+      expect(creatureIds.has(id)).toBe(true)
+      expect(Array.isArray(entry.path)).toBe(true)
+      expect(entry.path.length).toBeGreaterThanOrEqual(3)
+      for (const pt of entry.path) {
+        expect(pt).toHaveLength(2)
+        expect(pt[0]).toBeGreaterThanOrEqual(0)
+        expect(pt[0]).toBeLessThanOrEqual(1)
+        expect(pt[1]).toBeGreaterThanOrEqual(0)
+        expect(pt[1]).toBeLessThanOrEqual(1)
+      }
+    }
+    expect(cfg.outlineOnly['wrong-turn-stalker'].path).toHaveLength(26)
+    expect(cfg.outlineFillOpacity).toBeGreaterThan(0)
+    expect(cfg.outlineFillOpacity).toBeLessThanOrEqual(1)
+    expect(cfg.outlineGlowPx).toBeGreaterThanOrEqual(0)
+    expect(cfg.outlineWidth).toBeGreaterThan(0)
   })
 
   it('has a data entry with a known effect for every family in enemies.json', () => {
@@ -729,36 +761,212 @@ describe('Tokens family effects', () => {
     tokens.dispose()
   })
 
-  it('drawOutlinePortraitDisc draws a visible edge band with empty portrait fill for a synthetic square', () => {
+  it('outlinePathToCanvas maps points inside the canvas and drops the bottom closing segment', () => {
+    const size = 256
+    const half = size * 0.5
+    const rimPx = Math.max(2, half * cfg.rimWidth)
+    const radius = half - rimPx * 0.5 - 1
+    const path = cfg.outlineOnly['wrong-turn-stalker'].path as [number, number][]
+
+    const pts = outlinePathToCanvas(path, size, radius)
+    expect(pts).toHaveLength(path.length)
+    for (const [x, y] of pts) {
+      expect(x).toBeGreaterThan(0)
+      expect(x).toBeLessThan(size)
+      expect(y).toBeGreaterThan(0)
+      expect(y).toBeLessThan(size)
+    }
+    // Open polyline: starts at bottom-left and ends at bottom-right without closing along y = 1.
+    expect(pts[0][0]).toBeLessThan(pts[pts.length - 1][0])
+    const bottomY = half + radius
+    for (let i = 0; i < pts.length - 1; i++) {
+      const bothBottom = pts[i][1] >= bottomY - 1e-4 && pts[i + 1][1] >= bottomY - 1e-4
+      expect(bothBottom).toBe(false)
+    }
+
+    // Also drops an explicit duplicate closing point along y = 1.
+    const closedSquare: [number, number][] = [
+      [0.2, 1],
+      [0.2, 0.2],
+      [0.8, 0.2],
+      [0.8, 1],
+      [0.2, 1],
+    ]
+    const openSquare = outlinePathToCanvas(closedSquare, size, radius)
+    expect(openSquare).toHaveLength(4)
+    expect(openSquare[0][0]).toBeLessThan(openSquare[3][0])
+  })
+
+  it('drawOutlinePortrait draws opaque family-colored pixels on the path and leaves corners and exterior transparent', () => {
     const probe = typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null
     if (!probe) return
 
     const size = 256
+    const half = size * 0.5
+    const rimPx = Math.max(2, half * cfg.rimWidth)
+    const radius = half - rimPx * 0.5 - 1
+    const path = cfg.outlineOnly['wrong-turn-stalker'].path as [number, number][]
+    const famColor = cfg.families.mazework.color as RgbColor
+
     const src = document.createElement('canvas')
     src.width = size
     src.height = size
     const sctx = src.getContext('2d')!
-    sctx.clearRect(0, 0, size, size)
-    sctx.fillStyle = '#ffffff'
-    sctx.fillRect(64, 64, 128, 128)
+    sctx.fillStyle = '#20262e'
+    sctx.fillRect(0, 0, size, size)
 
     const out = document.createElement('canvas')
     out.width = size
     out.height = size
-    drawOutlinePortraitDisc(out, src, 'WS', false)
+    drawOutlinePortrait(out, src, path, famColor, false)
 
     const data = out.getContext('2d')!.getImageData(0, 0, size, size).data
-    const alphaAt = (x: number, y: number) => data[(y * size + x) * 4 + 3]
-
-    // Edge band across the left edge (x = 64, y = 128) has non-transparent pixels >= outlineWidth wide.
-    let edgeWidth = 0
-    for (let x = 50; x <= 78; x++) {
-      if (alphaAt(x, 128) > 10) edgeWidth++
+    const pixelAt = (x: number, y: number) => {
+      const p = (Math.round(y) * size + Math.round(x)) * 4
+      return [data[p], data[p + 1], data[p + 2], data[p + 3]] as const
     }
-    expect(edgeWidth).toBeGreaterThanOrEqual(cfg.outlineWidth)
-    // Interior and exterior stay transparent.
-    expect(alphaAt(128, 128)).toBe(0)
-    expect(alphaAt(10, 10)).toBe(0)
+
+    // Corners and points clearly outside the figure are transparent.
+    expect(pixelAt(0, 0)[3]).toBe(0)
+    expect(pixelAt(size - 1, 0)[3]).toBe(0)
+    expect(pixelAt(0, size - 1)[3]).toBe(0)
+    expect(pixelAt(size - 1, size - 1)[3]).toBe(0)
+    expect(pixelAt(20, 40)[3]).toBe(0)
+
+    // Points on the traced path are opaque and family-colored (cyan: g, b > r).
+    const pts = outlinePathToCanvas(path, size, radius)
+    const [headX, headY] = pts[12]
+    const [r, g, b, a] = pixelAt(headX, headY)
+    expect(a).toBe(255)
+    expect(g).toBeGreaterThan(r)
+    expect(b).toBeGreaterThan(r)
+
+    // Without portrait art, only the stroked path is drawn (no interior fill, no bottom closing stroke).
+    drawOutlinePortrait(out, null, path, famColor, false)
+    const noArtData = out.getContext('2d')!.getImageData(0, 0, size, size).data
+    const noArtAlphaAt = (x: number, y: number) => noArtData[(Math.round(y) * size + Math.round(x)) * 4 + 3]
+    expect(noArtAlphaAt(half, half + radius * 0.5)).toBe(0)
+    expect(noArtAlphaAt(half, half + radius)).toBe(0)
+    expect(noArtAlphaAt(headX, headY)).toBe(255)
+  })
+
+  it('drawOutlinePortrait uses outlineFillOpacity, glow, and inner highlight, and skips fill when art is null', () => {
+    const famColor = cfg.families.mazework.color as RgbColor
+    const famCss = `rgb(${Math.round(famColor[0] * 255)}, ${Math.round(famColor[1] * 255)}, ${Math.round(famColor[2] * 255)})`
+    const path = cfg.outlineOnly['wrong-turn-stalker'].path as [number, number][]
+
+    const runMock = (img: HTMLImageElement | null) => {
+      const strokes: { style: string; width: number; shadowBlur: number; shadowColor: string }[] = []
+      const stack: { shadowBlur: number; shadowColor: string; globalAlpha: number; globalCompositeOperation: string }[] = []
+      let closeCount = 0
+      let clipCount = 0
+      const drawAlphas: number[] = []
+      const noop = () => {}
+      const ctx = {
+        fillStyle: '',
+        strokeStyle: '',
+        shadowColor: '',
+        shadowBlur: 0,
+        lineWidth: 1,
+        lineCap: 'butt',
+        lineJoin: 'miter',
+        globalAlpha: 1,
+        globalCompositeOperation: 'source-over',
+        clearRect: noop,
+        save: () => {
+          stack.push({
+            shadowBlur: ctx.shadowBlur,
+            shadowColor: ctx.shadowColor,
+            globalAlpha: ctx.globalAlpha,
+            globalCompositeOperation: ctx.globalCompositeOperation,
+          })
+        },
+        restore: () => {
+          const prev = stack.pop()
+          if (prev) Object.assign(ctx, prev)
+        },
+        beginPath: noop,
+        moveTo: noop,
+        lineTo: noop,
+        closePath: () => {
+          closeCount++
+        },
+        clip: () => {
+          clipCount++
+        },
+        drawImage: () => {
+          drawAlphas.push(ctx.globalAlpha)
+        },
+        fillRect: noop,
+        stroke: () => {
+          strokes.push({
+            style: String(ctx.strokeStyle),
+            width: ctx.lineWidth,
+            shadowBlur: ctx.shadowBlur,
+            shadowColor: String(ctx.shadowColor),
+          })
+        },
+      }
+      const canvas = { width: 256, height: 256, getContext: () => ctx } as unknown as HTMLCanvasElement
+      drawOutlinePortrait(canvas, img, path, famColor, false)
+      return { strokes, closeCount, clipCount, drawAlphas }
+    }
+
+    const withImg = runMock({ naturalWidth: 512, naturalHeight: 512, width: 512, height: 512 } as HTMLImageElement)
+    expect(withImg.clipCount).toBe(1)
+    expect(withImg.closeCount).toBe(1) // closed only for clip, not for strokes
+    expect(withImg.drawAlphas).toEqual([cfg.outlineFillOpacity])
+    expect(withImg.strokes).toHaveLength(2)
+    expect(withImg.strokes[0]).toEqual({
+      style: famCss,
+      width: cfg.outlineWidth,
+      shadowBlur: cfg.outlineGlowPx,
+      shadowColor: famCss,
+    })
+    expect(withImg.strokes[1].width).toBeCloseTo(cfg.outlineWidth / 3, 6)
+    expect(withImg.strokes[1].shadowBlur).toBe(0)
+    expect(withImg.strokes[1].style).not.toBe(famCss)
+
+    const noImg = runMock(null)
+    expect(noImg.clipCount).toBe(0)
+    expect(noImg.closeCount).toBe(0)
+    expect(noImg.drawAlphas).toHaveLength(0)
+    expect(noImg.strokes).toHaveLength(2)
+  })
+
+  it('keeps outline token card material transparent with low alphaTest while preserving shimmer and badges', () => {
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    const specs = tokenSpecs(
+      [
+        makePiece({
+          key: 'enemy:stalker',
+          kind: 'enemy',
+          x: 3,
+          y: 3,
+          size: 2,
+          creature: 'wrong-turn-stalker',
+          family: 'mazework',
+          state: 'bloodied',
+        }),
+      ],
+      plan,
+      { dm: false },
+    )
+    tokens.setSpecs(specs, 0)
+
+    const group = tokens.group.children[0]
+    const card = group.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+    )!
+    const mat = card.material as THREE.MeshBasicMaterial
+    expect(mat.transparent).toBe(true)
+    expect(mat.alphaTest).toBeLessThanOrEqual(0.05)
+    expect(mat.depthWrite).toBe(false)
+    expect(group.children.some((c) => c.name === 'bloodied-badge')).toBe(true)
+    expect(tokens.update(0.5)).toBe(true)
+
+    tokens.dispose()
   })
 
   it('renders Bloodied and Down badges with depthTest false, right colors, and removes octahedron markers', () => {
