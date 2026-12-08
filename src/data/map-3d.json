@@ -210,8 +210,8 @@
     "frameMetalness": 0.9,
     "frameRoughness": 0.32,
     "lightColor": [1.0, 0.86, 0.7],
-    "lightIntensity": 1.2,
-    "lightDistance": 2.5,
+    "lightIntensity": 2,
+    "lightDistance": 4,
     "lightOffset": 0.45
   },
   "runeBands": {
@@ -434,11 +434,11 @@
     "sideChipChance": 0.12,
     "sideChipSize": [0.03, 0.08],
     "sideJoints": {
-      "count": [0, 2],
+      "count": [1, 3],
       "depth": [0.35, 3.0],
       "width": 0.01,
-      "darkness": 0.3,
-      "wobble": 0.02
+      "darkness": 0.5,
+      "wobble": 0.04
     },
     "mottle": 0.3,
     "hueMottle": 0.08,
