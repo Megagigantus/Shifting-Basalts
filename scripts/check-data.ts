@@ -2019,7 +2019,7 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
     } else if (k === 'cardSink') {
       if (v < 0 || v > 0.5) fail(`${field}: must be from 0 to 0.5`)
     } else if (k === 'cardTint') {
-      if (v <= 0 || v > 1) fail(`${field}: must be > 0 and <= 1`)
+      if (v <= 0 || v > 2) fail(`${field}: must be > 0 and <= 2`)
     } else if (k === 'baseBevel') {
       if (v < 0.5 || v > 1) fail(`${field}: must be from 0.5 to 1`)
     } else if (k === 'baseTone') {
@@ -3187,6 +3187,25 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       }
       if (typeof entry.minQuality !== 'string' || !QUALITY_LEVELS_CHECK.includes(entry.minQuality)) {
         fail(`${where}.minQuality: must be one of ${QUALITY_LEVELS_CHECK.join(', ')}`)
+      }
+    }
+  }
+
+  // Hovering bosses (map-3d.json tokenLift). Keep in sync with src/map3d/scene/tokens.ts.
+  const tokenLift = (map3d as unknown as { tokenLift?: Record<string, unknown> }).tokenLift
+  if (!tokenLift || typeof tokenLift !== 'object' || Array.isArray(tokenLift)) {
+    fail('map-3d.json: missing tokenLift section')
+  } else {
+    for (const [artKey, lift] of Object.entries(tokenLift)) {
+      if (artKey === '_note') continue
+      const where = `map-3d.json tokenLift "${artKey}"`
+      if (!/^[a-z0-9-]+:[a-z0-9-]+$/.test(artKey)) {
+        fail(`${where}: key must be "<art folder>:<file>"`)
+      } else if (!artFiles.has(artKey)) {
+        fail(`${where}: no art file "${artKey}"`)
+      }
+      if (!isFiniteNum(lift) || lift <= 0 || lift > 10) {
+        fail(`${where}: must be a number above 0 and at most 10 (squares)`)
       }
     }
   }

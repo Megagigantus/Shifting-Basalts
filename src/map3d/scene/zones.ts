@@ -314,7 +314,7 @@ function chainBoundaryEdges(edges: readonly UnitEdge[], n: number): ZoneOutlineP
 }
 
 /**
- * Compute pure layout specs for public unphased map areas, clamping boxes to the map,
+ * Compute pure layout specs for the public map areas of the look (already the current phase), clamping boxes to the map,
  * skipping wall and hole squares, and resolving styles, fill squares, and outlines.
  */
 export function zoneLayout(
@@ -329,7 +329,6 @@ export function zoneLayout(
   const wholeGroups = new Map<string, { firstIdx: number; covered: Set<number> }>()
 
   for (const area of areas) {
-    if (area.phase !== undefined) continue
     if (
       !Number.isFinite(area.x) ||
       !Number.isFinite(area.y) ||

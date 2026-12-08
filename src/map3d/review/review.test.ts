@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import indexHtml from '../../../index.html?raw'
 import viteConfig from '../../../vite.config.ts?raw'
 import arenaData from '../../data/arenas.json'
+import { arenaHasPhase2 } from '../../rules/battleMap'
 import { reviewArena, reviewLook, type ReviewRoomOpts } from './room'
 import { REVIEW_SHOTS } from './shots'
 
@@ -90,6 +91,34 @@ describe('reviewArena', () => {
 
     const vane = reviewArena({ bossId: 'general-vane' })
     expect(vane.look.areas.some((a) => a.kind === 'line')).toBe(false)
+  })
+
+  it('builds every arena look with no phase fields, and Bloodied looks show only phase 2 pieces', () => {
+    for (const bossId of arenaIds) {
+      const arena = arenaData.arenas[bossId as keyof typeof arenaData.arenas] as {
+        objects: { art: string; phase?: number }[]
+        areas: { phase?: number; secret?: boolean }[]
+      }
+      const normal = reviewArena({ bossId }).look
+      const bloodied = reviewArena({ bossId, bloodied: true }).look
+
+      for (const look of [normal, bloodied]) {
+        expect(look.areas.some((a) => 'phase' in a)).toBe(false)
+        expect(look.structure.some((p) => 'phase' in p)).toBe(false)
+        expect(JSON.stringify(look)).not.toContain('"phase":1')
+      }
+
+      expect(normal.phase).toBeUndefined()
+      expect(normal.structure).toHaveLength(arena.objects.filter((o) => o.phase !== 2).length)
+      expect(normal.areas).toHaveLength(arena.areas.filter((a) => a.phase !== 2 && !a.secret).length)
+
+      expect(bloodied.structure).toHaveLength(arena.objects.filter((o) => o.phase !== 1).length)
+      expect(bloodied.areas).toHaveLength(arena.areas.filter((a) => a.phase !== 1 && !a.secret).length)
+      expect(bloodied.phase).toBe(arenaHasPhase2(bossId) ? 2 : undefined)
+    }
+
+    expect(reviewArena({ bossId: 'sun-eaters-husk', bloodied: true }).look.structure.some((p) => p.id === 'brazier')).toBe(false)
+    expect(reviewArena({ bossId: 'sun-eaters-husk' }).look.structure.some((p) => p.id === 'brazier')).toBe(true)
   })
 
   it('places the Tessellated Warden as size 2 at (6, 3)', () => {

@@ -110,18 +110,41 @@ describe('applyAreaHeights', () => {
     expect(plan).toEqual(fresh)
   })
 
-  it('skips phase-tagged areas', () => {
+  it('raises a ledge area by 2 (10 ft) on floor squares only', () => {
     const look = smallFlatLook()
     const plan = makePlan(look)
     const fresh = makePlan(look)
+    const n = plan.n
+
+    const holes = applyAreaHeights(plan, [{ kind: 'ledge', x: 1, y: 1, w: 2, h: 2 }])
+    expect(holes.size).toBe(0)
+
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const i = y * n + x
+        const inArea = x >= 1 && x < 3 && y >= 1 && y < 3
+        if (inArea && fresh.sq[i].kind === 'floor' && !fresh.sq[i].stair) {
+          expect(plan.sq[i].h).toBe(fresh.sq[i].h + 2)
+        } else {
+          expect(plan.sq[i]).toEqual(fresh.sq[i])
+        }
+      }
+    }
+  })
+
+  it('applies areas whatever their former phase field says (the look is already the current phase)', () => {
+    const look = smallFlatLook()
+    const plan = makePlan(look)
+    const fresh = makePlan(look)
+    const n = plan.n
 
     const holes = applyAreaHeights(plan, [
-      { kind: 'raised', x: 1, y: 1, w: 2, h: 2, phase: 1 },
-      { kind: 'chasm', x: 1, y: 1, w: 2, h: 2, phase: 2 },
+      { kind: 'raised', x: 1, y: 1, w: 1, h: 1, phase: 1 },
+      { kind: 'chasm', x: 3, y: 3, w: 1, h: 1, phase: 2 },
     ])
 
-    expect(holes.size).toBe(0)
-    expect(plan).toEqual(fresh)
+    expect(holes).toEqual(new Set(['3,3']))
+    expect(plan.sq[1 * n + 1].h).toBe(fresh.sq[1 * n + 1].h + 3)
   })
 })
 

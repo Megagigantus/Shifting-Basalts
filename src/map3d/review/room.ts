@@ -148,6 +148,8 @@ export function reviewArena(o: ReviewArenaOpts): { look: RoomLook; pieces: Board
     boss: { id: o.bossId, partySize: 4 },
     shifts: [{ bossId: o.bossId, revealed: false }],
     round: 1,
+    // A Bloodied boss is public (view.bossBloodied), so the look shows the phase 2 arena.
+    ...(o.bloodied ? { hpShown: { enemyBloodied: {}, boss: true } } : {}),
   }
 
   let map = placeArena(room)

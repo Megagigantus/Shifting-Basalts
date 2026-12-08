@@ -2,7 +2,7 @@
 // builder (tokenSpecs) and Three.js upright portrait discs on bevelled round
 // basalt bases with mine/honor rings, Bloodied/Down markers, and move hops.
 import * as THREE from 'three'
-import { artUrl, type ArtKind } from '../../art'
+import { artUrl, phase2ArtId, type ArtKind } from '../../art'
 import map3dData from '../../data/map-3d.json'
 import { dims } from '../../rules/battleMap'
 import type { ShiftStamp } from '../../rules/rooms'
@@ -150,6 +150,8 @@ export interface TokenSpec {
   state: 'bloodied' | 'down' | null
   hidden: boolean
   hpPct?: number
+  /** Hovering creatures only: squares the card floats above the floor base ring (map-3d.json tokenLift). */
+  lift?: number
 }
 
 export interface TokensOptions {
@@ -200,6 +202,25 @@ function builtCreatureFor(art: string | null, quality: QualityLevel): BuiltCreat
   return QUALITY_RANK[quality] >= QUALITY_RANK[cfg.minQuality] ? cfg : null
 }
 
+/** Squares a hovering boss's card floats above its floor ring, by art URL (map-3d.json tokenLift, phase 2 art included). */
+const TOKEN_LIFT_BY_URL = (() => {
+  const map = new Map<string, number>()
+  const raw = map3dData.tokenLift as unknown as Record<string, unknown> | undefined
+  if (!raw || typeof raw !== 'object') return map
+  for (const [artKey, val] of Object.entries(raw)) {
+    if (artKey === '_note' || typeof val !== 'number' || !(val > 0)) continue
+    const sep = artKey.indexOf(':')
+    if (sep <= 0) continue
+    const folder = artKey.slice(0, sep) as ArtKind
+    const file = artKey.slice(sep + 1)
+    for (const id of [file, phase2ArtId(file)]) {
+      const url = artUrl(folder, id)
+      if (url) map.set(url, val)
+    }
+  }
+  return map
+})()
+
 const BASE_RADIAL_SEGMENTS = 32
 const BASE_BEVEL = 0.94
 const BASE_DRUM_SHARE = 0.78
@@ -244,6 +265,14 @@ const HP_ARC_LIFT = 0.004
 const HP_TRACK_OPACITY = 0.18
 const HP_ARC_OPACITY = 0.92
 const HP_ARC_SEGMENTS = 48
+const LIFT_RING_WIDTH_SHARE = 0.08
+const LIFT_RING_OPACITY = 0.4
+const LIFT_STEM_RADIUS = 0.03
+const LIFT_STEM_OPACITY = 0.4
+const LIFT_STEM_COLOR: RgbColor = [0.86, 0.9, 1]
+const LIFT_SHADOW_RADIUS_SHARE = 1.05
+const LIFT_SHADOW_OPACITY = 0.38
+const LIFT_SHADOW_LIFT = 0.006
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
@@ -389,6 +418,8 @@ export function tokenSpecs(pieces: readonly BoardPiece[], plan: Plan, opts: { dm
     if (opts.dm && piece.hpPct !== undefined) {
       spec.hpPct = piece.hpPct
     }
+    const lift = piece.art ? TOKEN_LIFT_BY_URL.get(piece.art) : undefined
+    if (lift) spec.lift = lift
     specs.push(spec)
   }
 
@@ -738,7 +769,8 @@ function sameNonStateVisuals(a: TokenSpec, b: TokenSpec): boolean {
     a.honor.gold === b.honor.gold &&
     a.honor.green === b.honor.green &&
     a.honor.blue === b.honor.blue &&
-    a.hidden === b.hidden
+    a.hidden === b.hidden &&
+    (a.lift ?? 0) === (b.lift ?? 0)
   )
 }
 
@@ -1374,23 +1406,29 @@ export class Tokens {
   }
 
   private buildEntryContents(entry: TokenEntry, spec: TokenSpec): void {
+    // A hovering creature (card only) keeps just a faint ring on the floor; its card floats `lift` squares up.
+    const lift = spec.lift && spec.lift > 0 && !builtCreatureFor(spec.art, this.qualityLevel) ? spec.lift : 0
     const baseMat = this.getBaseMat(spec.hidden)
     const drumH = TOKENS.baseHeight * BASE_DRUM_SHARE
     const chamferH = TOKENS.baseHeight * BASE_CHAMFER_SHARE
 
-    const base = new THREE.Mesh(this.getBaseGeom(), baseMat)
-    base.position.set(0, drumH * 0.5, 0)
-    base.scale.set(spec.baseRadius, drumH, spec.baseRadius)
-    base.castShadow = !spec.hidden
-    base.receiveShadow = true
-    entry.group.add(base)
+    if (lift === 0) {
+      const base = new THREE.Mesh(this.getBaseGeom(), baseMat)
+      base.position.set(0, drumH * 0.5, 0)
+      base.scale.set(spec.baseRadius, drumH, spec.baseRadius)
+      base.castShadow = !spec.hidden
+      base.receiveShadow = true
+      entry.group.add(base)
 
-    const baseChamfer = new THREE.Mesh(this.getBaseTopGeom(), baseMat)
-    baseChamfer.position.set(0, drumH + chamferH * 0.5, 0)
-    baseChamfer.scale.set(spec.baseRadius, chamferH, spec.baseRadius)
-    baseChamfer.castShadow = !spec.hidden
-    baseChamfer.receiveShadow = true
-    entry.group.add(baseChamfer)
+      const baseChamfer = new THREE.Mesh(this.getBaseTopGeom(), baseMat)
+      baseChamfer.position.set(0, drumH + chamferH * 0.5, 0)
+      baseChamfer.scale.set(spec.baseRadius, chamferH, spec.baseRadius)
+      baseChamfer.castShadow = !spec.hidden
+      baseChamfer.receiveShadow = true
+      entry.group.add(baseChamfer)
+    } else {
+      this.buildLiftFloor(entry, spec)
+    }
 
     const fam = familyConfigFor(spec)
     const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
@@ -1471,7 +1509,9 @@ export class Tokens {
       entry.body = null
       entry.builtBossId = null
       entry.lensFlare = null
-      if (TOKENS.cardLift > 0) {
+      if (lift > 0) {
+        this.buildLiftStem(entry, spec, lift)
+      } else if (TOKENS.cardLift > 0) {
         const stemRadius = STEM_RADIUS * Math.max(0.75, Math.min(2.0, scaleFactor))
         const stem = new THREE.Mesh(this.getStemGeom(), this.getStemMat(spec.hidden))
         stem.name = 'card-stem'
@@ -1485,7 +1525,7 @@ export class Tokens {
       const { mat: cardMat, uniforms: cardUniforms } = this.makeCardMaterial(spec, fam)
       entry.materials.push(cardMat)
 
-      const baseCardY = TOKENS.baseHeight + TOKENS.cardLift
+      const baseCardY = TOKENS.baseHeight + TOKENS.cardLift + lift
       entry.baseCardY = baseCardY
 
       const card = new THREE.Mesh(this.getCardGeom(), cardMat)
@@ -1596,6 +1636,70 @@ export class Tokens {
         }
       }
     }
+  }
+
+  /** Floor pieces of a hovering creature: a faint rim ring where its base would be and a soft shadow below the card. */
+  private buildLiftFloor(entry: TokenEntry, spec: TokenSpec): void {
+    const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: srgbColor(cardRimColor(spec)),
+      transparent: true,
+      opacity: LIFT_RING_OPACITY * opacityMult,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    entry.materials.push(ringMat)
+    const ring = new THREE.Mesh(
+      this.getRingGeom(spec.baseRadius * (BASE_BEVEL - LIFT_RING_WIDTH_SHARE), spec.baseRadius * BASE_BEVEL),
+      ringMat,
+    )
+    ring.name = 'lift-ring'
+    ring.position.set(0, RING_LIFT, 0)
+    ring.userData.noGBuffer = true
+    ring.castShadow = false
+    ring.receiveShadow = false
+    entry.group.add(ring)
+
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0, 0, 0),
+      ...(this.getHaloTexture() ? { map: this.getHaloTexture() } : {}),
+      transparent: true,
+      opacity: LIFT_SHADOW_OPACITY * opacityMult,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    entry.materials.push(shadowMat)
+    const shadow = new THREE.Mesh(this.getRingGeomDisc(spec.baseRadius * LIFT_SHADOW_RADIUS_SHARE), shadowMat)
+    shadow.name = 'lift-shadow'
+    shadow.position.set(0, LIFT_SHADOW_LIFT, 0)
+    shadow.userData.noGBuffer = true
+    shadow.castShadow = false
+    shadow.receiveShadow = false
+    entry.group.add(shadow)
+  }
+
+  /** The thin pale stem of light joining a hovering creature's floor ring to its floating card. */
+  private buildLiftStem(entry: TokenEntry, spec: TokenSpec, lift: number): void {
+    const scaleFactor = spec.baseRadius / TOKENS.baseRadius
+    const radius = LIFT_STEM_RADIUS * Math.max(0.75, Math.min(2.0, scaleFactor))
+    const height = TOKENS.baseHeight + TOKENS.cardLift + lift
+    const mat = new THREE.MeshBasicMaterial({
+      color: srgbColor(LIFT_STEM_COLOR),
+      transparent: true,
+      opacity: LIFT_STEM_OPACITY * (spec.hidden ? TOKENS.ghostOpacity : 1),
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    entry.materials.push(mat)
+    const stem = new THREE.Mesh(this.getStemGeom(), mat)
+    stem.name = 'lift-stem'
+    stem.position.set(0, height * 0.5, 0)
+    stem.scale.set(radius, height, radius)
+    stem.userData.noGBuffer = true
+    stem.castShadow = false
+    stem.receiveShadow = false
+    entry.group.add(stem)
   }
 
   private clearHpRing(entry: TokenEntry): void {
@@ -2184,6 +2288,10 @@ uniform float uGhost;`,
     geom.rotateX(-Math.PI * 0.5)
     this.ringGeometries.set(key, geom)
     return geom
+  }
+
+  private getRingGeomDisc(radius: number): THREE.BufferGeometry {
+    return this.getRingGeom(0, radius)
   }
 
   private getHpArcGeom(inner: number, outer: number, frac: number): THREE.BufferGeometry {

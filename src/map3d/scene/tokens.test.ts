@@ -1660,3 +1660,117 @@ describe('Tokens built creature bodies (Warden)', () => {
     }
   })
 })
+
+describe('Tokens hovering bosses (tokenLift)', () => {
+  const lift = map3dData.tokenLift as unknown as Record<string, number>
+  const strideArt = artUrl('bosses', 'stride-core')
+  const reliquaryArt = artUrl('bosses', 'inverted-reliquary')
+  const groundedArt = artUrl('bosses', 'halvard-quill')
+
+  const cardOf = (g: THREE.Object3D) =>
+    g.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry && c.name === '',
+    )!
+
+  function build(pieces: BoardPiece[], dm = false) {
+    const plan = makeFlatPlan(14)
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs(tokenSpecs(pieces, plan, { dm }), 0)
+    return tokens
+  }
+
+  it('has lifts for the hovering bosses in data: Stride Core 2, Unseen Angles member 2, Inverted Reliquary 4', () => {
+    expect(lift['bosses:stride-core']).toBe(2)
+    expect(lift['boss-parts:chorus-unseen-angles-member']).toBe(2)
+    expect(lift['bosses:inverted-reliquary']).toBe(4)
+    expect(strideArt).toBeTruthy()
+    expect(reliquaryArt).toBeTruthy()
+    expect(groundedArt).toBeTruthy()
+  })
+
+  it('floats the Stride Core card 2 squares above an unlifted boss while its faint base ring stays on the floor', () => {
+    const tokens = build([
+      makePiece({ key: 'boss:a-stride', kind: 'boss', x: 2, y: 2, size: 2, art: strideArt }),
+      makePiece({ key: 'boss:b-plain', kind: 'boss', x: 6, y: 2, size: 2, art: groundedArt }),
+    ])
+    const [strideGroup, plainGroup] = tokens.group.children
+    const strideCard = cardOf(strideGroup)
+    const plainCard = cardOf(plainGroup)
+    expect(strideCard.position.y - plainCard.position.y).toBeCloseTo(2, 6)
+
+    const ring = strideGroup.children.find((c) => c.name === 'lift-ring') as THREE.Mesh
+    expect(ring).toBeDefined()
+    expect(ring.position.y).toBeLessThan(0.05)
+    expect((ring.material as THREE.MeshBasicMaterial).transparent).toBe(true)
+    expect((ring.material as THREE.MeshBasicMaterial).opacity).toBeLessThan(0.6)
+
+    // A pale stem of light joins the ring to the card, and a soft shadow sits on the floor.
+    const stem = strideGroup.children.find((c) => c.name === 'lift-stem') as THREE.Mesh
+    expect(stem).toBeDefined()
+    expect(stem.position.y + stem.scale.y / 2).toBeCloseTo(strideCard.position.y, 6)
+    expect(stem.scale.x).toBeLessThan(0.1)
+    const shadow = strideGroup.children.find((c) => c.name === 'lift-shadow') as THREE.Mesh
+    expect(shadow).toBeDefined()
+    expect(shadow.position.y).toBeLessThan(0.05)
+
+    // No heavy stone base and no stone card stem on the lifted token; the unlifted boss keeps both.
+    const hasBaseDrum = (g: THREE.Object3D) =>
+      g.children.some((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry && c.name === '' && c.scale.y > 0 && c.scale.y <= map3dData.tokens.baseHeight + 1e-9 && c.position.y < map3dData.tokens.baseHeight)
+    expect(hasBaseDrum(strideGroup)).toBe(false)
+    expect(hasBaseDrum(plainGroup)).toBe(true)
+    expect(plainGroup.children.some((c) => c.name === 'lift-ring' || c.name === 'lift-stem')).toBe(false)
+    tokens.dispose()
+  })
+
+  it('lifts the Inverted Reliquary 4 squares and carries the lift to its Bloodied badge', () => {
+    const tokens = build([
+      makePiece({ key: 'boss:a-reliquary', kind: 'boss', x: 2, y: 2, size: 2, art: reliquaryArt, state: 'bloodied' }),
+      makePiece({ key: 'boss:b-plain', kind: 'boss', x: 6, y: 2, size: 2, art: groundedArt, state: 'bloodied' }),
+    ])
+    const [relGroup, plainGroup] = tokens.group.children
+    expect(cardOf(relGroup).position.y - cardOf(plainGroup).position.y).toBeCloseTo(4, 6)
+    const badgeY = (g: THREE.Object3D) => g.children.find((c) => c.name === 'bloodied-badge')!.position.y
+    expect(badgeY(relGroup) - badgeY(plainGroup)).toBeCloseTo(4, 6)
+    tokens.dispose()
+  })
+
+  it('picks a lifted card back to its token key, and a drag lift still raises the whole token', () => {
+    const tokens = build([makePiece({ key: 'boss:stride', kind: 'boss', x: 5, y: 5, size: 2, art: strideArt })])
+    const group = tokens.group.children[0]
+    const card = cardOf(group)
+    tokens.group.updateMatrixWorld(true)
+
+    const world = new THREE.Vector3()
+    card.getWorldPosition(world)
+    const ray = new THREE.Raycaster(new THREE.Vector3(world.x, world.y + 0.5, world.z + 5), new THREE.Vector3(0, 0, -1))
+    const hits = ray.intersectObject(tokens.group, true)
+    expect(hits.length).toBeGreaterThan(0)
+    expect(tokens.keyOf(hits[0].object)).toBe('boss:stride')
+
+    const before = group.position.y
+    tokens.setLift('boss:stride', 0.25)
+    expect(group.position.y - before).toBeCloseTo(0.25, 6)
+    tokens.setLift(null)
+    expect(group.position.y).toBeCloseTo(before, 6)
+    tokens.dispose()
+  })
+
+  it('rebuilds a token when its lift changes and leaves unlisted art unlifted', () => {
+    const plan = makeFlatPlan(14)
+    const piece = makePiece({ key: 'boss:x', kind: 'boss', x: 3, y: 3, size: 2, art: strideArt })
+    const lifted = tokenSpecs([piece], plan, { dm: false })
+    expect(lifted[0].lift).toBe(2)
+    const plain = tokenSpecs([{ ...piece, art: groundedArt }], plan, { dm: false })
+    expect(plain[0].lift).toBeUndefined()
+
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs(lifted, 0)
+    const group = tokens.group.children[0]
+    expect(group.children.some((c) => c.name === 'lift-stem')).toBe(true)
+    tokens.setSpecs(plain, 1, true)
+    expect(group.children.some((c) => c.name === 'lift-stem')).toBe(false)
+    tokens.dispose()
+  })
+})

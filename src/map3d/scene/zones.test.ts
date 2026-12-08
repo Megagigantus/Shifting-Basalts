@@ -63,13 +63,13 @@ describe('zoneLayout', () => {
     expect(spec.outline).toHaveLength(4)
   })
 
-  it('skips phase-tagged areas', () => {
+  it('lays out every area in the look, whatever its former phase field (the look is already the current phase)', () => {
     const plan = makePlan(makeFlatLook())
     const specs = zoneLayout(plan, new Set(), [
       { kind: 'mirror', x: 1, y: 1, w: 2, h: 2, phase: 1 },
       { kind: 'portal', x: 2, y: 2, w: 2, h: 2, phase: 2 },
     ])
-    expect(specs).toEqual([])
+    expect(specs).toHaveLength(2)
   })
 
   it('fills only in-bounds walkable squares outside the box for umbra on a 10-square map', () => {

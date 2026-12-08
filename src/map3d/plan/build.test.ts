@@ -90,4 +90,58 @@ describe('buildStone', () => {
     expect(withExit.plan.unreachable).toEqual([])
     expect(withExit.plan.routes[1]?.length).toBeGreaterThan(0)
   })
+
+  function arenaStone(bossId: string, seed: number) {
+    const r = seeded(seed)
+    const base = generateRoom(2, seed, 'boss', r)
+    const room: Room = { ...base, boss: { id: bossId, partySize: 4 } }
+    room.map = placeArena(room)
+    const arenaLook = roomLook(playerView(room), 'run-arena')!
+    return { arenaLook, stone: buildStone(arenaLook), withExit: buildStone({ ...arenaLook, exits: [{ exit: 1, x: 6, y: 0 }] }) }
+  }
+
+  it("raises Kaelen and Vyr's ledges 10 ft and builds its low columns as short stone columns, exits reachable", () => {
+    const { arenaLook, stone, withExit } = arenaStone('kaelen-and-vyr', 31)
+    const n = stone.plan.n
+    const ledges = arenaLook.areas.filter((a) => a.kind === 'ledge')
+    expect(ledges).toHaveLength(2)
+    const reference = buildStone({ ...arenaLook, areas: [] })
+    for (const area of ledges) {
+      for (let dy = 0; dy < area.h; dy++) {
+        for (let dx = 0; dx < area.w; dx++) {
+          const i = (area.y + dy) * n + (area.x + dx)
+          expect(stone.plan.sq[i].h).toBeCloseTo(reference.plan.sq[i].h + 2, 6)
+        }
+      }
+    }
+
+    for (const [x, y] of [[4, 8], [9, 8]]) {
+      const sq = stone.plan.sq[y * n + x]
+      expect(sq.kind).toBe('block')
+      expect(sq.feature).toBe('low-column')
+      expect(sq.top - sq.h).toBeGreaterThanOrEqual(0.65)
+      expect(sq.top - sq.h).toBeLessThanOrEqual(0.75)
+    }
+    expect(standeeLayout(stone.plan, arenaLook).some((sp) => sp.id === 'low-column')).toBe(false)
+
+    expect(stone.plan.unreachable).toEqual([])
+    expect(withExit.plan.unreachable).toEqual([])
+    expect(withExit.plan.routes[1]?.length).toBeGreaterThan(0)
+  })
+
+  it("builds General Vane's low columns as short stone columns, exits reachable", () => {
+    const { arenaLook, stone, withExit } = arenaStone('general-vane', 32)
+    const n = stone.plan.n
+    expect(arenaLook.structure.filter((p) => p.id === 'low-column')).toHaveLength(4)
+    for (const [x, y] of [[4, 9], [6, 9], [8, 9], [9, 9]]) {
+      const sq = stone.plan.sq[y * n + x]
+      expect(sq.kind).toBe('block')
+      expect(sq.feature).toBe('low-column')
+      expect(sq.top - sq.h).toBeGreaterThanOrEqual(0.65)
+      expect(sq.top - sq.h).toBeLessThanOrEqual(0.75)
+    }
+    expect(stone.plan.unreachable).toEqual([])
+    expect(withExit.plan.unreachable).toEqual([])
+    expect(withExit.plan.routes[1]?.length).toBeGreaterThan(0)
+  })
 })

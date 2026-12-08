@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { emptyDungeonLayer, emptyProfile, type Character } from '../model/character'
 import type { RunState } from '../model/run'
-import { mapPhase, type MapPiece } from '../rules/battleMap'
+import { arenaOf, mapPhase, placeArena, type MapPiece } from '../rules/battleMap'
 import { bossBloodied, hpTrackers } from '../rules/hp'
 import { roomLook } from '../rules/map3dLook'
 import { changeHp, enterRoom, layOutMap, playBossMove, raiseSquareAction, reveal, startFloor } from '../rules/roomFlow'
 import { newRunState } from '../rules/runFlow'
+import { generateRoom, playerView, type Room } from '../rules/rooms'
 import { roomKeyOf } from '../runStore'
 import type { BoardPiece } from '../screens/BattleBoard'
 import { playerBoardPieces, playerPieces, roomPieces } from '../screens/mapPieces'
@@ -339,5 +340,38 @@ describe('3D map player & Table leak protection', () => {
     const serialized = JSON.stringify({ look, shiftStamp: view.shiftStamp, playerPiecesList, playerSpecs, tablePiecesList, tableSpecs })
     expect(serialized).not.toMatch(/"hp"|"damage"|"marks"|"actionsUsed"|"resistancesUsed"|"secret"|hpPct/)
     expect(serialized).not.toContain('"hidden":true')
+  })
+
+  it('a Bloodied boss room player look holds only phase 2 public pieces and no secret areas', () => {
+    const base = generateRoom(2, 3, 'boss', seeded(303))
+    const bloodiedLook = (bossId: string) => {
+      const room: Room = { ...base, boss: { id: bossId, partySize: 4 }, hpShown: { enemyBloodied: {}, boss: true } }
+      room.map = placeArena(room)
+      return roomLook(playerView(room), 'run-leak')!
+    }
+
+    const gate = bloodiedLook('gatewright')
+    expect(gate.phase).toBe(2)
+    // Phase 1 gate core is gone; only the phase 2 portals remain.
+    expect(gate.structure.some((p) => p.id === 'gate-core')).toBe(false)
+    expect(gate.areas.length).toBeGreaterThan(0)
+    expect(gate.areas.every((a) => a.kind === 'portal')).toBe(true)
+
+    const husk = bloodiedLook('sun-eaters-husk')
+    expect(husk.phase).toBe(2)
+    expect(husk.structure.some((p) => p.id === 'brazier')).toBe(false)
+
+    for (const bossId of ['gatewright', 'sun-eaters-husk', 'general-vane', 'kaelen-and-vyr']) {
+      const look = bloodiedLook(bossId)
+      const arena = arenaOf(bossId)!
+      expect(look.structure).toHaveLength(arena.objects.filter((o) => o.phase !== 1).length)
+      expect(look.areas).toHaveLength(arena.areas.filter((a) => a.phase !== 1 && !a.secret).length)
+      const json = JSON.stringify(look)
+      expect(json).not.toContain('"secret"')
+      expect(json).not.toContain('"phase":1')
+      expect(look.areas.some((a) => 'phase' in a)).toBe(false)
+    }
+    // General Vane's secret column markers never reach the player look.
+    expect(bloodiedLook('general-vane').areas.some((a) => a.kind === 'line')).toBe(false)
   })
 })

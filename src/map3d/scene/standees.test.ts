@@ -177,6 +177,45 @@ describe('standeeLayout', () => {
     }
   })
 
+  it('stands a statue and a tether pillar as upright cards about 1.4 squares tall on a basalt base', () => {
+    const { look, plan } = makeStandeesRoom(45, [
+      { art: 'statue', x: 4, y: 4, w: 1, h: 1 },
+      { art: 'tether-pillar', x: 7, y: 6, w: 1, h: 1 },
+    ])
+    const specs = standeeLayout(plan, look)
+    expect(specs.map((sp) => sp.id).sort()).toEqual(['statue', 'tether-pillar'])
+    for (const spec of specs) {
+      expect(spec.mode).toBe('upright')
+      expect(spec.cardSize).toBeGreaterThanOrEqual(1.3)
+      expect(spec.cardSize).toBeLessThanOrEqual(1.5)
+      expect(spec.baseRadius).toBeGreaterThan(0)
+      expect(spec.baseHeight).toBeGreaterThan(0)
+    }
+    // The unlit card is at least as bright as the art itself (tokens are brightened too).
+    expect(cfg.cardTint).toBeGreaterThanOrEqual(1)
+
+    const standees = new Standees(specs)
+    const cards = standees.group.children.filter(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+    )
+    expect(cards).toHaveLength(2)
+    for (const card of cards) expect(card.scale.y).toBeCloseTo(cfg.cardHeight, 6)
+    expect(
+      standees.group.children.filter((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry),
+    ).toHaveLength(2)
+    standees.dispose()
+  })
+
+  it('makes no standee for low-column or pillar (drawn as 3D stone)', () => {
+    const { look, plan } = makeStandeesRoom(46, [
+      { art: 'low-column', x: 4, y: 4, w: 1, h: 1 },
+      { art: 'pillar', x: 7, y: 6, w: 1, h: 1 },
+    ])
+    expect(look.structure.filter((p) => p.kind === 'object')).toHaveLength(2)
+    expect(map3dData.standees.skip).toContain('low-column')
+    expect(standeeLayout(plan, look)).toEqual([])
+  })
+
   it('never uses Math.random', () => {
     expect(standeesText).not.toMatch(/\bMath\.random\b/)
   })
