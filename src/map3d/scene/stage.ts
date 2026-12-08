@@ -8,6 +8,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
+import type { BoardPiece } from '../../screens/BattleBoard'
 import { buildStone, type Stone } from '../plan/build'
 import type { Plan } from '../plan/layout'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
@@ -21,6 +22,7 @@ import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } 
 import { RuneBands } from './runeBands'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
 import { standeeLayout, Standees } from './standees'
+import { Tokens, tokenSpecs } from './tokens'
 
 export type { ExitState } from './doorways'
 
@@ -355,6 +357,10 @@ export class Stage {
   private falseWall: TerrainProps | null = null
   private falseWallSquare: { x: number; y: number } | null = null
   private standees: Standees | null = null
+  private tokens: Tokens | null = null
+  private tokenPieces: BoardPiece[] = []
+  private tokenDm = false
+  private tokensAnimating = false
   private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
   private manualPose: StagePose | null = null
@@ -535,6 +541,7 @@ export class Stage {
     this.rebuildProps(stone, look)
     this.rebuildFalseWall(stone.plan, this.falseWallSquare)
     this.rebuildStandees(stone, look)
+    this.applyTokens(true)
     this.stairFillPos = stairFillLayout(stone.plan)
 
     this.applyLighting(flavorLighting(look) ?? look.lighting, this.floor)
@@ -614,6 +621,16 @@ export class Stage {
     this.requestRender()
   }
 
+  /** Set the creature board pieces and viewer role (snaps on room rebuild, hops on moves). */
+  setTokens(pieces: BoardPiece[], dm: boolean): void {
+    if (this.disposed) return
+    this.tokenPieces = pieces
+    this.tokenDm = dm
+    if (!this.stone) return
+    this.applyTokens(false)
+    this.requestRender()
+  }
+
   /** Flare the gold veins: 0 is the faint resting glow, 1 is full flare (when the dungeon acts). */
   setVeinFlare(v: number): void {
     if (this.disposed) return
@@ -657,6 +674,7 @@ export class Stage {
     this.lastFrameMs = null
     this.updateFlicker()
     this.updateProps()
+    this.updateTokens()
     this.requestRender()
   }
 
@@ -664,7 +682,7 @@ export class Stage {
   setTimeScale(v: number): void {
     if (this.disposed) return
     this.clockScale = Number.isFinite(v) ? v : 0
-    if ((this.flickerEase || (this.propsAnimating && !prefersReducedMotion())) && this.clockScale > 0) {
+    if ((this.flickerEase || ((this.propsAnimating || this.tokensAnimating) && !prefersReducedMotion())) && this.clockScale > 0) {
       this.scheduleFrame()
     }
   }
@@ -695,6 +713,7 @@ export class Stage {
     }
     this.updateFlicker()
     this.updateProps()
+    this.updateTokens()
     this.renderFrame()
   }
 
@@ -705,6 +724,7 @@ export class Stage {
     this.flickerEase = null
     this.propsAnimating = false
     this.propsReducedApplied = false
+    this.tokensAnimating = false
 
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId)
@@ -713,6 +733,11 @@ export class Stage {
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.resizeObserver.disconnect()
 
+    if (this.tokens) {
+      this.scene.remove(this.tokens.group)
+      this.tokens.dispose()
+      this.tokens = null
+    }
     if (this.standees) {
       this.scene.remove(this.standees.group)
       this.standees.dispose()
@@ -886,6 +911,17 @@ export class Stage {
     const standees = new Standees(specs, { onLoad: () => this.requestRender() })
     this.standees = standees
     this.scene.add(standees.group)
+  }
+
+  private applyTokens(instant: boolean): void {
+    if (!this.stone) return
+    if (!this.tokens) {
+      this.tokens = new Tokens({ onLoad: () => this.requestRender() })
+      this.scene.add(this.tokens.group)
+    }
+    const specs = tokenSpecs(this.tokenPieces, this.stone.plan, { dm: this.tokenDm })
+    this.tokens.setSpecs(specs, this.clockSeconds, instant)
+    this.tokensAnimating = this.tokens.update(this.clockSeconds)
   }
 
   private disposeComposer(): void {
@@ -1104,6 +1140,15 @@ export class Stage {
     return this.propsAnimating
   }
 
+  private updateTokens(): boolean {
+    if (!this.tokens) {
+      this.tokensAnimating = false
+      return false
+    }
+    this.tokensAnimating = this.tokens.update(this.clockSeconds)
+    return this.tokensAnimating
+  }
+
   private computePose(mode: CameraMode, stone: Stone): CameraPose {
     const n = stone.plan.n
     const aspect = this.width > 0 && this.height > 0 ? this.width / this.height : 1
@@ -1261,7 +1306,8 @@ export class Stage {
       this.live ||
       this.needsRender ||
       this.transition !== null ||
-      ((this.flickerEase !== null || (this.propsAnimating && !prefersReducedMotion())) && this.clockScale > 0)
+      ((this.flickerEase !== null || ((this.propsAnimating || this.tokensAnimating) && !prefersReducedMotion())) &&
+        this.clockScale > 0)
     ) {
       this.scheduleFrame()
     }
@@ -1282,6 +1328,7 @@ export class Stage {
     this.needsRender = false
     this.updateCameraUniforms()
     this.standees?.faceCamera(this.camera)
+    this.tokens?.faceCamera(this.camera)
     if (this.gbufferTarget) {
       this.renderGBuffer()
     }
@@ -1293,7 +1340,9 @@ export class Stage {
     if (this.disposed || document.hidden) return
 
     const advancingClock =
-      this.live || ((this.flickerEase !== null || (this.propsAnimating && !prefersReducedMotion())) && this.clockScale > 0)
+      this.live ||
+      ((this.flickerEase !== null || ((this.propsAnimating || this.tokensAnimating) && !prefersReducedMotion())) &&
+        this.clockScale > 0)
     if (advancingClock) {
       if (this.lastFrameMs !== null && this.clockScale !== 0) {
         const dtSec = Math.max(0, (nowMs - this.lastFrameMs) / 1000)
@@ -1319,6 +1368,13 @@ export class Stage {
     if (this.updateProps()) {
       this.needsRender = true
       if (this.clockScale > 0) {
+        animating = true
+      }
+    }
+    const wasTokensAnimating = this.tokensAnimating
+    if (this.updateTokens() || wasTokensAnimating) {
+      this.needsRender = true
+      if (this.tokensAnimating && this.clockScale > 0) {
         animating = true
       }
     }

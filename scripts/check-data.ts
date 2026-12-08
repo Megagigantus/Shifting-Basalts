@@ -1032,6 +1032,7 @@ const extra = map3d as unknown as {
   atmosphere?: Record<string, unknown>
   props?: Record<string, unknown>
   standees?: Record<string, unknown>
+  tokens?: Record<string, unknown>
   falseWall?: Record<string, unknown>
   flavor?: Record<string, unknown>
   flavorProps?: Record<string, unknown>
@@ -1930,6 +1931,73 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
       fail(`${field}: must be > 0`)
     }
   }
+}
+
+// 3D creature portrait tokens (map-3d.json tokens). Keep in sync with src/map3d/scene/tokens.ts.
+if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tokens)) {
+  fail('map-3d.json: missing tokens section')
+} else {
+  const t = extra.tokens
+  const requiredKeys = [
+    'baseRadius',
+    'baseHeight',
+    'baseTone',
+    'cardHeight',
+    'cardLift',
+    'rimWidth',
+    'mineColor',
+    'honorGold',
+    'honorGreen',
+    'honorBlue',
+    'bloodiedColor',
+    'downColor',
+    'downTilt',
+    'hiddenOpacity',
+    'hopMs',
+    'hopHeight',
+    'markerSize',
+  ]
+  for (const reqKey of requiredKeys) {
+    if (!(reqKey in t)) fail(`map-3d.json tokens: missing ${reqKey}`)
+  }
+  const allowedKeys = new Set(['_note', ...requiredKeys])
+  for (const key of Object.keys(t)) {
+    if (!allowedKeys.has(key)) fail(`map-3d.json tokens: unknown key "${key}"`)
+  }
+  for (const colorKey of ['mineColor', 'honorGreen', 'honorBlue', 'bloodiedColor', 'downColor']) {
+    if (colorKey in t) checkColor(`map-3d.json tokens.${colorKey}`, t[colorKey])
+  }
+  if ('honorGold' in t) {
+    const hg = t.honorGold
+    if (!Array.isArray(hg) || hg.length !== 5 || !hg.every((v) => isFiniteNum(v) && v > 0)) {
+      fail('map-3d.json tokens.honorGold: must be an array of 5 numbers > 0')
+    }
+  }
+  const checkScalar = (k: string, min: number, max: number, inclusiveMin = false, inclusiveMax = true) => {
+    if (!(k in t)) return
+    const v = t[k]
+    const field = `map-3d.json tokens.${k}`
+    if (!isFiniteNum(v)) {
+      fail(`${field}: must be a finite number`)
+      return
+    }
+    if ((inclusiveMin ? v < min : v <= min) || (inclusiveMax ? v > max : v >= max)) {
+      const lo = inclusiveMin ? '>=' : '>'
+      const hi = inclusiveMax ? '<=' : '<'
+      fail(`${field}: must be ${lo} ${min} and ${hi} ${max}`)
+    }
+  }
+  checkScalar('baseRadius', 0, 0.5, false, true)
+  checkScalar('baseHeight', 0, 1, false, true)
+  checkScalar('baseTone', 0, 3, false, true)
+  checkScalar('cardHeight', 0, 2, false, true)
+  checkScalar('cardLift', 0, 0.5, true, true)
+  checkScalar('rimWidth', 0, 0.25, false, true)
+  checkScalar('downTilt', 45, 90, true, true)
+  checkScalar('hiddenOpacity', 0, 1, false, false)
+  checkScalar('hopMs', 0, 5000, false, true)
+  checkScalar('hopHeight', 0, 3, false, true)
+  checkScalar('markerSize', 0, 1, false, true)
 }
 
 // 3D revealed false wall overlay (map-3d.json falseWall). Keep in sync with src/map3d/scene/falseWall.ts.

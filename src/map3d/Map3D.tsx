@@ -1,7 +1,7 @@
 // React wrapper around the three.js Stage for the 3D basalt battle map (P0: stone field + play/top camera).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { RoomLook } from '../rules/map3dLook'
-import type { BattleBoardProps } from '../screens/BattleBoard'
+import type { BattleBoardProps, BoardPiece } from '../screens/BattleBoard'
 import { cx } from '../ui/tone'
 import { Stage, type CameraMode, type ExitState } from './scene/stage'
 
@@ -14,9 +14,11 @@ export type Map3DProps = BattleBoardProps & {
   falseWall?: { x: number; y: number } | null
   /** The fight round (flickering rooms swell dim and dark each round); kept apart from the look. */
   round?: number | null
+  /** DM view enables DM-only overlays (hidden tokens, HP markers). */
+  dm?: boolean
 }
 
-export default function Map3D({ look, camera, exitState, falseWall, round, style }: Map3DProps) {
+export default function Map3D({ look, camera, exitState, falseWall, round, pieces, dm = false, style }: Map3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Stage | null>(null)
   const appliedLookRef = useRef<RoomLook | null>(null)
@@ -29,6 +31,8 @@ export default function Map3D({ look, camera, exitState, falseWall, round, style
   const activeCamera: CameraMode = camera ?? localCamera
   const lookKey = look ? JSON.stringify(look) : null
   const stableLook = useMemo(() => (lookKey ? (JSON.parse(lookKey) as RoomLook) : null), [lookKey])
+  const piecesKey = JSON.stringify(pieces)
+  const stablePieces = useMemo(() => JSON.parse(piecesKey) as BoardPiece[], [piecesKey])
   const hasLook = stableLook !== null
   const exitTrue = exitState?.trueExit ?? null
   const exitRevealed = exitState?.revealed ?? false
@@ -62,6 +66,10 @@ export default function Map3D({ look, camera, exitState, falseWall, round, style
       appliedCameraRef.current = null
     }
   }, [hasLook])
+
+  useEffect(() => {
+    stageRef.current?.setTokens(stablePieces, dm)
+  }, [hasLook, stablePieces, dm])
 
   useEffect(() => {
     const stage = stageRef.current
