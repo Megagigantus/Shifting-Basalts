@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import indexHtml from '../../../index.html?raw'
 import viteConfig from '../../../vite.config.ts?raw'
-import { reviewLook, type ReviewRoomOpts } from './room'
+import arenaData from '../../data/arenas.json'
+import { reviewArena, reviewLook, type ReviewRoomOpts } from './room'
 import { REVIEW_SHOTS } from './shots'
 
 const sourceFiles = import.meta.glob<string>('/src/**/*.{ts,tsx}', {
@@ -65,6 +66,57 @@ describe('reviewLook', () => {
   })
 })
 
+describe('reviewArena', () => {
+  const arenaIds = Object.keys(arenaData.arenas)
+
+  it('builds every arena in arenas.json with and without bloodied and drops secret areas', () => {
+    expect(arenaIds.length).toBeGreaterThan(0)
+
+    for (const bossId of arenaIds) {
+      const normal = reviewArena({ bossId })
+      expect(normal.look.arena).toBe(bossId)
+      const normalBosses = normal.pieces.filter((p) => p.kind === 'boss')
+      expect(normalBosses.length).toBeGreaterThan(0)
+      expect(normalBosses.every((p) => p.state === null)).toBe(true)
+      expect(normal.look.areas.some((a) => (a as { secret?: boolean }).secret)).toBe(false)
+
+      const bloodied = reviewArena({ bossId, bloodied: true })
+      expect(bloodied.look.arena).toBe(bossId)
+      const bloodiedBosses = bloodied.pieces.filter((p) => p.kind === 'boss')
+      expect(bloodiedBosses.length).toBeGreaterThan(0)
+      expect(bloodiedBosses.every((p) => p.state === 'bloodied')).toBe(true)
+      expect(bloodied.look.areas.some((a) => (a as { secret?: boolean }).secret)).toBe(false)
+    }
+
+    const vane = reviewArena({ bossId: 'general-vane' })
+    expect(vane.look.areas.some((a) => a.kind === 'line')).toBe(false)
+  })
+
+  it('places the Tessellated Warden as size 2 at (6, 3)', () => {
+    const { pieces } = reviewArena({ bossId: 'tessellated-warden' })
+    const warden = pieces.find((p) => p.kind === 'boss')
+    expect(warden).toBeDefined()
+    expect(warden?.size).toBe(2)
+    expect(warden?.x).toBe(6)
+    expect(warden?.y).toBe(3)
+  })
+
+  it('swaps Kaelen and Vyr boss art with form: swap and rejects non-form bosses', () => {
+    const base = reviewArena({ bossId: 'kaelen-and-vyr' })
+    const swapped = reviewArena({ bossId: 'kaelen-and-vyr', form: 'swap' })
+    expect(swapped.pieces[0].art).not.toBe(base.pieces[0].art)
+
+    expect(() => reviewArena({ bossId: 'tessellated-warden', form: 'swap' })).toThrow()
+  })
+
+  it('throws on unknown boss id or unknown enemy id', () => {
+    expect(() => reviewArena({ bossId: 'not-a-boss' })).toThrow()
+    expect(() =>
+      reviewArena({ bossId: 'tessellated-warden', enemies: [{ id: 'not-an-enemy', x: 1, y: 1 }] }),
+    ).toThrow()
+  })
+})
+
 describe('REVIEW_SHOTS', () => {
   it('has unique ids and builds a matching look for every shot', () => {
     expect(REVIEW_SHOTS.length).toBeGreaterThan(0)
@@ -72,12 +124,40 @@ describe('REVIEW_SHOTS', () => {
     expect(ids.size).toBe(REVIEW_SHOTS.length)
 
     for (const shot of REVIEW_SHOTS) {
-      const look = reviewLook(shot.room)
-      expect(look.shape).toBe(shot.room.shape)
-      expect(look.size).toBe(shot.room.size)
-      expect(look.elevation).toBe(shot.room.elevation)
-      expect(look.lighting).toBe(shot.room.lighting)
+      expect(Boolean(shot.room) !== Boolean(shot.arena)).toBe(true)
+      if (shot.room) {
+        const look = reviewLook(shot.room)
+        expect(look.shape).toBe(shot.room.shape)
+        expect(look.size).toBe(shot.room.size)
+        expect(look.elevation).toBe(shot.room.elevation)
+        expect(look.lighting).toBe(shot.room.lighting)
+      } else if (shot.arena) {
+        const { look, pieces } = reviewArena(shot.arena)
+        expect(look.arena).toBe(shot.arena.bossId)
+        expect(pieces.some((p) => p.kind === 'boss')).toBe(true)
+      }
     }
+  })
+
+  it('includes a blinkstalker enemy piece in R6', () => {
+    const r6 = REVIEW_SHOTS.find((s) => s.id === 'r6')
+    expect(r6?.arena).toBeDefined()
+    const { pieces } = reviewArena(r6!.arena!)
+    const enemies = pieces.filter((p) => p.kind === 'enemy')
+    expect(enemies).toHaveLength(1)
+    expect(enemies[0].creature).toBe('blinkstalker')
+    expect(enemies[0].size).toBe(2)
+  })
+
+  it('builds R7 deterministically with both raised and pit areas', () => {
+    const r7 = REVIEW_SHOTS.find((s) => s.id === 'r7')
+    expect(r7?.arena).toBeDefined()
+    const first = reviewArena(r7!.arena!)
+    const second = reviewArena(r7!.arena!)
+    expect(first.look).toEqual(second.look)
+    expect(first.pieces).toEqual(second.pieces)
+    expect(first.look.areas.some((a) => a.kind === 'raised')).toBe(true)
+    expect(first.look.areas.some((a) => a.kind === 'pit')).toBe(true)
   })
 })
 

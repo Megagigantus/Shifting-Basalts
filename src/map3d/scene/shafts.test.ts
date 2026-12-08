@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import map3dData from '../../data/map-3d.json'
 import { makePlan, type Plan } from '../plan/layout'
 import { reviewLook } from '../review/room'
-import { REVIEW_SHOTS } from '../review/shots'
+import { REVIEW_SHOTS, shotLook } from '../review/shots'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
 import shaftsText from './shafts.ts?raw'
 
@@ -49,7 +49,7 @@ function makeTestPlan(
 describe('shaftLayout', () => {
   it('is deterministic for the same plan, seed, and count across all review rooms', () => {
     for (const shot of REVIEW_SHOTS) {
-      const look = reviewLook(shot.room)
+      const look = shotLook(shot)
       const plan = makePlan(look)
       const a = shaftLayout(plan, look.seed, SHAFTS.maxShafts)
       const b = shaftLayout(plan, look.seed, SHAFTS.maxShafts)
@@ -59,7 +59,7 @@ describe('shaftLayout', () => {
 
   it('returns at most min(count, maxShafts) shafts and [] for count 0', () => {
     for (const shot of REVIEW_SHOTS) {
-      const look = reviewLook(shot.room)
+      const look = shotLook(shot)
       const plan = makePlan(look)
       expect(shaftLayout(plan, look.seed, 0)).toEqual([])
       for (const count of [1, 2, SHAFTS.maxShafts, SHAFTS.maxShafts + 5]) {
@@ -74,7 +74,7 @@ describe('shaftLayout', () => {
     const minSpacing = map3dData.shafts.minSpacing
 
     for (const shot of REVIEW_SHOTS) {
-      const look = reviewLook(shot.room)
+      const look = shotLook(shot)
       const plan = makePlan(look)
       const shafts = shaftLayout(plan, look.seed, SHAFTS.maxShafts)
       expect(shafts.length).toBeGreaterThan(0)
@@ -220,7 +220,7 @@ describe('shaftLayout', () => {
 describe('LightShafts', () => {
   it('builds beam, floor pool, and dust skipped by the G-buffer, updates strength, and disposes cleanly', () => {
     const shot = REVIEW_SHOTS[0]
-    const look = reviewLook(shot.room)
+    const look = shotLook(shot)
     const plan = makePlan(look)
     const layout = shaftLayout(plan, look.seed, 2)
     expect(layout.length).toBeGreaterThan(0)

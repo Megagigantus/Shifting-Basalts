@@ -1,8 +1,9 @@
-// Review shots R1 to R5 for the 3D battle map (docs/3d-art-bible.md "Review shots").
+// Review shots R1 to R7 for the 3D battle map (docs/3d-art-bible.md "Review shots").
 // Dev tooling only: read by the review page and `npm run review-shots`, never by the app.
 // Each shot has a fixed seed so every render shows the same room. Once a shot's
 // framing matches its reference art, freeze it by filling in `pose`.
-import type { ReviewRoomOpts } from './room'
+import type { RoomLook } from '../../rules/map3dLook'
+import { reviewArena, reviewLook, type ReviewArenaOpts, type ReviewRoomOpts } from './room'
 
 export type ReviewCamera = 'play' | 'top' | 'low'
 
@@ -17,7 +18,8 @@ export interface ReviewShot {
   title: string
   /** Reference images in src/art/ this shot is judged against. */
   refs: string[]
-  room: ReviewRoomOpts
+  room?: ReviewRoomOpts
+  arena?: ReviewArenaOpts
   camera: ReviewCamera
   /** Frozen framing; when set it overrides the camera preset. */
   pose?: CameraPose
@@ -83,6 +85,35 @@ export const REVIEW_SHOTS: ReviewShot[] = [
     // Frozen Dec 7, 2026: low across the floor toward the shrine and the north doorway, like basalts-int and thils-shrine.
     pose: { pos: [1.6, 0.95, 1.4], target: [4.4, 0.35, -2.6], fov: 46 },
   },
+  {
+    id: 'r6',
+    title: 'R6 Boss arena',
+    refs: ['arenas/sun-eaters-husk.webp', 'bosses/sun-eaters-husk.webp', 'creatures/blinkstalker.webp'],
+    arena: {
+      bossId: 'sun-eaters-husk',
+      seed: 606,
+      enemies: [{ id: 'blinkstalker', x: 5, y: 9 }],
+    },
+    camera: 'play',
+  },
+  {
+    id: 'r7',
+    title: 'R7 Warden Piston Floor',
+    refs: ['bosses/tessellated-warden.webp', 'areas/raised-section.webp', 'creatures/hexling.webp', 'arenas/tessellated-warden.webp'],
+    arena: {
+      bossId: 'tessellated-warden',
+      seed: 707,
+      shift: true,
+    },
+    camera: 'top',
+  },
 ]
 
 export const shotById = (id: string): ReviewShot | undefined => REVIEW_SHOTS.find((s) => s.id === id)
+
+/** The public look a shot renders, whether it is an ordinary room or a boss arena. */
+export function shotLook(s: ReviewShot): RoomLook {
+  if (s.arena) return reviewArena(s.arena).look
+  if (s.room) return reviewLook(s.room)
+  throw new Error(`Review shot "${s.id}" needs a room or an arena`)
+}

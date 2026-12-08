@@ -1,8 +1,7 @@
 import latticeText from './lattice.ts?raw'
 import { describe, expect, it } from 'vitest'
 import map3dData from '../../data/map-3d.json'
-import { reviewLook } from '../review/room'
-import { REVIEW_SHOTS } from '../review/shots'
+import { REVIEW_SHOTS, shotLook } from '../review/shots'
 import { buildStone } from './build'
 import { makeCells, type Cell, type Seam } from './lattice'
 
@@ -357,7 +356,7 @@ describe('makeCells', () => {
 
     for (const id of ['r1', 'r4', 'r5']) {
       const shot = REVIEW_SHOTS.find((s) => s.id === id)!
-      const { plan, cells } = buildStone(reviewLook(shot.room))
+      const { plan, cells } = buildStone(shotLook(shot))
       // Floor beside a pit or chasm keeps its chipped lip (P1g task 8), so it is not counted here.
       const nearLow = (sx: number, sy: number): boolean => {
         for (let dy = -1; dy <= 1; dy++) {

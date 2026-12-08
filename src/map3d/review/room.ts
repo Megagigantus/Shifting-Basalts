@@ -1,11 +1,16 @@
 // Deterministic room-look builder for the 3D battle map review harness.
 // Always passes through playerView and roomLook so review scenes see only public state.
+import { artUrl } from '../../art'
 import flavorData from '../../data/room-flavor.json'
 import layouts from '../../data/room-layouts.json'
-import { PALETTE, placeMap, type MapPiece } from '../../rules/battleMap'
-import { generateEncounter } from '../../rules/encounters'
+import { arenaOf, mapPhase, PALETTE, placeArena, placeMap, shiftEffectOf, sizeSquares, swapForm, type MapPiece } from '../../rules/battleMap'
+import { BOSSES } from '../../rules/bosses'
+import { CREATURES, generateEncounter } from '../../rules/encounters'
 import { roomLook, type RoomLook } from '../../rules/map3dLook'
 import { generateRoom, playerView, SHAPES, TERRAIN, type Room } from '../../rules/rooms'
+import { planShift } from '../../rules/shiftEffects'
+import type { BoardPiece } from '../../screens/BattleBoard'
+import { roomPieces } from '../../screens/mapPieces'
 import { seeded } from '../plan/seeded'
 
 /** Options for building a deterministic review RoomLook from overrides. */
@@ -19,6 +24,16 @@ export interface ReviewRoomOpts {
   terrain?: string[]
   flavor?: number[]
   objects?: { art: string; x: number; y: number; w?: number; h?: number }[]
+}
+
+/** Options for building a deterministic review RoomLook and board pieces for a boss arena. */
+export interface ReviewArenaOpts {
+  bossId: string
+  seed?: number
+  bloodied?: boolean
+  form?: 'swap'
+  shift?: boolean
+  enemies?: { id: string; x: number; y: number }[]
 }
 
 const VALID_SHAPES = new Set(SHAPES.map((s) => s.id))
@@ -103,4 +118,88 @@ export function reviewLook(o: ReviewRoomOpts): RoomLook {
     throw new Error('Failed to build RoomLook for review room')
   }
   return look
+}
+
+/** Build a deterministic public RoomLook and board pieces for a boss arena on the review page. */
+export function reviewArena(o: ReviewArenaOpts): { look: RoomLook; pieces: BoardPiece[] } {
+  const arena = arenaOf(o.bossId)
+  const boss = BOSSES.find((b) => b.id === o.bossId)
+  if (!arena || !boss) {
+    throw new Error(`Unknown boss arena id: "${o.bossId}"`)
+  }
+  if (o.form !== undefined && o.form !== 'swap') {
+    throw new Error(`Invalid form option: "${String(o.form)}"`)
+  }
+
+  const enemies = (o.enemies ?? []).map((entry, i) => {
+    const creature = CREATURES.find((c) => c.id === entry.id)
+    if (!creature) {
+      throw new Error(`Unknown enemy id: "${entry.id}"`)
+    }
+    return { entry, creature, index: i }
+  })
+
+  const seed = o.seed ?? 0
+  const r = seeded(seed)
+  const base = generateRoom(boss.floor, seed, 'boss', r)
+  const room: Room = {
+    ...base,
+    encounter: null,
+    boss: { id: o.bossId, partySize: 4 },
+    shifts: [{ bossId: o.bossId, revealed: false }],
+    round: 1,
+  }
+
+  let map = placeArena(room)
+  if (!map) {
+    throw new Error(`Failed to build battle map for boss arena "${o.bossId}"`)
+  }
+
+  const bloodied = Boolean(o.bloodied)
+  const phase = mapPhase(map, bloodied)
+
+  if (o.form === 'swap') {
+    map = swapForm(map)
+  }
+
+  if (o.shift) {
+    const effect = shiftEffectOf(o.bossId)
+    if (!effect) {
+      throw new Error(`Boss "${o.bossId}" has no shift effect`)
+    }
+    map = planShift(map, effect, [], { phase, random: seeded(seed) }).map
+  }
+
+  room.map = map
+  const look = roomLook(playerView(room), 'review')
+  if (!look) {
+    throw new Error(`Failed to build RoomLook for boss arena "${o.bossId}"`)
+  }
+
+  const bossPieces = roomPieces(map.pieces, {
+    trueExit: null,
+    groupCounts: [],
+    movable: false,
+    phase,
+    bloodied,
+  })
+    .filter((p) => p.kind === 'boss')
+    .map((p) => (bloodied ? { ...p, state: 'bloodied' as const } : p))
+
+  const enemyPieces: BoardPiece[] = enemies.map(({ entry, creature, index }) => ({
+    key: `enemy:review:${index}`,
+    kind: 'enemy',
+    x: entry.x,
+    y: entry.y,
+    size: sizeSquares(creature.size),
+    art: artUrl('creatures', entry.id),
+    label: creature.name,
+    fallback: creature.name.slice(0, 2),
+    creature: entry.id,
+    family: creature.family,
+    state: null,
+    movable: false,
+  }))
+
+  return { look, pieces: [...bossPieces, ...enemyPieces] }
 }

@@ -7,7 +7,7 @@ import { generateEncounter } from '../../rules/encounters'
 import { roomLook } from '../../rules/map3dLook'
 import { generateRoom, playerView, type Room } from '../../rules/rooms'
 import { reviewLook } from '../review/room'
-import { REVIEW_SHOTS } from '../review/shots'
+import { REVIEW_SHOTS, shotLook } from '../review/shots'
 import { buildStone } from './build'
 import { cellTop, heightSeams, sizeLimit, wallFaceDepth, type HeightCtx } from './heights'
 import { makeCells } from './lattice'
@@ -781,7 +781,7 @@ describe('heights', () => {
 
   it('gives R2 split-chamber a dense chasm wall band without pulling floor or bridge cells down', () => {
     const r2 = REVIEW_SHOTS.find((s) => s.id === 'r2')!
-    const { plan, cells, tops } = buildStone(reviewLook(r2.room))
+    const { plan, cells, tops } = buildStone(shotLook(r2))
     const cw = map3dData.void.chasmWall
     const emptyHoles = new Set<string>()
     let bandCount = 0

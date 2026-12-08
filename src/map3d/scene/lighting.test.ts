@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest'
 import map3dData from '../../data/map-3d.json'
 import roomLayouts from '../../data/room-layouts.json'
 import { makePlan } from '../plan/layout'
-import { reviewLook } from '../review/room'
-import { shotById } from '../review/shots'
+import { shotById, shotLook } from '../review/shots'
 import { flickerMultiplier, lightingFor, stairFillLayout } from './stage'
 
 describe('lightingFor', () => {
@@ -217,12 +216,12 @@ describe('flickerMultiplier', () => {
 
 describe('stairFillLayout', () => {
   it('returns null for a room plan without stairs', () => {
-    const r1Plan = makePlan(reviewLook(shotById('r1')!.room))
+    const r1Plan = makePlan(shotLook(shotById('r1')!))
     expect(stairFillLayout(r1Plan)).toBeNull()
   })
 
   it('returns a target centre and unit downhill direction for the R3 stair plan', () => {
-    const r3Plan = makePlan(reviewLook(shotById('r3')!.room))
+    const r3Plan = makePlan(shotLook(shotById('r3')!))
     const layout = stairFillLayout(r3Plan)
     expect(layout).not.toBeNull()
     expect(layout!.target).toHaveLength(3)

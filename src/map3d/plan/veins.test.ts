@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { reviewLook } from '../review/room'
-import { REVIEW_SHOTS } from '../review/shots'
+import { REVIEW_SHOTS, shotLook } from '../review/shots'
 import { buildStone, type Stone } from './build'
 import { GAP } from './faces'
 import type { Cell } from './lattice'
@@ -196,7 +196,7 @@ describe('veinNetwork & veinDistanceField', () => {
     const minCrackLen = 0.6 * GOLD.length[0]
 
     for (const shot of REVIEW_SHOTS) {
-      const stone = buildStone(reviewLook(shot.room))
+      const stone = buildStone(shotLook(shot))
       const n = stone.plan.n
       const expectedNetworkCount = Math.max(1, Math.round((GOLD.density * n * n) / 100))
 
@@ -231,11 +231,11 @@ describe('veinNetwork & veinDistanceField', () => {
   it('keeps veinNetwork segment midpoints out of drop and void squares across all REVIEW_SHOTS', () => {
     const r4Shot = REVIEW_SHOTS.find((s) => s.id === 'r4')
     expect(r4Shot).toBeDefined()
-    const r4Stone = buildStone(reviewLook(r4Shot!.room))
+    const r4Stone = buildStone(shotLook(r4Shot!))
     expect(r4Stone.plan.sq.some((s) => s.kind === 'drop')).toBe(true)
 
     for (const shot of REVIEW_SHOTS) {
-      const stone = buildStone(reviewLook(shot.room))
+      const stone = buildStone(shotLook(shot))
       const segs = veinNetwork(stone)
       const n = stone.plan.n
       const halfN = n * 0.5
@@ -471,7 +471,7 @@ describe('grout gold', () => {
     for (const id of ['r1', 'r3', 'r4']) {
       const shot = REVIEW_SHOTS.find((s) => s.id === id)
       expect(shot, `missing shot ${id}`).toBeDefined()
-      const stone = buildStone(reviewLook(shot!.room))
+      const stone = buildStone(shotLook(shot!))
       const grout = groutGold(stone)
       const segs = veinNetwork(stone)
 
@@ -497,7 +497,7 @@ describe('grout gold', () => {
     expect(floorCfg).toBeDefined()
 
     for (const shot of REVIEW_SHOTS) {
-      const stone = buildStone(reviewLook(shot.room))
+      const stone = buildStone(shotLook(shot))
       const grout = groutGold(stone)
       expect(grout.length, `${shot.id} grout edges`).toBeGreaterThan(0)
 

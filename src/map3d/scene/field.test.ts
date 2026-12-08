@@ -5,7 +5,7 @@ import { columnFaces, FACES } from '../plan/faces'
 import type { Plan, Sq } from '../plan/layout'
 import { GOLD, groutGold } from '../plan/veins'
 import { reviewLook } from '../review/room'
-import { shotById } from '../review/shots'
+import { shotById, shotLook } from '../review/shots'
 import { buildGeometry, ColumnField, drumKind, stairDownDir } from './field'
 import { MOTION, waveDuration, waveStart } from './motion'
 
@@ -336,7 +336,7 @@ describe('basalt column drum geometry', () => {
   })
 
   it('returns null from stairDownDir for non-stair cells and consistent unit downhill vectors on R3 stair cells', () => {
-    const r3Stone = buildStone(reviewLook(shotById('r3')!.room))
+    const r3Stone = buildStone(shotLook(shotById('r3')!))
     const { n, sq } = r3Stone.plan
     const dirs: [number, number][] = []
     let nonStairChecked = 0
@@ -393,7 +393,7 @@ describe('basalt column drum geometry', () => {
   })
 
   it('keeps stair tread top vertices flat (same dy plane as without nosing) and passes aNose and uTreadNoseLighten to shader', () => {
-    const r3Stone = buildStone(reviewLook(shotById('r3')!.room))
+    const r3Stone = buildStone(shotLook(shotById('r3')!))
     const r3Kind = (c: (typeof r3Stone.cells)[number]) => drumKind(c, r3Stone.plan)
     const r3Walk = (c: (typeof r3Stone.cells)[number]) => r3Kind(c) === 'walk'
     const stairCellIds = new Set<number>()
