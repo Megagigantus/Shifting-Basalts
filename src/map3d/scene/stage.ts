@@ -19,15 +19,24 @@ import { falseWallLayout } from './falseWall'
 import { flavorLighting } from './flavorLook'
 import { flavorLayout } from './flavorProps'
 import { propLayout, TerrainProps } from './props'
+import {
+  footprintSurfaceY,
+  PICKING,
+  PickingOverlay,
+  squareUnderRay,
+  type DragPreviewSpec,
+} from './picking'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
 import { RuneBands } from './runeBands'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
 import { standeeLayout, Standees } from './standees'
-import { Tokens, tokenSpecs } from './tokens'
+import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
 
 export type { ExitState } from './doorways'
 
 export type { CameraMode } from './cameraRig'
+
+export type { DragPreviewSpec } from './picking'
 
 /** Interactive camera view state (90-degree turn steps, zoom factor, and world XZ pan). */
 export interface CameraView {
@@ -357,8 +366,14 @@ export class Stage {
   private standees: Standees | null = null
   private tokens: Tokens | null = null
   private tokenPieces: BoardPiece[] = []
+  private tokenSpecsList: TokenSpec[] = []
   private tokenDm = false
   private tokensAnimating = false
+  private readonly raycaster = new THREE.Raycaster()
+  private readonly rayNdc = new THREE.Vector2()
+  private readonly picking = new PickingOverlay()
+  private selectedKey: string | null = null
+  private dragPreview: DragPreviewSpec | null = null
   private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
   private viewTurn = 0
@@ -442,6 +457,7 @@ export class Stage {
     this.scene.add(this.abyss)
 
     this.plainNormalMaterial = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
+    this.scene.add(this.picking.group)
 
     const islandColor = new THREE.Color().setRGB(
       ATMOSPHERE.islandColor[0],
@@ -777,6 +793,110 @@ export class Stage {
     this.requestRender()
   }
 
+  /** Raycast live tokens first, then grid squares via `squareUnderRay`, for an NDC pointer position. */
+  pick(ndcX: number, ndcY: number): { tokenKey: string | null; square: { x: number; y: number } | null } {
+    if (this.disposed || !this.stone || !Number.isFinite(ndcX) || !Number.isFinite(ndcY)) {
+      return { tokenKey: null, square: null }
+    }
+    this.camera.updateMatrixWorld()
+    this.rayNdc.set(ndcX, ndcY)
+    this.raycaster.setFromCamera(this.rayNdc, this.camera)
+
+    let tokenKey: string | null = null
+    if (this.tokens) {
+      this.tokens.group.updateMatrixWorld(true)
+      const hits = this.raycaster.intersectObject(this.tokens.group, true)
+      for (const hit of hits) {
+        const key = this.tokens.keyOf(hit.object)
+        if (key) {
+          tokenKey = key
+          break
+        }
+      }
+    }
+
+    const { origin, direction } = this.raycaster.ray
+    const square = squareUnderRay(
+      [origin.x, origin.y, origin.z],
+      [direction.x, direction.y, direction.z],
+      this.stone.plan,
+    )
+    return { tokenKey, square }
+  }
+
+  /** Highlight a selected token with a base ring, or pass null to clear. */
+  setSelected(key: string | null): void {
+    if (this.disposed) return
+    if (this.selectedKey === key) return
+    this.selectedKey = key
+    this.syncSelectionOverlay()
+    this.requestRender()
+  }
+
+  /** Show or clear the drag target outline, dashed path line, and token lift. */
+  setDragPreview(preview: DragPreviewSpec | null): void {
+    if (this.disposed) return
+    const cur = this.dragPreview
+    if (
+      cur === preview ||
+      (cur !== null &&
+        preview !== null &&
+        cur.key === preview.key &&
+        cur.from.x === preview.from.x &&
+        cur.from.y === preview.from.y &&
+        cur.to.x === preview.to.x &&
+        cur.to.y === preview.to.y &&
+        cur.w === preview.w &&
+        cur.h === preview.h)
+    ) {
+      return
+    }
+    this.dragPreview = preview
+      ? {
+          key: preview.key,
+          from: { x: preview.from.x, y: preview.from.y },
+          to: { x: preview.to.x, y: preview.to.y },
+          w: preview.w,
+          h: preview.h,
+        }
+      : null
+    this.tokens?.setLift(this.dragPreview ? this.dragPreview.key : null, this.dragPreview ? PICKING.liftHeight : 0)
+    this.picking.setDragPreview(this.dragPreview, this.stone?.plan ?? null)
+    this.requestRender()
+  }
+
+  /** Project a world-space point into container CSS pixel coordinates, or null if behind the camera. */
+  projectToScreen(world: readonly [number, number, number]): { x: number; y: number } | null {
+    if (this.disposed || this.width <= 0 || this.height <= 0) return null
+    this.camera.updateMatrixWorld()
+    const v = new THREE.Vector3(world[0], world[1], world[2]).project(this.camera)
+    if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z) || v.z < -1 || v.z > 1) {
+      return null
+    }
+    return {
+      x: (v.x * 0.5 + 0.5) * this.width,
+      y: (-v.y * 0.5 + 0.5) * this.height,
+    }
+  }
+
+  /** World-space surface centre of a square or footprint, or null before a room is loaded. */
+  squareCenterWorld(x: number, y: number, w = 1, h = 1): [number, number, number] | null {
+    if (this.disposed || !this.stone) return null
+    const plan = this.stone.plan
+    const half = plan.n * 0.5
+    return [x + w * 0.5 - half, footprintSurfaceY(plan, x, y, w, h), y + h * 0.5 - half]
+  }
+
+  /** World-space anchor above a live token card for floating HTML labels, or null if absent. */
+  tokenAnchorWorld(key: string): [number, number, number] | null {
+    if (this.disposed) return null
+    const spec = this.tokenSpecsList.find((s) => s.key === key)
+    if (!spec) return null
+    const scaleFactor = spec.baseRadius / TOKENS.baseRadius
+    const cardTop = TOKENS.baseHeight + TOKENS.cardLift + TOKENS.cardHeight * scaleFactor
+    return [spec.centre[0], spec.centre[1] + cardTop, spec.centre[2]]
+  }
+
   /** Flare the gold veins: 0 is the faint resting glow, 1 is full flare (when the dungeon acts). */
   setVeinFlare(v: number): void {
     if (this.disposed) return
@@ -878,6 +998,12 @@ export class Stage {
     }
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.resizeObserver.disconnect()
+
+    this.scene.remove(this.picking.group)
+    this.picking.dispose()
+    this.dragPreview = null
+    this.selectedKey = null
+    this.tokenSpecsList = []
 
     if (this.tokens) {
       this.scene.remove(this.tokens.group)
@@ -1066,8 +1192,21 @@ export class Stage {
       this.scene.add(this.tokens.group)
     }
     const specs = tokenSpecs(this.tokenPieces, this.stone.plan, { dm: this.tokenDm })
+    this.tokenSpecsList = specs
     this.tokens.setSpecs(specs, this.clockSeconds, instant)
+    this.tokens.setLift(this.dragPreview ? this.dragPreview.key : null, this.dragPreview ? PICKING.liftHeight : 0)
     this.tokensAnimating = this.tokens.update(this.clockSeconds)
+    this.syncSelectionOverlay()
+    this.picking.setDragPreview(this.dragPreview, this.stone.plan)
+  }
+
+  private syncSelectionOverlay(): void {
+    if (!this.selectedKey) {
+      this.picking.setSelected(null)
+      return
+    }
+    const spec = this.tokenSpecsList.find((s) => s.key === this.selectedKey) ?? null
+    this.picking.setSelected(spec ? { centre: spec.centre, baseRadius: spec.baseRadius } : null)
   }
 
   private disposeComposer(): void {

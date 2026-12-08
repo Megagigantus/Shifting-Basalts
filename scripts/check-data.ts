@@ -1034,6 +1034,7 @@ const extra = map3d as unknown as {
   props?: Record<string, unknown>
   standees?: Record<string, unknown>
   tokens?: Record<string, unknown>
+  picking?: Record<string, unknown>
   falseWall?: Record<string, unknown>
   flavor?: Record<string, unknown>
   flavorProps?: Record<string, unknown>
@@ -2193,6 +2194,36 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   checkScalar('hopMs', 0, 5000, false, true)
   checkScalar('hopHeight', 0, 3, false, true)
   checkScalar('markerSize', 0, 1, false, true)
+}
+
+// 3D token picking and drag preview (map-3d.json picking). Keep in sync with src/map3d/scene/picking.ts.
+if (!extra.picking || typeof extra.picking !== 'object' || Array.isArray(extra.picking)) {
+  fail('map-3d.json: missing picking section')
+} else {
+  const pk = extra.picking
+  const requiredKeys = ['liftHeight', 'selectColor', 'targetColor', 'lineColor', 'lineDash', 'outlineWidth']
+  for (const reqKey of requiredKeys) {
+    if (!(reqKey in pk)) fail(`map-3d.json picking: missing ${reqKey}`)
+  }
+  const allowedKeys = new Set(['_note', ...requiredKeys])
+  for (const key of Object.keys(pk)) {
+    if (!allowedKeys.has(key)) fail(`map-3d.json picking: unknown key "${key}"`)
+  }
+  for (const colorKey of ['selectColor', 'targetColor', 'lineColor']) {
+    if (colorKey in pk) checkColor(`map-3d.json picking.${colorKey}`, pk[colorKey])
+  }
+  if ('liftHeight' in pk && (!isFiniteNum(pk.liftHeight) || pk.liftHeight <= 0 || pk.liftHeight > 2)) {
+    fail('map-3d.json picking.liftHeight: must be a number > 0 and <= 2')
+  }
+  if ('outlineWidth' in pk && (!isFiniteNum(pk.outlineWidth) || pk.outlineWidth <= 0 || pk.outlineWidth > 0.5)) {
+    fail('map-3d.json picking.outlineWidth: must be a number > 0 and <= 0.5')
+  }
+  if ('lineDash' in pk) {
+    const ld = pk.lineDash
+    if (!Array.isArray(ld) || ld.length !== 2 || !isFiniteNum(ld[0]) || !isFiniteNum(ld[1]) || ld[0] <= 0 || ld[1] <= 0) {
+      fail('map-3d.json picking.lineDash: expected [dash, gap] with values > 0')
+    }
+  }
 }
 
 // 3D revealed false wall overlay (map-3d.json falseWall). Keep in sync with src/map3d/scene/falseWall.ts.

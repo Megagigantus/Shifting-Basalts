@@ -643,10 +643,50 @@ export class Tokens {
   private petalGeom: THREE.PlaneGeometry | null = null
   private baseMat: THREE.MeshStandardMaterial | null = null
   private hiddenBaseMat: THREE.MeshStandardMaterial | null = null
+  private liftKey: string | null = null
+  private liftHeight = 0
   private disposed = false
 
   constructor(opts: TokensOptions = {}) {
     this.opts = opts
+  }
+
+  /** Return the token key owning `obj`, or null if it is not part of a live token. */
+  keyOf(obj: THREE.Object3D | null): string | null {
+    let cur: THREE.Object3D | null = obj
+    while (cur && cur !== this.group) {
+      const key = cur.userData.tokenKey
+      if (typeof key === 'string' && this.entries.has(key)) return key
+      cur = cur.parent
+    }
+    return null
+  }
+
+  /** Raise one token vertically while it is being dragged, or pass null to lower it. */
+  setLift(key: string | null, height = 0): void {
+    if (this.disposed) return
+    const nextHeight = key ? height : 0
+    if (this.liftKey === key && this.liftHeight === nextHeight) return
+
+    const prevKey = this.liftKey
+    const prevHeight = this.liftHeight
+    this.liftKey = key
+    this.liftHeight = nextHeight
+
+    if (prevKey && prevKey !== key) {
+      const prev = this.entries.get(prevKey)
+      if (prev) {
+        if (prev.hop) prev.group.position.y -= prevHeight
+        else prev.group.position.y = prev.spec.centre[1]
+      }
+    }
+    if (key) {
+      const entry = this.entries.get(key)
+      if (entry) {
+        if (entry.hop) entry.group.position.y += nextHeight - (prevKey === key ? prevHeight : 0)
+        else entry.group.position.y = entry.spec.centre[1] + nextHeight
+      }
+    }
   }
 
   /** Add, update, and remove tokens by key without rebuilding unchanged tokens. */
@@ -662,7 +702,8 @@ export class Tokens {
 
       if (!existing) {
         const entry = this.createEntry(spec)
-        entry.group.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
+        const lift = spec.key === this.liftKey ? this.liftHeight : 0
+        entry.group.position.set(spec.centre[0], spec.centre[1] + lift, spec.centre[2])
         this.group.add(entry.group)
         this.entries.set(spec.key, entry)
         continue
@@ -681,9 +722,10 @@ export class Tokens {
         this.rebuildHpRing(existing, spec)
       }
 
+      const lift = spec.key === this.liftKey ? this.liftHeight : 0
       if (reduced) {
         existing.hop = null
-        existing.group.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
+        existing.group.position.set(spec.centre[0], spec.centre[1] + lift, spec.centre[2])
       } else if (squareChanged && TOKENS.hopMs > 0) {
         existing.hop = {
           from: existing.group.position.clone(),
@@ -695,7 +737,7 @@ export class Tokens {
         if (existing.hop) {
           existing.hop.to.set(spec.centre[0], spec.centre[1], spec.centre[2])
         } else {
-          existing.group.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
+          existing.group.position.set(spec.centre[0], spec.centre[1] + lift, spec.centre[2])
         }
       }
 
@@ -704,6 +746,10 @@ export class Tokens {
 
     for (const [key, entry] of this.entries) {
       if (nextKeys.has(key)) continue
+      if (this.liftKey === key) {
+        this.liftKey = null
+        this.liftHeight = 0
+      }
       this.group.remove(entry.group)
       this.disposeEntry(entry)
       this.entries.delete(key)
@@ -722,19 +768,22 @@ export class Tokens {
     for (const entry of this.entries.values()) {
       const hop = entry.hop
       if (hop) {
+        const lift = entry.spec.key === this.liftKey ? this.liftHeight : 0
         if (reduced || hop.durationSec <= 0) {
           entry.group.position.copy(hop.to)
+          entry.group.position.y += lift
           entry.hop = null
         } else {
           const raw = (nowSec - hop.startSec) / hop.durationSec
           if (raw >= 1) {
             entry.group.position.copy(hop.to)
+            entry.group.position.y += lift
             entry.hop = null
           } else {
             const k = Math.max(0, raw)
             const eased = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2
             entry.group.position.lerpVectors(hop.from, hop.to, eased)
-            entry.group.position.y += Math.sin(k * Math.PI) * TOKENS.hopHeight
+            entry.group.position.y += Math.sin(k * Math.PI) * TOKENS.hopHeight + lift
             animating = true
           }
         }
@@ -841,10 +890,13 @@ export class Tokens {
     this.petalGeom = null
     this.baseMat = null
     this.hiddenBaseMat = null
+    this.liftKey = null
+    this.liftHeight = 0
   }
 
   private createEntry(spec: TokenSpec): TokenEntry {
     const group = new THREE.Group()
+    group.userData.tokenKey = spec.key
     const entry: TokenEntry = {
       spec,
       group,

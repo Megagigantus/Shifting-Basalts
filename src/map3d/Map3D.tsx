@@ -1,12 +1,15 @@
 // React wrapper around the three.js Stage for the 3D basalt battle map (stone field + play/top camera + gestures).
 import { RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { dims, moveDistanceFeet } from '../rules/battleMap'
 import type { RoomLook } from '../rules/map3dLook'
 import type { BattleBoardProps, BoardPiece } from '../screens/BattleBoard'
 import { cx } from '../ui/tone'
 import { MapControls } from './controls'
 import { CAMERA_CONFIG } from './scene/cameraRig'
+import { arrowStep, snapTarget } from './scene/picking'
 import { Stage, type CameraMode, type ExitState } from './scene/stage'
+import { TOKEN_KINDS } from './scene/tokens'
 
 export type Map3DProps = BattleBoardProps & {
   look: RoomLook | null
@@ -21,15 +24,63 @@ export type Map3DProps = BattleBoardProps & {
   dm?: boolean
 }
 
-export default function Map3D({ look, camera, exitState, falseWall, round, pieces, dm = false, style }: Map3DProps) {
+interface ActiveDrag {
+  pointerId: number
+  key: string
+  startX: number
+  startY: number
+  dx: number
+  dy: number
+  x: number
+  y: number
+  wasSelected: boolean
+  movedPastThreshold: boolean
+  movedSquare: boolean
+}
+
+interface PendingTap {
+  pointerId: number
+  startX: number
+  startY: number
+  movedPastThreshold: boolean
+}
+
+interface FloatingLabel {
+  x: number
+  y: number
+  maxW: number
+  maxH: number
+}
+
+const CREATURE_KINDS = new Set<string>(TOKEN_KINDS)
+
+export default function Map3D({
+  look,
+  camera,
+  exitState,
+  falseWall,
+  round,
+  squares,
+  pieces,
+  busy,
+  onMove,
+  dm = false,
+  style,
+}: Map3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Stage | null>(null)
   const controlsRef = useRef<MapControls | null>(null)
   const appliedLookRef = useRef<RoomLook | null>(null)
   const appliedCameraRef = useRef<CameraMode | null>(null)
+  const dragRef = useRef<ActiveDrag | null>(null)
+  const tapRef = useRef<PendingTap | null>(null)
+  const cancelDragRef = useRef<() => void>(() => {})
 
   const [localCamera, setLocalCamera] = useState<CameraMode>('play')
   const [failed, setFailed] = useState(false)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [rulerLabel, setRulerLabel] = useState<(FloatingLabel & { feet: number }) | null>(null)
+  const [inspectTip, setInspectTip] = useState<(FloatingLabel & { key: string; text: string }) | null>(null)
 
   const isControlled = camera !== undefined
   const activeCamera: CameraMode = camera ?? localCamera
@@ -38,6 +89,7 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
   const piecesKey = JSON.stringify(pieces)
   const stablePieces = useMemo(() => JSON.parse(piecesKey) as BoardPiece[], [piecesKey])
   const hasLook = stableLook !== null
+  const gridSquares = stableLook?.squares ?? squares
   const exitTrue = exitState?.trueExit ?? null
   const exitRevealed = exitState?.revealed ?? false
   const exitDm = exitState?.dm ?? false
@@ -45,6 +97,27 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
   const falseWallX = falseWall?.x ?? null
   const falseWallY = falseWall?.y ?? null
   const hasFalseWall = Boolean(falseWall)
+
+  const pieceByKey = useMemo(() => {
+    const map = new Map<string, BoardPiece>()
+    for (const p of stablePieces) {
+      if (!CREATURE_KINDS.has(p.kind)) continue
+      if (!dm && p.hidden) continue
+      map.set(p.key, p)
+    }
+    return map
+  }, [stablePieces, dm])
+
+  const pieceByKeyRef = useRef(pieceByKey)
+  pieceByKeyRef.current = pieceByKey
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
+  const busyRef = useRef(busy)
+  busyRef.current = busy
+  const onMoveRef = useRef(onMove)
+  onMoveRef.current = onMove
+  const squaresRef = useRef(gridSquares)
+  squaresRef.current = gridSquares
 
   useEffect(() => {
     if (!hasLook) return
@@ -62,8 +135,14 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
     const controls = new MapControls(
       el,
       {
-        zoom: (factor, anchor) => stage.zoomCamera(factor, anchor),
-        pan: (dxPx, dyPx) => stage.panCamera(dxPx, dyPx),
+        zoom: (factor, anchor) => {
+          setInspectTip(null)
+          stage.zoomCamera(factor, anchor)
+        },
+        pan: (dxPx, dyPx) => {
+          setInspectTip(null)
+          stage.panCamera(dxPx, dyPx)
+        },
         canPan: () => stage.getView().zoom > 1,
       },
       {
@@ -72,12 +151,269 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
       },
     )
 
+    const toNdc = (clientX: number, clientY: number) => {
+      const rect = el.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return null
+      return {
+        ndcX: ((clientX - rect.left) / rect.width) * 2 - 1,
+        ndcY: -((clientY - rect.top) / rect.height) * 2 + 1,
+        rect,
+      }
+    }
+
+    const cancelDrag = () => {
+      const drag = dragRef.current
+      if (!drag) return
+      dragRef.current = null
+      try {
+        el.releasePointerCapture?.(drag.pointerId)
+      } catch {
+        // Ignore release errors for synthetic or already-released pointers.
+      }
+      stage.setDragPreview(null)
+      setRulerLabel(null)
+    }
+    cancelDragRef.current = cancelDrag
+
+    controls.setPointerFilter((e) => {
+      if (busyRef.current) {
+        cancelDrag()
+        tapRef.current = null
+        return false
+      }
+      if (dragRef.current !== null) {
+        if (e.pointerId !== dragRef.current.pointerId) {
+          cancelDrag()
+        }
+        tapRef.current = null
+        return false
+      }
+      if (controls.gestureActive) {
+        tapRef.current = null
+        return false
+      }
+
+      const coords = toNdc(e.clientX, e.clientY)
+      if (!coords) return false
+      const hit = stage.pick(coords.ndcX, coords.ndcY)
+      const piece = hit.tokenKey ? pieceByKeyRef.current.get(hit.tokenKey) : undefined
+
+      if (piece && piece.movable) {
+        e.preventDefault()
+        el.focus({ preventScroll: true })
+        setInspectTip(null)
+        const wasSelected = selectedRef.current === piece.key
+        setSelected(piece.key)
+        const fp = dims(piece)
+        const dx = hit.square ? Math.min(fp.w - 1, Math.max(0, hit.square.x - piece.x)) : 0
+        const dy = hit.square ? Math.min(fp.h - 1, Math.max(0, hit.square.y - piece.y)) : 0
+        dragRef.current = {
+          pointerId: e.pointerId,
+          key: piece.key,
+          startX: e.clientX,
+          startY: e.clientY,
+          dx,
+          dy,
+          x: piece.x,
+          y: piece.y,
+          wasSelected,
+          movedPastThreshold: false,
+          movedSquare: false,
+        }
+        tapRef.current = null
+        try {
+          el.setPointerCapture?.(e.pointerId)
+        } catch {
+          // Ignore capture errors for synthetic pointers.
+        }
+        return true
+      }
+
+      if (tapRef.current && tapRef.current.pointerId !== e.pointerId) {
+        tapRef.current = null
+      } else if (!tapRef.current) {
+        tapRef.current = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          movedPastThreshold: false,
+        }
+      }
+      return false
+    })
+
+    const onPointerMove = (event: Event) => {
+      const e = event as PointerEvent
+      if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return
+
+      if (tapRef.current) {
+        if (controls.gestureActive) {
+          tapRef.current = null
+        } else if (e.pointerId === tapRef.current.pointerId) {
+          const moved = Math.hypot(e.clientX - tapRef.current.startX, e.clientY - tapRef.current.startY)
+          if (moved >= CAMERA_CONFIG.dragThresholdPx) {
+            tapRef.current.movedPastThreshold = true
+          }
+        }
+      }
+
+      const drag = dragRef.current
+      if (!drag || e.pointerId !== drag.pointerId) return
+      if (busyRef.current) {
+        cancelDrag()
+        return
+      }
+
+      const moved = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY)
+      if (!drag.movedPastThreshold) {
+        if (moved < CAMERA_CONFIG.dragThresholdPx) return
+        drag.movedPastThreshold = true
+      }
+
+      const piece = pieceByKeyRef.current.get(drag.key)
+      if (!piece || !piece.movable) {
+        cancelDrag()
+        return
+      }
+
+      const coords = toNdc(e.clientX, e.clientY)
+      if (coords) {
+        const hit = stage.pick(coords.ndcX, coords.ndcY)
+        if (hit.square) {
+          const snapped = snapTarget(piece, hit.square.x - drag.dx, hit.square.y - drag.dy, squaresRef.current)
+          drag.x = snapped.x
+          drag.y = snapped.y
+          if (snapped.x !== piece.x || snapped.y !== piece.y) {
+            drag.movedSquare = true
+          }
+        }
+      }
+
+      const fp = dims(piece)
+      stage.setDragPreview({
+        key: piece.key,
+        from: { x: piece.x, y: piece.y },
+        to: { x: drag.x, y: drag.y },
+        w: fp.w,
+        h: fp.h,
+      })
+
+      if (drag.x !== piece.x || drag.y !== piece.y) {
+        const world = stage.squareCenterWorld(drag.x, drag.y, fp.w, fp.h)
+        const screen = world ? stage.projectToScreen([world[0], world[1] + 0.12, world[2]]) : null
+        if (screen) {
+          setRulerLabel({
+            x: screen.x,
+            y: screen.y,
+            feet: moveDistanceFeet(piece, { x: drag.x, y: drag.y }),
+            maxW: el.clientWidth,
+            maxH: el.clientHeight,
+          })
+        } else {
+          setRulerLabel(null)
+        }
+      } else {
+        setRulerLabel(null)
+      }
+    }
+
+    const onPointerUp = (event: Event) => {
+      const e = event as PointerEvent
+      const drag = dragRef.current
+      if (drag && e.pointerId === drag.pointerId) {
+        dragRef.current = null
+        try {
+          el.releasePointerCapture?.(e.pointerId)
+        } catch {
+          // Ignore release errors for synthetic pointers.
+        }
+        stage.setDragPreview(null)
+        setRulerLabel(null)
+        const piece = pieceByKeyRef.current.get(drag.key)
+        if (piece && piece.movable && !busyRef.current) {
+          if (drag.x !== piece.x || drag.y !== piece.y) {
+            onMoveRef.current(piece.key, drag.x, drag.y)
+          } else if (drag.wasSelected && !drag.movedSquare) {
+            setSelected(null)
+          }
+        }
+        return
+      }
+
+      const tap = tapRef.current
+      if (!tap || e.pointerId !== tap.pointerId) return
+      tapRef.current = null
+      if (tap.movedPastThreshold || controls.gestureActive || busyRef.current) return
+      el.focus({ preventScroll: true })
+
+      const coords = toNdc(e.clientX, e.clientY)
+      if (!coords) return
+      const hit = stage.pick(coords.ndcX, coords.ndcY)
+      const hitPiece = hit.tokenKey ? pieceByKeyRef.current.get(hit.tokenKey) : undefined
+
+      if (hitPiece && !hitPiece.movable) {
+        const tag = hitPiece.state === 'down' ? ', down' : hitPiece.state === 'bloodied' ? ', Bloodied' : ''
+        const anchor = stage.tokenAnchorWorld(hitPiece.key)
+        const screen = anchor
+          ? stage.projectToScreen(anchor)
+          : { x: e.clientX - coords.rect.left, y: e.clientY - coords.rect.top }
+        if (screen) {
+          setInspectTip((prev) =>
+            prev?.key === hitPiece.key
+              ? null
+              : {
+                  key: hitPiece.key,
+                  text: `${hitPiece.label}${tag}`,
+                  x: screen.x,
+                  y: screen.y,
+                  maxW: el.clientWidth,
+                  maxH: el.clientHeight,
+                },
+          )
+        }
+        return
+      }
+
+      setInspectTip(null)
+      if (hit.square && selectedRef.current) {
+        const sel = pieceByKeyRef.current.get(selectedRef.current)
+        if (sel && sel.movable) {
+          const dest = snapTarget(sel, hit.square.x, hit.square.y, squaresRef.current)
+          if (dest.x !== sel.x || dest.y !== sel.y) {
+            onMoveRef.current(sel.key, dest.x, dest.y)
+          }
+        }
+      }
+    }
+
+    const onPointerCancel = (event: Event) => {
+      const e = event as PointerEvent
+      if (dragRef.current && e.pointerId === dragRef.current.pointerId) {
+        cancelDrag()
+      }
+      if (tapRef.current && e.pointerId === tapRef.current.pointerId) {
+        tapRef.current = null
+      }
+    }
+
+    el.addEventListener('pointermove', onPointerMove)
+    el.addEventListener('pointerup', onPointerUp)
+    el.addEventListener('pointercancel', onPointerCancel)
+    el.addEventListener('lostpointercapture', onPointerCancel)
+
     stageRef.current = stage
     controlsRef.current = controls
     appliedLookRef.current = null
     appliedCameraRef.current = null
 
     return () => {
+      el.removeEventListener('pointermove', onPointerMove)
+      el.removeEventListener('pointerup', onPointerUp)
+      el.removeEventListener('pointercancel', onPointerCancel)
+      el.removeEventListener('lostpointercapture', onPointerCancel)
+      cancelDrag()
+      cancelDragRef.current = () => {}
+      tapRef.current = null
       controls.dispose()
       controlsRef.current = null
       stage.dispose()
@@ -90,6 +426,25 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
   useEffect(() => {
     stageRef.current?.setTokens(stablePieces, dm)
   }, [hasLook, stablePieces, dm])
+
+  useEffect(() => {
+    if (selected && !pieceByKey.get(selected)?.movable) {
+      setSelected(null)
+    }
+    if (inspectTip && !pieceByKey.has(inspectTip.key)) {
+      setInspectTip(null)
+    }
+  }, [pieceByKey, selected, inspectTip])
+
+  useEffect(() => {
+    if (busy) {
+      cancelDragRef.current()
+    }
+  }, [busy])
+
+  useEffect(() => {
+    stageRef.current?.setSelected(selected)
+  }, [hasLook, selected])
 
   useEffect(() => {
     const stage = stageRef.current
@@ -131,6 +486,7 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
   }, [hasLook, roundValue])
 
   const selectCamera = (mode: CameraMode) => {
+    setInspectTip(null)
     if (activeCamera === mode) {
       stageRef.current?.setCamera(mode)
     } else {
@@ -138,12 +494,90 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
     }
   }
 
+  const selectedPiece = selected ? (pieceByKey.get(selected) ?? null) : null
+  const selectedTag =
+    selectedPiece?.state === 'down' ? ', down' : selectedPiece?.state === 'bloodied' ? ', Bloodied' : ''
+  const mapAriaLabel = selectedPiece
+    ? `3D battle map. Selected ${selectedPiece.label}${selectedTag}, square ${selectedPiece.x + 1}, ${selectedPiece.y + 1}. Use arrow keys to move, Escape to deselect.`
+    : '3D battle map'
+  const liveAnnouncement = selectedPiece
+    ? `Selected ${selectedPiece.label}, square ${selectedPiece.x + 1}, ${selectedPiece.y + 1}`
+    : ''
+
+  const clampLabel = (lbl: FloatingLabel) => {
+    const padX = Math.min(48, lbl.maxW * 0.25)
+    const x = Math.max(padX, Math.min(Math.max(padX, lbl.maxW - padX), lbl.x))
+    const flipBelow = lbl.y < 36
+    const y = Math.max(8, Math.min(Math.max(8, lbl.maxH - 8), lbl.y))
+    return { x, y, flipBelow }
+  }
+  const rulerPos = rulerLabel ? clampLabel(rulerLabel) : null
+  const tipPos = inspectTip ? clampLabel(inspectTip) : null
+
   return (
     <div
       className="relative mx-auto aspect-square w-full max-w-[44rem] touch-none select-none overflow-hidden rounded-lg bg-[#090c11]"
       style={style}
     >
-      <div ref={hostRef} className="absolute inset-0 touch-none" />
+      <div
+        ref={hostRef}
+        tabIndex={hasLook && !failed ? 0 : undefined}
+        aria-label={mapAriaLabel}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            if (dragRef.current) {
+              e.preventDefault()
+              cancelDragRef.current()
+              return
+            }
+            if (selected !== null || inspectTip !== null) {
+              e.preventDefault()
+              setSelected(null)
+              setInspectTip(null)
+            }
+            return
+          }
+          if (!selected || busy) return
+          const piece = pieceByKey.get(selected)
+          if (!piece || !piece.movable) return
+          const turn = stageRef.current?.getView().turn ?? 0
+          const step = arrowStep(e.key, turn, stableLook?.entrance)
+          if (!step) return
+          e.preventDefault()
+          const dest = snapTarget(piece, piece.x + step[0], piece.y + step[1], gridSquares)
+          if (dest.x !== piece.x || dest.y !== piece.y) {
+            onMove(piece.key, dest.x, dest.y)
+          }
+        }}
+        className="absolute inset-0 touch-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400/80"
+      />
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
+      {rulerLabel && rulerPos && (
+        <span
+          aria-hidden="true"
+          style={{ left: rulerPos.x, top: rulerPos.y }}
+          className={cx(
+            'pointer-events-none absolute z-10 -translate-x-1/2 whitespace-nowrap rounded-full border border-amber-400/50 bg-stone-950/90 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300 shadow',
+            rulerPos.flipBelow ? 'mt-2' : '-translate-y-full -mt-2',
+          )}
+        >
+          {rulerLabel.feet} ft
+        </span>
+      )}
+      {inspectTip && tipPos && (
+        <span
+          role="status"
+          style={{ left: tipPos.x, top: tipPos.y }}
+          className={cx(
+            'pointer-events-none absolute z-10 -translate-x-1/2 whitespace-nowrap rounded-md border border-stone-700/80 bg-stone-950/90 px-2 py-1 text-xs font-medium text-stone-100 shadow',
+            tipPos.flipBelow ? 'mt-2' : '-translate-y-full -mt-2',
+          )}
+        >
+          {inspectTip.text}
+        </span>
+      )}
       {!hasLook && (
         <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-stone-400">
           No map for this room
@@ -191,7 +625,10 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
             type="button"
             aria-label="Turn view left"
             title="Turn view left"
-            onClick={() => stageRef.current?.turnCamera(-1)}
+            onClick={() => {
+              setInspectTip(null)
+              stageRef.current?.turnCamera(-1)
+            }}
             className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -200,7 +637,10 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
             type="button"
             aria-label="Turn view right"
             title="Turn view right"
-            onClick={() => stageRef.current?.turnCamera(1)}
+            onClick={() => {
+              setInspectTip(null)
+              stageRef.current?.turnCamera(1)
+            }}
             className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
           >
             <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -209,7 +649,10 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
             type="button"
             aria-label="Zoom in"
             title="Zoom in"
-            onClick={() => stageRef.current?.zoomCamera(CAMERA_CONFIG.buttonZoomStep)}
+            onClick={() => {
+              setInspectTip(null)
+              stageRef.current?.zoomCamera(CAMERA_CONFIG.buttonZoomStep)
+            }}
             className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
           >
             <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
@@ -218,7 +661,10 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
             type="button"
             aria-label="Zoom out"
             title="Zoom out"
-            onClick={() => stageRef.current?.zoomCamera(1 / CAMERA_CONFIG.buttonZoomStep)}
+            onClick={() => {
+              setInspectTip(null)
+              stageRef.current?.zoomCamera(1 / CAMERA_CONFIG.buttonZoomStep)
+            }}
             className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
           >
             <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />

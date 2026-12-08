@@ -1012,6 +1012,15 @@
     "hopHeight": 0.45,
     "markerSize": 0.14
   },
+  "picking": {
+    "_note": "Token picking, selection ring, and drag preview parameters (proposed; easy to tune). Units: 1 = one 5 ft square; colours are [r, g, b] sRGB in [0, 1].",
+    "liftHeight": 0.25,
+    "selectColor": [0.98, 0.82, 0.38],
+    "targetColor": [0.984, 0.749, 0.141],
+    "lineColor": [0.984, 0.749, 0.141],
+    "lineDash": [0.18, 0.12],
+    "outlineWidth": 0.06
+  },
   "falseWall": {
     "_note": "Revealed false wall overlay (proposed). Sizes in squares.",
     "openingWidth": 0.62,
