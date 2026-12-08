@@ -743,6 +743,18 @@ export class Stage {
             ...wavePlan,
             instant: reduced,
           })
+          // Dust spills from the seams as each changed column starts to move (rising and sinking alike).
+          if (!reduced && changed.length > 0 && DUST_CONFIG.maxBursts > 0) {
+            const startCap = Math.min(DUST_CONFIG.maxBursts, 24, changed.length)
+            for (let k = 0; k < startCap; k++) {
+              const cellIdx = changed[Math.floor((k * changed.length) / startCap)]
+              const cell = stone.cells[cellIdx]
+              if (!cell) continue
+              const seamY = Math.min(remapped[cellIdx] ?? 0, stone.tops[cellIdx] ?? 0)
+              this.dust.burst([[cell.x, seamY, cell.z]], this.clockSeconds + (wavePlan.delay[cellIdx] ?? 0))
+            }
+            this.dustAnimating = this.dust.liveCount > 0
+          }
         } else {
           waveDur = field.wave(stone.tops, this.clockSeconds, origin, { instant: reduced })
         }

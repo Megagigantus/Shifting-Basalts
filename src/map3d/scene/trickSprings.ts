@@ -31,6 +31,10 @@ export interface CrushingColumnsConfig {
   perRow: number
   diameter: number
   height: number
+  /** Stacked drums per column, the seam between them, and how much narrower each higher drum gets (fraction of diameter). */
+  drums: number
+  drumGap: number
+  drumTaper: number
   rest: number
   meet: number
   rise: number
@@ -325,16 +329,23 @@ function buildCrushingColumns(tile: TrickTileSpec, seed: number, floorY: number)
     const z = tile.centre[2] + side * cfg.rest
     for (let i = 0; i < cfg.perRow; i++) {
       const ox = ((i + 0.5) / cfg.perRow - 0.5) * cfg.rowLength
-      out.push({
-        id: 'crushing-columns',
-        part,
-        shape: 'hexPrism',
-        centre: [tile.centre[0] + ox, floorY + cfg.height * 0.5, z],
-        size: [cfg.diameter, cfg.height, cfg.diameter],
-        rotation: [0, rnd() * Math.PI * 2, 0],
-        material: 'basalt',
-        square,
-      })
+      // Each column is a stack of basalt drums, each turned a little, so it reads as jointed stone.
+      const drums = Math.max(1, Math.floor(cfg.drums))
+      const drumH = Math.max(0.05, (cfg.height - cfg.drumGap * (drums - 1)) / drums)
+      const turn = rnd() * Math.PI * 2
+      for (let d = 0; d < drums; d++) {
+        const diam = cfg.diameter * (1 - cfg.drumTaper * d)
+        out.push({
+          id: 'crushing-columns',
+          part,
+          shape: 'hexPrism',
+          centre: [tile.centre[0] + ox, floorY + d * (drumH + cfg.drumGap) + drumH * 0.5, z],
+          size: [diam, drumH, diam],
+          rotation: [0, turn + (rnd() - 0.5) * 0.5, 0],
+          material: 'basalt',
+          square,
+        })
+      }
     }
   }
 

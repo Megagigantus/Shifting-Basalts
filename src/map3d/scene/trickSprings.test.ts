@@ -124,23 +124,24 @@ describe('trickResultSpecs', () => {
     }
   })
 
-  it('builds 2 * perRow basalt columns for crushing-columns split evenly between z = centre ± rest', () => {
+  it('builds 2 * perRow stacked basalt columns (drums each) for crushing-columns split evenly between z = centre ± rest', () => {
     const floorY = 0.5
     const tile = makeTile('crushing-columns', { centre: [1.5, floorY + TRICK_TILES.lift, -2.5] })
     const specs = trickResultSpecs(tile, 7)
 
-    expect(specs).toHaveLength(2 * crushCfg.perRow)
+    expect(specs).toHaveLength(2 * crushCfg.perRow * crushCfg.drums)
     const north = specs.filter((s) => s.centre[2] < tile.centre[2])
     const south = specs.filter((s) => s.centre[2] > tile.centre[2])
-    expect(north).toHaveLength(crushCfg.perRow)
-    expect(south).toHaveLength(crushCfg.perRow)
+    expect(north).toHaveLength(crushCfg.perRow * crushCfg.drums)
+    expect(south).toHaveLength(crushCfg.perRow * crushCfg.drums)
 
     for (const s of north) {
       expect(s.id).toBe('crushing-columns')
       expect(s.shape).toBe('hexPrism')
       expect(s.material).toBe('basalt')
       expect(s.centre[2]).toBeCloseTo(tile.centre[2] - crushCfg.rest, 6)
-      expect(s.centre[1]).toBeCloseTo(floorY + crushCfg.height * 0.5, 6)
+      expect(s.centre[1] - s.size[1] * 0.5).toBeGreaterThanOrEqual(floorY - 1e-6)
+      expect(s.centre[1] + s.size[1] * 0.5).toBeLessThanOrEqual(floorY + crushCfg.height + 1e-6)
       expect(Math.abs(s.centre[0] - tile.centre[0])).toBeLessThanOrEqual(crushCfg.rowLength * 0.5 + 1e-6)
     }
     for (const s of south) {
@@ -148,7 +149,8 @@ describe('trickResultSpecs', () => {
       expect(s.shape).toBe('hexPrism')
       expect(s.material).toBe('basalt')
       expect(s.centre[2]).toBeCloseTo(tile.centre[2] + crushCfg.rest, 6)
-      expect(s.centre[1]).toBeCloseTo(floorY + crushCfg.height * 0.5, 6)
+      expect(s.centre[1] - s.size[1] * 0.5).toBeGreaterThanOrEqual(floorY - 1e-6)
+      expect(s.centre[1] + s.size[1] * 0.5).toBeLessThanOrEqual(floorY + crushCfg.height + 1e-6)
       expect(Math.abs(s.centre[0] - tile.centre[0])).toBeLessThanOrEqual(crushCfg.rowLength * 0.5 + 1e-6)
     }
   })
@@ -391,7 +393,7 @@ describe('player visibility and GPU resource disposal', () => {
       ...trickResultSpecs(makeTile('shatter-step'), 11),
       ...trickResultSpecs(makeTile('crushing-columns'), 11),
     ]
-    const expectedCount = 1 + TRICK_SPRINGS['shatter-step'].count + 2 * TRICK_SPRINGS['crushing-columns'].perRow
+    const expectedCount = 1 + TRICK_SPRINGS['shatter-step'].count + 2 * TRICK_SPRINGS['crushing-columns'].perRow * TRICK_SPRINGS['crushing-columns'].drums
     expect(specs).toHaveLength(expectedCount)
 
     const props = new TerrainProps(specs)

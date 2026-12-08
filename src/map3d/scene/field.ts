@@ -1138,7 +1138,7 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   col = mix(col, vec3(0.92, 0.88, 0.74), gridA * uGridStrength);
   veinEmF += vec3(0.4, 0.35, 0.25) * gridA * 0.02;
   // Highlight (route, telegraph): a warm rim on the top.
-  veinEmF += vec3(1.0, 0.74, 0.32) * vA.w * (0.25 + 0.75 * smoothstep(0.15, 0.4, rimD)) * (isTop + isCham);
+  veinEmF += vec3(1.0, 0.74, 0.32) * vA.w * (0.04 + 0.96 * smoothstep(0.15, 0.4, rimD)) * (isTop + isCham);
   veinEmF *= 1.0 - outFade;
   // Void depth fade: stone sinks through dark navy haze into pure black.
   col = mix(col, uHazeColor, voidHazeF);
