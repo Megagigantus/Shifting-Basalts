@@ -35,15 +35,21 @@ const HEIGHTS = map3dData.heights
 const WALLS = map3dData.walls
 const RIM = map3dData.void.rim
 const DROP_RIM = map3dData.void.dropRim
-const CHASM_RIM = map3dData.void.chasmRim
+const DROP_WALL = map3dData.void.dropWall
+const CHASM_WALL = map3dData.void.chasmWall
 const PROFILES = map3dData.profiles as unknown as Record<string, ProfileConfig>
 
 const FISSURE_NOISE_SALT = 0x2c1b3c6d
 const OUTSIDE_NOISE_SALT = 0x517cc1b7
 const WALL_BREAK_SALT = 0x7f4a7c15
+const WALL_BUNDLE_SALT = 0x6c078965
+const WALL_CROWN_SALT = 0x3c6ef372
+const CLUSTER_GROUP_SALT = 0x4b9e2d87
 const STAIR_EDGE_MARGIN = 0.02
 
 const dist = (dx: number, dz: number): number => Math.sqrt(dx * dx + dz * dz)
+
+const isPlainBlock = (s: Sq): boolean => s.kind === 'block' && !s.wallish && !s.feature
 
 const isFloorLike = (s: Sq): boolean =>
   s.kind === 'floor' || s.kind === 'door' || s.kind === 'entry' || s.kind === 'drop'
@@ -102,18 +108,14 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
         h = wallHeight(c, s, lx, lz, plan)
         break
       }
-      const edge = Math.max(Math.abs(lx), Math.abs(lz))
-      const round = 1 - Math.max(0, edge - HEIGHTS.blockEdgeStart) * HEIGHTS.blockEdgeSlope
-      const steps = HEIGHTS.clusterSteps
-      const step = steps[Math.min(steps.length - 1, Math.floor(c.r2 * steps.length))]
-      h = s.h + (s.top - s.h) * step * (HEIGHTS.clusterBase + HEIGHTS.clusterRoundScale * round)
+      h = blockClusterHeight(c, s, plan)
       break
     }
     case 'void':
-      h = (RIM.voidLedges ? rimLedge(c, plan, ctx.holes, CHASM_RIM) : null) ?? HEIGHTS.voidDepth
+      h = chasmWallHeight(c, plan, ctx.holes)
       break
     case 'drop':
-      h = dropLedge(c, s, lx, lz, plan, ctx.holes) ?? s.h + j(HEIGHTS.dropJitter)
+      h = dropWallHeight(c, s, lx, lz, plan, ctx.holes)
       break
     default:
       h = s.h + c.r1 * HEIGHTS.floorJitter - dropLip(c, s, plan, ctx.holes)
@@ -147,8 +149,7 @@ export function heightSeams(plan: Plan): { x0: number; z0: number; x1: number; z
   const seams: { x0: number; z0: number; x1: number; z1: number }[] = []
   const isOpening = (s: Sq): boolean => s.kind === 'door' || s.kind === 'entry'
   // Plain obstacle blocks in one cluster share one hex lattice, so no seams cut between them.
-  const plainBlock = (s: Sq): boolean => s.kind === 'block' && !s.wallish && !s.feature
-  const cut = (a: Sq, b: Sq): boolean => !(a.stair && b.stair) && !(plainBlock(a) && plainBlock(b)) && squaresDiffer(a, b)
+  const cut = (a: Sq, b: Sq): boolean => !(a.stair && b.stair) && !(isPlainBlock(a) && isPlainBlock(b)) && squaresDiffer(a, b)
 
   for (let y = 0; y <= n; y++) {
     const z = y - half
@@ -316,6 +317,14 @@ export function sizeLimit(plan: Plan): (x: number, z: number) => number {
       const prof = PROFILES[s.feature]
       if (prof?.limit !== undefined) lim = Math.min(lim, prof.limit)
     }
+    if (s.kind === 'void' && nearestFloorFace(plan, x, z, sx, sy).dist < CHASM_WALL.width) {
+      lim = Math.min(lim, CHASM_WALL.across)
+    }
+    if (s.kind === 'drop') {
+      // Small pit floor columns keep each square centre flat (clearRadius) and the wall band continuous.
+      lim = Math.min(lim, DROP_WALL.floorAcross)
+      if (nearestDropRim(plan, x, z, sx, sy, s).dist < DROP_WALL.width) lim = Math.min(lim, DROP_WALL.across)
+    }
 
     for (let dy = -1; dy <= 1; dy++) {
       const ny = sy + dy
@@ -334,6 +343,26 @@ export function sizeLimit(plan: Plan): (x: number, z: number) => number {
       }
     }
     return lim
+  }
+}
+
+/** Mixed column widths on wall squares (and wallish blocks) via a seeded coarse grid, or null elsewhere. */
+export function wallAcross(plan: Plan, seed: number): (x: number, z: number) => number | null {
+  const n = plan.n
+  const half = n / 2
+  const { cell, chance, wide, narrow } = map3dData.lattice.wallBundles
+  const pickSalt = (seed ^ WALL_BUNDLE_SALT) | 0
+  const valSalt = (seed ^ (WALL_BUNDLE_SALT + 1)) | 0
+  return (x: number, z: number): number | null => {
+    const sx = Math.floor(x + half)
+    const sy = Math.floor(z + half)
+    if (sx < 0 || sy < 0 || sx >= n || sy >= n) return null
+    const s = plan.sq[sy * n + sx]
+    if (s.kind !== 'wall' && !s.wallish) return null
+    const gx = Math.floor(x / cell)
+    const gz = Math.floor(z / cell)
+    const [lo, hi] = hash2(gx, gz, pickSalt) < chance ? wide : narrow
+    return lo + (hi - lo) * hash2(gx, gz, valSalt)
   }
 }
 
@@ -542,26 +571,55 @@ function ledgeFromRim(c: Cell, d: number, ref: number, cfg: RimBandConfig): numb
   return Math.min(top, ref - cfg.drops[0][0])
 }
 
+/** Steep falling upper chasm wall inside a walkable void edge, dropping to voidDepth beyond width. */
+function chasmWallHeight(c: Cell, plan: Plan, holes: Set<string>): number {
+  const { width, topDrop, bottomDrop, curve, jitter } = CHASM_WALL
+  const { dist: d, h: ref } = nearestFloorFace(plan, c.x, c.z, c.sx, c.sy, holes)
+  if (d >= width) return HEIGHTS.voidDepth
+  const drop = topDrop + (bottomDrop - topDrop) * (d / width) ** curve
+  const h = ref - drop - c.r1 * jitter
+  return Math.max(HEIGHTS.voidDepth, Math.min(ref - topDrop, h))
+}
+
 /** Broken stepped ledge height near a walkable edge of a void or pit hole, or null for a sheer drop. */
 function rimLedge(c: Cell, plan: Plan, holes: Set<string>, cfg: RimBandConfig = RIM): number | null {
   const { dist: d, h: ref } = nearestFloorFace(plan, c.x, c.z, c.sx, c.sy, holes)
   return ledgeFromRim(c, d, ref, cfg)
 }
 
-/** Broken stepped ledge height inside a drop pit rim while keeping the square centre clear, or null for pit floor. */
-function dropLedge(c: Cell, s: Sq, lx: number, lz: number, plan: Plan, holes: Set<string>): number | null {
-  if (dist(lx, lz) <= DROP_RIM.clearRadius) return null
-  const { dist: d, h: ref } = nearestSquare(
+/** Distance and floor height of the nearest non-hole walkable non-drop square above `s.h` within 1 square. */
+function nearestDropRim(
+  plan: Plan,
+  x: number,
+  z: number,
+  sx: number,
+  sy: number,
+  s: Sq,
+  holes?: Set<string>,
+): { dist: number; h: number } {
+  return nearestSquare(
     plan,
-    c.x,
-    c.z,
-    c.sx,
-    c.sy,
+    x,
+    z,
+    sx,
+    sy,
     1,
-    (nb, nx, ny) => !holes.has(`${nx},${ny}`) && isFloorLike(nb) && nb.kind !== 'drop' && nb.h > s.h,
+    (nb, nx, ny) => !holes?.has(`${nx},${ny}`) && isFloorLike(nb) && nb.kind !== 'drop' && nb.h > s.h,
   )
-  const top = ledgeFromRim(c, d, ref, DROP_RIM)
-  return top === null ? null : Math.max(s.h, top)
+}
+
+/** Steep falling wall band and broken hex rim inside a drop square, flattening to pit floor beyond width. */
+function dropWallHeight(c: Cell, s: Sq, lx: number, lz: number, plan: Plan, holes: Set<string>): number {
+  const { width, topDrop, curve, jitter, rimWidth, rimChance, rimDrop, clearRadius } = DROP_WALL
+  // The square centre stays flat pit floor so a fallen token always lands on floor.
+  if (dist(lx, lz) <= clearRadius) return s.h + (c.r1 - 0.5) * HEIGHTS.dropJitter
+  const { dist: d, h: ref } = nearestDropRim(plan, c.x, c.z, c.sx, c.sy, s, holes)
+  if (d >= width) return s.h + (c.r1 - 0.5) * HEIGHTS.dropJitter
+  if (d < rimWidth && c.r2 < rimChance) {
+    return ref - (rimDrop[0] + (rimDrop[1] - rimDrop[0]) * c.r3)
+  }
+  const drop = topDrop + (ref - s.h - topDrop) * (d / width) ** curve
+  return Math.max(s.h, ref - drop - c.r1 * jitter)
 }
 
 /** Sink distance for a walkable non-drop column chipped along a lower drop pit edge. */
@@ -579,6 +637,41 @@ function dropLip(c: Cell, s: Sq, plan: Plan, holes: Set<string>): number {
   if (d >= DROP_RIM.lipWidth) return 0
   const [lo, hi] = DROP_RIM.lipDrop
   return lo + (hi - lo) * c.r3
+}
+
+/** Distance in squares from (x, z) to the nearest edge of a non-plain-block square (or outside grid) in a 5x5 window, or 2.5 if none. */
+function clusterEdgeDist(plan: Plan, x: number, z: number, sx: number, sy: number): number {
+  const n = plan.n
+  const half = n / 2
+  let best = Infinity
+  for (let dy = -2; dy <= 2; dy++) {
+    const ny = sy + dy
+    for (let dx = -2; dx <= 2; dx++) {
+      if (dx === 0 && dy === 0) continue
+      const nx = sx + dx
+      if (nx >= 0 && ny >= 0 && nx < n && ny < n && isPlainBlock(plan.sq[ny * n + nx])) continue
+      const rx = nx - half
+      const rz = ny - half
+      const cx = x < rx ? rx - x : x > rx + 1 ? x - (rx + 1) : 0
+      const cz = z < rz ? rz - z : z > rz + 1 ? z - (rz + 1) : 0
+      const d = dist(cx, cz)
+      if (d < best) best = d
+    }
+  }
+  return best === Infinity ? 2.5 : best
+}
+
+/** Stepped level height for a plain obstacle block column, grouped across seeded coarse cells. */
+function blockClusterHeight(c: Cell, s: Sq, plan: Plan): number {
+  const d = clusterEdgeDist(plan, c.x, c.z, c.sx, c.sy)
+  const { ringWidth, groupSize, offset } = HEIGHTS.clusterGroup
+  const steps = HEIGHTS.clusterSteps
+  const gx = Math.floor(c.x / groupSize)
+  const gz = Math.floor(c.z / groupSize)
+  const g = hash2(gx, gz, CLUSTER_GROUP_SALT)
+  const raw = Math.floor(d / ringWidth + g * offset)
+  const k = raw < 0 ? 0 : raw >= steps.length ? steps.length - 1 : raw
+  return s.h + (s.top - s.h) * steps[k]
 }
 
 /** Distance from a world point on square (sx, sy) to the nearest edge of a floor-like square within 2 squares. */
@@ -603,7 +696,16 @@ function wallHeight(c: Cell, s: Sq, lx: number, lz: number, plan: Plan): number 
     }
   }
 
-  let h = base + s.top + (c.r1 - 0.5) * WALLS.bodyJitter * (pilasterShaft ? 0.3 : 1)
+  let crownOffset = 0
+  if (!pilasterShaft) {
+    const { size, steps, jitter } = WALLS.crown
+    const cx = Math.floor(c.x / size)
+    const cz = Math.floor(c.z / size)
+    const sqSalt = (WALL_CROWN_SALT ^ Math.imul(c.sx, 73856093) ^ Math.imul(c.sy, 19349663)) | 0
+    const k = Math.min(steps.length - 1, Math.floor(hash2(cx, cz, sqSalt) * steps.length))
+    crownOffset = steps[k] + (c.r2 - 0.5) * jitter
+  }
+  let h = base + s.top + crownOffset + (c.r1 - 0.5) * WALLS.bodyJitter * (pilasterShaft ? 0.3 : 1)
   if (isWall) {
     const doorNear =
       plan.doors.some((door) => Math.abs(door.x - c.sx) + Math.abs(door.y - c.sy) === 1) ||

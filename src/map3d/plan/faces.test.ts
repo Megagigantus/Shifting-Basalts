@@ -5,7 +5,7 @@ import { generateEncounter } from '../../rules/encounters'
 import { roomLook } from '../../rules/map3dLook'
 import { generateRoom, playerView, type Room } from '../../rules/rooms'
 import { buildStone, type Stone } from './build'
-import { columnFaces, FACES } from './faces'
+import { columnFaces, FACES, type DrumKind } from './faces'
 import facesText from './faces.ts?raw'
 import type { Cell } from './lattice'
 import { seeded } from './seeded'
@@ -55,10 +55,13 @@ describe('columnFaces', () => {
       if (isW) walkableCount++
 
       const s = Math.max(0.5, Math.min(1.3, c.across / 0.6))
-      expect(f.chamfer).toBeGreaterThanOrEqual(FACES.chamfer[0] * s - 1e-9)
-      expect(f.chamfer).toBeLessThanOrEqual(FACES.chamfer[1] * s + 1e-9)
-      expect(f.drop).toBeGreaterThanOrEqual(FACES.chamferDrop[0] * s - 1e-9)
-      expect(f.drop).toBeLessThanOrEqual(FACES.chamferDrop[1] * s + 1e-9)
+      // Walkable pavers use the shallower faces.walk chamfer when it is set.
+      const cham = isW && FACES.walk ? FACES.walk.chamfer : FACES.chamfer
+      const drop = isW && FACES.walk ? FACES.walk.chamferDrop : FACES.chamferDrop
+      expect(f.chamfer).toBeGreaterThanOrEqual(cham[0] * s - 1e-9)
+      expect(f.chamfer).toBeLessThanOrEqual(cham[1] * s + 1e-9)
+      expect(f.drop).toBeGreaterThanOrEqual(drop[0] * s - 1e-9)
+      expect(f.drop).toBeLessThanOrEqual(drop[1] * s + 1e-9)
 
       const tiltSlope = Math.sqrt(f.tilt[0] * f.tilt[0] + f.tilt[1] * f.tilt[1])
       const maxWallTilt =
@@ -247,5 +250,171 @@ describe('columnFaces', () => {
     const rate = brokenTotal / nonWalkTotal
     expect(rate).toBeGreaterThanOrEqual(chance - 0.08)
     expect(rate).toBeLessThanOrEqual(chance + 0.08)
+  })
+
+  it('uses cfg.block face settings only for block columns and leaves other kinds unchanged', () => {
+    const b = FACES.block!
+    expect(b).toBeDefined()
+    const blockFaces = columnFaces(stone.cells, walk, FACES, true, () => 'block')
+    expect(blockFaces.length).toBe(stone.cells.length)
+
+    let levelCount = 0
+    for (const f of blockFaces) {
+      const tiltSlope = Math.sqrt(f.tilt[0] * f.tilt[0] + f.tilt[1] * f.tilt[1])
+      expect(tiltSlope).toBeLessThanOrEqual(b.brokenTopTilt[1] + 1e-9)
+      if (tiltSlope <= b.topTilt + 1e-9) levelCount++
+
+      const leanMag = Math.sqrt(f.lean[0] * f.lean[0] + f.lean[1] * f.lean[1])
+      expect(leanMag).toBeLessThanOrEqual(b.lean + 1e-9)
+      expect(f.chamfer).toBeGreaterThanOrEqual(b.chamfer[0] * 0.5 - 1e-9)
+    }
+    expect(levelCount / blockFaces.length).toBeGreaterThanOrEqual(0.9)
+
+    const wallWithBlock = columnFaces(stone.cells, walk, FACES, true, () => 'wall')
+    const wallWithoutBlock = columnFaces(stone.cells, walk, { ...FACES, block: undefined }, true, () => 'wall')
+    expect(wallWithBlock).toEqual(wallWithoutBlock)
+  })
+
+  it('adds deterministic tread nosing only to cells with stairDown while respecting the 22% inset cap', () => {
+    const nosing = FACES.treadNosing!
+    expect(nosing).toBeDefined()
+    const stairDown = (c: Cell): [number, number] | null => (walk(c) && c.i % 2 === 0 ? [0, 1] : null)
+
+    const baseFaces = columnFaces(stone.cells, walk, FACES, true)
+    const noseFacesA = columnFaces(stone.cells, walk, FACES, true, undefined, stairDown)
+    const noseFacesB = columnFaces(stone.cells, walk, FACES, true, undefined, stairDown)
+    expect(noseFacesA).toEqual(noseFacesB)
+
+    let stairCells = 0
+    let nonStairCells = 0
+    let widenedFront = 0
+    let droppedFront = 0
+
+    for (let i = 0; i < stone.cells.length; i++) {
+      const c = stone.cells[i]
+      const down = stairDown(c)
+      const base = baseFaces[i]
+      const faced = noseFacesA[i]
+
+      if (!down) {
+        nonStairCells++
+        expect(faced).toEqual(base)
+        for (const v of faced.ring) {
+          expect(Object.hasOwn(v, 'nose')).toBe(false)
+        }
+        continue
+      }
+
+      stairCells++
+      for (let ri = 0; ri < faced.ring.length; ri++) {
+        const v = faced.ring[ri]
+        const bv = base.ring[ri]
+        const dx = v.x - c.x
+        const dz = v.z - c.z
+        const r = Math.sqrt(dx * dx + dz * dz)
+        expect(v.inset).toBeGreaterThanOrEqual(0)
+        expect(v.inset).toBeLessThanOrEqual(r * 0.22 + 1e-9)
+        expect(v.nose).toBeGreaterThanOrEqual(0)
+        expect(v.nose).toBeLessThanOrEqual(1)
+
+        const dot = r > 1e-8 ? (dx * down[0] + dz * down[1]) / r : 0
+        if (dot > nosing.spread + 1e-6) {
+          expect(v.drop).toBeGreaterThan(bv.drop)
+          droppedFront++
+          if (bv.inset < r * 0.22 - 1e-6) {
+            expect(v.inset).toBeGreaterThan(bv.inset)
+            widenedFront++
+          }
+        }
+      }
+    }
+
+    expect(stairCells).toBeGreaterThan(0)
+    expect(nonStairCells).toBeGreaterThan(0)
+    expect(droppedFront).toBeGreaterThan(0)
+    expect(widenedFront).toBeGreaterThan(0)
+  })
+})
+
+describe('column drums', () => {
+  const stone = buildStone(look(5))
+  const walk = (c: Cell) => isWalkable(c, stone.plan)
+
+  it('produces identical drums for two runs on the same cells', () => {
+    const a = columnFaces(stone.cells, walk)
+    const b = columnFaces(stone.cells, walk)
+    expect(a.map((f) => f.drums)).toEqual(b.map((f) => f.drums))
+  })
+
+  it('gives every column drum 0 with depth 0, inset 0, and shift [0, 0]', () => {
+    const faces = columnFaces(stone.cells, walk)
+    for (const f of faces) {
+      expect(f.drums.length).toBeGreaterThanOrEqual(1)
+      expect(f.drums[0].depth).toBe(0)
+      expect(f.drums[0].inset).toBe(0)
+      expect(f.drums[0].shift).toEqual([0, 0])
+    }
+  })
+
+  it('keeps break depths strictly increasing with consecutive gaps >= minLength', () => {
+    const minLength = FACES.drums!.minLength
+    const faces = columnFaces(stone.cells, walk)
+    for (const f of faces) {
+      for (let i = 1; i < f.drums.length; i++) {
+        const gap = f.drums[i].depth - f.drums[i - 1].depth
+        expect(f.drums[i].depth).toBeGreaterThan(f.drums[i - 1].depth)
+        expect(gap).toBeGreaterThanOrEqual(minLength - 1e-9)
+      }
+    }
+  })
+
+  it('keeps every break depth in range and break count at most the kind max', () => {
+    const cfg = FACES.drums!
+    const faces = columnFaces(stone.cells, walk)
+    for (let i = 0; i < stone.cells.length; i++) {
+      const kind: DrumKind = walk(stone.cells[i]) ? 'walk' : 'wall'
+      const breaks = faces[i].drums.slice(1)
+      expect(breaks.length).toBeLessThanOrEqual(cfg.count[kind][1])
+      for (const d of breaks) {
+        expect(d.depth).toBeGreaterThanOrEqual(cfg.depth[0] - 1e-9)
+        expect(d.depth).toBeLessThanOrEqual(cfg.depth[1] + 1e-9)
+      }
+    }
+  })
+
+  it('gives every column exactly one drum when kindOf returns outside', () => {
+    const faces = columnFaces(stone.cells, walk, FACES, true, () => 'outside')
+    expect(faces.length).toBeGreaterThan(0)
+    for (const f of faces) {
+      expect(f.drums).toHaveLength(1)
+    }
+  })
+
+  it('gives at least half the columns 2 or more drums when kindOf returns wall', () => {
+    const faces = columnFaces(stone.cells, walk, FACES, true, () => 'wall')
+    const multi = faces.filter((f) => f.drums.length >= 2).length
+    expect(multi).toBeGreaterThanOrEqual(faces.length / 2)
+  })
+
+  it('keeps drum insets within [0, 0.15 * across]', () => {
+    const faces = columnFaces(stone.cells, walk, FACES, true, () => 'wall')
+    for (let i = 0; i < stone.cells.length; i++) {
+      const maxInset = 0.15 * stone.cells[i].across
+      for (const d of faces[i].drums) {
+        expect(d.inset).toBeGreaterThanOrEqual(0)
+        expect(d.inset).toBeLessThanOrEqual(maxInset + 1e-9)
+      }
+    }
+  })
+
+  it('keeps drums when chips=false and falls back to drum 0 when cfg.drums is missing', () => {
+    const noChips = columnFaces(stone.cells, walk, FACES, false, () => 'wall')
+    expect(noChips.some((f) => f.drums.length >= 2)).toBe(true)
+
+    const withoutDrums = { ...FACES, drums: undefined }
+    const noDrums = columnFaces(stone.cells, walk, withoutDrums)
+    for (const f of noDrums) {
+      expect(f.drums).toEqual([{ depth: 0, inset: 0, shift: [0, 0], notch: 0 }])
+    }
   })
 })

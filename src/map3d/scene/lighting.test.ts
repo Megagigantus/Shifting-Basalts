@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import map3dData from '../../data/map-3d.json'
 import roomLayouts from '../../data/room-layouts.json'
-import { flickerMultiplier, lightingFor } from './stage'
+import { makePlan } from '../plan/layout'
+import { reviewLook } from '../review/room'
+import { shotById } from '../review/shots'
+import { flickerMultiplier, lightingFor, stairFillLayout } from './stage'
 
 describe('lightingFor', () => {
   it('returns the default lighting for an unknown id', () => {
@@ -167,6 +170,26 @@ describe('lightingFor', () => {
       }
     }
   })
+
+  it('resolves stairFill, stairFillColor, and stairFillElevation from data for every lighting roll', () => {
+    const rooms = map3dData.lighting.rooms as Record<string, { stairFill?: number }>
+    const def = map3dData.lighting.default
+    const allIds = [
+      'unknown',
+      ...Object.keys(rooms),
+      ...roomLayouts.lighting.map((l) => l.id),
+      roomLayouts.floor4GoldenLight.id,
+    ]
+    for (const id of allIds) {
+      const cfg = lightingFor(id)
+      const expectedFill = rooms[id]?.stairFill ?? def.stairFill
+      expect(Number.isFinite(cfg.stairFill)).toBe(true)
+      expect(cfg.stairFill).toBeGreaterThanOrEqual(0)
+      expect(cfg.stairFill).toBe(expectedFill)
+      expect(cfg.stairFillColor).toEqual(def.stairFillColor)
+      expect(cfg.stairFillElevation).toBe(def.stairFillElevation)
+    }
+  })
 })
 
 describe('flickerMultiplier', () => {
@@ -189,5 +212,24 @@ describe('flickerMultiplier', () => {
         expect(flickerMultiplier(cfg, round)).toBe(1)
       }
     }
+  })
+})
+
+describe('stairFillLayout', () => {
+  it('returns null for a room plan without stairs', () => {
+    const r1Plan = makePlan(reviewLook(shotById('r1')!.room))
+    expect(stairFillLayout(r1Plan)).toBeNull()
+  })
+
+  it('returns a target centre and unit downhill direction for the R3 stair plan', () => {
+    const r3Plan = makePlan(reviewLook(shotById('r3')!.room))
+    const layout = stairFillLayout(r3Plan)
+    expect(layout).not.toBeNull()
+    expect(layout!.target).toHaveLength(3)
+    for (const v of layout!.target) {
+      expect(Number.isFinite(v)).toBe(true)
+    }
+    const len = Math.hypot(layout!.from[0], layout!.from[1])
+    expect(len).toBeCloseTo(1, 5)
   })
 })

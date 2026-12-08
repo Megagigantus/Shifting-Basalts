@@ -9,9 +9,10 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
 import { buildStone, type Stone } from '../plan/build'
+import type { Plan } from '../plan/layout'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
-import { ColumnField } from './field'
+import { ColumnField, stairDownDir } from './field'
 import { falseWallLayout } from './falseWall'
 import { flavorLighting } from './flavorLook'
 import { flavorLayout } from './flavorProps'
@@ -54,6 +55,9 @@ export interface RoomLighting {
   uplightHeight: number
   shaftCount: number
   shaftStrength: number
+  stairFill: number
+  stairFillColor: RgbColor
+  stairFillElevation: number
   flicker?: FlickerConfig
 }
 
@@ -103,6 +107,71 @@ export function flickerMultiplier(lighting: RoomLighting, round: number | null =
   if (!lighting.flicker) return 1
   const normalized = round !== null && Number.isFinite(round) ? Math.max(1, Math.floor(round)) : 1
   return normalized % 2 === 1 ? lighting.flicker.dim : lighting.flicker.dark
+}
+
+/** Target centre and unit horizontal downhill direction for the stair fill light, or null when no stairs exist. */
+export function stairFillLayout(plan: Plan): { target: [number, number, number]; from: [number, number] } | null {
+  const { n, sq } = plan
+  const half = n * 0.5
+  let sumX = 0
+  let sumH = 0
+  let sumZ = 0
+  let count = 0
+  let gxSum = 0
+  let gzSum = 0
+  let minH = Infinity
+  let maxH = -Infinity
+  let minX = 0
+  let minZ = 0
+  let maxX = 0
+  let maxZ = 0
+
+  for (let sy = 0; sy < n; sy++) {
+    for (let sx = 0; sx < n; sx++) {
+      const s = sq[sy * n + sx]
+      if (!s.stair) continue
+      const wx = sx - half + 0.5
+      const wz = sy - half + 0.5
+      sumX += wx
+      sumH += s.h
+      sumZ += wz
+      count++
+      if (s.h < minH) {
+        minH = s.h
+        minX = wx
+        minZ = wz
+      }
+      if (s.h > maxH) {
+        maxH = s.h
+        maxX = wx
+        maxZ = wz
+      }
+      const dir = stairDownDir({ sx, sy, x: wx, z: wz }, plan)
+      if (dir) {
+        gxSum += dir[0]
+        gzSum += dir[1]
+      }
+    }
+  }
+  if (count === 0) return null
+
+  let fx = gxSum
+  let fz = gzSum
+  let len = Math.hypot(fx, fz)
+  if (len < 1e-6) {
+    fx = minX - maxX
+    fz = minZ - maxZ
+    len = Math.hypot(fx, fz)
+  }
+  if (len < 1e-6) {
+    fx = 0
+    fz = 1
+    len = 1
+  }
+  return {
+    target: [sumX / count, sumH / count, sumZ / count],
+    from: [fx / len, fz / len],
+  }
 }
 
 /** Explicit camera world pose used by the review harness and frozen shots. */
@@ -241,6 +310,7 @@ export class Stage {
   private readonly hemi: THREE.HemisphereLight
   private readonly key: THREE.DirectionalLight
   private readonly rim: THREE.DirectionalLight
+  private readonly stairFill: THREE.DirectionalLight
   private readonly abyss: THREE.Mesh
   private readonly plainNormalMaterial: THREE.MeshNormalMaterial
   private readonly drawingSize = new THREE.Vector2()
@@ -272,6 +342,7 @@ export class Stage {
   private composer: EffectComposer | null = null
   private gbufferTarget: THREE.WebGLRenderTarget | null = null
   private stone: Stone | null = null
+  private stairFillPos: { target: [number, number, number]; from: [number, number] } | null = null
   private isBoss = false
   private field: ColumnField | null = null
   private doorways: Doorways | null = null
@@ -353,6 +424,9 @@ export class Stage {
     this.rim = new THREE.DirectionalLight()
     this.rim.position.set(8, 5, 10)
     this.scene.add(this.rim)
+
+    this.stairFill = new THREE.DirectionalLight()
+    this.scene.add(this.stairFill, this.stairFill.target)
 
     this.abyss = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), makeAbyssMaterial())
     this.abyss.rotation.x = -Math.PI / 2
@@ -461,6 +535,7 @@ export class Stage {
     this.rebuildProps(stone, look)
     this.rebuildFalseWall(stone.plan, this.falseWallSquare)
     this.rebuildStandees(stone, look)
+    this.stairFillPos = stairFillLayout(stone.plan)
 
     this.applyLighting(flavorLighting(look) ?? look.lighting, this.floor)
 
@@ -961,6 +1036,19 @@ export class Stage {
 
     this.rim.color.setRGB(lighting.rimColor[0], lighting.rimColor[1], lighting.rimColor[2], THREE.SRGBColorSpace)
 
+    this.stairFill.color.setRGB(
+      lighting.stairFillColor[0],
+      lighting.stairFillColor[1],
+      lighting.stairFillColor[2],
+      THREE.SRGBColorSpace,
+    )
+    if (this.stairFillPos) {
+      const [tx, ty, tz] = this.stairFillPos.target
+      const [fx, fz] = this.stairFillPos.from
+      this.stairFill.position.set(tx + fx * 6, ty + 6 * lighting.stairFillElevation, tz + fz * 6)
+      this.stairFill.target.position.set(tx, ty, tz)
+    }
+
     const uplightColor = new THREE.Color().setRGB(
       lighting.uplightColor[0],
       lighting.uplightColor[1],
@@ -978,6 +1066,7 @@ export class Stage {
     this.key.intensity = this.lighting.keyIntensity * mult
     this.hemi.intensity = this.lighting.hemiIntensity * mult
     this.rim.intensity = this.lighting.rimIntensity * mult
+    this.stairFill.intensity = this.stairFillPos ? this.lighting.stairFill * mult : 0
     this.uniforms.uSeam.value = this.lighting.seam * mult
     this.doorways?.setRuneLight((this.lighting.runeGlow ?? 0) * mult)
     this.runeBands?.setRuneLight((this.lighting.runeGlow ?? 0) * mult)

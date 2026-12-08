@@ -234,6 +234,133 @@ Findings from the P1e final review, worst first. Each item is one or more worker
 9. **Framing:** crop the dark rubble outside the room in R1, R2 and R4.
 10. **Review loop** until R1 to R5 pass with nothing major (5 rounds at most), then the **Final Gate**, then the PR.
 
+P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build all pass. R2 passes with minor notes. Five problems came back in every round, and value tuning could not fix them because they are shapes, not colors. They move to P1g.
+
+#### P1g. Stone geometry (`feature/3d-map-p1g-geometry`)
+
+**Why this phase.** Every reviewer in P1f rounds 1 to 6 flagged the same five things:
+
+1. Wall faces and stair tier faces look like wooden plank fencing.
+2. In dim seam-light the floor shows almost no gold, so the veins are not the main light.
+3. The R2 chasm is a flat black cut-out from above.
+4. The R4 20 ft pit looks shallow, its rim looks like a neat brick curb, and its back edge merges into the columns behind it.
+5. Obstacle cluster tops look like loose, tilted rubble plates.
+
+**Root causes found in the code:**
+
+- **Planks.** Each column is one prism from its top to the ground (`buildGeometry` in `src/map3d/scene/field.ts`). Tier faces are the clipped sides of 0.5-wide floor pavers, 2 squares tall, all cut on one straight seam, so they come out as tall, equal, flat boards. The cross joints (`faces.sideJoints`) are only painted lines, so the outline never breaks.
+- **Floor gold.** Top veins are drawn `gold.width` 0.006 squares wide, under one pixel at review-shot scale. Side veins have their own wider path, so gold only shows on column sides. The grout is the dark chamfer band (`groutF`), and no gold ever goes into it.
+- **Chasm and pit.** Their walls are vertical, so a top-down camera cannot see them. The stepped ledges (`void.chasmRim`, `void.dropRim`) used two or three flat levels with gaps, which read as loose blocks or a stairwell.
+- **Cluster tops.** Block columns use the same random `topTilt`, `brokenTopChance` and `lean` as wall columns. Their heights take one of three `clusterSteps` at random per column, so neighbours do not form steps.
+
+**Fixed rules for every task** (from earlier decisions):
+
+- The game grid is 5 ft squares. Pits, chasms, bridges and tiers follow whole squares, and the faint 5 ft grid stays on walkable floor.
+- Walkable squares stay flat. The test "keeps plain walkable floor cells readable within 0.1 of s.h" in `src/map3d/plan/heights.test.ts` must keep passing unchanged.
+- Nothing may block a route. The route tests must pass.
+- Runes must not be readable.
+- `Math.sin`, `Math.cos` and `Math.atan2` are banned in `faces.ts`, `field.ts` and `heights.ts` (the existing test checks this).
+- All look values go in `src/data/map-3d.json`, marked *(proposed)* in the `_note`, and are validated in `scripts/check-data.ts`.
+- Joint and drum positions are measured **down from the column top**, so they move with the column during shifts (P3).
+- Low quality must still read clearly. Any new geometry has a cap in `quality.tiers`.
+- Bump the field shader cache key whenever the shader changes.
+- Files have mixed CRLF and LF line endings, so the orchestrator edits with the Edit tool. Worker specs are passed from a scratchpad file.
+
+**Tasks, in order.** Each task is one worker call with its own checkpoint and review. The worker labels are fixed. Claude asks Brian before switching any of them.
+
+1. **Column drums, the plan side (Hydrogen).**
+   - Files: `src/map3d/plan/faces.ts`, `src/map3d/plan/faces.test.ts`, `src/data/map-3d.json`, `scripts/check-data.ts`.
+   - Each column gets a list of drums: real breaks in its side at depths below the top. Each break has its own small inset (the drum below is slightly narrower or offset) and a notch height.
+   - Counts differ by column kind: wall columns get the most, tier-face (walkable) columns some, block columns a few, outside columns none.
+   - Walkable columns keep their **top drum at the full footprint**, so the walkable top and its outline do not change.
+   - New data key `faces.drums`: `count` per kind, `depth` range, `minLength`, `inset` range, `shift`, `notch`.
+   - Tests: deterministic per seed; no drum shorter than `minLength`; walkable top drum inset is 0; outside columns get none; no banned trig.
+2. **Column drums, the geometry (neon: shader-heavy rewrite of the side build in a 1,150-line file).**
+   - Files: `src/map3d/scene/field.ts`, its tests, `src/data/map-3d.json` (the `quality.tiers` drum cap).
+   - Build each drum as its own side band, with a small chamfered notch at each break, so the column outline steps in and out. The existing side attributes (`aSide`, `aFace`, tone, wear) carry through, so the stone shading still works.
+   - Painted `sideJoints` lines are dropped where a real break exists.
+   - Low quality caps drums per column (`quality.tiers.*.maxDrums`).
+   - Tests: the vertex count grows as expected and stays under a per-room budget; walkable top vertices sit exactly where they did before; breaks follow the top when heights change.
+   - **Checkpoint for Brian:** after this task Claude renders R3 and R5 and shows them before going on, since this is the biggest change.
+3. **Wall face variety (Hydrogen).**
+   - Files: `src/map3d/plan/lattice.ts`, `src/map3d/plan/heights.ts` (`wallHeight`), their tests, data, `check-data.ts`.
+   - Mixed column widths in wall squares: occasional wide columns among narrow ones (`lattice.wallBundles`: `chance`, `across` range).
+   - Stepped crowns: groups of 2 to 4 neighbouring wall columns share a broken top level, so wall tops form steps instead of a picket line (`walls.crownGroup`, `walls.crownSteps`).
+   - Tests: wall column widths spread at least the data range; no more than N neighbours in a row within a small height of each other; route tests unchanged.
+   - **Done when (tasks 1 to 3):** no reviewer calls the R1 back wall, the R3 tier faces or the R5 hall walls planks, boards or fencing, in the normal or Low shots.
+4. **Cluster tops as column ends (Hydrogen).**
+   - Files: `src/map3d/plan/faces.ts`, `src/map3d/plan/heights.ts` (block case), their tests, data, `check-data.ts`.
+   - Block columns get their own face values in `faces.block`: near-zero `topTilt` and `lean`, a wider, clearly visible `chamfer` and `chamferDrop`, and a low `brokenTopChance` with one clean break plane.
+   - Heights step up toward the middle of each obstacle cluster in whole `clusterSteps` levels, with neighbours sharing a level in small groups (`heights.clusterGroup`), replacing the per-column random pick.
+   - Tests: block top tilt and lean at or under the data maximum; every block height is one of the step levels; neighbouring blocks differ by at most one step; the "no seams between plain blocks" test still passes.
+   - **Done when:** R1 and R4 reviewers describe the obstacle clusters as level, chamfered hex column ends at stepped heights, not rubble or plates.
+5. **Floor gold, the plan side (Hydrogen).**
+   - Files: `src/map3d/plan/veins.ts`, `src/map3d/plan/veins.test.ts`, data, `check-data.ts`.
+   - A floor network: connected runs of shared paver edges on walkable squares become **grout gold**. Each run is a chain of edges that branches now and then, crossing several squares, as in `twisted-vault`. The network outputs a list of (cell, edge) pairs.
+   - Hairline cracks across tops stay, but more of the total gold length is on the floor.
+   - New data key `gold.floor`: `runsPer100`, `runLength`, `branchChance`, `minFloorShare` (the share of all gold length that lies on walkable floor).
+   - Tests: deterministic; every grout-gold edge is a real shared edge between two walkable cells; the floor share meets `minFloorShare` in R1, R3 and R4 rooms; no run crosses into a void, pit or wall square.
+6. **Floor gold, the shader (neon: shader work in `field.ts`).**
+   - Files: `src/map3d/scene/field.ts`, its tests, data.
+   - The marked edges get a per-vertex attribute on the chamfer ring. The grout band along those edges turns gold and glows: metallic and dull at rest, and the main light in dim seam-light (`gold.groutGlow`, `gold.groutWidth`).
+   - Top hairlines get a minimum on-screen width (`gold.minPixelWidth`) so they never drop below a pixel.
+   - Gold still never sparkles, and the flare uniform still lifts it when the dungeon acts. Low quality keeps grout gold, since it costs no extra geometry.
+   - Tests: the shader compiles at every quality tier; the attribute exists only on chamfer vertices; the new data keys validate.
+   - **Done when:** in R1, R3 and R4 (normal and Low) the floor shows branching gold in the grout that the reviewer names as the main light in dim seam-light.
+7. **Chasm walls you can see from above (Hydrogen).**
+   - Files: `src/map3d/plan/heights.ts` (void case), `src/map3d/plan/lattice.ts` (finer cells in the band), `heights.test.ts`, data, `check-data.ts`.
+   - Inside each chasm edge, a narrow band of void columns whose tops fall away smoothly and steeply with distance from the edge, with no gaps and no flat ledges. From above this reads as the upper wall face of column ends sinking into the dark, then the existing haze takes over at `void.fadeDepth`.
+   - Smaller cells in the band so the descent looks continuous.
+   - Data: `void.chasmWall` (`width`, `topDrop`, `bottomDrop`, `curve`, `jitter`, `across`). `void.chasmRim` and `void.rim.voidLedges` are removed once this passes.
+   - Tests: band heights fall steadily with distance, within jitter; every band column is below the walkable floor by at least `topDrop`; walkable squares and the bridge are unchanged; route tests pass.
+   - **Done when:** the R2 top view shows each long chasm edge as a visible wall face fading into black, not a flat cut-out, and R2 still passes overall.
+8. **Pit depth and rim (Hydrogen; reuses task 7's band).**
+   - Files: `src/map3d/plan/heights.ts` (drop case, `dropLedge`, `dropLip`), `heights.test.ts`, `src/map3d/scene/field.ts` (pit haze values only), data, `check-data.ts`.
+   - Replace the stepped `dropRim` ledges with the same steep falling band (`void.dropWall`), so the pit reads 20 ft deep, not like a stairwell. The pit floor inside `clearRadius` stays flat and dim but readable (Brian's call: navy haze walls, dim floor).
+   - **Broken hex rim:** the pit-side halves of the hex pavers clipped at the pit edge stay up at rim height in a ragged run, so the edge outline is a broken hex line, not a straight curb. This sits inside the pit square, not on walkable floor (decision 1 below).
+   - Lighten the haze slightly at the top of the far pit wall, with a dark contact line under the rim (`void.pitWallTopTone`), so the back edge separates from the cluster behind it.
+   - Tests: the pit floor centre is flat at pit depth; rim pieces never sit on a walkable square; walkable rim squares still pass the flat test; route tests pass.
+   - **Done when:** the R4 reviewer reads a deep pit with a broken hex rim, and the back edge separates from the columns behind it.
+9. **Edge pavers without slivers (Hydrogen).**
+   - Files: `src/map3d/plan/lattice.ts`, `lattice.test.ts`, data, `check-data.ts`.
+   - Along each straight height seam on walkable floor, seed a row of paver centres half a paver from the seam, so edge pavers are near-whole hexes with one straight side, not rows of thin rectangles.
+   - Clipped pieces below `pavers.minEdgeShare` of a full paver merge into their neighbour on the same side.
+   - Tests: no walkable piece narrower than the data minimum; the grid and seams are unchanged.
+10. **Stair treads readable at the low camera (Hydrogen).**
+    - Files: `src/map3d/plan/faces.ts`, `src/map3d/scene/stage.ts`, their tests, data, `check-data.ts`.
+    - Tread columns get a wider, lighter front nosing chamfer that catches light (`faces.treadNosing`), plus a weak stair fill light per lighting roll (`lighting.*.stairFill`).
+    - Tests: tread nosing only on stair cells; tread tops still flat; lighting values come from data.
+    - **Done when:** R3 and R3 Low treads read as separate steps.
+11. **Review loop** on R1 to R5 and their Low versions, from `npm run review-shots -- --gpu`.
+    - Each round, **two** separate reviewer agents. Neither has seen the code. Each gets only `docs/3d-art-bible.md`, the `src/art/` references and the renders, with the standard prompt (last section of this plan).
+    - Fix only what both reviewers raise. Problems raised by one reviewer only are logged and fixed only if they come back the next round. This damps the round-to-round flips seen in P1f (darkness, R1, R2).
+    - Fixes go through the normal workflow (spec, worker, review). Stop after 5 rounds or when a round finds nothing major.
+12. **Final Gate**, then the PR. Brian approves the merge.
+
+**P1g decisions (Brian, Dec 8, 2026):** plan approved as written.
+
+1. **Pit edge band:** yes. The outer quarter-square of each pit square becomes broken rim and steep wall; tokens that fall in land on the flat centre.
+2. **Tier faces:** drums only. Tier edges never zigzag into the higher square.
+3. **Branches:** the P1f PR opens now, and P1g builds on top of it with its own PR.
+4. **Review loop:** two independent reviewers per round; fix only what both raise.
+
+**P1g status (Dec 8, 2026):** tasks 1 to 10 done, three review rounds run, Final Gate passed (1190 tests, lint, data check and build all clean).
+
+- Done: column drums and tier faces, pit edge band, paver seams with no slivers at height edges, stair tread nosing and a stair fill light, floor grout gold as short single runs (no loops, no gold in pits or chasms), clean chasm trench edge, softer wall and crack gold, aged paper props.
+- No review round produced a shot both reviewers called showable. R2 came closest.
+- The R2 review camera is rotated; the split chamber itself runs north to south with the entry east, as the bible says.
+
+**Next phase (stone look, carried over from P1g reviews).** Both reviewers raised these in round 3:
+
+1. Walls and obstacle clusters read as boxes: no side detail, no breakup along their faces.
+2. R4 cluster gold looks neon.
+3. Light is murky: no raking shadows or light shafts.
+4. Floor tone is too even across a room.
+5. R3: cube-like stair, small plaque, cream ledges (lit tier tops).
+6. R5 shrine and its walls look plain.
+7. R2 outer walls splay outward; rune labels look like stickers.
+8. The pit still reads square. This follows Brian's pit design, so change it only if Brian asks.
+
 ### P2. Tokens, moves and the player view
 
 - Portrait tokens with family effects, Bloodied and Down markers, footprint sizes, summons, honor glows.

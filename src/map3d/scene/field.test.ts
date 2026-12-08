@@ -1,0 +1,485 @@
+import * as THREE from 'three'
+import { describe, expect, it } from 'vitest'
+import { buildStone } from '../plan/build'
+import { columnFaces, FACES } from '../plan/faces'
+import type { Plan, Sq } from '../plan/layout'
+import { GOLD, groutGold } from '../plan/veins'
+import { reviewLook } from '../review/room'
+import { shotById } from '../review/shots'
+import { buildGeometry, ColumnField, drumKind, stairDownDir } from './field'
+
+function makeMediumStone() {
+  return buildStone(
+    reviewLook({
+      seed: 303,
+      floor: 1,
+      shape: 'tiered-stair',
+      size: 'medium',
+      elevation: 1,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    }),
+  )
+}
+
+function compileMaterial(mat: THREE.Material, includeFragment: boolean) {
+  const shader = {
+    uniforms: {} as Record<string, THREE.IUniform>,
+    vertexShader: ['#include <defaultnormal_vertex>', '#include <begin_vertex>'].join('\n'),
+    fragmentShader: includeFragment
+      ? [
+          '#include <color_fragment>',
+          '#include <roughnessmap_fragment>',
+          '#include <normal_fragment_maps>',
+          '#include <metalnessmap_fragment>',
+          '#include <emissivemap_fragment>',
+          '#include <opaque_fragment>',
+          '#include <fog_fragment>',
+        ].join('\n')
+      : '',
+  }
+  mat.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+  return shader
+}
+
+describe('basalt column drum geometry', () => {
+  const stone = makeMediumStone()
+  const kindOf = (c: (typeof stone.cells)[number]) => drumKind(c, stone.plan)
+  const walkable = (c: (typeof stone.cells)[number]) => kindOf(c) === 'walk'
+  const faces = columnFaces(stone.cells, walkable, FACES, true, kindOf)
+
+  it('matches plain single-drum geometry when maxDrums is 0 and keeps top/chamfer vertices identical at maxDrums 4', () => {
+    const drum0Faces = faces.map((f) => ({ ...f, drums: f.drums.slice(0, 1) }))
+    const g0 = buildGeometry(stone.cells, faces, 0)
+    const gPlain = buildGeometry(stone.cells, drum0Faces, 4)
+    const g4 = buildGeometry(stone.cells, faces, 4)
+    try {
+      expect(g0.getAttribute('position').count).toBe(gPlain.getAttribute('position').count)
+
+      const extractTopAndChamfer = (g: THREE.BufferGeometry) => {
+        const pos = g.getAttribute('position')
+        const nor = g.getAttribute('normal')
+        const aK = g.getAttribute('aK')
+        const aDy = g.getAttribute('aDy')
+        const aRimDy = g.getAttribute('aRimDy')
+        const aFace = g.getAttribute('aFace')
+        const out: number[] = []
+        for (let i = 0; i < aK.count; i++) {
+          if (aK.getX(i) < 1.5) {
+            out.push(
+              pos.getX(i),
+              pos.getY(i),
+              pos.getZ(i),
+              nor.getX(i),
+              nor.getY(i),
+              nor.getZ(i),
+              aK.getX(i),
+              aDy.getX(i),
+              aRimDy.getX(i),
+              aFace.getX(i),
+            )
+          }
+        }
+        return out
+      }
+
+      const top0 = extractTopAndChamfer(g0)
+      const top4 = extractTopAndChamfer(g4)
+      expect(top0.length).toBeGreaterThan(0)
+      expect(top4.length).toBe(top0.length)
+      let maxDiff = 0
+      for (let i = 0; i < top0.length; i++) maxDiff = Math.max(maxDiff, Math.abs(top4[i] - top0[i]))
+      expect(maxDiff).toBeLessThan(1e-6)
+    } finally {
+      g0.dispose()
+      gPlain.dispose()
+      g4.dispose()
+    }
+  })
+
+  it('increases vertex count at maxDrums 4 while staying under 4x the maxDrums 0 count for a medium room', () => {
+    const g0 = buildGeometry(stone.cells, faces, 0)
+    const g4 = buildGeometry(stone.cells, faces, 4)
+    try {
+      const c0 = g0.getAttribute('position').count
+      const c4 = g4.getAttribute('position').count
+      expect(c4).toBeGreaterThan(c0)
+      expect(c4).toBeLessThan(c0 * 4)
+    } finally {
+      g0.dispose()
+      g4.dispose()
+    }
+  })
+
+  it('places every aK = 3 break vertex below its chamfer dy by at least the planned break depth', () => {
+    const g4 = buildGeometry(stone.cells, faces, 4)
+    try {
+      const aK = g4.getAttribute('aK')
+      const aCell = g4.getAttribute('aCell')
+      const aDy = g4.getAttribute('aDy')
+      const aRimDy = g4.getAttribute('aRimDy')
+      const faceByCellId = new Map<number, (typeof faces)[number]>()
+      for (let i = 0; i < stone.cells.length; i++) {
+        faceByCellId.set(stone.cells[i].i, faces[i])
+      }
+
+      let breakVerts = 0
+      const cellsReachingFullBreak = new Set<number>()
+      for (let i = 0; i < aK.count; i++) {
+        if (Math.abs(aK.getX(i) - 3) > 1e-4) continue
+        breakVerts++
+        const ci = Math.round(aCell.getX(i))
+        const face = faceByCellId.get(ci)
+        expect(face).toBeDefined()
+        const firstBreak = face!.drums[1]
+        expect(firstBreak).toBeDefined()
+        const dropBelowChamfer = aRimDy.getX(i) - aDy.getX(i)
+        expect(dropBelowChamfer).toBeGreaterThanOrEqual(firstBreak.depth - firstBreak.notch - 1e-6)
+        if (dropBelowChamfer >= firstBreak.depth - 1e-6) {
+          cellsReachingFullBreak.add(ci)
+        }
+      }
+      expect(breakVerts).toBeGreaterThan(0)
+      expect(cellsReachingFullBreak.size).toBeGreaterThan(0)
+    } finally {
+      g4.dispose()
+    }
+  }, 20000)
+
+  it('classifies playable cells as walk, wall squares as wall, and cells with sx < 0 as outside', () => {
+    const { n, sq } = stone.plan
+    let walkCount = 0
+    let wallCount = 0
+    let outsideCount = 0
+
+    for (const c of stone.cells) {
+      const k = drumKind(c, stone.plan)
+      if (c.sx < 0 || c.sy < 0) {
+        expect(k).toBe('outside')
+        outsideCount++
+        continue
+      }
+      const s = sq[c.sy * n + c.sx]
+      if (s.kind === 'wall') {
+        expect(k).toBe('wall')
+        wallCount++
+      } else if (
+        s.kind !== 'void' &&
+        !(s.kind === 'block' && s.top - s.h > 1.2) &&
+        !s.wallish &&
+        c.sx > 0 &&
+        c.sy > 0 &&
+        c.sx < n - 1 &&
+        c.sy < n - 1
+      ) {
+        expect(k).toBe('walk')
+        walkCount++
+      }
+    }
+
+    expect(walkCount).toBeGreaterThan(0)
+    expect(wallCount).toBeGreaterThan(0)
+    expect(outsideCount).toBeGreaterThan(0)
+  })
+
+  it('compiles field, depth, and normal materials with v23 cache keys and toggles painted joints with maxDrums', () => {
+    const fieldWithDrums = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 4 })
+    const fieldPlain = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
+    try {
+      const mainMat = fieldWithDrums.mesh.material as THREE.MeshStandardMaterial
+      const depthMat = fieldWithDrums.mesh.customDepthMaterial as THREE.MeshDepthMaterial
+      const normalMat = fieldWithDrums.normalMaterial
+
+      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v23')
+      expect(depthMat.customProgramCacheKey()).toBe('basalt-field-depth-v7')
+      expect(normalMat.customProgramCacheKey()).toBe('basalt-field-normal-v7')
+
+      const mainShader = compileMaterial(mainMat, true)
+      const depthShader = compileMaterial(depthMat, false)
+      const normalShader = compileMaterial(normalMat, false)
+
+      for (const s of [mainShader, depthShader, normalShader]) {
+        expect(s.vertexShader).toContain('attribute float aRimDy;')
+        expect(s.vertexShader).toContain('max(aDy, -A.y)')
+        expect(s.vertexShader).toContain('topY + aRimDy - transformed.y')
+      }
+
+      expect(mainShader.uniforms.uJointDarkness.value).toBe(0)
+
+      const plainShader = compileMaterial(fieldPlain.mesh.material as THREE.MeshStandardMaterial, true)
+      expect(plainShader.uniforms.uJointDarkness.value).toBe(FACES.sideJoints!.darkness)
+    } finally {
+      fieldWithDrums.dispose()
+      fieldPlain.dispose()
+    }
+  })
+
+  it('marks aGoldEdge only on chamfer and drum-0 side triangles of listed grout gold cells', () => {
+    const groutEdges = groutGold(stone, GOLD)
+    expect(groutEdges.length).toBeGreaterThan(0)
+    const listedCellIds = new Set(groutEdges.map((e) => stone.cells[e.cell].i))
+
+    const gPlain = buildGeometry(stone.cells, faces, 0, groutEdges)
+    const gDrums = buildGeometry(stone.cells, faces, 4, groutEdges)
+    try {
+      for (const g of [gPlain, gDrums]) {
+        const pos = g.getAttribute('position')
+        const aGoldEdge = g.getAttribute('aGoldEdge')
+        expect(aGoldEdge).toBeDefined()
+        expect(aGoldEdge.itemSize).toBe(1)
+        expect(aGoldEdge.count).toBe(pos.count)
+        let ones = 0
+        for (let i = 0; i < aGoldEdge.count; i++) {
+          const v = aGoldEdge.getX(i)
+          expect(v === 0 || v === 1).toBe(true)
+          if (v === 1) ones++
+        }
+        expect(ones).toBeGreaterThan(0)
+      }
+
+      // Single-drum build: every marked vertex is on a chamfer (aFace = 1) or drum-0 side (|aFace| >= 2, aK < 2.5).
+      {
+        const aGoldEdge = gPlain.getAttribute('aGoldEdge')
+        const aFace = gPlain.getAttribute('aFace')
+        const aK = gPlain.getAttribute('aK')
+        const aCell = gPlain.getAttribute('aCell')
+        for (let i = 0; i < aGoldEdge.count; i++) {
+          if (aGoldEdge.getX(i) !== 1) continue
+          const f = aFace.getX(i)
+          const k = aK.getX(i)
+          const isChamfer = Math.abs(f - 1) < 1e-4 && k < 1.5
+          const isDrum0Side = Math.abs(f) >= 2 - 1e-4 && k < 2.5
+          expect(isChamfer || isDrum0Side).toBe(true)
+          expect(listedCellIds.has(Math.round(aCell.getX(i)))).toBe(true)
+        }
+      }
+
+      // Multi-drum build: every marked triangle is a chamfer (not a notch) or drum-0 side (not a deeper drum).
+      {
+        const aGoldEdge = gDrums.getAttribute('aGoldEdge')
+        const aFace = gDrums.getAttribute('aFace')
+        const aK = gDrums.getAttribute('aK')
+        const aCell = gDrums.getAttribute('aCell')
+        for (let i = 0; i < aGoldEdge.count; i += 3) {
+          const g0 = aGoldEdge.getX(i)
+          const g1 = aGoldEdge.getX(i + 1)
+          const g2 = aGoldEdge.getX(i + 2)
+          expect(g1).toBe(g0)
+          expect(g2).toBe(g0)
+          if (g0 !== 1) continue
+          const f = aFace.getX(i)
+          const ks = [aK.getX(i), aK.getX(i + 1), aK.getX(i + 2)]
+          const isChamfer = Math.abs(f - 1) < 1e-4 && ks.every((k) => k < 1.5)
+          const isDrum0Side = Math.abs(f) >= 2 - 1e-4 && ks.some((k) => Math.abs(k - 1) < 1e-4)
+          expect(isChamfer || isDrum0Side).toBe(true)
+          for (let j = 0; j < 3; j++) {
+            expect(listedCellIds.has(Math.round(aCell.getX(i + j)))).toBe(true)
+          }
+        }
+      }
+    } finally {
+      gPlain.dispose()
+      gDrums.dispose()
+    }
+  }, 20000)
+
+  it('sets all aGoldEdge to 0 and keeps positions identical when no grout edges are passed', () => {
+    const groutEdges = groutGold(stone, GOLD)
+    const gWithout = buildGeometry(stone.cells, faces, 4)
+    const gWith = buildGeometry(stone.cells, faces, 4, groutEdges)
+    try {
+      const aGoldEdge = gWithout.getAttribute('aGoldEdge')
+      expect(aGoldEdge).toBeDefined()
+      for (let i = 0; i < aGoldEdge.count; i++) {
+        expect(aGoldEdge.getX(i)).toBe(0)
+      }
+
+      const p0 = gWithout.getAttribute('position')
+      const p1 = gWith.getAttribute('position')
+      expect(p0.count).toBe(p1.count)
+      for (let i = 0; i < p0.count; i++) {
+        expect(p0.getX(i)).toBe(p1.getX(i))
+        expect(p0.getY(i)).toBe(p1.getY(i))
+        expect(p0.getZ(i)).toBe(p1.getZ(i))
+      }
+    } finally {
+      gWithout.dispose()
+      gWith.dispose()
+    }
+  }, 20000)
+
+  it('compiles field, depth, and normal materials with gold enabled and exposes grout gold and min-pixel uniforms', () => {
+    const field = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: true, maxDrums: 4 })
+    try {
+      const mainMat = field.mesh.material as THREE.MeshStandardMaterial
+      const depthMat = field.mesh.customDepthMaterial as THREE.MeshDepthMaterial
+      const normalMat = field.normalMaterial
+
+      const mainShader = compileMaterial(mainMat, true)
+      const depthShader = compileMaterial(depthMat, false)
+      const normalShader = compileMaterial(normalMat, false)
+
+      for (const s of [mainShader, depthShader, normalShader]) {
+        expect(s.vertexShader).toContain('attribute float aGoldEdge;')
+        expect(s.vertexShader).toContain('vGoldEdge = aGoldEdge;')
+      }
+      expect(mainShader.fragmentShader).toContain('uGoldGroutGlow')
+      expect(mainShader.fragmentShader).toContain('uGoldMinPx')
+      expect(mainShader.uniforms.uGoldGroutGlow).toBeDefined()
+      expect(mainShader.uniforms.uGoldGroutWidth).toBeDefined()
+      expect(mainShader.uniforms.uGoldGroutColorMix).toBeDefined()
+      expect(mainShader.uniforms.uGoldMinPx).toBeDefined()
+    } finally {
+      field.dispose()
+    }
+  })
+
+  it('returns null from stairDownDir for non-stair cells and consistent unit downhill vectors on R3 stair cells', () => {
+    const r3Stone = buildStone(reviewLook(shotById('r3')!.room))
+    const { n, sq } = r3Stone.plan
+    const dirs: [number, number][] = []
+    let nonStairChecked = 0
+
+    for (const c of r3Stone.cells) {
+      const s = c.sx >= 0 && c.sy >= 0 ? sq[c.sy * n + c.sx] : null
+      const d = stairDownDir(c, r3Stone.plan)
+      if (!s?.stair) {
+        expect(d).toBeNull()
+        nonStairChecked++
+      } else if (d) {
+        const len = Math.sqrt(d[0] * d[0] + d[1] * d[1])
+        expect(len).toBeCloseTo(1, 5)
+        dirs.push(d)
+      }
+    }
+
+    expect(nonStairChecked).toBeGreaterThan(0)
+    expect(dirs.length).toBeGreaterThan(0)
+
+    let totalPairs = 0
+    let alignedPairs = 0
+    for (let i = 0; i < dirs.length; i++) {
+      for (let j = i + 1; j < dirs.length; j++) {
+        totalPairs++
+        const dot = dirs[i][0] * dirs[j][0] + dirs[i][1] * dirs[j][1]
+        if (dot > 0.5) alignedPairs++
+      }
+    }
+    expect(totalPairs).toBeGreaterThan(0)
+    expect(alignedPairs / totalPairs).toBeGreaterThanOrEqual(0.9)
+
+    // Neighbor-h fallback when plan.stairRise is absent.
+    const sq3: Sq[] = Array.from({ length: 9 }, () => ({ kind: 'floor', h: 1, top: 1, arch: false }))
+    sq3[1 * 3 + 1].stair = true
+    sq3[0 * 3 + 1].h = 2
+    sq3[2 * 3 + 1].h = 0
+    sq3[1 * 3 + 0].kind = 'wall'
+    sq3[1 * 3 + 0].h = 0
+    const fallbackPlan: Plan = {
+      n: 3,
+      sq: sq3,
+      doors: [],
+      entry: [],
+      entrySide: 'south',
+      routes: {},
+      unreachable: [],
+      carved: 0,
+      hanging: [],
+    }
+    const dir = stairDownDir({ sx: 1, sy: 1, x: 0, z: 0 }, fallbackPlan)
+    expect(dir).toEqual([0, 1])
+    expect(stairDownDir({ sx: 0, sy: 1, x: -1, z: 0 }, fallbackPlan)).toBeNull()
+  })
+
+  it('keeps stair tread top vertices flat (same dy plane as without nosing) and passes aNose and uTreadNoseLighten to shader', () => {
+    const r3Stone = buildStone(reviewLook(shotById('r3')!.room))
+    const r3Kind = (c: (typeof r3Stone.cells)[number]) => drumKind(c, r3Stone.plan)
+    const r3Walk = (c: (typeof r3Stone.cells)[number]) => r3Kind(c) === 'walk'
+    const stairCellIds = new Set<number>()
+    for (const c of r3Stone.cells) {
+      if (c.sx >= 0 && c.sy >= 0 && r3Stone.plan.sq[c.sy * r3Stone.plan.n + c.sx]?.stair) {
+        stairCellIds.add(c.i)
+      }
+    }
+    expect(stairCellIds.size).toBeGreaterThan(0)
+
+    // With floorTilt = 0, k=0 vertices keep the exact same dy as without nosing.
+    const flatCfg = { ...FACES, floorTilt: 0 }
+    const flatBaseFaces = columnFaces(r3Stone.cells, r3Walk, flatCfg, true, r3Kind)
+    const flatNoseFaces = columnFaces(r3Stone.cells, r3Walk, flatCfg, true, r3Kind, (c) => stairDownDir(c, r3Stone.plan))
+    const gFlatBase = buildGeometry(r3Stone.cells, flatBaseFaces, 4)
+    const gFlatNose = buildGeometry(r3Stone.cells, flatNoseFaces, 4)
+    try {
+      const kBase = gFlatBase.getAttribute('aK')
+      const dyBase = gFlatBase.getAttribute('aDy')
+      const kNose = gFlatNose.getAttribute('aK')
+      const dyNose = gFlatNose.getAttribute('aDy')
+      const cNose = gFlatNose.getAttribute('aCell')
+      expect(kNose.count).toBe(kBase.count)
+      for (let i = 0; i < kNose.count; i++) {
+        if (kNose.getX(i) < 0.5 && stairCellIds.has(Math.round(cNose.getX(i)))) {
+          expect(Math.abs(dyNose.getX(i) - dyBase.getX(i))).toBeLessThan(1e-6)
+        }
+      }
+    } finally {
+      gFlatBase.dispose()
+      gFlatNose.dispose()
+    }
+
+    // With default FACES, tread top vertices stay on the un-dropped top plane and aNose marks only stair top/chamfer.
+    const baseFaces = columnFaces(r3Stone.cells, r3Walk, FACES, true, r3Kind)
+    const noseFaces = columnFaces(r3Stone.cells, r3Walk, FACES, true, r3Kind, (c) => stairDownDir(c, r3Stone.plan))
+    const gBase = buildGeometry(r3Stone.cells, baseFaces, 4)
+    const gNose = buildGeometry(r3Stone.cells, noseFaces, 4)
+    const faceById = new Map<number, (typeof noseFaces)[number]>()
+    const cellById = new Map<number, (typeof r3Stone.cells)[number]>()
+    for (let i = 0; i < r3Stone.cells.length; i++) {
+      faceById.set(r3Stone.cells[i].i, noseFaces[i])
+      cellById.set(r3Stone.cells[i].i, r3Stone.cells[i])
+    }
+    try {
+      const pos = gNose.getAttribute('position')
+      const aK = gNose.getAttribute('aK')
+      const aCell = gNose.getAttribute('aCell')
+      const aDy = gNose.getAttribute('aDy')
+      const dyBase = gBase.getAttribute('aDy')
+      const aNose = gNose.getAttribute('aNose')
+      expect(aNose).toBeDefined()
+      let positiveStairNose = 0
+      const maxTiltDelta = FACES.floorTilt * FACES.treadNosing!.width + 1e-6
+      for (let i = 0; i < aK.count; i++) {
+        const ci = Math.round(aCell.getX(i))
+        const k = aK.getX(i)
+        const nose = aNose.getX(i)
+        const isStair = stairCellIds.has(ci)
+        if (!isStair || k >= 1.5) {
+          expect(nose).toBe(0)
+        } else if (nose > 0) {
+          positiveStairNose++
+        }
+        if (isStair && k < 0.5) {
+          const cell = cellById.get(ci)!
+          const face = faceById.get(ci)!
+          const planeDy = face.tilt[0] * (pos.getX(i) - cell.x) + face.tilt[1] * (pos.getZ(i) - cell.z)
+          expect(Math.abs(aDy.getX(i) - planeDy)).toBeLessThan(1e-6)
+          expect(Math.abs(aDy.getX(i) - dyBase.getX(i))).toBeLessThan(maxTiltDelta)
+        }
+      }
+      expect(positiveStairNose).toBeGreaterThan(0)
+    } finally {
+      gBase.dispose()
+      gNose.dispose()
+    }
+
+    const field = new ColumnField(r3Stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 4 })
+    try {
+      const mainShader = compileMaterial(field.mesh.material as THREE.MeshStandardMaterial, true)
+      expect(mainShader.vertexShader).toContain('attribute float aNose;')
+      expect(mainShader.vertexShader).toContain('vNose = aNose;')
+      expect(mainShader.fragmentShader).toContain('uTreadNoseLighten')
+      expect(mainShader.uniforms.uTreadNoseLighten.value).toBe(FACES.treadNosing!.lighten)
+    } finally {
+      field.dispose()
+    }
+  })
+})

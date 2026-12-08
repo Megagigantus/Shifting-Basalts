@@ -120,7 +120,7 @@
     }
   },
   "lattice": {
-    "_note": "Basalt column Voronoi lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square.",
+    "_note": "Basalt column Voronoi lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square. wallBundles (proposed): on wall squares a seeded coarse grid of `cell` squares picks wide columns (`wide` across range) with probability `chance`, else narrow ones (`narrow` range), so wall faces mix bundle widths; it replaces the edge size limit on wall squares.",
     "minAcross": 0.3,
     "maxAcross": 1.0,
     "skew": 0.45,
@@ -133,25 +133,30 @@
     "outsideMaxScale": 2.4,
     "relaxIterations": 1,
     "samplerAttempts": 30,
-    "minPieceArea": 0.004
+    "minPieceArea": 0.004,
+    "wallBundles": { "cell": 0.7, "chance": 0.3, "wide": [0.55, 0.9], "narrow": [0.24, 0.36] }
   },
   "pavers": {
-    "_note": "Walkable floor hex paver lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square. blockAcross and blockJitter are the hex lattice spacing and jitter (in squares) for plain obstacle block squares.",
+    "_note": "Walkable floor hex paver lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square. blockAcross and blockJitter are the hex lattice spacing and jitter (in squares) for plain obstacle block squares. seamRow (proposed): along a straight seam bordering paver floor, one row of paver centres sits seamRow * across from the seam, spaced across apart, replacing the seam-seeded points on that side; seamClear * across is the band next to the seam where ordinary hex lattice points are dropped so the row has room; minEdgeShare is the smallest clipped walkable paver piece, as a share of a full paver, that the tests allow.",
     "across": 0.5,
     "drift": 0.12,
     "driftScale": 0.35,
     "jitter": 0.1,
     "margin": 0.15,
     "blockAcross": 0.62,
-    "blockJitter": 0.12
+    "blockJitter": 0.12,
+    "seamRow": 0.5,
+    "seamClear": 0.7,
+    "minEdgeShare": 0.22
   },
   "walls": {
-    "_note": "Wall shaping (proposed; easy to tune). Units: 1 = one 5 ft square. Steps are measured from the wall face that meets the floor. stepJitter is the height spread of each base step column; stepSkipChance is the chance a base column skips its step and rises with the wall body, so the base reads broken, not as straight ledges.",
+    "_note": "Wall shaping (proposed; easy to tune). Units: 1 = one 5 ft square. Steps are measured from the wall face that meets the floor. stepJitter is the height spread of each base step column; stepSkipChance is the chance a base column skips its step and rises with the wall body, so the base reads broken, not as straight ledges. crown (proposed): wall body columns are grouped by a seeded coarse grid of `size` squares; each group shares one of the `steps` offsets (plus up to `jitter` per column) so wall tops step in small groups instead of a picket line.",
     "stepWidth": 0.22,
     "steps": [0.9, 1.6],
     "stepJitter": 0.5,
     "stepSkipChance": 0.3,
-    "bodyJitter": 0.9,
+    "bodyJitter": 0.3,
+    "crown": { "size": 0.5, "steps": [-0.55, 0, 0.45], "jitter": 0.12 },
     "pilasterSpacing": 3,
     "pilasterWidth": 0.62,
     "pilasterRaise": 1.6,
@@ -222,7 +227,7 @@
     "texture": [512, 64],
     "stroke": 0.07,
     "color": [0.72, 0.86, 1.0],
-    "glow": 1.2,
+    "glow": 0.6,
     "salt": 211,
     "lights": 6,
     "lightColor": [0.7, 0.82, 1.0],
@@ -247,42 +252,51 @@
     "contactHeight": 0.5,
     "contactStrength": 0.45,
     "rim": {
-      "_note": "Broken stepped ledges just inside chasm and pit edges (proposed). Width in squares from the walkable edge; drops measured down from the neighbouring floor. voidLedges: whether void squares (the chasm, the ring pit) get ledges too; false keeps chasms one clean sheer trench, while trap pit holes always get them. Void squares use the narrower chasmRim band so the trench stays one straight cut with a broken stepped lip.",
-      "voidLedges": false,
+      "_note": "Broken stepped ledges just inside pit hole edges (proposed). Width in squares from the walkable edge; drops measured down from the neighbouring floor.",
       "width": 0.5,
       "drops": [[0.45, 0.9], [1.1, 1.9]],
       "gapChance": 0.25
     },
-    "chasmRim": {
-      "_note": "Narrow broken stepped lip along chasm and ring-pit (void) edges when rim.voidLedges is on (proposed). Same fields as rim.",
-      "width": 0.24,
-      "drops": [[0.3, 0.7], [0.8, 1.5]],
-      "gapChance": 0.3
+    "chasmWall": {
+      "_note": "Visible upper chasm wall (proposed): inside each walkable edge of a void square, column tops fall from topDrop below the edge floor at the edge to bottomDrop at width squares in, following (d / width) ^ curve, plus up to jitter; across caps column width in the band so the descent looks continuous.",
+      "width": 0.18,
+      "topDrop": 0.12,
+      "bottomDrop": 3.6,
+      "curve": 1.6,
+      "jitter": 0.06,
+      "across": 0.24
+    },
+    "dropWall": {
+      "_note": "Elevation pit wall (proposed): inside each walkable edge of a drop square, column tops fall from topDrop below the rim floor at the edge to the pit floor at width squares in, following (d / width) ^ curve, plus up to jitter. Within rimWidth of the edge a share rimChance of columns stays up at the rim (rimDrop below it), so the rim outline is a broken hex line. across caps column width in the band. floorFadeStart is how far below the rim a drop-square top starts to take the pit floor haze. clearRadius: columns this close to a drop square centre stay flat pit floor so a fallen token always has floor; floorAcross caps pit floor column width so the centre column stays inside clearRadius.",
+      "width": 0.26,
+      "topDrop": 0.1,
+      "curve": 1.5,
+      "jitter": 0.05,
+      "rimWidth": 0.15,
+      "rimChance": 0.55,
+      "rimDrop": [0.0, 0.06],
+      "across": 0.2,
+      "floorFadeStart": 0.4,
+      "clearRadius": 0.22,
+      "floorAcross": 0.4
     },
     "dropRim": {
-      "_note": "Broken stepped hex ledges inside elevation drop pits and chipped floor columns along the walkable rim (proposed). width: how far inside a drop square ledges reach from the edge; drops: [inner, outer] ranges measured down from the rim floor; clearRadius: columns this close to a drop square centre stay open pit floor so a token always has floor; gapChance: chance a rim column stays at pit floor height; lipWidth/lipChance/lipDrop: chipped walkable floor columns along the pit rim.",
-      "width": 0.3,
-      "clearRadius": 0.2,
-      "drops": [[0.06, 0.3], [0.45, 1.1]],
-      "gapChance": 0.35,
+      "_note": "Chipped walkable floor columns along the elevation drop pit rim (proposed). lipWidth: how far back from the pit edge walkable columns can chip; lipChance: chance a rim floor column chips; lipDrop: [min, max] sink range.",
       "lipWidth": 0.22,
       "lipChance": 0.45,
       "lipDrop": [0.03, 0.085]
     }
   },
   "heights": {
-    "_note": "Column height and edge-limit parameters (proposed; easy to tune). Units: 1 = one 5 ft square.",
+    "_note": "Column height and edge-limit parameters (proposed; easy to tune). Units: 1 = one 5 ft square. clusterSteps (proposed) are the level heights of obstacle cluster columns as a share of the block height; clusterGroup (proposed): a column's level rises one step per `ringWidth` squares inward from the cluster edge, shifted by up to `offset` of a ring per seeded group of `groupSize` squares so neighbours share levels in small groups.",
     "voidDepth": -12,
     "holeDepth": -14,
     "wallJitter": 1.2,
     "doorSideRaise": 2.2,
-    "blockEdgeStart": 0.25,
-    "blockEdgeSlope": 0.9,
-    "clusterSteps": [0.7, 0.86, 1],
-    "clusterBase": 0.75,
-    "clusterRoundScale": 0.25,
+    "clusterSteps": [0.62, 0.76, 0.9, 1.0],
+    "clusterGroup": { "ringWidth": 0.42, "groupSize": 0.6, "offset": 0.6 },
     "dropJitter": 0.15,
-    "floorJitter": 0.015,
+    "floorJitter": 0.008,
     "stairTread": 0.4,
     "stairJitter": 0.02,
     "raiseJitter": 0.04,
@@ -405,9 +419,10 @@
     }
   },
   "faces": {
-    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, sideFacetTone, sideMottle, sideEdgeWear, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters. floorRoughness is the walkable floor top roughness (lower = glossier); gridWidth is the 5 ft grid line half-width in squares and gridStrength how strongly it tints the stone. wallCapTone multiplies wall column tops and chamfers (linear RGB, 1 = same as floor tops).",
+    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, sideFacetTone, sideMottle, sideEdgeWear, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters. floorRoughness is the walkable floor top roughness (lower = glossier); gridWidth is the 5 ft grid line half-width in squares and gridStrength how strongly it tints the stone. wallCapTone multiplies wall column tops and chamfers (linear RGB, 1 = same as floor tops). drums (proposed): real side breaks per column kind; count is the number of breaks below the top drum, depth the range of break depths below the column top, minLength the shortest drum, inset the range a lower drum is narrower than the footprint, shift the most a lower drum moves sideways, notch the height of the small chamfered notch at each break. walk (proposed): shallower chamfer and chamfer drop for walkable floor pavers, so the floor reads as one laid surface. block (proposed): face values for tall plain obstacle columns (kind 'block'), which read as level, clearly chamfered column ends; same meanings as the top-level keys. treadNosing (proposed): wider, deeper, lighter front nosing chamfer on stair tread downhill edges (width and drop in squares, spread as dot-product threshold, lighten as brightness boost).",
     "chamfer": [0.008, 0.032],
     "chamferDrop": [0.02, 0.045],
+    "treadNosing": { "width": 0.07, "drop": 0.05, "spread": 0.35, "lighten": 0.35 },
     "ringSegments": 2,
     "rimVariation": 0.25,
     "topTilt": 0.015,
@@ -415,14 +430,16 @@
     "brokenTopChance": 0.08,
     "brokenTopTilt": [0.08, 0.2],
     "lean": 0.012,
+    "walk": { "chamfer": [0.006, 0.016], "chamferDrop": [0.008, 0.018] },
+    "block": { "topTilt": 0.004, "lean": 0.003, "chamfer": [0.04, 0.065], "chamferDrop": [0.05, 0.08], "brokenTopChance": 0.04, "brokenTopTilt": [0.1, 0.16] },
     "chipChance": 0.1,
-    "floorChipChance": 0.2,
+    "floorChipChance": 0.1,
     "chipDrop": [0.025, 0.08],
     "chipInset": [0.02, 0.05],
     "toneRange": 0.15,
     "toneMinStep": 0.04,
-    "sideToneRange": 0.15,
-    "sideFacetTone": 0.15,
+    "sideToneRange": 0.22,
+    "sideFacetTone": 0.22,
     "sideMottle": 0.18,
     "sideEdgeWear": 0.35,
     "lowerDarken": 0.13,
@@ -440,6 +457,14 @@
       "darkness": 0.5,
       "wobble": 0.04
     },
+    "drums": {
+      "count": { "walk": [2, 3], "wall": [3, 5], "block": [1, 2], "outside": [0, 0] },
+      "depth": [0.25, 3.2],
+      "minLength": 0.22,
+      "inset": [0.025, 0.075],
+      "shift": 0.035,
+      "notch": 0.05
+    },
     "mottle": 0.3,
     "hueMottle": 0.08,
     "edgeVariation": 0.5,
@@ -447,12 +472,12 @@
     "topCrackChance": 0.6,
     "secondCrackChance": 0.3,
     "sideGrit": 0.4,
-    "topColor": [0.06, 0.086, 0.104],
-    "floorRoughness": 0.6,
+    "topColor": [0.056, 0.092, 0.098],
+    "floorRoughness": 0.52,
     "gridWidth": 0.008,
     "gridStrength": 0.07,
     "wallCapTone": [0.62, 0.68, 0.76],
-    "sideColor": [0.1, 0.122, 0.16],
+    "sideColor": [0.13, 0.158, 0.2],
     "outsideFade": 1.6,
     "outsideColor": [0.012, 0.018, 0.034]
   },
@@ -464,8 +489,8 @@
     "depthFade": 0.15
   },
   "gold": {
-    "_note": "Gold vein network (proposed; easy to tune). density = vein networks per 100 squares of room. Lengths, widths, halo and sideWander in squares. seamShare = chance a step follows the grout seams instead of crossing a top. sideChance, sideWander, sideLength and sideBranches control vertical veins on wall column sides. color is linear RGB. restGlow is the faint resting emissive; seamGlow and seamHalo boost resting line emissive and add a soft stone halo in seam-lit rooms; flareGlow is added when the dungeon acts (uniform 0 to 1).",
-    "density": 3,
+    "_note": "Gold vein network (proposed; easy to tune). density = vein networks per 100 squares of room. Lengths, widths, halo and sideWander in squares. seamShare = chance a step follows the grout seams instead of crossing a top. sideChance, sideWander, sideLength and sideBranches control vertical veins on wall column sides. color is linear RGB. restGlow is the faint resting emissive; seamGlow and seamHalo boost resting line emissive and add a soft stone halo in seam-lit rooms; flareGlow is added when the dungeon acts (uniform 0 to 1). floor (proposed): grout gold on walkable floor. runsPer100 = grout runs per 100 walkable squares; runLength and branchLength in squares; branchChance per edge step; maxCellEdges caps gilded edges per cell across all runs and branches; minRunLength drops any top-level run (including its branches) shorter than this; minFloorShare = the least share of the room's total gold length that should lie on walkable floor (grout runs plus top cracks on walkable squares). groutBaseGlow (proposed) sets an emissive floor for grout gold independent of uSeam so it stays visible in bright rooms; groutGlow (proposed) multiplies the resting and flare glow of grout gold; groutWidth is the share of the grout band (0 to 1) that turns gold; groutColorMix how far the grout colour moves to gold; minPixelWidth is the narrowest top crack in screen pixels, so cracks never vanish below a pixel.",
+    "density": 2,
     "length": [3, 8],
     "step": 0.14,
     "jitterDeg": 26,
@@ -476,21 +501,27 @@
     "width": 0.006,
     "widthVariation": 0.45,
     "branchWidth": 0.005,
-    "sideChance": 0.12,
+    "sideChance": 0.05,
     "sideWander": 0.03,
     "sideLength": [0.8, 2.6],
     "sideBranches": [1, 2],
     "color": [0.76, 0.6, 0.3],
     "restGlow": 0.07,
-    "seamGlow": 1.1,
+    "seamGlow": 0.7,
     "seamHalo": 0.08,
     "flareGlow": 5,
     "halo": 0.06,
     "textureSize": 4096,
-    "margin": 1
+    "margin": 1,
+    "groutBaseGlow": 0.35,
+    "groutGlow": 1.6,
+    "groutWidth": 0.4,
+    "groutColorMix": 0.85,
+    "minPixelWidth": 1.1,
+    "floor": { "runsPer100": 18, "runLength": [2.5, 6], "branchChance": 0.22, "branchLength": [0.4, 1.4], "maxCellEdges": 2, "minRunLength": 0.8, "minFloorShare": 0.3 }
   },
   "quality": {
-    "_note": "Render quality tiers (proposed; easy to tune). pixelRatio caps the device pixel ratio. ao: gtao = screen-space ambient occlusion pass, baked = neighbor contact darkening only. detail switches stone shader features on or off.",
+    "_note": "Render quality tiers (proposed; easy to tune). pixelRatio caps the device pixel ratio. ao: gtao = screen-space ambient occlusion pass, baked = neighbor contact darkening only. detail switches stone shader features on or off. detail.maxDrums caps the real side drums built per column (0 = one plain side).",
     "default": "high",
     "tiers": {
       "high": {
@@ -502,7 +533,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": true, "strength": 0.35, "radius": 0.4, "threshold": 0.9 },
-        "detail": { "surface": true, "chips": true, "grout": true, "gold": true }
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "maxDrums": 4 }
       },
       "medium": {
         "pixelRatio": 1.5,
@@ -513,7 +544,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": true, "strength": 0.3, "radius": 0.35, "threshold": 0.9 },
-        "detail": { "surface": true, "chips": true, "grout": true, "gold": true }
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "maxDrums": 3 }
       },
       "low": {
         "pixelRatio": 1,
@@ -524,7 +555,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": false, "strength": 0, "radius": 0, "threshold": 1 },
-        "detail": { "surface": false, "chips": true, "grout": true, "gold": true }
+        "detail": { "surface": false, "chips": true, "grout": true, "gold": true, "maxDrums": 1 }
       }
     }
   },
@@ -583,7 +614,10 @@
       "uplightColor": [1, 0.72, 0.3],
       "uplightHeight": 0.9,
       "shaftCount": 2,
-      "shaftStrength": 1
+      "shaftStrength": 1,
+      "stairFill": 0.45,
+      "stairFillColor": [0.72, 0.78, 0.92],
+      "stairFillElevation": 0.6
     },
     "floors": {
       "_note": "Per-floor lighting tone overrides (proposed; easy to tune). Sits between default and the room's lighting roll so room rolls still win.",
@@ -599,16 +633,19 @@
         "hemiIntensity": 0.95,
         "seam": 8,
         "shaftCount": 1,
-        "shaftStrength": 0.6
+        "shaftStrength": 0.6,
+        "stairFill": 0.35
       },
       "bright-rune-light": {
         "keyIntensity": 2.2,
         "hemiIntensity": 3.4,
         "shaftCount": 3,
         "shaftStrength": 1.2,
-        "runeGlow": 2
+        "runeGlow": 2,
+        "stairFill": 0.55
       },
       "flickering": {
+        "stairFill": 0.4,
         "flicker": {
           "dim": 1.0,
           "dark": 0.42,
@@ -617,7 +654,8 @@
       },
       "magical-darkness": {
         "keyIntensity": 1.8,
-        "shaftStrength": 0.7
+        "shaftStrength": 0.7,
+        "stairFill": 0.15
       },
       "golden-light": {
         "keyIntensity": 0.3,
@@ -626,7 +664,8 @@
         "hemiGround": [0.541, 0.353, 0.094],
         "seam": 2.4,
         "uplight": 1.1,
-        "shaftCount": 0
+        "shaftCount": 0,
+        "stairFill": 0.3
       }
     }
   },
@@ -656,7 +695,7 @@
     "blanket": [0.44, 0.36, 0.32],
     "scratch": [0.68, 0.71, 0.75],
     "beaconLens": [0.22, 0.86, 0.96],
-    "paper": [0.86, 0.82, 0.72],
+    "paper": [0.55, 0.5, 0.4],
     "stone": [0.36, 0.41, 0.47],
     "stoneCut": [0.5, 0.55, 0.6],
     "shrineStone": [0.58, 0.63, 0.7],

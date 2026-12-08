@@ -7,6 +7,7 @@ import { generateEncounter } from '../../rules/encounters'
 import { roomLook } from '../../rules/map3dLook'
 import { generateRoom, playerView, type Room } from '../../rules/rooms'
 import { reviewLook } from '../review/room'
+import { REVIEW_SHOTS } from '../review/shots'
 import { buildStone } from './build'
 import { cellTop, heightSeams, sizeLimit, wallFaceDepth, type HeightCtx } from './heights'
 import { makeCells } from './lattice'
@@ -112,6 +113,112 @@ function isPilasterWallSq(plan: Plan, sx: number, sy: number): boolean {
 }
 
 describe('heights', () => {
+  it('levels plain-block cluster tops on clusterSteps and steps them up smoothly toward cluster middles across 10 seeded rooms', () => {
+    const clusterSteps = map3dData.heights.clusterSteps
+    const isPlainBlock = (s: Sq) => s.kind === 'block' && !s.wallish && !s.feature
+
+    const clusterEdgeDist = (plan: Plan, x: number, z: number, sx: number, sy: number): number => {
+      const n = plan.n
+      const half = n / 2
+      let best = Infinity
+      for (let dy = -2; dy <= 2; dy++) {
+        const ny = sy + dy
+        for (let dx = -2; dx <= 2; dx++) {
+          if (dx === 0 && dy === 0) continue
+          const nx = sx + dx
+          if (nx >= 0 && ny >= 0 && nx < n && ny < n && isPlainBlock(plan.sq[ny * n + nx])) continue
+          const rx = nx - half
+          const rz = ny - half
+          const cx = x < rx ? rx - x : x > rx + 1 ? x - (rx + 1) : 0
+          const cz = z < rz ? rz - z : z > rz + 1 ? z - (rz + 1) : 0
+          const d = Math.sqrt(cx * cx + cz * cz)
+          if (d < best) best = d
+        }
+      }
+      return best === Infinity ? 2.5 : best
+    }
+
+    let plainBlockCells = 0
+    let totalPairs = 0
+    let smoothPairs = 0
+    const edgeTops: number[] = []
+    const midTops: number[] = []
+
+    for (let i = 0; i < 10; i++) {
+      const floor = 1 + (i % 4)
+      const room = buildCombatRoom(
+        600 + i,
+        floor,
+        { shape: 'column-forest', size: i % 2 === 0 ? 'medium' : 'large', elevation: 1 },
+        600 + i,
+      )
+      const look = roomLook(playerView(room), 'run-test')!
+      const { plan, cells, tops } = buildStone(look)
+      const n = plan.n
+
+      const wideClusterSquares = new Set<number>()
+      for (let y = 0; y < n - 1; y++) {
+        for (let x = 0; x < n - 1; x++) {
+          const i00 = y * n + x
+          const i10 = y * n + (x + 1)
+          const i01 = (y + 1) * n + x
+          const i11 = (y + 1) * n + (x + 1)
+          if (
+            isPlainBlock(plan.sq[i00]) &&
+            isPlainBlock(plan.sq[i10]) &&
+            isPlainBlock(plan.sq[i01]) &&
+            isPlainBlock(plan.sq[i11])
+          ) {
+            wideClusterSquares.add(i00)
+            wideClusterSquares.add(i10)
+            wideClusterSquares.add(i01)
+            wideClusterSquares.add(i11)
+          }
+        }
+      }
+
+      const stepByCell = new Map<number, number>()
+      for (let idx = 0; idx < cells.length; idx++) {
+        const c = cells[idx]
+        if (c.sx < 0) continue
+        const sqIdx = c.sy * n + c.sx
+        const s = plan.sq[sqIdx]
+        if (!isPlainBlock(s)) continue
+
+        plainBlockCells++
+        const top = tops[idx]
+        const stepIdx = clusterSteps.findIndex((step) => Math.abs(top - (s.h + (s.top - s.h) * step)) < 1e-6)
+        expect(stepIdx, `room=${i} cell=${idx} top=${top} h=${s.h} sqTop=${s.top}`).toBeGreaterThanOrEqual(0)
+        stepByCell.set(idx, stepIdx)
+
+        if (wideClusterSquares.has(sqIdx)) {
+          const d = clusterEdgeDist(plan, c.x, c.z, c.sx, c.sy)
+          if (d <= 0.2) edgeTops.push(top)
+          else if (d >= 0.6) midTops.push(top)
+        }
+      }
+
+      for (const [idx, stepA] of stepByCell) {
+        for (const j of cells[idx].nb) {
+          if (j <= idx) continue
+          const stepB = stepByCell.get(j)
+          if (stepB === undefined) continue
+          totalPairs++
+          if (Math.abs(stepA - stepB) <= 1) smoothPairs++
+        }
+      }
+    }
+
+    expect(plainBlockCells).toBeGreaterThan(0)
+    expect(totalPairs).toBeGreaterThan(0)
+    expect(smoothPairs / totalPairs).toBeGreaterThanOrEqual(0.9)
+    expect(edgeTops.length).toBeGreaterThan(0)
+    expect(midTops.length).toBeGreaterThan(0)
+    const avgEdge = edgeTops.reduce((a, b) => a + b, 0) / edgeTops.length
+    const avgMid = midTops.reduce((a, b) => a + b, 0) / midTops.length
+    expect(avgMid).toBeGreaterThan(avgEdge)
+  })
+
   it('is deterministic across 10 rooms when building cells with sizeLimit and computing cellTop', () => {
     const shapes = layoutsData.shapes.map((s) => s.id)
     for (let i = 0; i < 10; i++) {
@@ -412,8 +519,10 @@ describe('heights', () => {
     expect(fraction).toBeLessThanOrEqual(0.4)
   })
 
-  it('keeps body top spread inside a single non-broken, non-pilaster wall square within bodyJitter + 0.01', () => {
-    const { stepWidth, steps, bodyJitter } = map3dData.walls
+  it('keeps body top spread inside a single non-broken, non-pilaster wall square within bodyJitter plus crown spread', () => {
+    const { stepWidth, steps, bodyJitter, crown } = map3dData.walls
+    // Crown offsets can hide a broken drop from the skip check below, so broken jitter is allowed too.
+    const crownSpread = Math.max(...crown.steps) - Math.min(...crown.steps) + crown.jitter + map3dData.walls.brokenJitter
     const bodyDepth = steps.length * stepWidth
     let checked = 0
 
@@ -448,7 +557,7 @@ describe('heights', () => {
 
           checked++
           const spread = Math.max(...bodyHeights) - Math.min(...bodyHeights)
-          expect(spread).toBeLessThanOrEqual(bodyJitter + 0.01)
+          expect(spread).toBeLessThanOrEqual(bodyJitter + crownSpread + 0.01)
         }
       }
     }
@@ -507,14 +616,14 @@ describe('heights', () => {
         voidChecked++
         const top = cellTop(c, ctx)
         const near = nearestWalkable(splitPlan, c.x, c.z, c.sx, c.sy, ctx.holes)
-        const chasm = map3dData.void.chasmRim
-        const lo = Math.min(...chasm.drops.map((d) => d[0]))
-        const hi = Math.max(...chasm.drops.map((d) => d[1]))
-        if (near.dist >= chasm.width) {
-          expect(top).toBeLessThanOrEqual(-10)
+        const cw = map3dData.void.chasmWall
+        const minTop = near.h - cw.bottomDrop - cw.jitter - 1e-9
+        const maxTop = near.h - cw.topDrop + 1e-9
+        if (near.dist >= cw.width) {
+          expect(top).toBe(map3dData.heights.voidDepth)
         } else {
-          const isLedge = top >= near.h - hi - 1e-9 && top <= near.h - lo + 1e-9
-          expect(isLedge || top <= -10).toBe(true)
+          expect(top).toBeGreaterThanOrEqual(minTop)
+          expect(top).toBeLessThanOrEqual(maxTop)
         }
       }
     }
@@ -533,9 +642,9 @@ describe('heights', () => {
     const ctx: HeightCtx = { plan, raise: new Map(), holes: new Set() }
     const cells = makeCells(look.squares, look.seed, { limit: sizeLimit(plan) })
 
-    // Columns within void.dropRim.width of the pit edge may be broken rim ledges; the rest is the pit floor.
+    // Columns within void.dropWall.width of the pit edge form the rim and wall band; the rest is the pit floor.
     const half = plan.n / 2
-    const rimW = map3dData.void.dropRim.width
+    const rimW = map3dData.void.dropWall.width
     let checked = 0
     for (const c of cells) {
       if (c.sx >= pit.x && c.sx < pit.x + pit.w && c.sy >= pit.y && c.sy < pit.y + pit.h) {
@@ -612,7 +721,7 @@ describe('heights', () => {
     }
   })
 
-  it('follows void.rim.voidLedges on split-chamber void edges (clean sheer chasm when off)', () => {
+  it('gives split-chamber chasm edges a steep falling wall band', () => {
     const look = reviewLook({
       seed: 120,
       floor: 1,
@@ -634,7 +743,8 @@ describe('heights', () => {
     expect(lowestFloor).toBeLessThan(Infinity)
 
     const emptyHoles = new Set<string>()
-    let ledges = 0
+    const cw = map3dData.void.chasmWall
+    const bandCells: { d: number; top: number }[] = []
     let atVoidDepth = 0
     for (let i = 0; i < cells.length; i++) {
       const c = cells[i]
@@ -642,29 +752,59 @@ describe('heights', () => {
       const sq = plan.sq[c.sy * plan.n + c.sx]
       if (sq.kind !== 'void') continue
       const top = tops[i]
-      const chasm = map3dData.void.chasmRim
-      const minDrop = Math.min(...chasm.drops.map((d) => d[0]))
-      const maxDrop = Math.max(...chasm.drops.map((d) => d[1]))
-      expect(top).toBeLessThanOrEqual(lowestFloor - minDrop + 1e-9)
-      if (top === map3dData.heights.voidDepth) {
+      const near = nearestWalkable(plan, c.x, c.z, c.sx, c.sy, emptyHoles)
+      const inBand = near.dist < cw.width
+      if (!inBand) {
+        expect(top).toBe(map3dData.heights.voidDepth)
         atVoidDepth++
+        // Void cells inside the band fall from lowestFloor - topDrop.
       } else {
-        const near = nearestWalkable(plan, c.x, c.z, c.sx, c.sy, emptyHoles)
-        expect(near.dist).toBeLessThan(chasm.width)
-        expect(top).toBeGreaterThanOrEqual(near.h - maxDrop - 1e-9)
-        expect(top).toBeLessThanOrEqual(near.h - minDrop + 1e-9)
-        ledges++
+        const maxTop = lowestFloor - cw.topDrop + 1e-9
+        expect(top).toBeLessThanOrEqual(maxTop)
+        expect(top).toBeGreaterThanOrEqual(near.h - cw.bottomDrop - cw.jitter - 1e-9)
+        expect(top).toBeLessThanOrEqual(near.h - cw.topDrop + 1e-9)
+        bandCells.push({ d: near.dist, top })
       }
     }
 
-    if (map3dData.void.rim.voidLedges) {
-      expect(ledges).toBeGreaterThan(0)
-      expect(atVoidDepth).toBeGreaterThan(ledges)
-    } else {
-      // A clean chasm: every void column drops sheer to voidDepth, with no floating ledges.
-      expect(ledges).toBe(0)
-      expect(atVoidDepth).toBeGreaterThan(0)
+    expect(bandCells.length).toBeGreaterThan(0)
+    expect(atVoidDepth).toBeGreaterThan(0)
+    bandCells.sort((a, b) => a.d - b.d)
+    for (let i = 0; i < bandCells.length; i++) {
+      for (let j = i + 1; j < bandCells.length; j++) {
+        if (bandCells[j].d - bandCells[i].d > 0.1) {
+          expect(bandCells[i].top).toBeGreaterThanOrEqual(bandCells[j].top - cw.jitter - 1e-6)
+        }
+      }
     }
+  })
+
+  it('gives R2 split-chamber a dense chasm wall band without pulling floor or bridge cells down', () => {
+    const r2 = REVIEW_SHOTS.find((s) => s.id === 'r2')!
+    const { plan, cells, tops } = buildStone(reviewLook(r2.room))
+    const cw = map3dData.void.chasmWall
+    const emptyHoles = new Set<string>()
+    let bandCount = 0
+
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]
+      if (c.sx < 0) continue
+      const sq = plan.sq[c.sy * plan.n + c.sx]
+      const top = tops[i]
+      if (sq.kind === 'void') {
+        // P1g review round 3: the band is narrow, so the chasm reads as a clean trench.
+        // The row of chasm-side half pavers along each edge must all sit below the floor.
+        const near = nearestWalkable(plan, c.x, c.z, c.sx, c.sy, emptyHoles)
+        if (near.dist < 0.5) {
+          bandCount++
+          expect(top).toBeLessThanOrEqual(near.h - cw.topDrop + 1e-6)
+        }
+      } else if (sq.kind === 'floor' || sq.kind === 'door' || sq.kind === 'entry') {
+        expect(top).toBeGreaterThanOrEqual(sq.h - 0.1)
+      }
+    }
+
+    expect(bandCount).toBeGreaterThanOrEqual(20)
   })
 
   it('gives a pit hole broken ledge columns near its edge and keeps holeDepth in the middle', () => {
@@ -927,7 +1067,7 @@ describe('heights', () => {
     }
   })
 
-  it('gives R4 elevation drop pit a broken stepped hex rim and chipped floor lip while keeping centres open', () => {
+  it('gives R4 elevation drop pit a steep wall band, a broken hex rim and a chipped floor lip', () => {
     const look = reviewLook({
       seed: 404,
       floor: 1,
@@ -942,6 +1082,7 @@ describe('heights', () => {
 
     const n = plan.n
     const half = n / 2
+    const dropWall = map3dData.void.dropWall
     const dropRim = map3dData.void.dropRim
     const { dropJitter, floorJitter } = map3dData.heights
 
@@ -977,21 +1118,26 @@ describe('heights', () => {
       return { dist: best, h: bestH }
     }
 
-    let ledgeCount = 0
-    let gapCount = 0
+    const bandCells: { d: number; top: number }[] = []
+    const centreCellBySq = new Map<number, { idx: number; dist2: number }>()
+    let rimPieces = 0
+    let pitFloorCount = 0
     let chippedCount = 0
     let farFloorCount = 0
 
     for (let i = 0; i < cells.length; i++) {
       const c = cells[i]
       if (c.sx < 0) continue
-      const sq = plan.sq[c.sy * n + c.sx]
+      const sqIdx = c.sy * n + c.sx
+      const sq = plan.sq[sqIdx]
       const top = tops[i]
 
       if (sq.kind === 'drop') {
         const lx = c.x - (c.sx - half + 0.5)
         const lz = c.z - (c.sy - half + 0.5)
-        const centreDist = Math.sqrt(lx * lx + lz * lz)
+        const dist2 = lx * lx + lz * lz
+        const prev = centreCellBySq.get(sqIdx)
+        if (!prev || dist2 < prev.dist2) centreCellBySq.set(sqIdx, { idx: i, dist2 })
         const near = nearestMatch(
           c.x,
           c.z,
@@ -1000,21 +1146,17 @@ describe('heights', () => {
           (nb) => (nb.kind === 'floor' || nb.kind === 'door' || nb.kind === 'entry') && nb.h > sq.h,
         )
 
-        if (centreDist <= dropRim.clearRadius) {
-          expect(top).toBeLessThanOrEqual(sq.h + dropJitter + 1e-6)
-          expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
-        } else if (near.dist < dropRim.width) {
-          if (top > sq.h + dropJitter) {
-            ledgeCount++
-            const [lo, hi] = near.dist < dropRim.width / 2 ? dropRim.drops[0] : dropRim.drops[1]
-            expect(top).toBeGreaterThanOrEqual(Math.max(sq.h, near.h - hi) - 1e-5)
-            expect(top).toBeLessThanOrEqual(near.h - Math.max(lo, dropRim.drops[0][0]) + 1e-5)
-          } else {
-            gapCount++
-            expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
-          }
+        if (near.dist >= dropWall.width) {
+          pitFloorCount++
+          expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter / 2 + 1e-6)
+        } else if (near.h - top <= dropWall.rimDrop[1] + 1e-6) {
+          rimPieces++
+          expect(top).toBeLessThanOrEqual(near.h - dropWall.rimDrop[0] + 1e-6)
+          expect(near.dist).toBeLessThan(dropWall.rimWidth)
         } else {
-          expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
+          expect(top).toBeGreaterThanOrEqual(sq.h - 1e-9)
+          expect(top).toBeLessThanOrEqual(near.h - dropWall.topDrop + 1e-9)
+          bandCells.push({ d: near.dist, top })
         }
       } else if ((sq.kind === 'floor' || sq.kind === 'door' || sq.kind === 'entry') && !sq.feature && !sq.stair) {
         const nearDrop = nearestMatch(c.x, c.z, c.sx, c.sy, (nb) => nb.kind === 'drop' && nb.h < sq.h)
@@ -1034,8 +1176,28 @@ describe('heights', () => {
       }
     }
 
-    expect(ledgeCount).toBeGreaterThan(0)
-    expect(gapCount).toBeGreaterThan(0)
+    expect(pitFloorCount).toBeGreaterThan(0)
+    expect(rimPieces).toBeGreaterThanOrEqual(8)
+    expect(bandCells.length).toBeGreaterThan(0)
+    bandCells.sort((a, b) => a.d - b.d)
+    for (let i = 0; i < bandCells.length; i++) {
+      for (let j = i + 1; j < bandCells.length; j++) {
+        if (bandCells[j].d - bandCells[i].d > 0.08) {
+          expect(bandCells[i].top).toBeGreaterThanOrEqual(bandCells[j].top - dropWall.jitter - 1e-6)
+        }
+      }
+    }
+
+    let dropSquareCount = 0
+    for (let k = 0; k < plan.sq.length; k++) {
+      if (plan.sq[k].kind !== 'drop') continue
+      dropSquareCount++
+      const centre = centreCellBySq.get(k)
+      expect(centre).toBeDefined()
+      expect(Math.abs(tops[centre!.idx] - plan.sq[k].h)).toBeLessThanOrEqual(dropJitter / 2 + 1e-6)
+    }
+    expect(dropSquareCount).toBeGreaterThan(0)
+
     expect(chippedCount).toBeGreaterThan(0)
     expect(farFloorCount).toBeGreaterThan(0)
   })
@@ -1168,5 +1330,75 @@ describe('heights', () => {
       expect(s.z1).toBe(1)
     }
     expect(ewInterior.map((s) => Number(s.x0.toFixed(6))).sort((a, b) => a - b)).toEqual([-0.9, -0.5, -0.1])
+  })
+
+  it('gives wall body cells mixed widths and stepped crown groups across 10 seeded rooms', () => {
+    const { stepWidth, steps } = map3dData.walls
+    const bodyDepth = steps.length * stepWidth
+    const isWallSq = (s: Sq) => s.kind === 'wall' || !!s.wallish
+    const hasFloorNeighbor = (plan: Plan, sx: number, sy: number) => {
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const nx = sx + dx
+        const ny = sy + dy
+        if (nx < 0 || ny < 0 || nx >= plan.n || ny >= plan.n) continue
+        if (plan.sq[ny * plan.n + nx].kind === 'floor') return true
+      }
+      return false
+    }
+
+    for (let i = 0; i < 10; i++) {
+      const floor = 1 + (i % 4)
+      const room = buildCombatRoom(500 + i, floor, {}, 500 + i)
+      const look = roomLook(playerView(room), 'run-test')!
+      const { plan, cells, tops } = buildStone(look)
+
+      let minAcross = Infinity
+      let maxAcross = -Infinity
+      let floorFaceCount = 0
+      let minTop = Infinity
+      let maxTop = -Infinity
+      const isWallBody = cells.map((c) => {
+        if (c.sx < 0) return false
+        const s = plan.sq[c.sy * plan.n + c.sx]
+        if (!isWallSq(s)) return false
+        return wallFaceDepth(plan, c.x, c.z, c.sx, c.sy) >= bodyDepth
+      })
+
+      for (let idx = 0; idx < cells.length; idx++) {
+        if (!isWallBody[idx]) continue
+        const c = cells[idx]
+        const top = tops[idx]
+        if (top < minTop) minTop = top
+        if (top > maxTop) maxTop = top
+
+        if (hasFloorNeighbor(plan, c.sx, c.sy)) {
+          floorFaceCount++
+          if (c.across < minAcross) minAcross = c.across
+          if (c.across > maxAcross) maxAcross = c.across
+        }
+      }
+
+      expect(floorFaceCount, `room i=${i} wall body cells adjacent to floor`).toBeGreaterThan(0)
+      expect(maxAcross / minAcross, `room i=${i} width spread`).toBeGreaterThanOrEqual(1.8)
+      expect(maxTop - minTop, `room i=${i} wall body top span`).toBeGreaterThanOrEqual(0.8)
+
+      let pairCount = 0
+      let sharedCount = 0
+      for (let idx = 0; idx < cells.length; idx++) {
+        if (!isWallBody[idx]) continue
+        for (const j of cells[idx].nb) {
+          if (j <= idx || !isWallBody[j]) continue
+          pairCount++
+          if (Math.abs(tops[idx] - tops[j]) <= 0.2) sharedCount++
+        }
+      }
+      expect(pairCount, `room i=${i} wall body neighbor pairs`).toBeGreaterThan(0)
+      expect(sharedCount / pairCount, `room i=${i} shared crown fraction`).toBeGreaterThanOrEqual(0.3)
+    }
   })
 })

@@ -626,6 +626,24 @@ if (!map3d.lattice || typeof map3d.lattice !== 'object') {
   ) {
     fail('map-3d.json lattice: minAcross must be < maxAcross')
   }
+  const wb = map3d.lattice.wallBundles as Record<string, unknown> | undefined
+  if (!wb || typeof wb !== 'object' || Array.isArray(wb)) {
+    fail('map-3d.json lattice: missing wallBundles object')
+  } else {
+    if (!isFiniteNum(wb.cell) || wb.cell < 0.2 || wb.cell > 3) {
+      fail('map-3d.json lattice.wallBundles.cell: must be a number from 0.2 to 3')
+    }
+    if (!isFiniteNum(wb.chance) || wb.chance < 0 || wb.chance > 1) {
+      fail('map-3d.json lattice.wallBundles.chance: must be a number from 0 to 1')
+    }
+    for (const rangeKey of ['wide', 'narrow']) {
+      checkRange(`map-3d.json lattice.wallBundles.${rangeKey}`, wb[rangeKey])
+      const r = wb[rangeKey] as number[]
+      if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && isFiniteNum(r[1]) && (r[0] < 0.1 || r[1] > 2)) {
+        fail(`map-3d.json lattice.wallBundles.${rangeKey}: values must be from 0.1 to 2`)
+      }
+    }
+  }
 }
 
 if (!map3d.pavers || typeof map3d.pavers !== 'object' || Array.isArray(map3d.pavers)) {
@@ -648,6 +666,15 @@ if (!map3d.pavers || typeof map3d.pavers !== 'object' || Array.isArray(map3d.pav
   }
   if (!isFiniteNum(p.blockJitter) || p.blockJitter < 0 || p.blockJitter > 0.4) {
     fail('map-3d.json pavers.blockJitter: must be a number from 0 to 0.4')
+  }
+  if (!isFiniteNum(p.seamRow) || p.seamRow < 0.2 || p.seamRow > 1) {
+    fail('map-3d.json pavers.seamRow: must be a number from 0.2 to 1')
+  }
+  if (!isFiniteNum(p.seamClear) || p.seamClear < 0.3 || p.seamClear > 1.5) {
+    fail('map-3d.json pavers.seamClear: must be a number from 0.3 to 1.5')
+  }
+  if (!isFiniteNum(p.minEdgeShare) || p.minEdgeShare < 0 || p.minEdgeShare > 0.8) {
+    fail('map-3d.json pavers.minEdgeShare: must be a number from 0 to 0.8')
   }
 }
 
@@ -688,6 +715,25 @@ if (!map3d.walls || typeof map3d.walls !== 'object' || Array.isArray(map3d.walls
   if (Array.isArray(brokenDrop) && brokenDrop.length === 2 && isFiniteNum(brokenDrop[0]) && brokenDrop[0] < 0) {
     fail('map-3d.json walls.brokenDrop: values must be >= 0')
   }
+  const crown = w.crown as Record<string, unknown> | undefined
+  if (!crown || typeof crown !== 'object' || Array.isArray(crown)) {
+    fail('map-3d.json walls: missing crown object')
+  } else {
+    if (!isFiniteNum(crown.size) || crown.size < 0.2 || crown.size > 3) {
+      fail('map-3d.json walls.crown.size: must be a number from 0.2 to 3')
+    }
+    const crownSteps = crown.steps
+    if (
+      !Array.isArray(crownSteps) ||
+      crownSteps.length === 0 ||
+      !crownSteps.every((v): v is number => isFiniteNum(v) && v >= -3 && v <= 3)
+    ) {
+      fail('map-3d.json walls.crown.steps: must be a non-empty array of numbers from -3 to 3')
+    }
+    if (!isFiniteNum(crown.jitter) || crown.jitter < 0 || crown.jitter > 1) {
+      fail('map-3d.json walls.crown.jitter: must be a number from 0 to 1')
+    }
+  }
 }
 
 if (!map3d.heights || typeof map3d.heights !== 'object') {
@@ -699,10 +745,6 @@ if (!map3d.heights || typeof map3d.heights !== 'object') {
   for (const key of [
     'wallJitter',
     'doorSideRaise',
-    'blockEdgeStart',
-    'blockEdgeSlope',
-    'clusterBase',
-    'clusterRoundScale',
     'dropJitter',
     'floorJitter',
     'stairJitter',
@@ -737,8 +779,27 @@ if (!map3d.heights || typeof map3d.heights !== 'object') {
     if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json heights.${key}: must be a number > 0`)
   }
   const steps = map3d.heights.clusterSteps
-  if (!Array.isArray(steps) || steps.length === 0 || !steps.every(isFiniteNum)) {
-    fail('map-3d.json heights.clusterSteps: must be a non-empty array of numbers')
+  if (
+    !Array.isArray(steps) ||
+    steps.length === 0 ||
+    !steps.every((v): v is number => isFiniteNum(v) && v >= 0 && v <= 1) ||
+    steps.some((v, i) => i > 0 && v <= steps[i - 1])
+  ) {
+    fail('map-3d.json heights.clusterSteps: must be a non-empty ascending array of numbers from 0 to 1')
+  }
+  const cg = map3d.heights.clusterGroup as Record<string, unknown> | undefined
+  if (!cg || typeof cg !== 'object' || Array.isArray(cg)) {
+    fail('map-3d.json heights: missing clusterGroup object')
+  } else {
+    if (!isFiniteNum(cg.ringWidth) || cg.ringWidth < 0.05 || cg.ringWidth > 2) {
+      fail('map-3d.json heights.clusterGroup.ringWidth: must be a number from 0.05 to 2')
+    }
+    if (!isFiniteNum(cg.groupSize) || cg.groupSize < 0.1 || cg.groupSize > 3) {
+      fail('map-3d.json heights.clusterGroup.groupSize: must be a number from 0.1 to 3')
+    }
+    if (!isFiniteNum(cg.offset) || cg.offset < 0 || cg.offset > 1) {
+      fail('map-3d.json heights.clusterGroup.offset: must be a number from 0 to 1')
+    }
   }
 }
 
@@ -826,6 +887,46 @@ if (!faces || typeof faces !== 'object') {
     const v = faces[key]
     if (!isFiniteNum(v) || v < 0) fail(`map-3d.json faces.${key}: must be a number >= 0`)
   }
+  const fb = faces.block as Record<string, unknown> | undefined
+  if (!fb || typeof fb !== 'object' || Array.isArray(fb)) {
+    fail('map-3d.json faces: missing block object')
+  } else {
+    for (const key of ['topTilt', 'lean']) {
+      const v = fb[key]
+      if (!isFiniteNum(v) || v < 0 || v > 0.2) {
+        fail(`map-3d.json faces.block.${key}: must be a number from 0 to 0.2`)
+      }
+    }
+    for (const key of ['chamfer', 'chamferDrop']) {
+      checkRange(`map-3d.json faces.block.${key}`, fb[key])
+      const r = fb[key] as number[]
+      if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && isFiniteNum(r[1]) && (r[0] < 0 || r[1] > 0.2)) {
+        fail(`map-3d.json faces.block.${key}: values must be from 0 to 0.2`)
+      }
+    }
+    if (!isFiniteNum(fb.brokenTopChance) || fb.brokenTopChance < 0 || fb.brokenTopChance > 1) {
+      fail('map-3d.json faces.block.brokenTopChance: must be a number from 0 to 1')
+    }
+    checkRange('map-3d.json faces.block.brokenTopTilt', fb.brokenTopTilt)
+    const btt = fb.brokenTopTilt as number[]
+    if (Array.isArray(btt) && btt.length === 2 && isFiniteNum(btt[0]) && isFiniteNum(btt[1]) && (btt[0] < 0 || btt[1] > 1)) {
+      fail('map-3d.json faces.block.brokenTopTilt: values must be from 0 to 1')
+    }
+  }
+  const fw = faces.walk as Record<string, unknown> | undefined
+  if (fw !== undefined) {
+    if (!fw || typeof fw !== 'object' || Array.isArray(fw)) {
+      fail('map-3d.json faces.walk: must be an object')
+    } else {
+      for (const key of ['chamfer', 'chamferDrop']) {
+        checkRange(`map-3d.json faces.walk.${key}`, fw[key])
+        const r = fw[key] as number[]
+        if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && isFiniteNum(r[1]) && (r[0] < 0 || r[1] > 0.2)) {
+          fail(`map-3d.json faces.walk.${key}: values must be from 0 to 0.2`)
+        }
+      }
+    }
+  }
   const sj = faces.sideJoints as Record<string, unknown> | undefined
   if (!sj || typeof sj !== 'object' || Array.isArray(sj)) {
     fail('map-3d.json faces.sideJoints: must be an object')
@@ -843,6 +944,68 @@ if (!faces || typeof faces !== 'object') {
       fail('map-3d.json faces.sideJoints.darkness: must be a number from 0 to 1')
     }
     if (!isFiniteNum(sj.wobble) || sj.wobble < 0) fail('map-3d.json faces.sideJoints.wobble: must be a number >= 0')
+  }
+  if (faces.drums !== undefined) {
+    const drums = faces.drums as Record<string, unknown>
+    if (!drums || typeof drums !== 'object' || Array.isArray(drums)) {
+      fail('map-3d.json faces.drums: must be an object')
+    } else {
+      const count = drums.count as Record<string, unknown> | undefined
+      if (!count || typeof count !== 'object' || Array.isArray(count)) {
+        fail('map-3d.json faces.drums.count: must be an object')
+      } else {
+        for (const kind of ['walk', 'wall', 'block', 'outside']) {
+          const r = count[kind]
+          if (
+            !Array.isArray(r) ||
+            r.length !== 2 ||
+            !Number.isInteger(r[0]) ||
+            !Number.isInteger(r[1]) ||
+            (r[0] as number) < 0 ||
+            (r[0] as number) > (r[1] as number) ||
+            (r[1] as number) > 8
+          ) {
+            fail(`map-3d.json faces.drums.count.${kind}: must be [min, max] whole numbers with 0 <= min <= max <= 8`)
+          }
+        }
+      }
+      checkRange('map-3d.json faces.drums.depth', drums.depth)
+      const drumDepth = drums.depth as number[]
+      if (Array.isArray(drumDepth) && drumDepth.length === 2 && isFiniteNum(drumDepth[0]) && drumDepth[0] <= 0) {
+        fail('map-3d.json faces.drums.depth: min must be > 0')
+      }
+      for (const key of ['minLength', 'notch', 'shift']) {
+        const v = drums[key]
+        if (!isFiniteNum(v) || v < 0 || v > 1) {
+          fail(`map-3d.json faces.drums.${key}: must be a number from 0 to 1`)
+        }
+      }
+      checkRange('map-3d.json faces.drums.inset', drums.inset)
+      const drumInset = drums.inset as number[]
+      if (
+        Array.isArray(drumInset) &&
+        drumInset.length === 2 &&
+        isFiniteNum(drumInset[0]) &&
+        isFiniteNum(drumInset[1]) &&
+        (drumInset[0] < 0 || drumInset[1] > 0.2)
+      ) {
+        fail('map-3d.json faces.drums.inset: values must be from 0 to 0.2')
+      }
+    }
+  }
+}
+
+if (faces && typeof faces === 'object') {
+  const tn = faces.treadNosing as Record<string, unknown> | undefined
+  if (!tn || typeof tn !== 'object' || Array.isArray(tn)) {
+    fail('map-3d.json faces: missing treadNosing object')
+  } else {
+    for (const key of ['width', 'drop', 'spread', 'lighten']) {
+      const v = tn[key]
+      if (!isFiniteNum(v) || v < 0) fail(`map-3d.json faces.treadNosing.${key}: must be a number >= 0`)
+    }
+    if (isFiniteNum(tn.spread) && tn.spread >= 1) fail('map-3d.json faces.treadNosing.spread: must be < 1')
+    if (isFiniteNum(tn.lighten) && tn.lighten > 2) fail('map-3d.json faces.treadNosing.lighten: must be <= 2')
   }
 }
 
@@ -915,7 +1078,51 @@ if (!extra.gold || typeof extra.gold !== 'object') {
     fail('map-3d.json gold.widthVariation: must be a number from 0 to 0.9')
   }
   if (![512, 1024, 2048, 4096].includes(g.textureSize as number)) fail('map-3d.json gold.textureSize: must be 512, 1024, 2048 or 4096')
+  if (!isFiniteNum(g.groutBaseGlow) || g.groutBaseGlow < 0 || g.groutBaseGlow > 2) {
+    fail('map-3d.json gold.groutBaseGlow: must be a number from 0 to 2')
+  }
+  if (!isFiniteNum(g.groutGlow) || g.groutGlow < 0 || g.groutGlow > 10) {
+    fail('map-3d.json gold.groutGlow: must be a number from 0 to 10')
+  }
+  for (const key of ['groutWidth', 'groutColorMix']) {
+    const val = g[key]
+    if (!isFiniteNum(val) || val < 0 || val > 1) {
+      fail(`map-3d.json gold.${key}: must be a number from 0 to 1`)
+    }
+  }
+  if (!isFiniteNum(g.minPixelWidth) || g.minPixelWidth < 0 || g.minPixelWidth > 4) {
+    fail('map-3d.json gold.minPixelWidth: must be a number from 0 to 4')
+  }
   checkColor('map-3d.json gold.color', g.color)
+  if (g.floor !== undefined) {
+    const fl = g.floor as Record<string, unknown>
+    if (!fl || typeof fl !== 'object' || Array.isArray(fl)) {
+      fail('map-3d.json gold.floor: must be an object')
+    } else {
+      if (!Number.isInteger(fl.maxCellEdges) || (fl.maxCellEdges as number) < 1) {
+        fail('map-3d.json gold.floor.maxCellEdges: must be a whole number >= 1')
+      }
+      if (!isFiniteNum(fl.minRunLength) || fl.minRunLength < 0) {
+        fail('map-3d.json gold.floor.minRunLength: must be a number >= 0')
+      }
+      if (!isFiniteNum(fl.runsPer100) || fl.runsPer100 < 0 || fl.runsPer100 > 50) {
+        fail('map-3d.json gold.floor.runsPer100: must be a number from 0 to 50')
+      }
+      for (const rangeKey of ['runLength', 'branchLength']) {
+        checkRange(`map-3d.json gold.floor.${rangeKey}`, fl[rangeKey])
+        const r = fl[rangeKey] as number[]
+        if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && isFiniteNum(r[1]) && (r[0] < 0 || r[1] > 20)) {
+          fail(`map-3d.json gold.floor.${rangeKey}: values must be from 0 to 20`)
+        }
+      }
+      for (const key of ['branchChance', 'minFloorShare']) {
+        const val = fl[key]
+        if (!isFiniteNum(val) || val < 0 || val > 1) {
+          fail(`map-3d.json gold.floor.${key}: must be a number from 0 to 1`)
+        }
+      }
+    }
+  }
 }
 
 // 3D void, pit depth fade, specks, and column foot contact darkness (map-3d.json void).
@@ -972,12 +1179,78 @@ if (!extra.void || typeof extra.void !== 'object' || Array.isArray(extra.void)) 
     return r
   }
   checkRim('rim', v.rim)
-  checkRim('chasmRim', v.chasmRim)
-  const dropRim = checkRim('dropRim', v.dropRim)
-  if (dropRim) {
-    if (!isFiniteNum(dropRim.clearRadius) || dropRim.clearRadius < 0 || dropRim.clearRadius >= 0.5) {
-      fail('map-3d.json void.dropRim.clearRadius: must be a number from 0 up to (not including) 0.5')
+  const cw = v.chasmWall as Record<string, unknown> | undefined
+  if (!cw || typeof cw !== 'object' || Array.isArray(cw)) {
+    fail('map-3d.json void: missing chasmWall object')
+  } else {
+    if (!isFiniteNum(cw.width) || cw.width < 0.05 || cw.width > 2) {
+      fail('map-3d.json void.chasmWall.width: must be a number from 0.05 to 2')
     }
+    if (!isFiniteNum(cw.topDrop) || cw.topDrop < 0) {
+      fail('map-3d.json void.chasmWall.topDrop: must be a number >= 0')
+    }
+    if (
+      !isFiniteNum(cw.bottomDrop) ||
+      cw.bottomDrop > 12 ||
+      cw.bottomDrop <= 0 ||
+      (isFiniteNum(cw.topDrop) && cw.bottomDrop <= cw.topDrop)
+    ) {
+      fail('map-3d.json void.chasmWall.bottomDrop: must be > topDrop and <= 12')
+    }
+    if (!isFiniteNum(cw.curve) || cw.curve < 0.2 || cw.curve > 4) {
+      fail('map-3d.json void.chasmWall.curve: must be a number from 0.2 to 4')
+    }
+    if (!isFiniteNum(cw.jitter) || cw.jitter < 0 || cw.jitter > 1) {
+      fail('map-3d.json void.chasmWall.jitter: must be a number from 0 to 1')
+    }
+    if (!isFiniteNum(cw.across) || cw.across < 0.1 || cw.across > 1) {
+      fail('map-3d.json void.chasmWall.across: must be a number from 0.1 to 1')
+    }
+  }
+  const dw = v.dropWall as Record<string, unknown> | undefined
+  if (!dw || typeof dw !== 'object' || Array.isArray(dw)) {
+    fail('map-3d.json void: missing dropWall object')
+  } else {
+    if (!isFiniteNum(dw.width) || dw.width < 0.05 || dw.width > 0.5) {
+      fail('map-3d.json void.dropWall.width: must be a number from 0.05 to 0.5')
+    }
+    if (!isFiniteNum(dw.topDrop) || dw.topDrop < 0) {
+      fail('map-3d.json void.dropWall.topDrop: must be a number >= 0')
+    }
+    if (!isFiniteNum(dw.curve) || dw.curve < 0.2 || dw.curve > 4) {
+      fail('map-3d.json void.dropWall.curve: must be a number from 0.2 to 4')
+    }
+    if (!isFiniteNum(dw.jitter) || dw.jitter < 0 || dw.jitter > 1) {
+      fail('map-3d.json void.dropWall.jitter: must be a number from 0 to 1')
+    }
+    if (!isFiniteNum(dw.rimWidth) || dw.rimWidth < 0 || (isFiniteNum(dw.width) && dw.rimWidth > dw.width)) {
+      fail('map-3d.json void.dropWall.rimWidth: must be a number from 0 to width')
+    }
+    if (!isFiniteNum(dw.rimChance) || dw.rimChance < 0 || dw.rimChance > 1) {
+      fail('map-3d.json void.dropWall.rimChance: must be a number from 0 to 1')
+    }
+    checkRange('map-3d.json void.dropWall.rimDrop', dw.rimDrop)
+    const rd = dw.rimDrop as number[]
+    if (Array.isArray(rd) && rd.length === 2 && isFiniteNum(rd[0]) && isFiniteNum(rd[1]) && (rd[0] < 0 || rd[1] > 0.1)) {
+      fail('map-3d.json void.dropWall.rimDrop: values must be from 0 to 0.1')
+    }
+    if (!isFiniteNum(dw.across) || dw.across < 0.1 || dw.across > 1) {
+      fail('map-3d.json void.dropWall.across: must be a number from 0.1 to 1')
+    }
+    if (!isFiniteNum(dw.floorFadeStart) || dw.floorFadeStart < 0 || dw.floorFadeStart > 4) {
+      fail('map-3d.json void.dropWall.floorFadeStart: must be a number from 0 to 4')
+    }
+    if (!isFiniteNum(dw.clearRadius) || dw.clearRadius < 0 || dw.clearRadius >= 0.5) {
+      fail('map-3d.json void.dropWall.clearRadius: must be a number from 0 up to (not including) 0.5')
+    }
+    if (!isFiniteNum(dw.floorAcross) || dw.floorAcross < 0.1 || dw.floorAcross > 1) {
+      fail('map-3d.json void.dropWall.floorAcross: must be a number from 0.1 to 1')
+    }
+  }
+  const dropRim = v.dropRim as Record<string, unknown> | undefined
+  if (!dropRim || typeof dropRim !== 'object' || Array.isArray(dropRim)) {
+    fail('map-3d.json void: missing dropRim object')
+  } else {
     if (!isFiniteNum(dropRim.lipWidth) || dropRim.lipWidth < 0 || dropRim.lipWidth > 1) {
       fail('map-3d.json void.dropRim.lipWidth: must be a number from 0 to 1')
     }
@@ -1134,6 +1407,9 @@ if (!quality || typeof quality !== 'object') {
     for (const k of ['surface', 'chips', 'grout', 'gold']) {
       if (typeof detail?.[k] !== 'boolean') fail(`${where}.detail.${k}: must be true or false`)
     }
+    if (!Number.isInteger(detail?.maxDrums) || (detail?.maxDrums as number) < 0 || (detail?.maxDrums as number) > 8) {
+      fail(`${where}.detail.maxDrums: must be a whole number from 0 to 8`)
+    }
   }
 }
 
@@ -1215,7 +1491,7 @@ if (!extra.atmosphere || typeof extra.atmosphere !== 'object' || Array.isArray(e
 }
 
 // 3D per-room lighting (map-3d.json lighting). Keep in sync with src/map3d/scene/stage.ts.
-const LIGHTING_COLOR_KEYS = ['keyColor', 'hemiSky', 'hemiGround', 'rimColor', 'uplightColor'] as const
+const LIGHTING_COLOR_KEYS = ['keyColor', 'hemiSky', 'hemiGround', 'rimColor', 'uplightColor', 'stairFillColor'] as const
 const LIGHTING_NONNEG_KEYS = [
   'keyIntensity',
   'hemiIntensity',
@@ -1225,7 +1501,7 @@ const LIGHTING_NONNEG_KEYS = [
   'exposure',
   'uplight',
   'uplightHeight',
-  'shaftStrength',
+  'shaftStrength', 'stairFill', 'stairFillElevation',
 ] as const
 const LIGHTING_ALLOWED_KEYS = new Set<string>([
   ...LIGHTING_COLOR_KEYS,

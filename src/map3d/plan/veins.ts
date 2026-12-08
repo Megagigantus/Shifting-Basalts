@@ -3,7 +3,19 @@
 import map3dData from '../../data/map-3d.json'
 import type { Stone } from './build'
 import type { Cell } from './lattice'
+import type { Plan, Sq } from './layout'
 import { seeded } from './seeded'
+
+/** Floor grout gold parameters loaded from `gold.floor` in src/data/map-3d.json. */
+export interface GoldFloorConfig {
+  runsPer100: number
+  runLength: [number, number]
+  branchChance: number
+  branchLength: [number, number]
+  maxCellEdges: number
+  minRunLength: number
+  minFloorShare: number
+}
 
 /** Tunable gold vein parameters loaded from src/data/map-3d.json. */
 export interface GoldConfig {
@@ -24,6 +36,7 @@ export interface GoldConfig {
   halo: number
   textureSize: number
   margin: number
+  floor?: GoldFloorConfig
 }
 
 /** One straight segment of a gold vein with its half-width in squares. */
@@ -33,6 +46,12 @@ export interface VeinSegment {
   x1: number
   z1: number
   w: number
+}
+
+/** One cell polygon side marked for grout gold (both sharing sides are emitted). */
+export interface GroutEdge {
+  cell: number
+  edge: number
 }
 
 /** Default gold vein configuration from src/data/map-3d.json. */
@@ -192,24 +211,33 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
   const extent = halfN + cfg.margin
   const rnd = seeded((stone.seed ^ 0x5eed601d) | 0)
 
-  const inRoom: Cell[] = []
-  for (let i = 0; i < cells.length; i++) {
-    const c = cells[i]
-    if (c.sx >= 0 && c.sy >= 0 && c.sx < n && c.sy < n && plan.sq[c.sy * n + c.sx].kind !== 'void') {
-      inRoom.push(c)
-    }
-  }
-  if (inRoom.length === 0) return []
+  const isBlockedKind = (kind: Sq['kind']): boolean => kind === 'void' || kind === 'drop'
 
   const isValidPoint = (x: number, z: number): boolean => {
     if (Math.abs(x) > extent || Math.abs(z) > extent) return false
     const sx = Math.floor(x + halfN)
     const sy = Math.floor(z + halfN)
-    if (sx >= 0 && sy >= 0 && sx < n && sy < n && plan.sq[sy * n + sx].kind === 'void') {
+    if (sx >= 0 && sy >= 0 && sx < n && sy < n && isBlockedKind(plan.sq[sy * n + sx].kind)) {
       return false
     }
     return true
   }
+
+  const inRoom: Cell[] = []
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i]
+    if (
+      c.sx >= 0 &&
+      c.sy >= 0 &&
+      c.sx < n &&
+      c.sy < n &&
+      !isBlockedKind(plan.sq[c.sy * n + c.sx].kind) &&
+      isValidPoint(c.x, c.z)
+    ) {
+      inRoom.push(c)
+    }
+  }
+  if (inRoom.length === 0) return []
 
   const segments: VeinSegment[] = []
   const netCount = Math.max(1, Math.round((cfg.density * n * n) / 100))
@@ -518,4 +546,309 @@ export function veinDistanceField(
   }
 
   return { data, size, extent }
+}
+
+const GROUT_SALT = 0x601df100
+const VERTEX_GRID_STRIDE = 0x1000000
+const VERTEX_GRID_OFFSET = 0x800000
+
+function isWalkableFloorSquare(s: Sq | undefined): boolean {
+  if (!s) return false
+  if (s.kind !== 'floor' && s.kind !== 'door' && s.kind !== 'entry') return false
+  return !s.feature && !s.stair
+}
+
+function isWalkableFloorCell(c: Cell, plan: Plan): boolean {
+  const n = plan.n
+  if (c.sx < 0 || c.sy < 0 || c.sx >= n || c.sy >= n) return false
+  return isWalkableFloorSquare(plan.sq[c.sy * n + c.sx])
+}
+
+function dist2(ax: number, az: number, bx: number, bz: number): number {
+  const dx = ax - bx
+  const dz = az - bz
+  return dx * dx + dz * dz
+}
+
+/**
+ * Generates a deterministic branching network of shared polygon edges on walkable floor
+ * cells for grout-line gold rendering. Emits both sharing sides for every walked edge.
+ */
+export function groutGold(stone: Stone, cfg: GoldConfig = GOLD): GroutEdge[] {
+  const floorCfg = cfg.floor
+  if (!floorCfg || floorCfg.runsPer100 <= 0) return []
+
+  const { plan, cells } = stone
+  let walkableSquares = 0
+  for (let i = 0; i < plan.sq.length; i++) {
+    if (isWalkableFloorSquare(plan.sq[i])) walkableSquares++
+  }
+
+  interface GraphVertex {
+    x: number
+    z: number
+    edges: number[]
+  }
+
+  interface GraphEdge {
+    u: number
+    v: number
+    ux: number
+    uz: number
+    len: number
+    sides: [GroutEdge, GroutEdge]
+    used: boolean
+  }
+
+  const verts: GraphVertex[] = []
+  const vertexBuckets = new Map<number, number[]>()
+  const gridKey = (gx: number, gz: number): number => gx * VERTEX_GRID_STRIDE + (gz + VERTEX_GRID_OFFSET)
+
+  const getVertex = (x: number, z: number): number => {
+    const gx = Math.floor(x / VERTEX_EPS)
+    const gz = Math.floor(z / VERTEX_EPS)
+    let bestVi = -1
+    let bestD2 = VERTEX_EPS2
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bucket = vertexBuckets.get(gridKey(gx + dx, gz + dz))
+        if (!bucket) continue
+        for (let i = 0; i < bucket.length; i++) {
+          const vi = bucket[i]
+          const v = verts[vi]
+          const d2 = dist2(v.x, v.z, x, z)
+          if (d2 < bestD2) {
+            bestD2 = d2
+            bestVi = vi
+          }
+        }
+      }
+    }
+    if (bestVi !== -1) return bestVi
+    const vi = verts.length
+    verts.push({ x, z, edges: [] })
+    const key = gridKey(gx, gz)
+    let bucket = vertexBuckets.get(key)
+    if (!bucket) {
+      bucket = []
+      vertexBuckets.set(key, bucket)
+    }
+    bucket.push(vi)
+    return vi
+  }
+
+  const sideMap = new Map<string, { cell: number; edge: number; va: number; vb: number }[]>()
+  for (let ci = 0; ci < cells.length; ci++) {
+    const c = cells[ci]
+    if (!isWalkableFloorCell(c, plan)) continue
+    const poly = c.poly
+    const m = poly.length
+    if (m < 3) continue
+    for (let k = 0; k < m; k++) {
+      const [ax, az] = poly[k]
+      const [bx, bz] = poly[(k + 1) % m]
+      const va = getVertex(ax, az)
+      const vb = getVertex(bx, bz)
+      if (va === vb) continue
+      const lo = va < vb ? va : vb
+      const hi = va < vb ? vb : va
+      const key = `${lo}:${hi}`
+      let list = sideMap.get(key)
+      if (!list) {
+        list = []
+        sideMap.set(key, list)
+      }
+      list.push({ cell: ci, edge: k, va: lo, vb: hi })
+    }
+  }
+
+  const graphEdges: GraphEdge[] = []
+  for (const sides of sideMap.values()) {
+    if (sides.length !== 2) continue
+    const [s0, s1] = sides
+    if (s0.cell === s1.cell) continue
+    const c0 = cells[s0.cell]
+    const c1 = cells[s1.cell]
+    const a0 = c0.poly[s0.edge]
+    const a1 = c0.poly[(s0.edge + 1) % c0.poly.length]
+    const b0 = c1.poly[s1.edge]
+    const b1 = c1.poly[(s1.edge + 1) % c1.poly.length]
+    const directMatch = dist2(a0[0], a0[1], b0[0], b0[1]) < VERTEX_EPS2 && dist2(a1[0], a1[1], b1[0], b1[1]) < VERTEX_EPS2
+    const reverseMatch = dist2(a0[0], a0[1], b1[0], b1[1]) < VERTEX_EPS2 && dist2(a1[0], a1[1], b0[0], b0[1]) < VERTEX_EPS2
+    if (!directMatch && !reverseMatch) continue
+
+    const u = s0.va
+    const v = s0.vb
+    const dx = verts[v].x - verts[u].x
+    const dz = verts[v].z - verts[u].z
+    const len = Math.sqrt(dx * dx + dz * dz)
+    if (len < 1e-6) continue
+
+    const ei = graphEdges.length
+    graphEdges.push({
+      u,
+      v,
+      ux: dx / len,
+      uz: dz / len,
+      len,
+      sides: [
+        { cell: s0.cell, edge: s0.edge },
+        { cell: s1.cell, edge: s1.edge },
+      ],
+      used: false,
+    })
+    verts[u].edges.push(ei)
+    verts[v].edges.push(ei)
+  }
+
+  if (graphEdges.length === 0) return []
+
+  const graphVerts: number[] = []
+  for (let vi = 0; vi < verts.length; vi++) {
+    if (verts[vi].edges.length > 0) graphVerts.push(vi)
+  }
+
+  const rnd = seeded((stone.seed ^ GROUT_SALT) | 0)
+  const runCount = Math.max(1, Math.round((floorCfg.runsPer100 * walkableSquares) / 100))
+  const cellEdgeCounts = new Int32Array(cells.length)
+  const visitedVerts = new Set<number>()
+
+  const canTakeEdge = (ei: number, fromV: number): boolean => {
+    const e = graphEdges[ei]
+    if (e.used) return false
+    const nextV = e.u === fromV ? e.v : e.u
+    if (visitedVerts.has(nextV)) return false
+    return (
+      cellEdgeCounts[e.sides[0].cell] < floorCfg.maxCellEdges &&
+      cellEdgeCounts[e.sides[1].cell] < floorCfg.maxCellEdges
+    )
+  }
+
+  const pickNextEdge = (
+    vi: number,
+    hx: number,
+    hz: number,
+  ): { ei: number; nextV: number; ux: number; uz: number } | null => {
+    const incident = verts[vi].edges
+    const candidates: { ei: number; nextV: number; ux: number; uz: number; dot: number }[] = []
+    for (let i = 0; i < incident.length; i++) {
+      const ei = incident[i]
+      if (!canTakeEdge(ei, vi)) continue
+      const e = graphEdges[ei]
+      const forward = e.u === vi
+      const nextV = forward ? e.v : e.u
+      const ux = forward ? e.ux : -e.ux
+      const uz = forward ? e.uz : -e.uz
+      candidates.push({ ei, nextV, ux, uz, dot: ux * hx + uz * hz })
+    }
+    if (candidates.length === 0) return null
+    if (candidates.length === 1) return candidates[0]
+    candidates.sort((a, b) => b.dot - a.dot || a.ei - b.ei)
+    return rnd() < 0.7 ? candidates[0] : candidates[1]
+  }
+
+  const walkChain = (
+    startV: number,
+    startHx: number,
+    startHz: number,
+    targetLen: number,
+    allowBranch: boolean,
+    runEdges: GraphEdge[],
+  ): void => {
+    let curV = startV
+    let hx = startHx
+    let hz = startHz
+    let traveled = 0
+
+    while (traveled < targetLen - 1e-4) {
+      const picked = pickNextEdge(curV, hx, hz)
+      if (!picked) break
+
+      const edge = graphEdges[picked.ei]
+      edge.used = true
+      cellEdgeCounts[edge.sides[0].cell]++
+      cellEdgeCounts[edge.sides[1].cell]++
+      visitedVerts.add(picked.nextV)
+      runEdges.push(edge)
+      traveled += edge.len
+
+      if (allowBranch && traveled < targetLen - 1e-4 && rnd() < floorCfg.branchChance) {
+        const branchLen = lerp(floorCfg.branchLength[0], floorCfg.branchLength[1], rnd())
+        // Claiming `edge.used = true` above forces the branch onto a different unused edge at `curV`.
+        walkChain(curV, hx, hz, branchLen, false, runEdges)
+      }
+
+      curV = picked.nextV
+      hx = picked.ux
+      hz = picked.uz
+    }
+  }
+
+  const runs: GraphEdge[][] = []
+  for (let ri = 0; ri < runCount; ri++) {
+    const availableVerts = graphVerts.filter(
+      (vi) => !visitedVerts.has(vi) && verts[vi].edges.some((ei) => canTakeEdge(ei, vi)),
+    )
+    if (availableVerts.length === 0) break
+    const startV = availableVerts[Math.floor(rnd() * availableVerts.length)]
+    visitedVerts.add(startV)
+    const [hx, hz] = randomDir(rnd)
+    const targetLen = lerp(floorCfg.runLength[0], floorCfg.runLength[1], rnd())
+    const runEdges: GraphEdge[] = []
+    walkChain(startV, hx, hz, targetLen, true, runEdges)
+    runs.push(runEdges)
+  }
+
+  const out: GroutEdge[] = []
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i]
+    let runLen = 0
+    for (let j = 0; j < run.length; j++) runLen += run[j].len
+    if (runLen < floorCfg.minRunLength) continue
+    for (let j = 0; j < run.length; j++) {
+      const [s0, s1] = run[j].sides
+      out.push(s0, s1)
+    }
+  }
+  return out
+}
+
+/**
+ * Computes the share of a room's total gold length lying on walkable floor squares
+ * (counting each shared grout edge once, plus top crack segments whose midpoint is walkable).
+ */
+export function floorGoldShare(stone: Stone, segments: VeinSegment[], grout: GroutEdge[]): number {
+  const { plan, cells } = stone
+  const n = plan.n
+  const halfN = n * 0.5
+
+  let groutSideSum = 0
+  for (let i = 0; i < grout.length; i++) {
+    const g = grout[i]
+    const c = cells[g.cell]
+    if (!c || g.edge < 0 || g.edge >= c.poly.length) continue
+    const [ax, az] = c.poly[g.edge]
+    const [bx, bz] = c.poly[(g.edge + 1) % c.poly.length]
+    groutSideSum += Math.sqrt(dist2(ax, az, bx, bz))
+  }
+  const groutLen = groutSideSum * 0.5
+
+  let floorSegLen = 0
+  let totalSegLen = 0
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i]
+    const len = Math.sqrt(dist2(s.x0, s.z0, s.x1, s.z1))
+    totalSegLen += len
+    const mx = (s.x0 + s.x1) * 0.5
+    const mz = (s.z0 + s.z1) * 0.5
+    const sx = Math.floor(mx + halfN)
+    const sy = Math.floor(mz + halfN)
+    if (sx >= 0 && sy >= 0 && sx < n && sy < n && isWalkableFloorSquare(plan.sq[sy * n + sx])) {
+      floorSegLen += len
+    }
+  }
+
+  const total = groutLen + totalSegLen
+  if (total <= 0) return 0
+  return (groutLen + floorSegLen) / total
 }

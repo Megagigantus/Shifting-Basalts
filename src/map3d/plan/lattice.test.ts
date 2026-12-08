@@ -1,12 +1,25 @@
 import latticeText from './lattice.ts?raw'
 import { describe, expect, it } from 'vitest'
 import map3dData from '../../data/map-3d.json'
-import { makeCells, type Cell } from './lattice'
+import { reviewLook } from '../review/room'
+import { REVIEW_SHOTS } from '../review/shots'
+import { buildStone } from './build'
+import { makeCells, type Cell, type Seam } from './lattice'
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7]
 
 function inGrid(cells: Cell[]): Cell[] {
   return cells.filter((c) => c.sx >= 0)
+}
+
+function polyArea(poly: [number, number][]): number {
+  let a = 0
+  for (let i = 0; i < poly.length; i++) {
+    const [x0, z0] = poly[i]
+    const [x1, z1] = poly[(i + 1) % poly.length]
+    a += x0 * z1 - x1 * z0
+  }
+  return Math.abs(a) * 0.5
 }
 
 describe('makeCells', () => {
@@ -267,5 +280,105 @@ describe('makeCells', () => {
       expect(Math.abs(x - sitesWithout[i][0])).toBeLessThan(1e-9)
       expect(Math.abs(z - sitesWithout[i][1])).toBeLessThan(1e-9)
     })
+  })
+
+  it('uses opts.across when non-null and matches baseline when always null', () => {
+    const inBox = (x: number, z: number) => Math.abs(x) < 2 && Math.abs(z) < 2
+    const meanAcross = (cells: Cell[]) => {
+      const inside = cells.filter((c) => inBox(c.x, c.z))
+      expect(inside.length).toBeGreaterThan(0)
+      return inside.reduce((sum, c) => sum + c.across, 0) / inside.length
+    }
+
+    const wide = meanAcross(makeCells(10, 42, { across: (x, z) => (inBox(x, z) ? 0.8 : null) }))
+    const narrow = meanAcross(makeCells(10, 42, { across: (x, z) => (inBox(x, z) ? 0.4 : null) }))
+    expect(wide / narrow).toBeGreaterThanOrEqual(1.6)
+
+    const baseline = makeCells(10, 42)
+    expect(makeCells(10, 42, { across: () => null })).toEqual(baseline)
+  })
+
+  it('places aligned hex edge pavers along a one-sided paver seam without crossing or slivers', () => {
+    const { across, minEdgeShare } = map3dData.pavers
+    const minArea = minEdgeShare * (Math.sqrt(3) / 2) * across ** 2
+    const seam: Seam = { x0: -5, z0: 0, x1: 5, z1: 0 }
+    const paver = (_x: number, z: number) => z > 0
+
+    const cells = makeCells(10, 42, { seams: [seam], paver })
+    const inside = inGrid(cells)
+    expect(inside.length).toBeGreaterThan(0)
+
+    for (const c of inside) {
+      if (!c.poly.every(([vx]) => vx >= -5 && vx <= 5)) continue
+      const allPos = c.poly.every(([, vz]) => vz >= -1e-6)
+      const allNeg = c.poly.every(([, vz]) => vz <= 1e-6)
+      expect(allPos || allNeg, `cell ${c.i} at (${c.x}, ${c.z}) crosses z=0 seam`).toBe(true)
+    }
+
+    const edgeCells = inside.filter((c) => c.z > 0 && c.z < across)
+    expect(edgeCells.length).toBeGreaterThan(0)
+    let fullEnough = 0
+    for (const c of edgeCells) {
+      const area = polyArea(c.poly)
+      expect(area, `edge cell ${c.i} at (${c.x}, ${c.z}) area`).toBeGreaterThanOrEqual(minArea * 0.5)
+      if (area >= minArea) fullEnough++
+    }
+    expect(fullEnough / edgeCells.length).toBeGreaterThanOrEqual(0.85)
+
+    const baseline = makeCells(10, 42, { seams: [seam] })
+    expect(makeCells(10, 42, { seams: [seam], paver: undefined })).toEqual(baseline)
+    expect(makeCells(10, 42, { seams: [seam], paver: () => false })).toEqual(baseline)
+  })
+
+  it('keeps the plain seam treatment where paver floor faces a pit or chasm (opts.lowEdge)', () => {
+    const seam: Seam = { x0: -5, z0: 0, x1: 5, z1: 0 }
+    const paver = (_x: number, z: number) => z > 0
+    const lowEdge = (_x: number, z: number) => z < 0
+    const plain = makeCells(10, 42, { seams: [seam], paver, lowEdge })
+    const row = makeCells(10, 42, { seams: [seam], paver })
+    // A paver row puts floor edge cells on the row spacing; the plain seam does not.
+    const { across } = map3dData.pavers
+    const onRow = (cells: Cell[]) => {
+      const edge = cells.filter((c) => c.z > 0 && c.z < across && Math.abs(c.x) < 4)
+      const hits = edge.filter((c) => {
+        const k = (c.x + 5 - across / 2) / across
+        return Math.abs(k - Math.round(k)) < 0.06
+      }).length
+      return hits / edge.length
+    }
+    expect(onRow(row)).toBeGreaterThan(0.5)
+    expect(onRow(plain)).toBeLessThan(0.2)
+    expect(makeCells(10, 42, { seams: [seam], paver, lowEdge: () => false })).toEqual(row)
+  })
+
+  it('avoids sliver pavers across walkable floor in R1, R4 and R5', () => {
+    const { across, minEdgeShare } = map3dData.pavers
+    const minArea = minEdgeShare * (Math.sqrt(3) / 2) * across ** 2
+
+    for (const id of ['r1', 'r4', 'r5']) {
+      const shot = REVIEW_SHOTS.find((s) => s.id === id)!
+      const { plan, cells } = buildStone(reviewLook(shot.room))
+      // Floor beside a pit or chasm keeps its chipped lip (P1g task 8), so it is not counted here.
+      const nearLow = (sx: number, sy: number): boolean => {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = sx + dx
+            const ny = sy + dy
+            if (nx < 0 || ny < 0 || nx >= plan.n || ny >= plan.n) continue
+            const k = plan.sq[ny * plan.n + nx].kind
+            if (k === 'drop' || k === 'void') return true
+          }
+        }
+        return false
+      }
+      const walkable = cells.filter((c) => {
+        if (c.sx < 0 || nearLow(c.sx, c.sy)) return false
+        const sq = plan.sq[c.sy * plan.n + c.sx]
+        return (sq.kind === 'floor' || sq.kind === 'door' || sq.kind === 'entry') && !sq.feature && !sq.stair
+      })
+      expect(walkable.length, `${id} walkable count`).toBeGreaterThan(0)
+      const good = walkable.filter((c) => polyArea(c.poly) >= minArea).length
+      expect(good / walkable.length, `${id} walkable paver share`).toBeGreaterThanOrEqual(0.95)
+    }
   })
 })
