@@ -642,9 +642,9 @@ describe('heights', () => {
     const ctx: HeightCtx = { plan, raise: new Map(), holes: new Set() }
     const cells = makeCells(look.squares, look.seed, { limit: sizeLimit(plan) })
 
-    // Columns within void.dropRim.width of the pit edge may be broken rim ledges; the rest is the pit floor.
+    // Columns within void.dropWall.width of the pit edge form the rim and wall band; the rest is the pit floor.
     const half = plan.n / 2
-    const rimW = map3dData.void.dropRim.width
+    const rimW = map3dData.void.dropWall.width
     let checked = 0
     for (const c of cells) {
       if (c.sx >= pit.x && c.sx < pit.x + pit.w && c.sy >= pit.y && c.sy < pit.y + pit.h) {
@@ -1062,7 +1062,7 @@ describe('heights', () => {
     }
   })
 
-  it('gives R4 elevation drop pit a broken stepped hex rim and chipped floor lip while keeping centres open', () => {
+  it('gives R4 elevation drop pit a steep wall band, a broken hex rim and a chipped floor lip', () => {
     const look = reviewLook({
       seed: 404,
       floor: 1,
@@ -1077,6 +1077,7 @@ describe('heights', () => {
 
     const n = plan.n
     const half = n / 2
+    const dropWall = map3dData.void.dropWall
     const dropRim = map3dData.void.dropRim
     const { dropJitter, floorJitter } = map3dData.heights
 
@@ -1112,21 +1113,26 @@ describe('heights', () => {
       return { dist: best, h: bestH }
     }
 
-    let ledgeCount = 0
-    let gapCount = 0
+    const bandCells: { d: number; top: number }[] = []
+    const centreCellBySq = new Map<number, { idx: number; dist2: number }>()
+    let rimPieces = 0
+    let pitFloorCount = 0
     let chippedCount = 0
     let farFloorCount = 0
 
     for (let i = 0; i < cells.length; i++) {
       const c = cells[i]
       if (c.sx < 0) continue
-      const sq = plan.sq[c.sy * n + c.sx]
+      const sqIdx = c.sy * n + c.sx
+      const sq = plan.sq[sqIdx]
       const top = tops[i]
 
       if (sq.kind === 'drop') {
         const lx = c.x - (c.sx - half + 0.5)
         const lz = c.z - (c.sy - half + 0.5)
-        const centreDist = Math.sqrt(lx * lx + lz * lz)
+        const dist2 = lx * lx + lz * lz
+        const prev = centreCellBySq.get(sqIdx)
+        if (!prev || dist2 < prev.dist2) centreCellBySq.set(sqIdx, { idx: i, dist2 })
         const near = nearestMatch(
           c.x,
           c.z,
@@ -1135,21 +1141,17 @@ describe('heights', () => {
           (nb) => (nb.kind === 'floor' || nb.kind === 'door' || nb.kind === 'entry') && nb.h > sq.h,
         )
 
-        if (centreDist <= dropRim.clearRadius) {
-          expect(top).toBeLessThanOrEqual(sq.h + dropJitter + 1e-6)
-          expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
-        } else if (near.dist < dropRim.width) {
-          if (top > sq.h + dropJitter) {
-            ledgeCount++
-            const [lo, hi] = near.dist < dropRim.width / 2 ? dropRim.drops[0] : dropRim.drops[1]
-            expect(top).toBeGreaterThanOrEqual(Math.max(sq.h, near.h - hi) - 1e-5)
-            expect(top).toBeLessThanOrEqual(near.h - Math.max(lo, dropRim.drops[0][0]) + 1e-5)
-          } else {
-            gapCount++
-            expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
-          }
+        if (near.dist >= dropWall.width) {
+          pitFloorCount++
+          expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter / 2 + 1e-6)
+        } else if (near.h - top <= dropWall.rimDrop[1] + 1e-6) {
+          rimPieces++
+          expect(top).toBeLessThanOrEqual(near.h - dropWall.rimDrop[0] + 1e-6)
+          expect(near.dist).toBeLessThan(dropWall.rimWidth)
         } else {
-          expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
+          expect(top).toBeGreaterThanOrEqual(sq.h - 1e-9)
+          expect(top).toBeLessThanOrEqual(near.h - dropWall.topDrop + 1e-9)
+          bandCells.push({ d: near.dist, top })
         }
       } else if ((sq.kind === 'floor' || sq.kind === 'door' || sq.kind === 'entry') && !sq.feature && !sq.stair) {
         const nearDrop = nearestMatch(c.x, c.z, c.sx, c.sy, (nb) => nb.kind === 'drop' && nb.h < sq.h)
@@ -1169,8 +1171,28 @@ describe('heights', () => {
       }
     }
 
-    expect(ledgeCount).toBeGreaterThan(0)
-    expect(gapCount).toBeGreaterThan(0)
+    expect(pitFloorCount).toBeGreaterThan(0)
+    expect(rimPieces).toBeGreaterThanOrEqual(8)
+    expect(bandCells.length).toBeGreaterThan(0)
+    bandCells.sort((a, b) => a.d - b.d)
+    for (let i = 0; i < bandCells.length; i++) {
+      for (let j = i + 1; j < bandCells.length; j++) {
+        if (bandCells[j].d - bandCells[i].d > 0.08) {
+          expect(bandCells[i].top).toBeGreaterThanOrEqual(bandCells[j].top - dropWall.jitter - 1e-6)
+        }
+      }
+    }
+
+    let dropSquareCount = 0
+    for (let k = 0; k < plan.sq.length; k++) {
+      if (plan.sq[k].kind !== 'drop') continue
+      dropSquareCount++
+      const centre = centreCellBySq.get(k)
+      expect(centre).toBeDefined()
+      expect(Math.abs(tops[centre!.idx] - plan.sq[k].h)).toBeLessThanOrEqual(dropJitter / 2 + 1e-6)
+    }
+    expect(dropSquareCount).toBeGreaterThan(0)
+
     expect(chippedCount).toBeGreaterThan(0)
     expect(farFloorCount).toBeGreaterThan(0)
   })

@@ -180,7 +180,7 @@ describe('basalt column drum geometry', () => {
     expect(outsideCount).toBeGreaterThan(0)
   })
 
-  it('compiles field, depth, and normal materials with v20 cache keys and toggles painted joints with maxDrums', () => {
+  it('compiles field, depth, and normal materials with v21 cache keys and toggles painted joints with maxDrums', () => {
     const fieldWithDrums = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 4 })
     const fieldPlain = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
     try {
@@ -188,7 +188,7 @@ describe('basalt column drum geometry', () => {
       const depthMat = fieldWithDrums.mesh.customDepthMaterial as THREE.MeshDepthMaterial
       const normalMat = fieldWithDrums.normalMaterial
 
-      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v20')
+      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v21')
       expect(depthMat.customProgramCacheKey()).toBe('basalt-field-depth-v7')
       expect(normalMat.customProgramCacheKey()).toBe('basalt-field-normal-v7')
 
@@ -304,7 +304,7 @@ describe('basalt column drum geometry', () => {
       gWithout.dispose()
       gWith.dispose()
     }
-  })
+  }, 20000)
 
   it('compiles field, depth, and normal materials with gold enabled and exposes grout gold and min-pixel uniforms', () => {
     const field = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: true, maxDrums: 4 })

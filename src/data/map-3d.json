@@ -263,12 +263,22 @@
       "jitter": 0.06,
       "across": 0.24
     },
+    "dropWall": {
+      "_note": "Elevation pit wall (proposed): inside each walkable edge of a drop square, column tops fall from topDrop below the rim floor at the edge to the pit floor at width squares in, following (d / width) ^ curve, plus up to jitter. Within rimWidth of the edge a share rimChance of columns stays up at the rim (rimDrop below it), so the rim outline is a broken hex line. across caps column width in the band. floorFadeStart is how far below the rim a drop-square top starts to take the pit floor haze. clearRadius: columns this close to a drop square centre stay flat pit floor so a fallen token always has floor; floorAcross caps pit floor column width so the centre column stays inside clearRadius.",
+      "width": 0.26,
+      "topDrop": 0.1,
+      "curve": 1.5,
+      "jitter": 0.05,
+      "rimWidth": 0.15,
+      "rimChance": 0.55,
+      "rimDrop": [0.0, 0.06],
+      "across": 0.2,
+      "floorFadeStart": 0.4,
+      "clearRadius": 0.22,
+      "floorAcross": 0.4
+    },
     "dropRim": {
-      "_note": "Broken stepped hex ledges inside elevation drop pits and chipped floor columns along the walkable rim (proposed). width: how far inside a drop square ledges reach from the edge; drops: [inner, outer] ranges measured down from the rim floor; clearRadius: columns this close to a drop square centre stay open pit floor so a token always has floor; gapChance: chance a rim column stays at pit floor height; lipWidth/lipChance/lipDrop: chipped walkable floor columns along the pit rim.",
-      "width": 0.3,
-      "clearRadius": 0.2,
-      "drops": [[0.06, 0.3], [0.45, 1.1]],
-      "gapChance": 0.35,
+      "_note": "Chipped walkable floor columns along the elevation drop pit rim (proposed). lipWidth: how far back from the pit edge walkable columns can chip; lipChance: chance a rim floor column chips; lipDrop: [min, max] sink range.",
       "lipWidth": 0.22,
       "lipChance": 0.45,
       "lipDrop": [0.03, 0.085]
@@ -502,7 +512,7 @@
     "groutWidth": 0.75,
     "groutColorMix": 0.85,
     "minPixelWidth": 1.1,
-    "floor": { "runsPer100": 12, "runLength": [2.5, 6], "branchChance": 0.22, "branchLength": [0.4, 1.4], "minFloorShare": 0.38 }
+    "floor": { "runsPer100": 12, "runLength": [2.5, 6], "branchChance": 0.22, "branchLength": [0.4, 1.4], "minFloorShare": 0.35 }
   },
   "quality": {
     "_note": "Render quality tiers (proposed; easy to tune). pixelRatio caps the device pixel ratio. ao: gtao = screen-space ambient occlusion pass, baked = neighbor contact darkening only. detail switches stone shader features on or off. detail.maxDrums caps the real side drums built per column (0 = one plain side).",

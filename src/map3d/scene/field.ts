@@ -598,7 +598,7 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v20-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v21-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.vertexShader =
       'varying vec3 vSideTan;\n' +
@@ -616,7 +616,7 @@ uniform float uGoldSideChance, uGoldSideWander, uGoldSeamGlow, uGoldSeamHalo;
 uniform float uGoldGroutGlow, uGoldGroutWidth, uGoldGroutColorMix, uGoldMinPx;
 uniform vec2 uGoldSideLength, uGoldSideBranches;
 uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength, uUplight, uUplightHeight;
-uniform float uPitRimLine, uPitActive, uPitVisibleDepth, uPitFadeDepth, uPitWallHaze, uPitFloorHaze, uPitGridKeep;
+uniform float uPitRimLine, uPitActive, uPitVisibleDepth, uPitFadeDepth, uPitFloorFadeStart, uPitWallHaze, uPitFloorHaze, uPitGridKeep;
 uniform float uIslandStart, uIslandFade;
 uniform vec3 uGroutColor, uGoldColor, uTopColor, uSideColor, uOutsideColor, uHazeColor, uUplightColor, uIslandColor;
 uniform sampler2D uVeinTex;
@@ -1026,7 +1026,7 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   float pitWallRamp = smoothstep(uPitVisibleDepth, uPitVisibleDepth + max(uPitFadeDepth, 1e-4), pitBelow);
   float isDrop = step(0.5, vC.y);
   float pitWallF = uPitActive * (1.0 - isTop) * pitWallRamp * uPitWallHaze;
-  float pitFloorF = uPitActive * isTop * isDrop * step(0.0, pitBelow) * uPitFloorHaze;
+  float pitFloorF = uPitActive * isTop * isDrop * smoothstep(uPitFloorFadeStart, uPitVisibleDepth + max(uPitFadeDepth, 1e-4), pitBelow) * uPitFloorHaze;
   pitHazeF = max(pitWallF, pitFloorF);
   col = mix(col, uHazeColor, pitHazeF);
   veinEmF *= 1.0 - pitHazeF;
@@ -1233,6 +1233,7 @@ export class ColumnField {
       uPitActive: { value: rimLine !== null ? 1 : 0 },
       uPitVisibleDepth: { value: VOID.pitVisibleDepth },
       uPitFadeDepth: { value: VOID.pitFadeDepth },
+      uPitFloorFadeStart: { value: VOID.dropWall?.floorFadeStart ?? 0.4 },
       uPitWallHaze: { value: VOID.pitWallHaze },
       uPitFloorHaze: { value: VOID.pitFloorHaze },
       uPitGridKeep: { value: VOID.pitGridKeep },

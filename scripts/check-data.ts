@@ -1161,11 +1161,50 @@ if (!extra.void || typeof extra.void !== 'object' || Array.isArray(extra.void)) 
       fail('map-3d.json void.chasmWall.across: must be a number from 0.1 to 1')
     }
   }
-  const dropRim = checkRim('dropRim', v.dropRim)
-  if (dropRim) {
-    if (!isFiniteNum(dropRim.clearRadius) || dropRim.clearRadius < 0 || dropRim.clearRadius >= 0.5) {
-      fail('map-3d.json void.dropRim.clearRadius: must be a number from 0 up to (not including) 0.5')
+  const dw = v.dropWall as Record<string, unknown> | undefined
+  if (!dw || typeof dw !== 'object' || Array.isArray(dw)) {
+    fail('map-3d.json void: missing dropWall object')
+  } else {
+    if (!isFiniteNum(dw.width) || dw.width < 0.05 || dw.width > 0.5) {
+      fail('map-3d.json void.dropWall.width: must be a number from 0.05 to 0.5')
     }
+    if (!isFiniteNum(dw.topDrop) || dw.topDrop < 0) {
+      fail('map-3d.json void.dropWall.topDrop: must be a number >= 0')
+    }
+    if (!isFiniteNum(dw.curve) || dw.curve < 0.2 || dw.curve > 4) {
+      fail('map-3d.json void.dropWall.curve: must be a number from 0.2 to 4')
+    }
+    if (!isFiniteNum(dw.jitter) || dw.jitter < 0 || dw.jitter > 1) {
+      fail('map-3d.json void.dropWall.jitter: must be a number from 0 to 1')
+    }
+    if (!isFiniteNum(dw.rimWidth) || dw.rimWidth < 0 || (isFiniteNum(dw.width) && dw.rimWidth > dw.width)) {
+      fail('map-3d.json void.dropWall.rimWidth: must be a number from 0 to width')
+    }
+    if (!isFiniteNum(dw.rimChance) || dw.rimChance < 0 || dw.rimChance > 1) {
+      fail('map-3d.json void.dropWall.rimChance: must be a number from 0 to 1')
+    }
+    checkRange('map-3d.json void.dropWall.rimDrop', dw.rimDrop)
+    const rd = dw.rimDrop as number[]
+    if (Array.isArray(rd) && rd.length === 2 && isFiniteNum(rd[0]) && isFiniteNum(rd[1]) && (rd[0] < 0 || rd[1] > 0.1)) {
+      fail('map-3d.json void.dropWall.rimDrop: values must be from 0 to 0.1')
+    }
+    if (!isFiniteNum(dw.across) || dw.across < 0.1 || dw.across > 1) {
+      fail('map-3d.json void.dropWall.across: must be a number from 0.1 to 1')
+    }
+    if (!isFiniteNum(dw.floorFadeStart) || dw.floorFadeStart < 0 || dw.floorFadeStart > 4) {
+      fail('map-3d.json void.dropWall.floorFadeStart: must be a number from 0 to 4')
+    }
+    if (!isFiniteNum(dw.clearRadius) || dw.clearRadius < 0 || dw.clearRadius >= 0.5) {
+      fail('map-3d.json void.dropWall.clearRadius: must be a number from 0 up to (not including) 0.5')
+    }
+    if (!isFiniteNum(dw.floorAcross) || dw.floorAcross < 0.1 || dw.floorAcross > 1) {
+      fail('map-3d.json void.dropWall.floorAcross: must be a number from 0.1 to 1')
+    }
+  }
+  const dropRim = v.dropRim as Record<string, unknown> | undefined
+  if (!dropRim || typeof dropRim !== 'object' || Array.isArray(dropRim)) {
+    fail('map-3d.json void: missing dropRim object')
+  } else {
     if (!isFiniteNum(dropRim.lipWidth) || dropRim.lipWidth < 0 || dropRim.lipWidth > 1) {
       fail('map-3d.json void.dropRim.lipWidth: must be a number from 0 to 1')
     }

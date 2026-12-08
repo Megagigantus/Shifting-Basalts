@@ -35,6 +35,7 @@ const HEIGHTS = map3dData.heights
 const WALLS = map3dData.walls
 const RIM = map3dData.void.rim
 const DROP_RIM = map3dData.void.dropRim
+const DROP_WALL = map3dData.void.dropWall
 const CHASM_WALL = map3dData.void.chasmWall
 const PROFILES = map3dData.profiles as unknown as Record<string, ProfileConfig>
 
@@ -114,7 +115,7 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
       h = chasmWallHeight(c, plan, ctx.holes)
       break
     case 'drop':
-      h = dropLedge(c, s, lx, lz, plan, ctx.holes) ?? s.h + j(HEIGHTS.dropJitter)
+      h = dropWallHeight(c, s, lx, lz, plan, ctx.holes)
       break
     default:
       h = s.h + c.r1 * HEIGHTS.floorJitter - dropLip(c, s, plan, ctx.holes)
@@ -318,6 +319,11 @@ export function sizeLimit(plan: Plan): (x: number, z: number) => number {
     }
     if (s.kind === 'void' && nearestFloorFace(plan, x, z, sx, sy).dist < CHASM_WALL.width) {
       lim = Math.min(lim, CHASM_WALL.across)
+    }
+    if (s.kind === 'drop') {
+      // Small pit floor columns keep each square centre flat (clearRadius) and the wall band continuous.
+      lim = Math.min(lim, DROP_WALL.floorAcross)
+      if (nearestDropRim(plan, x, z, sx, sy, s).dist < DROP_WALL.width) lim = Math.min(lim, DROP_WALL.across)
     }
 
     for (let dy = -1; dy <= 1; dy++) {
@@ -581,20 +587,39 @@ function rimLedge(c: Cell, plan: Plan, holes: Set<string>, cfg: RimBandConfig = 
   return ledgeFromRim(c, d, ref, cfg)
 }
 
-/** Broken stepped ledge height inside a drop pit rim while keeping the square centre clear, or null for pit floor. */
-function dropLedge(c: Cell, s: Sq, lx: number, lz: number, plan: Plan, holes: Set<string>): number | null {
-  if (dist(lx, lz) <= DROP_RIM.clearRadius) return null
-  const { dist: d, h: ref } = nearestSquare(
+/** Distance and floor height of the nearest non-hole walkable non-drop square above `s.h` within 1 square. */
+function nearestDropRim(
+  plan: Plan,
+  x: number,
+  z: number,
+  sx: number,
+  sy: number,
+  s: Sq,
+  holes?: Set<string>,
+): { dist: number; h: number } {
+  return nearestSquare(
     plan,
-    c.x,
-    c.z,
-    c.sx,
-    c.sy,
+    x,
+    z,
+    sx,
+    sy,
     1,
-    (nb, nx, ny) => !holes.has(`${nx},${ny}`) && isFloorLike(nb) && nb.kind !== 'drop' && nb.h > s.h,
+    (nb, nx, ny) => !holes?.has(`${nx},${ny}`) && isFloorLike(nb) && nb.kind !== 'drop' && nb.h > s.h,
   )
-  const top = ledgeFromRim(c, d, ref, DROP_RIM)
-  return top === null ? null : Math.max(s.h, top)
+}
+
+/** Steep falling wall band and broken hex rim inside a drop square, flattening to pit floor beyond width. */
+function dropWallHeight(c: Cell, s: Sq, lx: number, lz: number, plan: Plan, holes: Set<string>): number {
+  const { width, topDrop, curve, jitter, rimWidth, rimChance, rimDrop, clearRadius } = DROP_WALL
+  // The square centre stays flat pit floor so a fallen token always lands on floor.
+  if (dist(lx, lz) <= clearRadius) return s.h + (c.r1 - 0.5) * HEIGHTS.dropJitter
+  const { dist: d, h: ref } = nearestDropRim(plan, c.x, c.z, c.sx, c.sy, s, holes)
+  if (d >= width) return s.h + (c.r1 - 0.5) * HEIGHTS.dropJitter
+  if (d < rimWidth && c.r2 < rimChance) {
+    return ref - (rimDrop[0] + (rimDrop[1] - rimDrop[0]) * c.r3)
+  }
+  const drop = topDrop + (ref - s.h - topDrop) * (d / width) ** curve
+  return Math.max(s.h, ref - drop - c.r1 * jitter)
 }
 
 /** Sink distance for a walkable non-drop column chipped along a lower drop pit edge. */
