@@ -157,6 +157,8 @@ export default function Map3D({
   pieceByKeyRef.current = pieceByKey
   const piecesRef = useRef(stablePieces)
   piecesRef.current = stablePieces
+  const sprungRef = useRef(stableSprung)
+  sprungRef.current = stableSprung
   const templatesRef = useRef(stableTemplates)
   templatesRef.current = stableTemplates
   const selectedRef = useRef(selected)
@@ -632,26 +634,6 @@ export default function Map3D({
   }, [hasLook, stablePieces, dm, stableSprung])
 
   useEffect(() => {
-    if (!hasLook || roomKey === null) return
-    const handled = handledSprungRef.current
-    if (sprungRoomKeyRef.current !== roomKey) {
-      sprungRoomKeyRef.current = roomKey
-      handled.clear()
-      for (const entry of stableSprung) {
-        handled.set(entry.id, entry.count)
-      }
-      return
-    }
-    for (const entry of stableSprung) {
-      const prev = handled.get(entry.id) ?? 0
-      if (entry.count > prev) {
-        handled.set(entry.id, entry.count)
-        stageRef.current?.playTrickSpring(entry.id)
-      }
-    }
-  }, [hasLook, stablePieces, dm, stableSprung, roomKey])
-
-  useEffect(() => {
     applyTemplatesRef.current()
     syncTemplateLabelsRef.current()
   }, [hasLook, stableTemplates, canMoveTemplates])
@@ -719,7 +701,18 @@ export default function Map3D({
           shift: shiftParamsFor(stableStamp, piecesRef.current),
         })
       } else {
-        stage.setRoom(stableLook, { animate: true })
+        const shearCount = sprungRef.current.find((s) => s.id === 'gate-shear')?.count ?? 0
+        const handledShear = handledSprungRef.current.get('gate-shear') ?? 0
+        if (shearCount > handledShear) {
+          const shearPiece = piecesRef.current.find((p) => p.key === 'trick:gate-shear')
+          const target = shearPiece ? { x: shearPiece.x, y: shearPiece.y } : undefined
+          stage.setRoom(stableLook, {
+            animate: true,
+            shift: target ? { kind: 'gate-shear', target } : { kind: 'gate-shear' },
+          })
+        } else {
+          stage.setRoom(stableLook, { animate: true })
+        }
       }
     } else if (hasNewStamp) {
       handledStampNRef.current = nextStampN
@@ -731,6 +724,26 @@ export default function Map3D({
       stage.setCamera(activeCamera)
     }
   }, [stableLook, activeCamera, stableStamp])
+
+  useEffect(() => {
+    if (!hasLook || roomKey === null) return
+    const handled = handledSprungRef.current
+    if (sprungRoomKeyRef.current !== roomKey) {
+      sprungRoomKeyRef.current = roomKey
+      handled.clear()
+      for (const entry of stableSprung) {
+        handled.set(entry.id, entry.count)
+      }
+      return
+    }
+    for (const entry of stableSprung) {
+      const prev = handled.get(entry.id) ?? 0
+      if (entry.count > prev) {
+        handled.set(entry.id, entry.count)
+        stageRef.current?.playTrickSpring(entry.id)
+      }
+    }
+  }, [hasLook, stablePieces, dm, stableSprung, roomKey])
 
   useEffect(() => {
     stageRef.current?.setExitState(

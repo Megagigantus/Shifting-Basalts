@@ -1086,13 +1086,16 @@
     "sprungRimOpacity": 0.4
   },
   "trickSprings": {
-    "_note": "Room trick spring motions and lasting stone results (proposed; easy to tune). Units: 1 = one 5 ft square, times in seconds, tilts in radians. snap-pillar: square columns shudder then one basalt column shoots up and stays tilted up to tilt. shatter-step: basalt and glass cones pop up across stagger then remain as a shard field within spread. crushing-columns: two rows of basalt columns rise, slam to +-meet across the east-west lane, hold on impact with dust and shake, then reset to stand apart at +-rest. static-vent: a jagged glowing stride-energy fissure tube and wider dark basalt lip box open over open seconds with camera shake, then arcs forked lightning polylines up to arcHeight flicker every flicker seconds for crackle seconds. ricochet-monolith: a tilted glass octPrism crystal on a dark basalt hexPrism plinth pulses over flare seconds, then fires a bolt of colour at speed squares/sec (fading trail) bouncing off wall/block faces within reach with dust sparks. magnetic-floor: a dark basalt ellipsoid lodestone ringed by a faint rune ring pulses on each of pulses rings expanding to pulseRadius every pulseEvery over pulseLife while sparks spiral inward over sparkTime.",
+    "_note": "Room trick spring motions and lasting stone results (proposed; easy to tune). Units: 1 = one 5 ft square, times in seconds, tilts in radians. snap-pillar: square columns shudder then one basalt column shoots up and stays tilted up to tilt. shatter-step: basalt and glass cones pop up across stagger then remain as a shard field within spread. crushing-columns: two rows of basalt columns rise, slam to +-meet across the east-west lane, hold on impact with dust and shake, then reset to stand apart at +-rest. static-vent: a jagged glowing stride-energy fissure tube and wider dark basalt lip box open over open seconds with camera shake, then arcs forked lightning polylines up to arcHeight flicker every flicker seconds for crackle seconds. ricochet-monolith: a tilted glass octPrism crystal on a dark basalt hexPrism plinth pulses over flare seconds, then fires a bolt of colour at speed squares/sec (fading trail) bouncing off wall/block faces within reach with dust sparks. magnetic-floor: a dark basalt ellipsoid lodestone ringed by a faint rune ring pulses on each of pulses rings expanding to pulseRadius every pulseEvery over pulseLife while sparks spiral inward over sparkTime. gate-shear: flat stride boxes sit energyDepth below each trench hole square with energyGlow while arcs crackle along the trench for crackle seconds with shake. stride-vent: a dark ventSize disc ringed by lipStones basalt stones with a faint stride disc inside erupts in a column to burstHeight over burst and a white flash of flashIntensity over flash with shake. gravity-inversion-tile: a flat runeSize hex rune ring flares over flare while motes and pebbles accelerate upward to rise over riseTime, fading as they go.",
     "snap-pillar": { "shudder": 0.25, "rise": 0.35, "diameter": 0.42, "height": 1.6, "tilt": 0.05, "shake": 0.25 },
     "shatter-step": { "count": 14, "height": [0.14, 0.32], "spread": 0.42, "stagger": 0.4, "pop": 0.18, "glassShare": 0.3, "shake": 0.2 },
     "crushing-columns": { "rowLength": 3, "perRow": 3, "diameter": 0.5, "height": 1.4, "rest": 1.0, "meet": 0.27, "rise": 0.3, "slam": 0.18, "hold": 0.3, "reset": 0.8, "shake": 0.35 },
     "static-vent": { "open": 0.3, "crackle": 1.2, "length": 0.8, "width": 0.07, "glow": 0.3, "arcs": 3, "arcHeight": 0.5, "arcSegments": 7, "flicker": 0.06, "color": [0.75, 0.85, 1], "shake": 0.15 },
     "ricochet-monolith": { "width": 0.45, "height": 1.8, "tilt": 0.04, "flare": 0.3, "bounces": 3, "reach": 6, "speed": 14, "trail": 0.25, "color": [0.7, 0.9, 1], "spark": 0.15 },
-    "magnetic-floor": { "size": 0.5, "height": 0.32, "ringWidth": 0.06, "pulses": 3, "pulseEvery": 0.45, "pulseRadius": 2, "pulseLife": 0.7, "sparks": 16, "sparkRadius": 2, "sparkTime": 1.0, "spiral": 0.6, "color": [0.95, 0.75, 0.4] }
+    "magnetic-floor": { "size": 0.5, "height": 0.32, "ringWidth": 0.06, "pulses": 3, "pulseEvery": 0.45, "pulseRadius": 2, "pulseLife": 0.7, "sparks": 16, "sparkRadius": 2, "sparkTime": 1.0, "spiral": 0.6, "color": [0.95, 0.75, 0.4] },
+    "gate-shear": { "energyDepth": 0.55, "energyGlow": 0.35, "arcs": 4, "crackle": 1.0, "color": [0.62, 0.55, 1], "shake": 0.35 },
+    "stride-vent": { "ventSize": 0.42, "lipStones": 7, "lipHeight": [0.05, 0.12], "glow": 0.25, "burstHeight": 2.2, "burst": 0.45, "flash": 0.25, "flashIntensity": 6, "color": [0.7, 0.6, 1], "shake": 0.2 },
+    "gravity-inversion-tile": { "runeSize": 0.7, "glow": 0.3, "flare": 0.35, "motes": 24, "rise": 3, "riseTime": 1.1, "pebbles": 5, "color": [0.75, 0.85, 1] }
   },
   "falseWall": {
     "_note": "Revealed false wall overlay (proposed). Sizes in squares.",
@@ -1482,6 +1485,7 @@
     "halves": { "sweep": "ring", "speedScale": 1.1, "ripple": 0.2 },
     "eclipse": { "sweep": "radiate", "speedScale": 0.9, "ripple": 0.25 },
     "highlight": { "sweep": "spots", "speedScale": 1.4, "ripple": 0.3, "spotRadius": 1 },
-    "place": { "sweep": "spots", "speedScale": 1.2, "ripple": 0.35, "spotRadius": 1.5 }
+    "place": { "sweep": "spots", "speedScale": 1.2, "ripple": 0.35, "spotRadius": 1.5 },
+    "gate-shear": { "sweep": "radiate", "speedScale": 0.7, "ripple": 0.1, "shudderSinking": true }
   }
 }

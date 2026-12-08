@@ -4,7 +4,13 @@ import map3dData from '../../data/map-3d.json'
 import type { BoardPiece } from '../../screens/BattleBoard'
 import type { Plan, Sq } from '../plan/layout'
 import { TerrainProps } from './props'
-import { TRICK_SPRINGS, trickResultSpecs, trickSpringPose, trickSpringTimeline } from './trickSprings'
+import {
+  gateShearTrench,
+  TRICK_SPRINGS,
+  trickResultSpecs,
+  trickSpringPose,
+  trickSpringTimeline,
+} from './trickSprings'
 import trickSpringsText from './trickSprings.ts?raw'
 import { TRICK_TILES, trickTileSpecs, type TrickTileSpec } from './trickTiles'
 
@@ -14,6 +20,9 @@ const crushCfg = map3dData.trickSprings['crushing-columns']
 const ventCfg = map3dData.trickSprings['static-vent']
 const monoCfg = map3dData.trickSprings['ricochet-monolith']
 const magCfg = map3dData.trickSprings['magnetic-floor']
+const shearCfg = map3dData.trickSprings['gate-shear']
+const strideVentCfg = map3dData.trickSprings['stride-vent']
+const gravityCfg = map3dData.trickSprings['gravity-inversion-tile']
 
 function makeTile(id: string, overrides: Partial<TrickTileSpec> = {}): TrickTileSpec {
   return {
@@ -406,6 +415,124 @@ describe('player visibility and GPU resource disposal', () => {
     const props = new TerrainProps(specs)
     const meshes = props.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
     expect(meshes).toHaveLength(7)
+
+    const matSpies = [...new Set(meshes.map((m) => m.material as THREE.Material))].map((m) =>
+      vi.spyOn(m, 'dispose'),
+    )
+    const geomSpies = [...new Set(meshes.map((m) => m.geometry))].map((g) => vi.spyOn(g, 'dispose'))
+
+    props.dispose()
+    expect(props.group.children).toHaveLength(0)
+    for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1)
+    for (const spy of geomSpies) expect(spy).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('gateShearTrench, stride-vent, and gravity-inversion-tile', () => {
+  it('finds an E-W row, a diagonal run, [] off-hole, and picks the longest run in gateShearTrench', () => {
+    const n = 10
+    const ewHoles = new Set(Array.from({ length: n }, (_, x) => `${x},4`))
+    expect(gateShearTrench({ x: 3, y: 4 }, ewHoles, n)).toEqual(
+      Array.from({ length: n }, (_, x) => ({ x, y: 4 })),
+    )
+
+    const diagHoles = new Set(Array.from({ length: 6 }, (_, i) => `${1 + i},${7 - i}`))
+    expect(gateShearTrench({ x: 3, y: 5 }, diagHoles, n)).toEqual(
+      Array.from({ length: 6 }, (_, i) => ({ x: 1 + i, y: 7 - i })),
+    )
+
+    expect(gateShearTrench({ x: 2, y: 2 }, ewHoles, n)).toEqual([])
+
+    const crossHoles = new Set([
+      ...Array.from({ length: 5 }, (_, dy) => `4,${2 + dy}`),
+      ...Array.from({ length: 8 }, (_, dx) => `${1 + dx},4`),
+    ])
+    const longest = gateShearTrench({ x: 4, y: 4 }, crossHoles, n)
+    expect(longest).toHaveLength(8)
+    expect(longest.every((s) => s.y === 4)).toBe(true)
+
+    const tieHoles = new Set(['4,3', '4,4', '4,5', '3,4', '5,4'])
+    const tie = gateShearTrench({ x: 4, y: 4 }, tieHoles, n)
+    expect(tie).toHaveLength(3)
+    expect(tie.every((s) => s.x === 4)).toBe(true)
+  })
+
+  it('builds gate-shear energy boxes with ctx and [] without ctx', () => {
+    const n = 10
+    const floorY = 0.5
+    const tile = makeTile('gate-shear', {
+      centre: [4 - n * 0.5 + 0.5, floorY + TRICK_TILES.lift, 3 - n * 0.5 + 0.5],
+    })
+    expect(trickResultSpecs(tile, 42)).toEqual([])
+
+    const holes = new Set(['2,3', '3,3', '4,3', '5,3', '6,3'])
+    const specs = trickResultSpecs(tile, 42, { holes, n })
+    expect(specs).toHaveLength(5)
+    for (const s of specs) {
+      expect(s.id).toBe('gate-shear')
+      expect(s.shape).toBe('box')
+      expect(s.material).toBe('stride')
+      expect(s.size).toEqual([0.9, 0.04, 0.9])
+      expect(s.glow).toBe(shearCfg.energyGlow)
+      expect(s.centre[1]).toBeCloseTo(floorY - shearCfg.energyDepth, 6)
+    }
+  })
+
+  it('builds deterministic non-empty results for stride-vent and gravity-inversion-tile', () => {
+    const floorY = 0.5
+    const ventTile = makeTile('stride-vent', { centre: [1.5, floorY + TRICK_TILES.lift, -2.5] })
+    const ventSpecs = trickResultSpecs(ventTile, 77)
+    expect(ventSpecs.length).toBe(2 + strideVentCfg.lipStones)
+    expect(ventSpecs).toEqual(trickResultSpecs(ventTile, 77))
+    const holeDisc = ventSpecs.find((s) => s.shape === 'disc' && s.size[0] === strideVentCfg.ventSize)
+    const strideDisc = ventSpecs.find((s) => s.shape === 'disc' && s.material === 'stride')
+    const stones = ventSpecs.filter((s) => s.material === 'basalt')
+    expect(holeDisc).toBeDefined()
+    expect(strideDisc?.glow).toBe(strideVentCfg.glow)
+    expect(stones).toHaveLength(strideVentCfg.lipStones)
+
+    const gravTile = makeTile('gravity-inversion-tile', { centre: [0.5, floorY + TRICK_TILES.lift, 0.5] })
+    const gravSpecs = trickResultSpecs(gravTile, 88)
+    expect(gravSpecs).toHaveLength(1)
+    expect(gravSpecs).toEqual(trickResultSpecs(gravTile, 88))
+    expect(gravSpecs[0].shape).toBe('ring')
+    expect(gravSpecs[0].segments).toBe(6)
+    expect(gravSpecs[0].material).toBe('rune')
+    expect(gravSpecs[0].size[0]).toBe(gravityCfg.runeSize)
+    expect(gravSpecs[0].glow).toBe(gravityCfg.glow)
+  })
+
+  it('has positive timelines, flares gravity-inversion-tile, and settles poses to {0, 0, 1}', () => {
+    for (const id of ['gate-shear', 'stride-vent', 'gravity-inversion-tile'] as const) {
+      const total = trickSpringTimeline(id)
+      expect(total).toBeGreaterThan(0)
+      expect(trickSpringPose(id, 'part', 0, total, [0, 0, 0])).toEqual({ dy: 0, dz: 0, scale: 1 })
+      expect(trickSpringPose(id, 'part', 0, total + 1, [0, 0, 0])).toEqual({ dy: 0, dz: 0, scale: 1 })
+    }
+
+    expect(
+      trickSpringPose('gravity-inversion-tile', 'rune', 0, gravityCfg.flare * 0.5, [0, 0.028, 0]).scale,
+    ).toBeCloseTo(1.12, 6)
+    expect(
+      trickSpringPose('gravity-inversion-tile', 'rune', 0, gravityCfg.flare, [0, 0.028, 0]),
+    ).toEqual({ dy: 0, dz: 0, scale: 1 })
+  })
+
+  it('builds TerrainProps meshes for gate-shear, stride-vent, and gravity-inversion-tile and disposes cleanly', () => {
+    const n = 10
+    const holes = new Set(['4,5', '5,5', '6,5'])
+    const shearTile = makeTile('gate-shear', { centre: [0.5, TRICK_TILES.lift, 0.5] })
+    const specs = [
+      ...trickResultSpecs(shearTile, 11, { holes, n }),
+      ...trickResultSpecs(makeTile('stride-vent'), 11),
+      ...trickResultSpecs(makeTile('gravity-inversion-tile'), 11),
+    ]
+    const expectedCount = 3 + (2 + strideVentCfg.lipStones) + 1
+    expect(specs).toHaveLength(expectedCount)
+
+    const props = new TerrainProps(specs)
+    const meshes = props.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    expect(meshes).toHaveLength(expectedCount)
 
     const matSpies = [...new Set(meshes.map((m) => m.material as THREE.Material))].map((m) =>
       vi.spyOn(m, 'dispose'),

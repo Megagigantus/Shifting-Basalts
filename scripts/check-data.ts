@@ -2384,8 +2384,11 @@ if (!extra.trickSprings || typeof extra.trickSprings !== 'object' || Array.isArr
     'static-vent': ['open', 'crackle', 'length', 'width', 'glow', 'arcs', 'arcHeight', 'arcSegments', 'flicker', 'color', 'shake'],
     'ricochet-monolith': ['width', 'height', 'tilt', 'flare', 'bounces', 'reach', 'speed', 'trail', 'color', 'spark'],
     'magnetic-floor': ['size', 'height', 'ringWidth', 'pulses', 'pulseEvery', 'pulseRadius', 'pulseLife', 'sparks', 'sparkRadius', 'sparkTime', 'spiral', 'color'],
+    'gate-shear': ['energyDepth', 'energyGlow', 'arcs', 'crackle', 'color', 'shake'],
+    'stride-vent': ['ventSize', 'lipStones', 'lipHeight', 'glow', 'burstHeight', 'burst', 'flash', 'flashIntensity', 'color', 'shake'],
+    'gravity-inversion-tile': ['runeSize', 'glow', 'flare', 'motes', 'rise', 'riseTime', 'pebbles', 'color'],
   }
-  const intKeys = new Set(['count', 'perRow', 'arcs', 'arcSegments', 'bounces', 'pulses', 'sparks'])
+  const intKeys = new Set(['count', 'perRow', 'arcs', 'arcSegments', 'bounces', 'pulses', 'sparks', 'lipStones', 'motes', 'pebbles'])
   for (const [id, rawCfg] of Object.entries(ts)) {
     if (id === '_note') continue
     const where = `map-3d.json trickSprings "${id}"`
@@ -2403,7 +2406,7 @@ if (!extra.trickSprings || typeof extra.trickSprings !== 'object' || Array.isArr
     for (const [k, v] of Object.entries(cfg)) {
       if (k === '_note') continue
       const field = `${where}.${k}`
-      if (id === 'shatter-step' && k === 'height') {
+      if ((id === 'shatter-step' && k === 'height') || (id === 'stride-vent' && k === 'lipHeight')) {
         checkRange(field, v)
         const r = v as number[]
         if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && r[0] < 0) {
@@ -3034,7 +3037,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     for (const [kind, rawEntry] of Object.entries(shifts)) {
       if (kind === '_note') continue
       const where = `map-3d.json shifts "${kind}"`
-      if (kind !== 'default' && !EFFECT_KINDS.includes(kind)) {
+      if (kind !== 'default' && kind !== 'gate-shear' && !EFFECT_KINDS.includes(kind)) {
         fail(`${where}: unknown shift kind`)
       }
       if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {

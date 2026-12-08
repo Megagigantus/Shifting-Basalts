@@ -39,7 +39,7 @@ import { recipeFor, shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
 import { standeeLayout, Standees } from './standees'
 import { surfaceHeightAt, TEMPLATES, Templates } from './templates'
 import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
-import { TRICK_SPRINGS, trickResultSpecs, trickSpringPose, trickSpringTimeline } from './trickSprings'
+import { gateShearTrench, TRICK_SPRINGS, trickResultSpecs, trickSpringPose, trickSpringTimeline } from './trickSprings'
 import { TrickFx } from './trickFx'
 import { TRICK_TILES, TrickTiles, trickTileSpecs, type TrickTileSpec } from './trickTiles'
 import { zoneLayout, Zones, ZONES } from './zones'
@@ -1687,8 +1687,24 @@ export class Stage {
       dm: this.trickDm,
       sprung: this.trickSprung,
     })
-    const key = JSON.stringify(specs)
-    const resultsKey = `${this.stone.seed}\0${key}`
+    const n = this.stone.plan.n
+    const half = n * 0.5
+    const holes = this.stone.holes
+    const tileSpecs = specs.filter((spec) => {
+      const cols = Math.max(1, Math.round(spec.footprint[0]))
+      const rows = Math.max(1, Math.round(spec.footprint[1]))
+      for (let fy = 0; fy < rows; fy++) {
+        for (let fx = 0; fx < cols; fx++) {
+          const gx = Math.floor(spec.centre[0] + half - cols * 0.5 + fx + 0.5)
+          const gy = Math.floor(spec.centre[2] + half - rows * 0.5 + fy + 0.5)
+          if (holes.has(`${gx},${gy}`)) return false
+        }
+      }
+      return true
+    })
+    const key = JSON.stringify(tileSpecs)
+    const holesKey = holes.size > 0 ? [...holes].sort().join(';') : ''
+    const resultsKey = `${this.stone.seed}\0${holesKey}\0${JSON.stringify(specs)}`
     const tilesChanged = key !== this.trickSpecsKey
     const resultsChanged = resultsKey !== this.trickResultsKey
     if (!tilesChanged && !resultsChanged) return false
@@ -1700,8 +1716,8 @@ export class Stage {
         this.trickTiles.dispose()
         this.trickTiles = null
       }
-      if (specs.length > 0) {
-        const trickTiles = new TrickTiles(specs, { onLoad: () => this.requestRender() })
+      if (tileSpecs.length > 0) {
+        const trickTiles = new TrickTiles(tileSpecs, { onLoad: () => this.requestRender() })
         this.trickTiles = trickTiles
         this.scene.add(trickTiles.group)
       }
@@ -1714,8 +1730,9 @@ export class Stage {
       if (sprungSpecs.length > 0) {
         const group = new THREE.Group()
         group.name = 'trick-results'
+        const ctx = { holes, n }
         for (const spec of sprungSpecs) {
-          const propSpecs = trickResultSpecs(spec, this.stone.seed)
+          const propSpecs = trickResultSpecs(spec, this.stone.seed, ctx)
           if (propSpecs.length === 0) continue
           const props = new TerrainProps(propSpecs)
           const parts: TrickResultPart[] = []
@@ -2252,6 +2269,84 @@ export class Stage {
           for (let i = 0; i < entries.length; i++) {
             const fxSeed = (this.stone.seed + this.trickFxSeedCounter++ * 1009 + i * 97) >>> 0
             fx.play('magnetic-floor', entries[i].tile, this.stone.plan, startSec, fxSeed)
+          }
+          this.trickFxAnimating = fx.update(this.clockSeconds)
+        },
+      })
+    } else if (id === 'gate-shear') {
+      const cfg = TRICK_SPRINGS['gate-shear']
+      events.push({
+        atSec: startSec,
+        fired: false,
+        fire: () => {
+          if (!this.stone) return
+          const { holes, plan } = this.stone
+          const n = plan.n
+          const half = n * 0.5
+          const fx = this.ensureTrickFx()
+          const dustPts: [number, number, number][] = []
+          for (let i = 0; i < entries.length; i++) {
+            const tile = entries[i].tile
+            const fxSeed = (this.stone.seed + this.trickFxSeedCounter++ * 1009 + i * 97) >>> 0
+            fx.play('gate-shear', tile, plan, startSec, fxSeed, holes)
+
+            const tileSquare = {
+              x: Math.floor(tile.centre[0] + half),
+              y: Math.floor(tile.centre[2] + half),
+            }
+            const trench = gateShearTrench(tileSquare, holes, n)
+            const floorY = tile.centre[1] - TRICK_TILES.lift
+            let perpX = 0.45
+            let perpZ = 0
+            if (trench.length >= 2) {
+              const dx = trench[1].x - trench[0].x
+              const dy = trench[1].y - trench[0].y
+              const len = Math.hypot(dx, dy) || 1
+              perpX = (-dy / len) * 0.45
+              perpZ = (dx / len) * 0.45
+            }
+            for (const sq of trench) {
+              const wx = sq.x - half + 0.5
+              const wz = sq.y - half + 0.5
+              dustPts.push([wx + perpX, floorY, wz + perpZ], [wx - perpX, floorY, wz - perpZ])
+            }
+          }
+          burstDust(dustPts, startSec)
+          this.startCameraShake(cfg.shake, false, cfg.shake, startSec)
+          this.trickFxAnimating = fx.update(this.clockSeconds)
+        },
+      })
+    } else if (id === 'stride-vent') {
+      const cfg = TRICK_SPRINGS['stride-vent']
+      events.push({
+        atSec: startSec,
+        fired: false,
+        fire: () => {
+          if (!this.stone) return
+          const fx = this.ensureTrickFx()
+          const pts: [number, number, number][] = []
+          for (let i = 0; i < entries.length; i++) {
+            const tile = entries[i].tile
+            const floorY = tile.centre[1] - TRICK_TILES.lift
+            pts.push([tile.centre[0], floorY, tile.centre[2]])
+            const fxSeed = (this.stone.seed + this.trickFxSeedCounter++ * 1009 + i * 97) >>> 0
+            fx.play('stride-vent', tile, this.stone.plan, startSec, fxSeed)
+          }
+          burstDust(pts, startSec)
+          this.startCameraShake(cfg.shake, false, cfg.shake, startSec)
+          this.trickFxAnimating = fx.update(this.clockSeconds)
+        },
+      })
+    } else if (id === 'gravity-inversion-tile') {
+      events.push({
+        atSec: startSec,
+        fired: false,
+        fire: () => {
+          if (!this.stone) return
+          const fx = this.ensureTrickFx()
+          for (let i = 0; i < entries.length; i++) {
+            const fxSeed = (this.stone.seed + this.trickFxSeedCounter++ * 1009 + i * 97) >>> 0
+            fx.play('gravity-inversion-tile', entries[i].tile, this.stone.plan, startSec, fxSeed)
           }
           this.trickFxAnimating = fx.update(this.clockSeconds)
         },

@@ -80,6 +80,39 @@ export interface MagneticFloorConfig {
   color: RgbColor
 }
 
+export interface GateShearConfig {
+  energyDepth: number
+  energyGlow: number
+  arcs: number
+  crackle: number
+  color: RgbColor
+  shake: number
+}
+
+export interface StrideVentConfig {
+  ventSize: number
+  lipStones: number
+  lipHeight: [number, number]
+  glow: number
+  burstHeight: number
+  burst: number
+  flash: number
+  flashIntensity: number
+  color: RgbColor
+  shake: number
+}
+
+export interface GravityInversionTileConfig {
+  runeSize: number
+  glow: number
+  flare: number
+  motes: number
+  rise: number
+  riseTime: number
+  pebbles: number
+  color: RgbColor
+}
+
 export interface TrickSpringsConfig {
   'snap-pillar': SnapPillarConfig
   'shatter-step': ShatterStepConfig
@@ -87,6 +120,9 @@ export interface TrickSpringsConfig {
   'static-vent': StaticVentConfig
   'ricochet-monolith': RicochetMonolithConfig
   'magnetic-floor': MagneticFloorConfig
+  'gate-shear': GateShearConfig
+  'stride-vent': StrideVentConfig
+  'gravity-inversion-tile': GravityInversionTileConfig
 }
 
 export interface TrickSpringPose {
@@ -109,6 +145,16 @@ const FISSURE_LIP_HEIGHT = 0.022
 const MONOLITH_PLINTH_HEIGHT = 0.08
 const LODESTONE_RING_LIFT = 0.028
 const LODESTONE_RING_GLOW = 0.25
+const VENT_HOLE_COLOR: RgbColor = [0.02, 0.025, 0.045]
+const VENT_HOLE_LIFT = 0.027
+const VENT_CORE_LIFT = 0.031
+const GRAVITY_RING_INNER_SHARE = 0.78
+const TRENCH_DIRS: readonly [number, number][] = [
+  [0, 1],
+  [1, 0],
+  [1, -1],
+  [1, 1],
+]
 
 function trickSeed(roomSeed: number, id: string, salt = 0): number {
   let h = (roomSeed ^ 0x811c9dc5) >>> 0
@@ -377,8 +423,157 @@ function buildMagneticFloor(tile: TrickTileSpec, floorY: number): PropSpec[] {
   ]
 }
 
+/**
+ * Find the longest straight 8-connected run of hole squares passing through `tileSquare`,
+ * checking N-S, E-W, NE-SW, NW-SE in order on ties. Returns `[]` if `tileSquare` is not a hole.
+ */
+export function gateShearTrench(
+  tileSquare: { x: number; y: number },
+  holes: ReadonlySet<string>,
+  n: number,
+): { x: number; y: number }[] {
+  const { x, y } = tileSquare
+  if (x < 0 || y < 0 || x >= n || y >= n || !holes.has(`${x},${y}`)) {
+    return []
+  }
+
+  let best: { x: number; y: number }[] = []
+  for (const [dx, dy] of TRENCH_DIRS) {
+    const before: { x: number; y: number }[] = []
+    for (let step = 1; ; step++) {
+      const nx = x - dx * step
+      const ny = y - dy * step
+      if (nx < 0 || ny < 0 || nx >= n || ny >= n || !holes.has(`${nx},${ny}`)) break
+      before.push({ x: nx, y: ny })
+    }
+    before.reverse()
+    const run: { x: number; y: number }[] = [...before, { x, y }]
+    for (let step = 1; ; step++) {
+      const nx = x + dx * step
+      const ny = y + dy * step
+      if (nx < 0 || ny < 0 || nx >= n || ny >= n || !holes.has(`${nx},${ny}`)) break
+      run.push({ x: nx, y: ny })
+    }
+    if (run.length > best.length) {
+      best = run
+    }
+  }
+  return best
+}
+
+function buildGateShear(
+  tile: TrickTileSpec,
+  floorY: number,
+  ctx?: { holes: ReadonlySet<string>; n: number },
+): PropSpec[] {
+  if (!ctx) return []
+  const half = ctx.n * 0.5
+  const tileSquare = {
+    x: Math.floor(tile.centre[0] + half),
+    y: Math.floor(tile.centre[2] + half),
+  }
+  const trench = gateShearTrench(tileSquare, ctx.holes, ctx.n)
+  if (trench.length === 0) return []
+
+  const cfg = TRICK_SPRINGS['gate-shear']
+  const y = floorY - cfg.energyDepth
+  return trench.map(({ x, y: gy }) => ({
+    id: 'gate-shear',
+    part: 'energy',
+    shape: 'box',
+    centre: [x - half + 0.5, y, gy - half + 0.5],
+    size: [0.9, 0.04, 0.9],
+    rotation: [0, 0, 0],
+    material: 'stride',
+    glow: cfg.energyGlow,
+    color: cfg.color,
+    square: [x, gy],
+  }))
+}
+
+function buildStrideVent(tile: TrickTileSpec, seed: number, floorY: number): PropSpec[] {
+  const cfg = TRICK_SPRINGS['stride-vent']
+  const rnd = seeded(trickSeed(seed, tile.key))
+  const square: [number, number] = [Math.round(tile.centre[0]), Math.round(tile.centre[2])]
+  const cx = tile.centre[0]
+  const cz = tile.centre[2]
+  const coreSize = cfg.ventSize * 0.65
+
+  const out: PropSpec[] = [
+    {
+      id: 'stride-vent',
+      part: 'hole',
+      shape: 'disc',
+      centre: [cx, floorY + VENT_HOLE_LIFT, cz],
+      size: [cfg.ventSize, 0, cfg.ventSize],
+      rotation: [0, 0, 0],
+      material: 'opening',
+      color: VENT_HOLE_COLOR,
+      square,
+    },
+    {
+      id: 'stride-vent',
+      part: 'core',
+      shape: 'disc',
+      centre: [cx, floorY + VENT_CORE_LIFT, cz],
+      size: [coreSize, 0, coreSize],
+      rotation: [0, 0, 0],
+      material: 'stride',
+      glow: cfg.glow,
+      color: cfg.color,
+      square,
+    },
+  ]
+
+  const count = Math.max(0, Math.floor(cfg.lipStones))
+  const baseAngle = rnd() * Math.PI * 2
+  for (let i = 0; i < count; i++) {
+    const angle = baseAngle + (i / Math.max(1, count)) * Math.PI * 2 + (rnd() - 0.5) * 0.25
+    const diam = 0.07 + rnd() * 0.045
+    const h = cfg.lipHeight[0] + rnd() * (cfg.lipHeight[1] - cfg.lipHeight[0])
+    const dist = cfg.ventSize * 0.5 + diam * 0.35 + rnd() * 0.03
+    out.push({
+      id: 'stride-vent',
+      part: 'lip',
+      shape: 'hexPrism',
+      centre: [cx + Math.cos(angle) * dist, floorY + h * 0.5, cz + Math.sin(angle) * dist],
+      size: [diam, h, diam],
+      rotation: tiltedRotation(rnd, 0.22),
+      material: 'basalt',
+      square,
+    })
+  }
+
+  return out
+}
+
+function buildGravityInversionTile(tile: TrickTileSpec, floorY: number): PropSpec[] {
+  const cfg = TRICK_SPRINGS['gravity-inversion-tile']
+  const square: [number, number] = [Math.round(tile.centre[0]), Math.round(tile.centre[2])]
+  const outerR = cfg.runeSize * 0.5
+  return [
+    {
+      id: 'gravity-inversion-tile',
+      part: 'rune',
+      shape: 'ring',
+      segments: 6,
+      centre: [tile.centre[0], floorY + LODESTONE_RING_LIFT, tile.centre[2]],
+      size: [cfg.runeSize, 0, cfg.runeSize],
+      rotation: [0, 0, 0],
+      material: 'rune',
+      innerRadius: outerR * GRAVITY_RING_INNER_SHARE,
+      glow: cfg.glow,
+      square,
+    },
+  ]
+}
+
 /** Build the deterministic lasting stone result PropSpecs for a sprung trick tile (empty for unknown ids). */
-export function trickResultSpecs(tile: TrickTileSpec, seed: number): PropSpec[] {
+export function trickResultSpecs(
+  tile: TrickTileSpec,
+  seed: number,
+  ctx?: { holes: ReadonlySet<string>; n: number },
+): PropSpec[] {
   const floorY = tile.centre[1] - TRICK_TILES.lift
   switch (tile.id) {
     case 'snap-pillar':
@@ -393,6 +588,12 @@ export function trickResultSpecs(tile: TrickTileSpec, seed: number): PropSpec[] 
       return buildRicochetMonolith(tile, seed, floorY)
     case 'magnetic-floor':
       return buildMagneticFloor(tile, floorY)
+    case 'gate-shear':
+      return buildGateShear(tile, floorY, ctx)
+    case 'stride-vent':
+      return buildStrideVent(tile, seed, floorY)
+    case 'gravity-inversion-tile':
+      return buildGravityInversionTile(tile, floorY)
     default:
       return []
   }
@@ -425,6 +626,16 @@ export function trickSpringTimeline(id: string): number {
       const cfg = TRICK_SPRINGS['magnetic-floor']
       const pulseEnd = cfg.pulses > 0 ? (cfg.pulses - 1) * cfg.pulseEvery + cfg.pulseLife : 0
       return Math.max(pulseEnd, cfg.sparkTime)
+    }
+    case 'gate-shear':
+      return TRICK_SPRINGS['gate-shear'].crackle
+    case 'stride-vent': {
+      const cfg = TRICK_SPRINGS['stride-vent']
+      return Math.max(cfg.burst, cfg.flash)
+    }
+    case 'gravity-inversion-tile': {
+      const cfg = TRICK_SPRINGS['gravity-inversion-tile']
+      return Math.max(cfg.flare, cfg.riseTime)
     }
     default:
       return 0
@@ -520,6 +731,24 @@ export function trickSpringPose(
         }
       }
       return { dy: 0, dz: 0, scale: 1 }
+    }
+    case 'gate-shear':
+      return { dy: 0, dz: 0, scale: 1 }
+    case 'stride-vent': {
+      const openDur = Math.min(0.12, total * 0.5)
+      if (t <= 0) return { dy: 0, dz: 0, scale: 0 }
+      if (openDur > 0 && t < openDur) {
+        return { dy: 0, dz: 0, scale: inOut(t / openDur) }
+      }
+      return { dy: 0, dz: 0, scale: 1 }
+    }
+    case 'gravity-inversion-tile': {
+      const cfg = TRICK_SPRINGS['gravity-inversion-tile']
+      if (cfg.flare <= 0 || t <= 0 || t >= cfg.flare) {
+        return { dy: 0, dz: 0, scale: 1 }
+      }
+      const k = t / cfg.flare
+      return { dy: 0, dz: 0, scale: 1 + 0.12 * Math.sin(Math.PI * k) }
     }
     default:
       return { dy: 0, dz: 0, scale: 1 }

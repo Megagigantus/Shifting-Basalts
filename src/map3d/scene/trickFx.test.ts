@@ -10,6 +10,9 @@ import { TRICK_TILES, type TrickTileSpec } from './trickTiles'
 const ventCfg = map3dData.trickSprings['static-vent']
 const monoCfg = map3dData.trickSprings['ricochet-monolith']
 const magCfg = map3dData.trickSprings['magnetic-floor']
+const shearCfg = map3dData.trickSprings['gate-shear']
+const strideVentCfg = map3dData.trickSprings['stride-vent']
+const gravityCfg = map3dData.trickSprings['gravity-inversion-tile']
 
 function makeWallRingPlan(n = 10): Plan {
   const sq: Sq[] = []
@@ -210,6 +213,40 @@ describe('TrickFx controller', () => {
     expect(fx.group.children).toHaveLength(0)
 
     expect(() => fx.dispose()).not.toThrow()
+    expect(() => fx.dispose()).not.toThrow()
+  })
+
+  it('builds, updates, and finishes gate-shear, stride-vent, and gravity-inversion-tile effects without a DOM', () => {
+    const plan = makeFlatPlan(10)
+    const holes = new Set(['4,5', '5,5', '6,5'])
+    const fx = new TrickFx()
+
+    fx.play('gate-shear', makeTile('gate-shear'), plan, 1, 101, holes)
+    fx.play('stride-vent', makeTile('stride-vent'), plan, 1, 202)
+    fx.play('gravity-inversion-tile', makeTile('gravity-inversion-tile'), plan, 1, 303)
+
+    expect(fx.group.children.length).toBe(3)
+    expect(fx.update(1.1)).toBe(true)
+
+    fx.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+        expect(obj.userData.noGBuffer).toBe(true)
+        expect(obj.renderOrder).toBe(6)
+        const mat = obj.material as THREE.Material
+        expect(mat.transparent).toBe(true)
+        expect(mat.depthWrite).toBe(false)
+      }
+    })
+
+    const maxEnd = 1 + Math.max(
+      shearCfg.crackle,
+      strideVentCfg.burst,
+      strideVentCfg.flash,
+      gravityCfg.riseTime,
+    )
+    expect(fx.update(maxEnd + 0.1)).toBe(false)
+    expect(fx.group.children).toHaveLength(0)
+
     expect(() => fx.dispose()).not.toThrow()
   })
 })

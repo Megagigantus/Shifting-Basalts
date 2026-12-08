@@ -1,12 +1,19 @@
-// Transient 3D light effects for energy room tricks (lightning arcs, bouncing bolt, pulse rings, sparks).
+// Transient 3D light effects for energy room tricks (lightning arcs, bouncing bolt, pulse rings, sparks, bursts).
 import * as THREE from 'three'
+import map3dData from '../../data/map-3d.json'
 import type { Plan } from '../plan/layout'
 import { seeded } from '../plan/seeded'
 import { surfaceHeightAt } from './templates'
-import { staticVentAxis, TRICK_SPRINGS } from './trickSprings'
+import { gateShearTrench, staticVentAxis, TRICK_SPRINGS } from './trickSprings'
 import { TRICK_TILES, type RgbColor, type TrickTileSpec } from './trickTiles'
 
-export type TrickFxKind = 'static-vent' | 'ricochet-monolith' | 'magnetic-floor'
+export type TrickFxKind =
+  | 'static-vent'
+  | 'ricochet-monolith'
+  | 'magnetic-floor'
+  | 'gate-shear'
+  | 'stride-vent'
+  | 'gravity-inversion-tile'
 
 export interface TrickFxBounce {
   atSec: number
@@ -22,6 +29,10 @@ const BOUNCE_SPARK_RADIUS = 0.11
 const MAGNETIC_SPARK_RADIUS = 0.045
 const PULSE_RING_INNER = 0.86
 const PULSE_RING_SEGMENTS = 36
+const GATE_SHEAR_ARC_SEGMENTS = 7
+const GATE_SHEAR_FLICKER_SEC = 0.06
+const GRAVITY_MOTE_RADIUS = 0.028
+const STONE_COLOR = map3dData.propMaterials.stone as RgbColor
 
 function srgbColor(rgb: RgbColor): THREE.Color {
   return new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace)
@@ -201,10 +212,11 @@ interface ActiveEffect {
   root: THREE.Group
   geometries: THREE.BufferGeometry[]
   materials: THREE.Material[]
+  lights?: THREE.PointLight[]
   update: (nowSec: number) => boolean
 }
 
-/** Transient additive overlay effects for Static Vent, Ricochet Monolith, and Magnetic Floor springs. */
+/** Transient additive overlay effects for room trick springs. */
 export class TrickFx {
   readonly group = new THREE.Group()
   private effects: ActiveEffect[] = []
@@ -221,6 +233,7 @@ export class TrickFx {
     plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
     startSec: number,
     seed: number,
+    holes?: ReadonlySet<string>,
   ): TrickFxBounce[] {
     if (this.disposed) return []
 
@@ -232,6 +245,15 @@ export class TrickFx {
         return this.spawnRicochetMonolith(tile, plan, startSec, seed)
       case 'magnetic-floor':
         this.spawnMagneticFloor(tile, startSec, seed)
+        return []
+      case 'gate-shear':
+        this.spawnGateShear(tile, plan, startSec, seed, holes)
+        return []
+      case 'stride-vent':
+        this.spawnStrideVent(tile, startSec)
+        return []
+      case 'gravity-inversion-tile':
+        this.spawnGravityInversionTile(tile, startSec, seed)
         return []
     }
   }
@@ -272,6 +294,9 @@ export class TrickFx {
     eff.root.clear()
     for (const g of eff.geometries) g.dispose()
     for (const m of eff.materials) m.dispose()
+    if (eff.lights) {
+      for (const l of eff.lights) l.dispose()
+    }
   }
 
   private spawnStaticVent(tile: TrickTileSpec, startSec: number, seed: number): void {
@@ -687,6 +712,366 @@ export class TrickFx {
         for (const m of sparkMeshes) {
           m.visible = false
         }
+      }
+
+      return true
+    }
+
+    this.group.add(root)
+    const eff: ActiveEffect = {
+      startSec,
+      endSec: startSec + duration,
+      root,
+      geometries,
+      materials,
+      update,
+    }
+    this.effects.push(eff)
+    update(startSec)
+  }
+
+  private spawnGateShear(
+    tile: TrickTileSpec,
+    plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
+    startSec: number,
+    seed: number,
+    holes?: ReadonlySet<string>,
+  ): void {
+    const cfg = TRICK_SPRINGS['gate-shear']
+    const root = new THREE.Group()
+    const geometries: THREE.BufferGeometry[] = []
+    const materials: THREE.Material[] = []
+
+    const n = plan.n
+    const half = n * 0.5
+    const tileSquare = {
+      x: Math.floor(tile.centre[0] + half),
+      y: Math.floor(tile.centre[2] + half),
+    }
+    const trench = holes ? gateShearTrench(tileSquare, holes, n) : []
+    const squares = trench.length > 0 ? trench : [tileSquare]
+    const floorY = tile.centre[1] - TRICK_TILES.lift
+    const arcCount = Math.max(0, Math.floor(cfg.arcs))
+    const segCount = GATE_SHEAR_ARC_SEGMENTS
+
+    const mat = new THREE.LineBasicMaterial({
+      color: srgbColor(cfg.color).multiplyScalar(1.45),
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+    })
+    materials.push(mat)
+
+    const arcs: { pos: Float32Array; attr: THREE.BufferAttribute }[] = []
+    for (let i = 0; i < arcCount; i++) {
+      const pos = new Float32Array(segCount * 3)
+      const attr = new THREE.BufferAttribute(pos, 3)
+      attr.setUsage(THREE.DynamicDrawUsage)
+      const geom = new THREE.BufferGeometry()
+      geom.setAttribute('position', attr)
+      const line = new THREE.Line(geom, mat)
+      markOverlay(line)
+      root.add(line)
+      geometries.push(geom)
+      arcs.push({ pos, attr })
+    }
+
+    let lastSlot = -1
+    const duration = Math.max(0, cfg.crackle)
+    const fadeWindow = Math.min(FADE_TAIL_SEC, duration)
+
+    const update = (nowSec: number): boolean => {
+      const age = nowSec - startSec
+      if (age < 0) {
+        root.visible = false
+        return true
+      }
+      if (age >= duration || arcCount === 0 || squares.length === 0) {
+        return false
+      }
+      root.visible = true
+
+      const fade = fadeWindow > 0 ? Math.min(1, Math.max(0, (duration - age) / fadeWindow)) : 1
+      mat.opacity = fade
+
+      const slot = Math.floor(age / GATE_SHEAR_FLICKER_SEC)
+      if (slot !== lastSlot) {
+        lastSlot = slot
+        const slotRnd = seeded((seed ^ Math.imul(slot + 1, 0x9e3779b1)) >>> 0)
+        for (const arc of arcs) {
+          const idxA = Math.floor(slotRnd() * squares.length)
+          const stepOffset = squares.length > 1 ? Math.floor(slotRnd() * 5) - 2 : 0
+          const idxB = Math.min(squares.length - 1, Math.max(0, idxA + stepOffset))
+          const sqA = squares[idxA]
+          const sqB = squares[idxB]
+          const from: [number, number, number] = [
+            sqA.x - half + 0.5 + (slotRnd() - 0.5) * 0.7,
+            floorY - cfg.energyDepth * (0.2 + slotRnd() * 0.7),
+            sqA.y - half + 0.5 + (slotRnd() - 0.5) * 0.7,
+          ]
+          const to: [number, number, number] = [
+            sqB.x - half + 0.5 + (slotRnd() - 0.5) * 0.7,
+            floorY - cfg.energyDepth * (0.1 + slotRnd() * 0.8),
+            sqB.y - half + 0.5 + (slotRnd() - 0.5) * 0.7,
+          ]
+          const pts = lightningArc(slotRnd, from, to, segCount, 0.12)
+          for (let k = 0; k < segCount; k++) {
+            arc.pos[k * 3] = pts[k][0]
+            arc.pos[k * 3 + 1] = pts[k][1]
+            arc.pos[k * 3 + 2] = pts[k][2]
+          }
+          arc.attr.needsUpdate = true
+        }
+      }
+
+      return true
+    }
+
+    this.group.add(root)
+    const eff: ActiveEffect = {
+      startSec,
+      endSec: startSec + duration,
+      root,
+      geometries,
+      materials,
+      update,
+    }
+    this.effects.push(eff)
+    update(startSec)
+  }
+
+  private spawnStrideVent(tile: TrickTileSpec, startSec: number): void {
+    const cfg = TRICK_SPRINGS['stride-vent']
+    const root = new THREE.Group()
+    const geometries: THREE.BufferGeometry[] = []
+    const materials: THREE.Material[] = []
+    const lights: THREE.PointLight[] = []
+
+    const floorY = tile.centre[1] - TRICK_TILES.lift
+    const cx = tile.centre[0]
+    const cz = tile.centre[2]
+
+    const colGeom = new THREE.CylinderGeometry(cfg.ventSize * 0.36, cfg.ventSize * 0.48, 1, 16, 1, true)
+    colGeom.translate(0, 0.5, 0)
+    const colMat = new THREE.MeshBasicMaterial({
+      color: srgbColor(cfg.color).multiplyScalar(1.8),
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    })
+    geometries.push(colGeom)
+    materials.push(colMat)
+
+    const colMesh = new THREE.Mesh(colGeom, colMat)
+    colMesh.position.set(cx, floorY + 0.03, cz)
+    colMesh.visible = false
+    markOverlay(colMesh)
+    root.add(colMesh)
+
+    const flashGeom = new THREE.SphereGeometry(cfg.ventSize * 0.7, 12, 8)
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(2.5, 2.5, 2.5),
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+    })
+    geometries.push(flashGeom)
+    materials.push(flashMat)
+
+    const flashMesh = new THREE.Mesh(flashGeom, flashMat)
+    flashMesh.position.set(cx, floorY + 0.2, cz)
+    flashMesh.visible = false
+    markOverlay(flashMesh)
+    root.add(flashMesh)
+
+    const flashLight = new THREE.PointLight(0xffffff, cfg.flashIntensity, 6, 1.5)
+    flashLight.castShadow = false
+    flashLight.position.set(cx, floorY + 0.35, cz)
+    lights.push(flashLight)
+    root.add(flashLight)
+
+    const duration = Math.max(0, cfg.burst, cfg.flash)
+
+    const update = (nowSec: number): boolean => {
+      const age = nowSec - startSec
+      if (age < 0) {
+        root.visible = false
+        flashLight.intensity = 0
+        return true
+      }
+      if (age >= duration) {
+        return false
+      }
+      root.visible = true
+
+      if (cfg.burst > 0 && age < cfg.burst) {
+        const k = age / cfg.burst
+        const h = cfg.burstHeight * Math.min(1, k * 3.5)
+        const w = 1 + 0.35 * k
+        colMesh.visible = true
+        colMesh.scale.set(w, Math.max(0.05, h), w)
+        colMat.opacity = 0.9 * (1 - k) * (1 - k)
+      } else {
+        colMesh.visible = false
+      }
+
+      if (cfg.flash > 0 && age < cfg.flash) {
+        const fk = age / cfg.flash
+        const fade = (1 - fk) * (1 - fk)
+        const fScale = 0.7 + 1.6 * Math.sin(Math.min(1, fk * 2) * Math.PI * 0.5)
+        flashLight.intensity = cfg.flashIntensity * fade
+        flashMesh.visible = true
+        flashMesh.scale.set(fScale, fScale, fScale)
+        flashMat.opacity = fade
+      } else {
+        flashMesh.visible = false
+        flashLight.intensity = 0
+      }
+
+      return true
+    }
+
+    this.group.add(root)
+    const eff: ActiveEffect = {
+      startSec,
+      endSec: startSec + duration,
+      root,
+      geometries,
+      materials,
+      lights,
+      update,
+    }
+    this.effects.push(eff)
+    update(startSec)
+  }
+
+  private spawnGravityInversionTile(tile: TrickTileSpec, startSec: number, seed: number): void {
+    const cfg = TRICK_SPRINGS['gravity-inversion-tile']
+    const root = new THREE.Group()
+    const geometries: THREE.BufferGeometry[] = []
+    const materials: THREE.Material[] = []
+
+    const rnd = seeded((seed ^ 0x6c8e9cf5) >>> 0)
+    const floorY = tile.centre[1] - TRICK_TILES.lift
+    const cx = tile.centre[0]
+    const cz = tile.centre[2]
+    const spreadR = cfg.runeSize * 0.45
+
+    const moteCount = Math.max(0, Math.floor(cfg.motes))
+    const moteGeom = new THREE.OctahedronGeometry(GRAVITY_MOTE_RADIUS, 0)
+    const moteMat = new THREE.MeshBasicMaterial({
+      color: srgbColor(cfg.color).multiplyScalar(1.6),
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+    })
+    geometries.push(moteGeom)
+    materials.push(moteMat)
+
+    interface RisingItem {
+      mesh: THREE.Mesh
+      ox: number
+      oz: number
+      speedScale: number
+      phase: number
+      spinX: number
+      spinY: number
+    }
+
+    const motes: RisingItem[] = []
+    for (let i = 0; i < moteCount; i++) {
+      const a = rnd() * Math.PI * 2
+      const r = Math.sqrt(rnd()) * spreadR
+      const mesh = new THREE.Mesh(moteGeom, moteMat)
+      mesh.visible = false
+      markOverlay(mesh)
+      root.add(mesh)
+      motes.push({
+        mesh,
+        ox: Math.cos(a) * r,
+        oz: Math.sin(a) * r,
+        speedScale: 0.8 + rnd() * 0.4,
+        phase: rnd() * 0.14,
+        spinX: 0,
+        spinY: 0,
+      })
+    }
+
+    const pebbleCount = Math.max(0, Math.floor(cfg.pebbles))
+    const pebbleGeom = new THREE.CylinderGeometry(0.5, 0.5, 1, 6)
+    const pebbleMat = new THREE.MeshStandardMaterial({
+      color: srgbColor(STONE_COLOR),
+      roughness: 0.85,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+    })
+    geometries.push(pebbleGeom)
+    materials.push(pebbleMat)
+
+    const pebbles: RisingItem[] = []
+    for (let i = 0; i < pebbleCount; i++) {
+      const a = (i / Math.max(1, pebbleCount)) * Math.PI * 2 + (rnd() - 0.5) * 0.6
+      const r = (0.25 + rnd() * 0.65) * cfg.runeSize * 0.38
+      const d = 0.05 + rnd() * 0.035
+      const h = d * (0.65 + rnd() * 0.35)
+      const mesh = new THREE.Mesh(pebbleGeom, pebbleMat)
+      mesh.scale.set(d, h, d)
+      mesh.rotation.set((rnd() - 0.5) * 0.8, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.8)
+      mesh.visible = false
+      markOverlay(mesh)
+      root.add(mesh)
+      pebbles.push({
+        mesh,
+        ox: Math.cos(a) * r,
+        oz: Math.sin(a) * r,
+        speedScale: 0.82 + rnd() * 0.32,
+        phase: rnd() * 0.1,
+        spinX: (rnd() - 0.5) * 2.4,
+        spinY: (rnd() - 0.5) * 3.0,
+      })
+    }
+
+    const duration = Math.max(0, cfg.riseTime)
+
+    const update = (nowSec: number): boolean => {
+      const age = nowSec - startSec
+      if (age < 0) {
+        root.visible = false
+        return true
+      }
+      if (age >= duration || (moteCount === 0 && pebbleCount === 0)) {
+        return false
+      }
+      root.visible = true
+
+      const u = duration > 0 ? Math.min(1, age / duration) : 1
+      const fade = u < 0.1 ? u / 0.1 : u > 0.65 ? Math.max(0, 1 - (u - 0.65) / 0.35) : 1
+      moteMat.opacity = fade
+      pebbleMat.opacity = fade
+
+      for (const m of motes) {
+        const um = Math.max(0, (u - m.phase) / Math.max(1e-4, 1 - m.phase))
+        m.mesh.visible = um > 0
+        m.mesh.position.set(cx + m.ox, floorY + 0.04 + cfg.rise * m.speedScale * (um * um), cz + m.oz)
+      }
+
+      for (const p of pebbles) {
+        const up = Math.max(0, (u - p.phase) / Math.max(1e-4, 1 - p.phase))
+        p.mesh.visible = up > 0
+        p.mesh.position.set(cx + p.ox, floorY + 0.04 + cfg.rise * p.speedScale * (up * up), cz + p.oz)
+        p.mesh.rotation.x += p.spinX * 0.016
+        p.mesh.rotation.y += p.spinY * 0.016
       }
 
       return true
