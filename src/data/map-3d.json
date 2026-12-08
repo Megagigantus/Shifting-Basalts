@@ -398,8 +398,8 @@
       "profile": "causeway",
       "raise": 0.3,
       "limit": 0.32,
-      "parapetWidth": 0.18,
-      "parapetHeight": 0.7,
+      "parapetWidth": 0.26,
+      "parapetHeight": 0.9,
       "postSize": 0.3,
       "postHeight": 1.3
     }
@@ -603,10 +603,10 @@
       },
       "bright-rune-light": {
         "keyIntensity": 2.2,
-        "hemiIntensity": 2,
+        "hemiIntensity": 3.4,
         "shaftCount": 3,
         "shaftStrength": 1.2,
-        "runeGlow": 3
+        "runeGlow": 2
       },
       "flickering": {
         "flicker": {
