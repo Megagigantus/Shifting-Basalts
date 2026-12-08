@@ -14,6 +14,7 @@ import type { BoardPiece } from '../../screens/BattleBoard'
 import { buildStone, type Stone } from '../plan/build'
 import type { Plan } from '../plan/layout'
 import { CAMERA_CONFIG, cameraPose, clampPan, clampZoom, normalizeTurn, type CameraMode } from './cameraRig'
+import { ColumnRide } from './columnRide'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
 import { Dust, DUST_CONFIG } from './dust'
@@ -447,6 +448,7 @@ export class Stage {
   private isBoss = false
   private field: ColumnField | null = null
   private fieldAnimating = false
+  private readonly columnRide = new ColumnRide()
   private readonly dust: Dust
   private dustAnimating = false
   private cameraShake: CameraShake | null = null
@@ -657,6 +659,7 @@ export class Stage {
       this.rebuildField(this.stone, tier.detail)
       this.fieldAnimating = false
       this.tokens?.setGroundOffsets(EMPTY_OFFSETS)
+      this.columnRide.reset()
     }
 
     this.requestRender()
@@ -665,6 +668,8 @@ export class Stage {
   /** Build and display a room's stone field from its public RoomLook, optionally animating from the current room. */
   setRoom(look: RoomLook, opts?: { animate?: boolean; shift?: ShiftMotionParams }): void {
     if (this.disposed) return
+    this.columnRide.reset()
+    this.columnRide.clear()
 
     const oldStone = this.stone
     const oldField = this.field
@@ -773,7 +778,7 @@ export class Stage {
       this.zones?.setOpacity(1)
     }
     this.applyTokens(true)
-    this.applyTrickTiles()
+    this.applyTrickTiles(true)
     this.applyTemplates()
     this.stairFillPos = stairFillLayout(stone.plan)
 
@@ -832,6 +837,7 @@ export class Stage {
     this.startCameraShake(waveDur, false)
     if (field.busy) {
       this.syncTokenGroundOffsets()
+      this.syncColumnRide()
     }
     this.requestRender()
   }
@@ -1447,6 +1453,7 @@ export class Stage {
       this.props.dispose()
       this.props = null
     }
+    this.columnRide.clear()
     if (this.shafts) {
       this.scene.remove(this.shafts.group)
       this.shafts.dispose()
@@ -1571,14 +1578,19 @@ export class Stage {
       this.props.dispose()
       this.props = null
     }
+    this.columnRide.clear('props')
     this.propsAnimating = false
     this.propsReducedApplied = false
     const specs = [...propLayout(stone.plan, look, stone.seed), ...flavorLayout(stone.plan, look, stone.seed)]
     if (specs.length === 0) return
     const props = new TerrainProps(specs)
+    this.wrapAndTrack(props.group, 'props', stone.cells)
     this.props = props
     this.scene.add(props.group)
     this.updateProps()
+    if (this.field?.busy) {
+      this.syncColumnRide()
+    }
   }
 
   private rebuildFalseWall(plan: Stone['plan'], square: { x: number; y: number } | null): void {
@@ -1641,8 +1653,10 @@ export class Stage {
     this.tokens.setLift(this.dragPreview ? this.dragPreview.key : null, this.dragPreview ? PICKING.liftHeight : 0)
     if (this.field?.busy) {
       this.syncTokenGroundOffsets()
+      this.syncColumnRide()
     } else {
       this.tokens.setGroundOffsets(EMPTY_OFFSETS)
+      this.columnRide.reset()
     }
     this.tokensAnimating = this.tokens.update(this.clockSeconds)
     this.syncSelectionOverlay()
@@ -1658,6 +1672,69 @@ export class Stage {
       this.tokenGroundOffsets.set(key, curTop - finalTop)
     }
     this.tokens.setGroundOffsets(this.tokenGroundOffsets)
+  }
+
+  private syncColumnRide(): void {
+    const field = this.field
+    const stone = this.stone
+    if (!field || !stone) return
+    this.columnRide.apply((i) => field.topAt(i) - (stone.tops[i] ?? 0))
+  }
+
+  private childAnchorXZ(child: THREE.Object3D): [number, number] {
+    if (child instanceof THREE.Mesh && child.position.x === 0 && child.position.z === 0) {
+      const geom = child.geometry
+      if (!geom.boundingBox) geom.computeBoundingBox()
+      if (geom.boundingBox && !geom.boundingBox.isEmpty()) {
+        return [
+          (geom.boundingBox.min.x + geom.boundingBox.max.x) * 0.5,
+          (geom.boundingBox.min.z + geom.boundingBox.max.z) * 0.5,
+        ]
+      }
+    }
+    return [child.position.x, child.position.z]
+  }
+
+  private wrapAndTrack(group: THREE.Group, source: string, cells: Stone['cells']): void {
+    const children = [...group.children]
+    const items: { object: THREE.Object3D; cellIdx: number }[] = []
+    for (const child of children) {
+      const [x, z] = this.childAnchorXZ(child)
+      const cellIdx = nearestCellIndex(cells, x, z)
+      const wrapper = new THREE.Group()
+      wrapper.add(child)
+      group.add(wrapper)
+      items.push({ object: wrapper, cellIdx })
+    }
+    this.columnRide.track(source, items)
+  }
+
+  private trackTrickTiles(cells: Stone['cells']): void {
+    if (!this.trickTiles) {
+      this.columnRide.clear('tiles')
+      return
+    }
+    const items: { object: THREE.Object3D; cellIdx: number }[] = []
+    for (const wrapper of this.trickTiles.group.children) {
+      const target = wrapper.children[0] ?? wrapper
+      const [x, z] = this.childAnchorXZ(target)
+      items.push({ object: wrapper, cellIdx: nearestCellIndex(cells, x, z) })
+    }
+    this.columnRide.track('tiles', items)
+  }
+
+  private trackTrickResults(cells: Stone['cells']): void {
+    if (this.trickResults.length === 0) {
+      this.columnRide.clear('results')
+      return
+    }
+    this.columnRide.track(
+      'results',
+      this.trickResults.map((entry) => ({
+        object: entry.props.group,
+        cellIdx: nearestCellIndex(cells, entry.tile.centre[0], entry.tile.centre[2]),
+      })),
+    )
   }
 
   private ensureTrickFx(): TrickFx {
@@ -1679,6 +1756,7 @@ export class Stage {
 
   private disposeTrickResults(): void {
     this.disposeTrickFx()
+    this.columnRide.clear('results')
     for (const entry of this.trickResults) {
       entry.props.dispose()
     }
@@ -1690,7 +1768,7 @@ export class Stage {
     }
   }
 
-  private applyTrickTiles(): boolean {
+  private applyTrickTiles(retrackUnchanged = false): boolean {
     if (!this.stone) return false
     const specs = trickTileSpecs(this.trickPieces, this.stone.plan, {
       dm: this.trickDm,
@@ -1716,7 +1794,16 @@ export class Stage {
     const resultsKey = `${this.stone.seed}\0${holesKey}\0${JSON.stringify(specs)}`
     const tilesChanged = key !== this.trickSpecsKey
     const resultsChanged = resultsKey !== this.trickResultsKey
-    if (!tilesChanged && !resultsChanged) return false
+    if (!tilesChanged && !resultsChanged) {
+      if (retrackUnchanged) {
+        this.trackTrickTiles(this.stone.cells)
+        this.trackTrickResults(this.stone.cells)
+        if (this.field?.busy) {
+          this.syncColumnRide()
+        }
+      }
+      return false
+    }
 
     if (tilesChanged) {
       this.trickSpecsKey = key
@@ -1725,11 +1812,15 @@ export class Stage {
         this.trickTiles.dispose()
         this.trickTiles = null
       }
+      this.columnRide.clear('tiles')
       if (tileSpecs.length > 0) {
         const trickTiles = new TrickTiles(tileSpecs, { onLoad: () => this.requestRender() })
+        this.wrapAndTrack(trickTiles.group, 'tiles', this.stone.cells)
         this.trickTiles = trickTiles
         this.scene.add(trickTiles.group)
       }
+    } else if (retrackUnchanged) {
+      this.trackTrickTiles(this.stone.cells)
     }
 
     if (resultsChanged) {
@@ -1773,6 +1864,7 @@ export class Stage {
         if (this.trickResults.length > 0) {
           this.trickResultsGroup = group
           this.scene.add(group)
+          this.trackTrickResults(this.stone.cells)
         }
       }
       for (const animId of [...this.trickSpringAnims.keys()]) {
@@ -1783,6 +1875,12 @@ export class Stage {
       if (this.trickSpringAnims.size > 0) {
         this.updateTrickSprings()
       }
+    } else if (retrackUnchanged) {
+      this.trackTrickResults(this.stone.cells)
+    }
+
+    if (this.field?.busy) {
+      this.syncColumnRide()
     }
 
     return true
@@ -2045,6 +2143,7 @@ export class Stage {
       if (this.fieldAnimating) {
         this.fieldAnimating = false
         this.tokens?.setGroundOffsets(EMPTY_OFFSETS)
+        this.columnRide.reset()
       }
       return false
     }
@@ -2052,8 +2151,10 @@ export class Stage {
     this.fieldAnimating = busy
     if (busy) {
       this.syncTokenGroundOffsets()
+      this.syncColumnRide()
     } else {
       this.tokens?.setGroundOffsets(EMPTY_OFFSETS)
+      this.columnRide.reset()
     }
     return busy
   }
