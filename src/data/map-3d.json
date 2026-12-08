@@ -596,6 +596,19 @@
     "islandFade": 3,
     "islandColor": [0.016, 0.024, 0.05]
   },
+  "camera": {
+    "_note": "Play, top, turn, zoom and pan camera parameters (proposed; easy to tune). Angles in degrees; turnMs in ms; dragThresholdPx in screen pixels; panMarginSquares in 5 ft squares.",
+    "playTiltDeg": 55,
+    "playFov": 38,
+    "topFov": 24,
+    "minPitchDeg": 30,
+    "maxZoom": 3,
+    "wheelStep": 0.0015,
+    "buttonZoomStep": 1.25,
+    "turnMs": 500,
+    "dragThresholdPx": 6,
+    "panMarginSquares": 0.5
+  },
   "lighting": {
     "_note": "Per-room lighting (proposed; easy to tune). Colours are [r, g, b] sRGB values from 0 to 1. Rooms override only the fields that differ from default.",
     "default": {

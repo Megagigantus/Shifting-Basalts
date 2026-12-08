@@ -11,6 +11,7 @@ import type { RoomLook } from '../../rules/map3dLook'
 import type { BoardPiece } from '../../screens/BattleBoard'
 import { buildStone, type Stone } from '../plan/build'
 import type { Plan } from '../plan/layout'
+import { CAMERA_CONFIG, cameraPose, clampPan, clampZoom, normalizeTurn, type CameraMode } from './cameraRig'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
 import { ColumnField, stairDownDir } from './field'
@@ -26,7 +27,14 @@ import { Tokens, tokenSpecs } from './tokens'
 
 export type { ExitState } from './doorways'
 
-export type CameraMode = 'play' | 'top' | 'low'
+export type { CameraMode } from './cameraRig'
+
+/** Interactive camera view state (90-degree turn steps, zoom factor, and world XZ pan). */
+export interface CameraView {
+  turn: number
+  zoom: number
+  pan: [number, number]
+}
 
 /** [r, g, b] sRGB colour channels in [0, 1]. */
 export type RgbColor = [number, number, number]
@@ -183,19 +191,21 @@ export interface StagePose {
   fov: number
 }
 
-const PLAY_FOV = 38
-const TOP_FOV = 24
-const LOW_FOV = 40
-const PLAY_TILT_RAD = THREE.MathUtils.degToRad(55)
-const LOW_HEIGHT = 1.6
-const LOW_INSET = 1.5
-const LOW_PITCH_RAD = THREE.MathUtils.degToRad(14)
 const CAMERA_EASE_MS = 650
 
 interface CameraPose {
   pos: THREE.Vector3
   target: THREE.Vector3
   fov: number
+}
+
+interface CameraOrbit {
+  fromAngle: number
+  deltaAngle: number
+  fromRadius: number
+  toRadius: number
+  fromHeight: number
+  toHeight: number
 }
 
 interface CameraTransition {
@@ -207,6 +217,7 @@ interface CameraTransition {
   toFov: number
   startMs: number
   durationMs: number
+  orbit?: CameraOrbit
 }
 
 interface FlickerEase {
@@ -214,19 +225,6 @@ interface FlickerEase {
   to: number
   startSec: number
   durationSec: number
-}
-
-function entryDirection(side: Stone['plan']['entrySide']): THREE.Vector3 {
-  switch (side) {
-    case 'north':
-      return new THREE.Vector3(0, 0, -1)
-    case 'east':
-      return new THREE.Vector3(1, 0, 0)
-    case 'west':
-      return new THREE.Vector3(-1, 0, 0)
-    default:
-      return new THREE.Vector3(0, 0, 1)
-  }
 }
 
 function prefersReducedMotion(): boolean {
@@ -363,6 +361,9 @@ export class Stage {
   private tokensAnimating = false
   private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
+  private viewTurn = 0
+  private viewZoom = 1
+  private viewPan: [number, number] = [0, 0]
   private manualPose: StagePose | null = null
   private transition: CameraTransition | null = null
   private baseFogDensity = 0.03
@@ -417,7 +418,7 @@ export class Stage {
     this.fog = new THREE.FogExp2(fogColor, this.baseFogDensity)
     this.scene.fog = this.fog
 
-    this.camera = new THREE.PerspectiveCamera(PLAY_FOV, 1, 0.1, 200)
+    this.camera = new THREE.PerspectiveCamera(CAMERA_CONFIG.playFov, 1, 0.1, 200)
 
     this.hemi = new THREE.HemisphereLight()
     this.scene.add(this.hemi)
@@ -556,6 +557,8 @@ export class Stage {
     this.key.shadow.camera.updateProjectionMatrix()
 
     this.baseFogDensity = ATMOSPHERE.fogDensityScale / (n + 4)
+    this.viewZoom = 1
+    this.viewPan = [0, 0]
     this.applyCameraPose(this.cameraMode, true)
     this.updateCameraUniforms()
     this.requestRender()
@@ -567,10 +570,153 @@ export class Stage {
     const hadManual = this.manualPose !== null
     this.manualPose = null
     const changed = mode !== this.cameraMode
+    const hadZoomOrPan = this.viewZoom !== 1 || this.viewPan[0] !== 0 || this.viewPan[1] !== 0
     this.cameraMode = mode
+    this.viewZoom = 1
+    this.viewPan = [0, 0]
     if (!this.stone) return
-    if (!changed && !hadManual && !this.transition && !instant) return
+    if (!changed && !hadManual && !hadZoomOrPan && !this.transition && !instant) return
     this.applyCameraPose(mode, instant || prefersReducedMotion())
+    this.requestRender()
+  }
+
+  /** Return the current view state (turn step, zoom factor, and world XZ pan). */
+  getView(): CameraView {
+    return {
+      turn: this.viewTurn,
+      zoom: this.viewZoom,
+      pan: [this.viewPan[0], this.viewPan[1]],
+    }
+  }
+
+  /** Rotate the camera view around the room centre in 90-degree clockwise (1) or counter-clockwise (-1) steps. */
+  turnCamera(step: 1 | -1): void {
+    if (this.disposed) return
+    if (step !== 1 && step !== -1) return
+    this.viewTurn = normalizeTurn(this.viewTurn + step)
+    if (this.manualPose || !this.stone || this.cameraMode === 'low') return
+
+    const instant = prefersReducedMotion() || CAMERA_CONFIG.turnMs <= 0
+    if (instant) {
+      this.applyCameraPose(this.cameraMode, true)
+      this.requestRender()
+      return
+    }
+
+    const next = this.computePose(this.cameraMode, this.stone)
+    const fromOffsetX = this.camera.position.x - this.cameraTarget.x
+    const fromOffsetZ = this.camera.position.z - this.cameraTarget.z
+    const toOffsetX = next.pos.x - next.target.x
+    const toOffsetZ = next.pos.z - next.target.z
+    const fromAngle = Math.atan2(fromOffsetZ, fromOffsetX)
+    const toAngle = Math.atan2(toOffsetZ, toOffsetX)
+    let deltaAngle = toAngle - fromAngle
+    while (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2
+    while (deltaAngle <= -Math.PI) deltaAngle += Math.PI * 2
+    if (step > 0 && deltaAngle <= 0) deltaAngle += Math.PI * 2
+    if (step < 0 && deltaAngle >= 0) deltaAngle -= Math.PI * 2
+
+    this.transition = {
+      fromPos: this.camera.position.clone(),
+      toPos: next.pos,
+      fromTarget: this.cameraTarget.clone(),
+      toTarget: next.target,
+      fromFov: this.camera.fov,
+      toFov: next.fov,
+      startMs: performance.now(),
+      durationMs: CAMERA_CONFIG.turnMs,
+      orbit: {
+        fromAngle,
+        deltaAngle,
+        fromRadius: Math.hypot(fromOffsetX, fromOffsetZ),
+        toRadius: Math.hypot(toOffsetX, toOffsetZ),
+        fromHeight: this.camera.position.y - this.cameraTarget.y,
+        toHeight: next.pos.y - next.target.y,
+      },
+    }
+    this.requestRender()
+  }
+
+  /** Zoom the camera by a multiplicative factor, optionally keeping the world y=0 point at the NDC anchor fixed. */
+  zoomCamera(factor: number, anchor?: { ndcX: number; ndcY: number }): void {
+    if (this.disposed || this.manualPose || !this.stone || this.cameraMode === 'low') return
+    if (!Number.isFinite(factor) || factor <= 0) return
+
+    if (this.transition) {
+      this.transition = null
+      this.applyCameraPose(this.cameraMode, true)
+    }
+
+    const oldZoom = this.viewZoom
+    const newZoom = clampZoom(oldZoom * factor)
+    if (newZoom <= 1) {
+      if (oldZoom === 1 && this.viewPan[0] === 0 && this.viewPan[1] === 0) return
+      this.viewZoom = 1
+      this.viewPan = [0, 0]
+      this.applyCameraPose(this.cameraMode, true)
+      this.requestRender()
+      return
+    }
+
+    if (anchor && Number.isFinite(anchor.ndcX) && Number.isFinite(anchor.ndcY)) {
+      const before = this.floorPointAtNdc(anchor.ndcX, anchor.ndcY)
+      this.viewZoom = newZoom
+      this.applyCameraPose(this.cameraMode, true)
+      if (before) {
+        const after = this.floorPointAtNdc(anchor.ndcX, anchor.ndcY)
+        if (after) {
+          this.viewPan = clampPan(
+            [this.viewPan[0] + before[0] - after[0], this.viewPan[1] + before[1] - after[1]],
+            this.stone.plan.n,
+          )
+          this.applyCameraPose(this.cameraMode, true)
+        }
+      }
+    } else {
+      this.viewZoom = newZoom
+      this.viewPan = clampPan(this.viewPan, this.stone.plan.n)
+      this.applyCameraPose(this.cameraMode, true)
+    }
+    this.requestRender()
+  }
+
+  /** Pan the camera across the floor plane (y=0) from a screen-pixel pointer delta so the ground follows the pointer. */
+  panCamera(dxPx: number, dyPx: number): void {
+    if (this.disposed || this.manualPose || !this.stone || this.cameraMode === 'low') return
+    if (!Number.isFinite(dxPx) || !Number.isFinite(dyPx)) return
+    if (dxPx === 0 && dyPx === 0) return
+    if (this.viewZoom <= 1) return
+    if (this.width <= 0 || this.height <= 0) return
+
+    if (this.transition) {
+      this.transition = null
+      this.applyCameraPose(this.cameraMode, true)
+    }
+
+    const center = this.floorPointAtNdc(0, 0)
+    const eps = 0.01
+    const stepX = this.floorPointAtNdc(eps, 0)
+    const stepY = this.floorPointAtNdc(0, eps)
+    if (!center || !stepX || !stepY) return
+
+    const dNdcX = (2 * dxPx) / this.width
+    const dNdcY = -(2 * dyPx) / this.height
+    const dWorldX = ((stepX[0] - center[0]) / eps) * dNdcX + ((stepY[0] - center[0]) / eps) * dNdcY
+    const dWorldZ = ((stepX[1] - center[1]) / eps) * dNdcX + ((stepY[1] - center[1]) / eps) * dNdcY
+
+    this.viewPan = clampPan([this.viewPan[0] - dWorldX, this.viewPan[1] - dWorldZ], this.stone.plan.n)
+    this.applyCameraPose(this.cameraMode, true)
+    this.requestRender()
+  }
+
+  /** Reset turn, zoom, and pan back to the default framing for the active camera mode. */
+  resetView(): void {
+    if (this.disposed) return
+    this.viewTurn = 0
+    this.viewZoom = 1
+    this.viewPan = [0, 0]
+    if (this.manualPose || !this.stone) return
+    this.applyCameraPose(this.cameraMode, prefersReducedMotion())
     this.requestRender()
   }
 
@@ -1149,45 +1295,36 @@ export class Stage {
     return this.tokensAnimating
   }
 
+  private floorPointAtNdc(ndcX: number, ndcY: number): [number, number] | null {
+    this.camera.updateMatrixWorld()
+    const pt = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera)
+    const origin = this.camera.position
+    const dx = pt.x - origin.x
+    const dy = pt.y - origin.y
+    const dz = pt.z - origin.z
+    if (dy >= -1e-6) return null
+    const t = -origin.y / dy
+    if (t <= 0) return null
+    return [origin.x + t * dx, origin.z + t * dz]
+  }
+
   private computePose(mode: CameraMode, stone: Stone): CameraPose {
-    const n = stone.plan.n
     const aspect = this.width > 0 && this.height > 0 ? this.width / this.height : 1
-    const dir = entryDirection(stone.plan.entrySide)
-    const halfSpan = n / 2 + 0.65
-
-    if (mode === 'top') {
-      const tanHalf = Math.tan(THREE.MathUtils.degToRad(TOP_FOV) / 2)
-      const dist = halfSpan / (tanHalf * Math.min(1, aspect))
-      return {
-        pos: dir.clone().multiplyScalar(0.02).setY(dist),
-        target: new THREE.Vector3(0, 0, 0),
-        fov: TOP_FOV,
-      }
+    const pose = cameraPose({
+      mode,
+      n: stone.plan.n,
+      aspect,
+      entrySide: stone.plan.entrySide,
+      isBoss: this.isBoss,
+      turn: this.viewTurn,
+      zoom: this.viewZoom,
+      pan: this.viewPan,
+    })
+    return {
+      pos: new THREE.Vector3(pose.pos[0], pose.pos[1], pose.pos[2]),
+      target: new THREE.Vector3(pose.target[0], pose.target[1], pose.target[2]),
+      fov: pose.fov,
     }
-
-    if (mode === 'low') {
-      const pos = dir
-        .clone()
-        .multiplyScalar(n / 2 - LOW_INSET)
-        .setY(LOW_HEIGHT)
-      const horizDist = LOW_HEIGHT / Math.tan(LOW_PITCH_RAD)
-      const target = pos.clone().addScaledVector(dir, -horizDist).setY(0)
-      return { pos, target, fov: LOW_FOV }
-    }
-
-    const tanHalf = Math.tan(THREE.MathUtils.degToRad(PLAY_FOV) / 2)
-    const fitDist = halfSpan / (tanHalf * Math.min(1, aspect)) + (n / 2) * Math.cos(PLAY_TILT_RAD)
-    const d = Math.max(n * 1.25 + 5, fitDist)
-    const target = this.isBoss
-      ? dir.clone().multiplyScalar(-n * 0.1).setY(0.8)
-      : dir.clone().multiplyScalar(0.6).setY(0.4)
-    const pos = dir
-      .clone()
-      .multiplyScalar(Math.cos(PLAY_TILT_RAD) * d)
-      .add(target)
-      .setY(Math.sin(PLAY_TILT_RAD) * d)
-
-    return { pos, target, fov: PLAY_FOV }
   }
 
   private applyDirectPose(pose: StagePose): void {
@@ -1198,6 +1335,7 @@ export class Stage {
     this.camera.lookAt(this.cameraTarget)
     this.camera.updateProjectionMatrix()
     this.updateFogForDistance()
+    this.updateCameraUniforms()
   }
 
   private applyCameraPose(mode: CameraMode, instant: boolean): void {
@@ -1216,6 +1354,7 @@ export class Stage {
       this.camera.lookAt(this.cameraTarget)
       this.camera.updateProjectionMatrix()
       this.updateFogForDistance()
+      this.updateCameraUniforms()
       return
     }
 
@@ -1283,6 +1422,10 @@ export class Stage {
         this.transition.toPos.copy(next.pos)
         this.transition.toTarget.copy(next.target)
         this.transition.toFov = next.fov
+        if (this.transition.orbit) {
+          this.transition.orbit.toRadius = Math.hypot(next.pos.x - next.target.x, next.pos.z - next.target.z)
+          this.transition.orbit.toHeight = next.pos.y - next.target.y
+        }
       } else {
         this.applyCameraPose(this.cameraMode, true)
       }
@@ -1379,11 +1522,22 @@ export class Stage {
       }
     }
     if (this.transition) {
-      const { fromPos, toPos, fromTarget, toTarget, fromFov, toFov, startMs, durationMs } = this.transition
+      const { fromPos, toPos, fromTarget, toTarget, fromFov, toFov, startMs, durationMs, orbit } = this.transition
       const raw = durationMs > 0 ? Math.min(1, (nowMs - startMs) / durationMs) : 1
       const k = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2
-      this.camera.position.lerpVectors(fromPos, toPos, k)
       this.cameraTarget.lerpVectors(fromTarget, toTarget, k)
+      if (orbit && raw < 1) {
+        const angle = orbit.fromAngle + orbit.deltaAngle * k
+        const radius = orbit.fromRadius + (orbit.toRadius - orbit.fromRadius) * k
+        const height = orbit.fromHeight + (orbit.toHeight - orbit.fromHeight) * k
+        this.camera.position.set(
+          this.cameraTarget.x + Math.cos(angle) * radius,
+          this.cameraTarget.y + height,
+          this.cameraTarget.z + Math.sin(angle) * radius,
+        )
+      } else {
+        this.camera.position.lerpVectors(fromPos, toPos, k)
+      }
       this.camera.fov = fromFov + (toFov - fromFov) * k
       this.camera.lookAt(this.cameraTarget)
       this.camera.updateProjectionMatrix()

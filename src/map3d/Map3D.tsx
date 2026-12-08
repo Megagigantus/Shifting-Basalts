@@ -1,8 +1,11 @@
-// React wrapper around the three.js Stage for the 3D basalt battle map (P0: stone field + play/top camera).
+// React wrapper around the three.js Stage for the 3D basalt battle map (stone field + play/top camera + gestures).
+import { RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { RoomLook } from '../rules/map3dLook'
 import type { BattleBoardProps, BoardPiece } from '../screens/BattleBoard'
 import { cx } from '../ui/tone'
+import { MapControls } from './controls'
+import { CAMERA_CONFIG } from './scene/cameraRig'
 import { Stage, type CameraMode, type ExitState } from './scene/stage'
 
 export type Map3DProps = BattleBoardProps & {
@@ -21,6 +24,7 @@ export type Map3DProps = BattleBoardProps & {
 export default function Map3D({ look, camera, exitState, falseWall, round, pieces, dm = false, style }: Map3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Stage | null>(null)
+  const controlsRef = useRef<MapControls | null>(null)
   const appliedLookRef = useRef<RoomLook | null>(null)
   const appliedCameraRef = useRef<CameraMode | null>(null)
 
@@ -55,11 +59,27 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
       return
     }
 
+    const controls = new MapControls(
+      el,
+      {
+        zoom: (factor, anchor) => stage.zoomCamera(factor, anchor),
+        pan: (dxPx, dyPx) => stage.panCamera(dxPx, dyPx),
+        canPan: () => stage.getView().zoom > 1,
+      },
+      {
+        dragThresholdPx: CAMERA_CONFIG.dragThresholdPx,
+        wheelStep: CAMERA_CONFIG.wheelStep,
+      },
+    )
+
     stageRef.current = stage
+    controlsRef.current = controls
     appliedLookRef.current = null
     appliedCameraRef.current = null
 
     return () => {
+      controls.dispose()
+      controlsRef.current = null
       stage.dispose()
       stageRef.current = null
       appliedLookRef.current = null
@@ -110,12 +130,20 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
     stageRef.current?.setRound(roundValue)
   }, [hasLook, roundValue])
 
+  const selectCamera = (mode: CameraMode) => {
+    if (activeCamera === mode) {
+      stageRef.current?.setCamera(mode)
+    } else {
+      setLocalCamera(mode)
+    }
+  }
+
   return (
     <div
       className="relative mx-auto aspect-square w-full max-w-[44rem] touch-none select-none overflow-hidden rounded-lg bg-[#090c11]"
       style={style}
     >
-      <div ref={hostRef} className="absolute inset-0" />
+      <div ref={hostRef} className="absolute inset-0 touch-none" />
       {!hasLook && (
         <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-stone-400">
           No map for this room
@@ -130,14 +158,14 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
         <div
           role="group"
           aria-label="Camera view"
-          className="absolute top-2.5 right-2.5 z-10 inline-flex rounded-md border border-stone-700/80 bg-stone-900/80 p-0.5 text-stone-200 shadow-md"
+          className="absolute top-2.5 right-2.5 z-10 inline-flex max-w-[calc(100%-1.25rem)] flex-wrap items-center justify-end gap-0.5 rounded-md border border-stone-700/80 bg-stone-900/80 p-0.5 text-stone-200 shadow-md"
         >
           <button
             type="button"
             aria-pressed={activeCamera === 'play'}
-            onClick={() => setLocalCamera('play')}
+            onClick={() => selectCamera('play')}
             className={cx(
-              'rounded-sm border-0 px-2.5 py-1 text-xs font-medium transition-colors',
+              'rounded-sm border-0 px-2 py-1 text-xs font-medium transition-colors',
               activeCamera === 'play'
                 ? 'bg-stone-700 text-stone-100'
                 : 'bg-transparent text-stone-300 hover:bg-stone-800/80 hover:text-stone-100',
@@ -148,15 +176,52 @@ export default function Map3D({ look, camera, exitState, falseWall, round, piece
           <button
             type="button"
             aria-pressed={activeCamera === 'top'}
-            onClick={() => setLocalCamera('top')}
+            onClick={() => selectCamera('top')}
             className={cx(
-              'rounded-sm border-0 px-2.5 py-1 text-xs font-medium transition-colors',
+              'rounded-sm border-0 px-2 py-1 text-xs font-medium transition-colors',
               activeCamera === 'top'
                 ? 'bg-stone-700 text-stone-100'
                 : 'bg-transparent text-stone-300 hover:bg-stone-800/80 hover:text-stone-100',
             )}
           >
             Top view
+          </button>
+          <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-stone-700/80" />
+          <button
+            type="button"
+            aria-label="Turn view left"
+            title="Turn view left"
+            onClick={() => stageRef.current?.turnCamera(-1)}
+            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Turn view right"
+            title="Turn view right"
+            onClick={() => stageRef.current?.turnCamera(1)}
+            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
+          >
+            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom in"
+            onClick={() => stageRef.current?.zoomCamera(CAMERA_CONFIG.buttonZoomStep)}
+            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
+          >
+            <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom out"
+            onClick={() => stageRef.current?.zoomCamera(1 / CAMERA_CONFIG.buttonZoomStep)}
+            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
+          >
+            <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       )}

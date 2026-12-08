@@ -1030,6 +1030,7 @@ const extra = map3d as unknown as {
   darkness?: Record<string, unknown>
   shafts?: Record<string, unknown>
   atmosphere?: Record<string, unknown>
+  camera?: Record<string, unknown>
   props?: Record<string, unknown>
   standees?: Record<string, unknown>
   tokens?: Record<string, unknown>
@@ -1488,6 +1489,44 @@ if (!extra.atmosphere || typeof extra.atmosphere !== 'object' || Array.isArray(e
   for (const key of ['fogDensityScale', 'islandStart', 'islandFade']) {
     const val = a[key]
     if (!isFiniteNum(val) || val < 0) fail(`map-3d.json atmosphere.${key}: must be a number >= 0`)
+  }
+}
+
+// 3D camera limits and controls (map-3d.json camera). Keep in sync with src/map3d/scene/cameraRig.ts.
+if (!extra.camera || typeof extra.camera !== 'object' || Array.isArray(extra.camera)) {
+  fail('map-3d.json: missing camera section')
+} else {
+  const c = extra.camera
+  if (!isFiniteNum(c.minPitchDeg) || c.minPitchDeg <= 0 || c.minPitchDeg >= 90) {
+    fail('map-3d.json camera.minPitchDeg: must be a number > 0 and < 90')
+  }
+  if (
+    !isFiniteNum(c.playTiltDeg) ||
+    c.playTiltDeg >= 90 ||
+    (isFiniteNum(c.minPitchDeg) && c.playTiltDeg < c.minPitchDeg)
+  ) {
+    fail('map-3d.json camera.playTiltDeg: must be a number >= minPitchDeg and < 90')
+  }
+  for (const key of ['playFov', 'topFov']) {
+    const val = c[key]
+    if (!isFiniteNum(val) || val <= 0 || val >= 180) {
+      fail(`map-3d.json camera.${key}: must be a number > 0 and < 180`)
+    }
+  }
+  if (!isFiniteNum(c.maxZoom) || c.maxZoom < 1) {
+    fail('map-3d.json camera.maxZoom: must be a number >= 1')
+  }
+  if (!isFiniteNum(c.wheelStep) || c.wheelStep <= 0) {
+    fail('map-3d.json camera.wheelStep: must be a number > 0')
+  }
+  if (!isFiniteNum(c.buttonZoomStep) || c.buttonZoomStep <= 1) {
+    fail('map-3d.json camera.buttonZoomStep: must be a number > 1')
+  }
+  for (const key of ['turnMs', 'dragThresholdPx', 'panMarginSquares']) {
+    const val = c[key]
+    if (!isFiniteNum(val) || val < 0) {
+      fail(`map-3d.json camera.${key}: must be a number >= 0`)
+    }
   }
 }
 
