@@ -120,7 +120,7 @@
     }
   },
   "lattice": {
-    "_note": "Basalt column Voronoi lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square.",
+    "_note": "Basalt column Voronoi lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square. wallBundles (proposed): on wall squares a seeded coarse grid of `cell` squares picks wide columns (`wide` across range) with probability `chance`, else narrow ones (`narrow` range), so wall faces mix bundle widths; it replaces the edge size limit on wall squares.",
     "minAcross": 0.3,
     "maxAcross": 1.0,
     "skew": 0.45,
@@ -133,7 +133,8 @@
     "outsideMaxScale": 2.4,
     "relaxIterations": 1,
     "samplerAttempts": 30,
-    "minPieceArea": 0.004
+    "minPieceArea": 0.004,
+    "wallBundles": { "cell": 0.7, "chance": 0.3, "wide": [0.55, 0.9], "narrow": [0.24, 0.36] }
   },
   "pavers": {
     "_note": "Walkable floor hex paver lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square. blockAcross and blockJitter are the hex lattice spacing and jitter (in squares) for plain obstacle block squares.",
@@ -146,12 +147,13 @@
     "blockJitter": 0.12
   },
   "walls": {
-    "_note": "Wall shaping (proposed; easy to tune). Units: 1 = one 5 ft square. Steps are measured from the wall face that meets the floor. stepJitter is the height spread of each base step column; stepSkipChance is the chance a base column skips its step and rises with the wall body, so the base reads broken, not as straight ledges.",
+    "_note": "Wall shaping (proposed; easy to tune). Units: 1 = one 5 ft square. Steps are measured from the wall face that meets the floor. stepJitter is the height spread of each base step column; stepSkipChance is the chance a base column skips its step and rises with the wall body, so the base reads broken, not as straight ledges. crown (proposed): wall body columns are grouped by a seeded coarse grid of `size` squares; each group shares one of the `steps` offsets (plus up to `jitter` per column) so wall tops step in small groups instead of a picket line.",
     "stepWidth": 0.22,
     "steps": [0.9, 1.6],
     "stepJitter": 0.5,
     "stepSkipChance": 0.3,
-    "bodyJitter": 0.9,
+    "bodyJitter": 0.3,
+    "crown": { "size": 0.5, "steps": [-0.55, 0, 0.45], "jitter": 0.12 },
     "pilasterSpacing": 3,
     "pilasterWidth": 0.62,
     "pilasterRaise": 1.6,

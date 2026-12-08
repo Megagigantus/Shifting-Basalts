@@ -41,6 +41,8 @@ const PROFILES = map3dData.profiles as unknown as Record<string, ProfileConfig>
 const FISSURE_NOISE_SALT = 0x2c1b3c6d
 const OUTSIDE_NOISE_SALT = 0x517cc1b7
 const WALL_BREAK_SALT = 0x7f4a7c15
+const WALL_BUNDLE_SALT = 0x6c078965
+const WALL_CROWN_SALT = 0x3c6ef372
 const STAIR_EDGE_MARGIN = 0.02
 
 const dist = (dx: number, dz: number): number => Math.sqrt(dx * dx + dz * dz)
@@ -337,6 +339,26 @@ export function sizeLimit(plan: Plan): (x: number, z: number) => number {
   }
 }
 
+/** Mixed column widths on wall squares (and wallish blocks) via a seeded coarse grid, or null elsewhere. */
+export function wallAcross(plan: Plan, seed: number): (x: number, z: number) => number | null {
+  const n = plan.n
+  const half = n / 2
+  const { cell, chance, wide, narrow } = map3dData.lattice.wallBundles
+  const pickSalt = (seed ^ WALL_BUNDLE_SALT) | 0
+  const valSalt = (seed ^ (WALL_BUNDLE_SALT + 1)) | 0
+  return (x: number, z: number): number | null => {
+    const sx = Math.floor(x + half)
+    const sy = Math.floor(z + half)
+    if (sx < 0 || sy < 0 || sx >= n || sy >= n) return null
+    const s = plan.sq[sy * n + sx]
+    if (s.kind !== 'wall' && !s.wallish) return null
+    const gx = Math.floor(x / cell)
+    const gz = Math.floor(z / cell)
+    const [lo, hi] = hash2(gx, gz, pickSalt) < chance ? wide : narrow
+    return lo + (hi - lo) * hash2(gx, gz, valSalt)
+  }
+}
+
 function applyProfile(
   c: Cell,
   lx: number,
@@ -603,7 +625,16 @@ function wallHeight(c: Cell, s: Sq, lx: number, lz: number, plan: Plan): number 
     }
   }
 
-  let h = base + s.top + (c.r1 - 0.5) * WALLS.bodyJitter * (pilasterShaft ? 0.3 : 1)
+  let crownOffset = 0
+  if (!pilasterShaft) {
+    const { size, steps, jitter } = WALLS.crown
+    const cx = Math.floor(c.x / size)
+    const cz = Math.floor(c.z / size)
+    const sqSalt = (WALL_CROWN_SALT ^ Math.imul(c.sx, 73856093) ^ Math.imul(c.sy, 19349663)) | 0
+    const k = Math.min(steps.length - 1, Math.floor(hash2(cx, cz, sqSalt) * steps.length))
+    crownOffset = steps[k] + (c.r2 - 0.5) * jitter
+  }
+  let h = base + s.top + crownOffset + (c.r1 - 0.5) * WALLS.bodyJitter * (pilasterShaft ? 0.3 : 1)
   if (isWall) {
     const doorNear =
       plan.doors.some((door) => Math.abs(door.x - c.sx) + Math.abs(door.y - c.sy) === 1) ||

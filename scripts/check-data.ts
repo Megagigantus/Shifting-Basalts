@@ -626,6 +626,24 @@ if (!map3d.lattice || typeof map3d.lattice !== 'object') {
   ) {
     fail('map-3d.json lattice: minAcross must be < maxAcross')
   }
+  const wb = map3d.lattice.wallBundles as Record<string, unknown> | undefined
+  if (!wb || typeof wb !== 'object' || Array.isArray(wb)) {
+    fail('map-3d.json lattice: missing wallBundles object')
+  } else {
+    if (!isFiniteNum(wb.cell) || wb.cell < 0.2 || wb.cell > 3) {
+      fail('map-3d.json lattice.wallBundles.cell: must be a number from 0.2 to 3')
+    }
+    if (!isFiniteNum(wb.chance) || wb.chance < 0 || wb.chance > 1) {
+      fail('map-3d.json lattice.wallBundles.chance: must be a number from 0 to 1')
+    }
+    for (const rangeKey of ['wide', 'narrow']) {
+      checkRange(`map-3d.json lattice.wallBundles.${rangeKey}`, wb[rangeKey])
+      const r = wb[rangeKey] as number[]
+      if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && isFiniteNum(r[1]) && (r[0] < 0.1 || r[1] > 2)) {
+        fail(`map-3d.json lattice.wallBundles.${rangeKey}: values must be from 0.1 to 2`)
+      }
+    }
+  }
 }
 
 if (!map3d.pavers || typeof map3d.pavers !== 'object' || Array.isArray(map3d.pavers)) {
@@ -687,6 +705,25 @@ if (!map3d.walls || typeof map3d.walls !== 'object' || Array.isArray(map3d.walls
   const brokenDrop = w.brokenDrop as number[]
   if (Array.isArray(brokenDrop) && brokenDrop.length === 2 && isFiniteNum(brokenDrop[0]) && brokenDrop[0] < 0) {
     fail('map-3d.json walls.brokenDrop: values must be >= 0')
+  }
+  const crown = w.crown as Record<string, unknown> | undefined
+  if (!crown || typeof crown !== 'object' || Array.isArray(crown)) {
+    fail('map-3d.json walls: missing crown object')
+  } else {
+    if (!isFiniteNum(crown.size) || crown.size < 0.2 || crown.size > 3) {
+      fail('map-3d.json walls.crown.size: must be a number from 0.2 to 3')
+    }
+    const crownSteps = crown.steps
+    if (
+      !Array.isArray(crownSteps) ||
+      crownSteps.length === 0 ||
+      !crownSteps.every((v): v is number => isFiniteNum(v) && v >= -3 && v <= 3)
+    ) {
+      fail('map-3d.json walls.crown.steps: must be a non-empty array of numbers from -3 to 3')
+    }
+    if (!isFiniteNum(crown.jitter) || crown.jitter < 0 || crown.jitter > 1) {
+      fail('map-3d.json walls.crown.jitter: must be a number from 0 to 1')
+    }
   }
 }
 

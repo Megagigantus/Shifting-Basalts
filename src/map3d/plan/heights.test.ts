@@ -412,8 +412,10 @@ describe('heights', () => {
     expect(fraction).toBeLessThanOrEqual(0.4)
   })
 
-  it('keeps body top spread inside a single non-broken, non-pilaster wall square within bodyJitter + 0.01', () => {
-    const { stepWidth, steps, bodyJitter } = map3dData.walls
+  it('keeps body top spread inside a single non-broken, non-pilaster wall square within bodyJitter plus crown spread', () => {
+    const { stepWidth, steps, bodyJitter, crown } = map3dData.walls
+    // Crown offsets can hide a broken drop from the skip check below, so broken jitter is allowed too.
+    const crownSpread = Math.max(...crown.steps) - Math.min(...crown.steps) + crown.jitter + map3dData.walls.brokenJitter
     const bodyDepth = steps.length * stepWidth
     let checked = 0
 
@@ -448,7 +450,7 @@ describe('heights', () => {
 
           checked++
           const spread = Math.max(...bodyHeights) - Math.min(...bodyHeights)
-          expect(spread).toBeLessThanOrEqual(bodyJitter + 0.01)
+          expect(spread).toBeLessThanOrEqual(bodyJitter + crownSpread + 0.01)
         }
       }
     }
@@ -1168,5 +1170,75 @@ describe('heights', () => {
       expect(s.z1).toBe(1)
     }
     expect(ewInterior.map((s) => Number(s.x0.toFixed(6))).sort((a, b) => a - b)).toEqual([-0.9, -0.5, -0.1])
+  })
+
+  it('gives wall body cells mixed widths and stepped crown groups across 10 seeded rooms', () => {
+    const { stepWidth, steps } = map3dData.walls
+    const bodyDepth = steps.length * stepWidth
+    const isWallSq = (s: Sq) => s.kind === 'wall' || !!s.wallish
+    const hasFloorNeighbor = (plan: Plan, sx: number, sy: number) => {
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const nx = sx + dx
+        const ny = sy + dy
+        if (nx < 0 || ny < 0 || nx >= plan.n || ny >= plan.n) continue
+        if (plan.sq[ny * plan.n + nx].kind === 'floor') return true
+      }
+      return false
+    }
+
+    for (let i = 0; i < 10; i++) {
+      const floor = 1 + (i % 4)
+      const room = buildCombatRoom(500 + i, floor, {}, 500 + i)
+      const look = roomLook(playerView(room), 'run-test')!
+      const { plan, cells, tops } = buildStone(look)
+
+      let minAcross = Infinity
+      let maxAcross = -Infinity
+      let floorFaceCount = 0
+      let minTop = Infinity
+      let maxTop = -Infinity
+      const isWallBody = cells.map((c) => {
+        if (c.sx < 0) return false
+        const s = plan.sq[c.sy * plan.n + c.sx]
+        if (!isWallSq(s)) return false
+        return wallFaceDepth(plan, c.x, c.z, c.sx, c.sy) >= bodyDepth
+      })
+
+      for (let idx = 0; idx < cells.length; idx++) {
+        if (!isWallBody[idx]) continue
+        const c = cells[idx]
+        const top = tops[idx]
+        if (top < minTop) minTop = top
+        if (top > maxTop) maxTop = top
+
+        if (hasFloorNeighbor(plan, c.sx, c.sy)) {
+          floorFaceCount++
+          if (c.across < minAcross) minAcross = c.across
+          if (c.across > maxAcross) maxAcross = c.across
+        }
+      }
+
+      expect(floorFaceCount, `room i=${i} wall body cells adjacent to floor`).toBeGreaterThan(0)
+      expect(maxAcross / minAcross, `room i=${i} width spread`).toBeGreaterThanOrEqual(1.8)
+      expect(maxTop - minTop, `room i=${i} wall body top span`).toBeGreaterThanOrEqual(0.8)
+
+      let pairCount = 0
+      let sharedCount = 0
+      for (let idx = 0; idx < cells.length; idx++) {
+        if (!isWallBody[idx]) continue
+        for (const j of cells[idx].nb) {
+          if (j <= idx || !isWallBody[j]) continue
+          pairCount++
+          if (Math.abs(tops[idx] - tops[j]) <= 0.2) sharedCount++
+        }
+      }
+      expect(pairCount, `room i=${i} wall body neighbor pairs`).toBeGreaterThan(0)
+      expect(sharedCount / pairCount, `room i=${i} shared crown fraction`).toBeGreaterThanOrEqual(0.3)
+    }
   })
 })

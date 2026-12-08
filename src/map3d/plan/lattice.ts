@@ -61,6 +61,7 @@ const DEGENERATE_AREA = 1e-9
  * Generates a seeded Voronoi column lattice spanning [-n/2 - margin, n/2 + margin]^2.
  * Column sizes come from a skewed value-noise field clamped by `opts.limit`,
  * sampled via variable-radius Bridson Poisson-disk placement and Lloyd-relaxed.
+ * Optional `opts.across` overrides the noise width and `opts.limit` wherever it returns a number.
  * Optional `opts.seams` pre-seeds mirrored fixed pairs and clips cells along each seam.
  * Optional `opts.paver` seeds a jittered hex lattice as fixed points inside walkable floor areas.
  * Optional `opts.pillar` seeds a jittered hex lattice as fixed points inside plain obstacle block areas.
@@ -70,6 +71,7 @@ export function makeCells(
   seed: number,
   opts?: {
     limit?: (x: number, z: number) => number
+    across?: (x: number, z: number) => number | null
     seams?: Seam[]
     paver?: (x: number, z: number) => boolean
     pillar?: (x: number, z: number) => boolean
@@ -81,13 +83,19 @@ export function makeCells(
   const bound = halfN + LATTICE.margin
 
   const targetRadius = (x: number, z: number): number => {
-    const raw = smooth(x * LATTICE.noiseScale, z * LATTICE.noiseScale, noiseSalt)
-    const [nMin, nMax] = LATTICE.noiseRange
-    const t = clamp01((raw - nMin) / (nMax - nMin))
-    const skewed = t * (1 - LATTICE.skew + LATTICE.skew * t)
-    const base = LATTICE.minAcross + (LATTICE.maxAcross - LATTICE.minAcross) * skewed
-    const lim = opts?.limit ? opts.limit(x, z) : LATTICE.maxAcross
-    const clamped = Math.max(LATTICE.minAcross * 0.5, Math.min(base, lim))
+    const customAcross = opts?.across?.(x, z) ?? null
+    let clamped: number
+    if (customAcross !== null) {
+      clamped = customAcross
+    } else {
+      const raw = smooth(x * LATTICE.noiseScale, z * LATTICE.noiseScale, noiseSalt)
+      const [nMin, nMax] = LATTICE.noiseRange
+      const t = clamp01((raw - nMin) / (nMax - nMin))
+      const skewed = t * (1 - LATTICE.skew + LATTICE.skew * t)
+      const base = LATTICE.minAcross + (LATTICE.maxAcross - LATTICE.minAcross) * skewed
+      const lim = opts?.limit ? opts.limit(x, z) : LATTICE.maxAcross
+      clamped = Math.max(LATTICE.minAcross * 0.5, Math.min(base, lim))
+    }
     const out = Math.max(Math.abs(x), Math.abs(z)) - halfN
     const outsideScale =
       out > LATTICE.outsideStart

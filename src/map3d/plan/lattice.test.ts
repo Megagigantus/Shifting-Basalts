@@ -268,4 +268,20 @@ describe('makeCells', () => {
       expect(Math.abs(z - sitesWithout[i][1])).toBeLessThan(1e-9)
     })
   })
+
+  it('uses opts.across when non-null and matches baseline when always null', () => {
+    const inBox = (x: number, z: number) => Math.abs(x) < 2 && Math.abs(z) < 2
+    const meanAcross = (cells: Cell[]) => {
+      const inside = cells.filter((c) => inBox(c.x, c.z))
+      expect(inside.length).toBeGreaterThan(0)
+      return inside.reduce((sum, c) => sum + c.across, 0) / inside.length
+    }
+
+    const wide = meanAcross(makeCells(10, 42, { across: (x, z) => (inBox(x, z) ? 0.8 : null) }))
+    const narrow = meanAcross(makeCells(10, 42, { across: (x, z) => (inBox(x, z) ? 0.4 : null) }))
+    expect(wide / narrow).toBeGreaterThanOrEqual(1.6)
+
+    const baseline = makeCells(10, 42)
+    expect(makeCells(10, 42, { across: () => null })).toEqual(baseline)
+  })
 })
