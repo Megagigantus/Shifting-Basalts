@@ -935,7 +935,7 @@
     }
   },
   "standees": {
-    "_note": "Object standees from icon art (proposed). Sizes in squares; angles in degrees. floorLift is above heights.floorJitter. cardSink is below the base top. baseTone multiplies propMaterials.stone. skip: objects drawn another way (darkness volumes; tall-column, pillar and low-column raised as 3D stone). cardHeight (proposed): upright object cards stand about 1.4 squares tall so statues and tether pillars read from the play camera; cardTint above 1 brightens the unlit card to match the lit look of portrait tokens (it may go up to 2).",
+    "_note": "Object standees from icon art (proposed). Sizes in squares; angles in degrees. floorLift is above heights.floorJitter. cardSink is below the base top. baseTone multiplies propMaterials.stone. skip: objects drawn another way (darkness volumes; tall-column, pillar and low-column raised as 3D stone). cardHeight (proposed): upright object cards stand about 1.4 squares tall so statues and tether pillars read from the play camera; cardTint above 1 brightens the unlit card to match the lit look of portrait tokens (it may go up to 2). lift (proposed): squares a floating object's card hovers above the floor with no base, by object art id (Blind Architect shards); liftBob is the bob height (squares) and liftBobSeconds its period; liftShadowRadius and liftShadowOpacity set the soft floor shadow. fadeSeconds and fadeSink (proposed): objects that leave or join the room at a phase change fade and sink or rise over this long.",
     "skip": ["darkness", "tall-column", "pillar", "low-column"],
     "floorLift": 0.02,
     "floorInset": 0.04,
@@ -949,10 +949,17 @@
     "cardSink": 0.02,
     "cardLean": 12,
     "flatLean": 80,
-    "topPitchDeg": 72
+    "topPitchDeg": 72,
+    "lift": { "floating-shard": 0.8 },
+    "liftBob": 0.06,
+    "liftBobSeconds": 3,
+    "liftShadowRadius": 0.34,
+    "liftShadowOpacity": 0.35,
+    "fadeSeconds": 0.7,
+    "fadeSink": 0.4
   },
   "tokens": {
-    "_note": "Creature portrait tokens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; colours are [r, g, b] sRGB in [0, 1].",
+    "_note": "Creature portrait tokens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; colours are [r, g, b] sRGB in [0, 1]. portraitSwap: when a token's picture changes (phase 2 portrait, Kaelen and Vyr form swap) the card turns edge-on, swaps and turns back over seconds, with a rim flash of strength flashPeak. wallFusedSetback: squares a wall-fused boss's card is moved back toward the nearest wall (see tokenWallFused).",
     "baseRadius": 0.42,
     "baseHeight": 0.06,
     "baseTone": 0.55,
@@ -1074,6 +1081,8 @@
     "hpRingGap": 0.02,
     "hopMs": 320,
     "hopHeight": 0.45,
+    "portraitSwap": { "seconds": 0.7, "flashPeak": 1.6 },
+    "wallFusedSetback": 0.35,
     "markerSize": 0.18,
     "markerMinPx": 22
   },
@@ -1527,6 +1536,28 @@
     "bosses:stride-core": 2,
     "boss-parts:chorus-unseen-angles-member": 2,
     "bosses:inverted-reliquary": 4
+  },
+  "tokenWallFused": ["bosses:sun-eaters-husk"],
+  "arenaDecor": {
+    "_note": "Look-only decor drawn on the floor of one boss arena in one phase (proposed; easy to tune). Keys are boss arena ids. phase 2 shows only once Bloodied. center and radius are in squares from the map's top-left (as the 2D art). It never changes floor heights, walls or areas. crater: a dark scorched rim band (rimWidth squares wide, inside radius), a ring of translucent glass shards, and a warm glow that pulses. glow is sRGB [r, g, b]; shardColor is sRGB; shardSize is [min, max] squares; pulseSeconds and pulseAmount set the glow pulse; fadeSeconds is the fade-in when it appears.",
+    "sun-eaters-husk": {
+      "phase": 2,
+      "kind": "crater",
+      "center": [7, 7],
+      "radius": 4,
+      "glow": [1.0, 0.86, 0.55],
+      "rimWidth": 0.9,
+      "rimColor": [0.07, 0.05, 0.045],
+      "rimOpacity": 0.85,
+      "shards": 34,
+      "shardSize": [0.16, 0.4],
+      "shardColor": [0.9, 0.78, 0.5],
+      "shardOpacity": 0.5,
+      "glowOpacity": 0.7,
+      "pulseSeconds": 4,
+      "pulseAmount": 0.25,
+      "fadeSeconds": 1.2
+    }
   },
   "builtCreatures": {
     "_note": "Creatures drawn as code-built 3D bodies instead of portrait cards when render quality meets minQuality (proposed; easy to tune). Keys are <art folder>:<file>.",

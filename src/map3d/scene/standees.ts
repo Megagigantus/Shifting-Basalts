@@ -22,6 +22,15 @@ export interface StandeesConfig {
   cardLean: number
   flatLean: number
   topPitchDeg: number
+  /** Floating objects: squares the card hovers above the floor with no base, by object art id. */
+  lift: Record<string, number>
+  liftBob: number
+  liftBobSeconds: number
+  liftShadowRadius: number
+  liftShadowOpacity: number
+  /** Objects that leave or join at a phase change fade (and sink or rise) over this long. */
+  fadeSeconds: number
+  fadeSink: number
 }
 
 export const STANDEES = map3dData.standees as unknown as StandeesConfig
@@ -37,6 +46,13 @@ export interface StandeeSpec {
   cardSize?: number
   baseRadius?: number
   baseHeight?: number
+  /** Floating objects only: squares the card floats above the floor (map-3d.json standees.lift). */
+  lift?: number
+}
+
+/** A stable key for a standee (art id plus position), so a rebuilt room can tell which objects stayed, left or joined. */
+export function standeeKey(spec: Pick<StandeeSpec, 'id' | 'centre'>): string {
+  return `${spec.id}@${spec.centre[0].toFixed(3)},${spec.centre[2].toFixed(3)}`
 }
 
 export interface StandeesOptions {
@@ -49,6 +65,22 @@ const ALPHA_TEST = 0.4
 const FLOOR_ROUGHNESS = 0.85
 const BASE_RADIAL_SEGMENTS = 6
 const MIN_DECAL_SPAN = 0.01
+const SHADOW_SEGMENTS = 24
+const SHADOW_TEX_SIZE = 64
+const FADE_ALPHA_TEST = 0.02
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+}
+
+function hashKey(key: string): number {
+  let h = 2166136261
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return h >>> 0
+}
 
 const iconModules = import.meta.glob('../../art/objects/*.webp', {
   eager: true,
@@ -116,6 +148,7 @@ export function standeeLayout(
         floor,
       })
     } else {
+      const lift = Object.hasOwn(STANDEES.lift, piece.id) ? STANDEES.lift[piece.id] : 0
       specs.push({
         id: piece.id,
         mode: 'upright',
@@ -125,6 +158,7 @@ export function standeeLayout(
         cardSize: STANDEES.cardHeight * Math.max(piece.w, piece.h),
         baseRadius: STANDEES.baseRadius * Math.min(piece.w, piece.h),
         baseHeight: STANDEES.baseHeight,
+        ...(lift > 0 ? { lift } : {}),
       })
     }
   }
@@ -139,6 +173,39 @@ export function standeeLayout(
   return specs
 }
 
+/** One mesh of a standee and how it moves while the standee sinks, rises or fades. */
+interface StandeePart {
+  mesh: THREE.Mesh
+  baseY: number
+  /** Sinks into the floor while fading (bases and cards, not flat decals or shadows). */
+  sinks: boolean
+  /** Has its own material that can fade (the shared basalt base only sinks). */
+  fades: boolean
+}
+
+interface StandeeFade {
+  mode: 'in' | 'out'
+  startSec: number
+  originals: Map<THREE.Mesh, THREE.Material | THREE.Material[]>
+  clones: THREE.Material[]
+}
+
+interface StandeeEntry {
+  key: string
+  parts: StandeePart[]
+  card: THREE.Mesh | null
+  cardBaseY: number
+  lift: number
+  bobPhase: number
+  fade: StandeeFade | null
+  gone: boolean
+}
+
+function smooth01(k: number): number {
+  const c = Math.min(1, Math.max(0, k))
+  return c * c * (3 - 2 * c)
+}
+
 /** Three.js floor decals, upright Y-turning card meshes, and bevelled basalt hex bases for object standees. */
 export class Standees {
   readonly group = new THREE.Group()
@@ -146,7 +213,9 @@ export class Standees {
   private readonly materials: THREE.Material[] = []
   private readonly textures = new Map<string, THREE.Texture>()
   private readonly cards: THREE.Mesh[] = []
+  private readonly entries: StandeeEntry[] = []
   private readonly camDir = new THREE.Vector3()
+  private shadowTex: THREE.Texture | null = null
   private disposed = false
 
   constructor(specs: readonly StandeeSpec[], opts?: StandeesOptions) {
@@ -177,6 +246,8 @@ export class Standees {
     let cardGeom: THREE.PlaneGeometry | null = null
     let baseGeom: THREE.CylinderGeometry | null = null
     let baseMat: THREE.MeshStandardMaterial | null = null
+    let shadowGeom: THREE.CircleGeometry | null = null
+    let shadowMat: THREE.MeshBasicMaterial | null = null
     const floorMats = new Map<string, THREE.MeshStandardMaterial>()
     const cardMats = new Map<string, THREE.MeshBasicMaterial>()
 
@@ -263,7 +334,45 @@ export class Standees {
       return mat
     }
 
+    const getShadowGeom = (): THREE.CircleGeometry => {
+      if (!shadowGeom) {
+        shadowGeom = new THREE.CircleGeometry(1, SHADOW_SEGMENTS)
+        shadowGeom.rotateX(-Math.PI * 0.5)
+        this.geometries.push(shadowGeom)
+      }
+      return shadowGeom
+    }
+
+    const getShadowMat = (): THREE.MeshBasicMaterial => {
+      if (!shadowMat) {
+        const tex = this.getShadowTexture()
+        shadowMat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color(0, 0, 0),
+          ...(tex ? { map: tex } : {}),
+          transparent: true,
+          opacity: STANDEES.liftShadowOpacity,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+        this.materials.push(shadowMat)
+      }
+      return shadowMat
+    }
+
     for (const spec of specs) {
+      const key = standeeKey(spec)
+      const entry: StandeeEntry = {
+        key,
+        parts: [],
+        card: null,
+        cardBaseY: 0,
+        lift: 0,
+        bobPhase: (hashKey(key) / 4294967296) * Math.PI * 2,
+        fade: null,
+        gone: false,
+      }
       if (spec.mode === 'floor') {
         const mat = getFloorMat(spec.id)
         if (!mat) continue
@@ -277,29 +386,184 @@ export class Standees {
         // Decals write to the G-buffer so ambient occlusion sees a flat surface here, not the floor crevices beneath them.
         mesh.userData.noGBuffer = false
         this.group.add(mesh)
+        entry.parts.push({ mesh, baseY: mesh.position.y, sinks: false, fades: true })
       } else {
         const cardMat = getCardMat(spec.id)
         if (!cardMat) continue
         const baseRadius = spec.baseRadius ?? STANDEES.baseRadius * Math.min(spec.footprint[0], spec.footprint[1])
         const baseHeight = spec.baseHeight ?? STANDEES.baseHeight
         const cardSize = spec.cardSize ?? STANDEES.cardHeight * Math.max(spec.footprint[0], spec.footprint[1])
+        const lift = spec.lift && spec.lift > 0 ? spec.lift : 0
 
-        const base = new THREE.Mesh(getBaseGeom(), getBaseMat())
-        base.position.set(spec.centre[0], spec.floor + baseHeight * 0.5, spec.centre[2])
-        base.scale.set(baseRadius, baseHeight, baseRadius)
-        base.castShadow = true
-        base.receiveShadow = true
-        this.group.add(base)
+        if (lift === 0) {
+          const base = new THREE.Mesh(getBaseGeom(), getBaseMat())
+          base.position.set(spec.centre[0], spec.floor + baseHeight * 0.5, spec.centre[2])
+          base.scale.set(baseRadius, baseHeight, baseRadius)
+          base.castShadow = true
+          base.receiveShadow = true
+          this.group.add(base)
+          entry.parts.push({ mesh: base, baseY: base.position.y, sinks: true, fades: false })
+        } else {
+          // A floating object has no base: a soft round shadow on the floor shows how high it hovers.
+          const radius = STANDEES.liftShadowRadius * Math.min(spec.footprint[0], spec.footprint[1])
+          const shadow = new THREE.Mesh(getShadowGeom(), getShadowMat())
+          shadow.position.set(spec.centre[0], spec.floor + FLOOR_JITTER + STANDEES.floorLift, spec.centre[2])
+          shadow.scale.set(radius, 1, radius)
+          shadow.castShadow = false
+          shadow.receiveShadow = false
+          shadow.userData.noGBuffer = true
+          this.group.add(shadow)
+          entry.parts.push({ mesh: shadow, baseY: shadow.position.y, sinks: false, fades: true })
+        }
 
         const card = new THREE.Mesh(getCardGeom(), cardMat)
         card.rotation.order = 'YXZ'
-        card.position.set(spec.centre[0], spec.floor + baseHeight - STANDEES.cardSink, spec.centre[2])
+        const cardY = lift > 0 ? spec.floor + lift : spec.floor + baseHeight - STANDEES.cardSink
+        card.position.set(spec.centre[0], cardY, spec.centre[2])
         card.scale.set(cardSize, cardSize, 1)
         card.userData.noGBuffer = true
         this.cards.push(card)
         this.group.add(card)
+        entry.parts.push({ mesh: card, baseY: cardY, sinks: true, fades: true })
+        entry.card = card
+        entry.cardBaseY = cardY
+        entry.lift = lift
+      }
+      this.entries.push(entry)
+    }
+  }
+
+  /** The keys (see standeeKey) of every standee built here. */
+  keys(): Set<string> {
+    return new Set(this.entries.map((e) => e.key))
+  }
+
+  /** True while any standee is still fading, sinking or rising. */
+  hasActiveFades(): boolean {
+    return this.entries.some((e) => e.fade !== null)
+  }
+
+  /**
+   * Phase change, outgoing room: standees whose key is in `keep` are hidden at once (the new room draws them),
+   * and every other standee fades out and sinks. Reduced motion hides them all at once.
+   */
+  fadeOut(nowSec: number, keep: ReadonlySet<string>): void {
+    if (this.disposed) return
+    const instant = prefersReducedMotion() || STANDEES.fadeSeconds <= 0
+    for (const entry of this.entries) {
+      if (keep.has(entry.key) || instant) {
+        this.hideEntry(entry)
+      } else {
+        this.startFade(entry, 'out', nowSec)
       }
     }
+  }
+
+  /** Phase change, incoming room: standees whose key is not in `existing` fade in and rise; the rest stay as they are. */
+  fadeIn(nowSec: number, existing: ReadonlySet<string>): void {
+    if (this.disposed || prefersReducedMotion() || STANDEES.fadeSeconds <= 0) return
+    for (const entry of this.entries) {
+      if (!existing.has(entry.key)) this.startFade(entry, 'in', nowSec)
+    }
+  }
+
+  /** Advance fades and the slow bob of floating objects at virtual time `nowSec`. Returns true while animating. */
+  update(nowSec: number): boolean {
+    if (this.disposed) return false
+    const reduced = prefersReducedMotion()
+    let animating = false
+    for (const entry of this.entries) {
+      if (entry.gone || (entry.fade === null && entry.lift === 0)) continue
+      let sink = 0
+      const fade = entry.fade
+      if (fade) {
+        const raw = STANDEES.fadeSeconds > 0 ? (nowSec - fade.startSec) / STANDEES.fadeSeconds : 1
+        if (reduced || raw >= 1) {
+          if (fade.mode === 'out') this.hideEntry(entry)
+          else this.endFade(entry)
+          continue
+        }
+        const k = smooth01(raw)
+        const alpha = fade.mode === 'out' ? 1 - k : k
+        sink = (fade.mode === 'out' ? k : 1 - k) * STANDEES.fadeSink
+        for (const mat of fade.clones) mat.opacity = alpha
+        animating = true
+      }
+      const bob =
+        entry.lift > 0 && !reduced && STANDEES.liftBob > 0
+          ? STANDEES.liftBob * Math.sin((2 * Math.PI * nowSec) / Math.max(1e-4, STANDEES.liftBobSeconds) + entry.bobPhase)
+          : 0
+      if (entry.lift > 0 && !reduced) animating = true
+      for (const part of entry.parts) {
+        const lowered = part.sinks ? sink : 0
+        part.mesh.position.y = part.baseY - lowered + (part.mesh === entry.card ? bob : 0)
+      }
+    }
+    return animating
+  }
+
+  private startFade(entry: StandeeEntry, mode: 'in' | 'out', nowSec: number): void {
+    if (entry.fade) this.endFade(entry)
+    const originals = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
+    const clones: THREE.Material[] = []
+    for (const part of entry.parts) {
+      if (!part.fades) continue
+      const source = part.mesh.material as THREE.Material
+      const clone = source.clone()
+      clone.transparent = true
+      clone.depthWrite = false
+      if ('alphaTest' in clone) clone.alphaTest = FADE_ALPHA_TEST
+      clone.opacity = mode === 'in' ? 0 : source.opacity
+      originals.set(part.mesh, part.mesh.material)
+      part.mesh.material = clone
+      clones.push(clone)
+      this.materials.push(clone)
+    }
+    entry.fade = { mode, startSec: nowSec, originals, clones }
+    if (mode === 'in') {
+      for (const part of entry.parts) {
+        if (part.sinks) part.mesh.position.y = part.baseY - STANDEES.fadeSink
+      }
+    }
+  }
+
+  /** Put the original (shared) materials back and free the faded copies. */
+  private endFade(entry: StandeeEntry): void {
+    const fade = entry.fade
+    if (!fade) return
+    for (const [mesh, original] of fade.originals) mesh.material = original
+    for (const part of entry.parts) part.mesh.position.y = part.baseY
+    for (const clone of fade.clones) clone.dispose()
+    entry.fade = null
+  }
+
+  private hideEntry(entry: StandeeEntry): void {
+    this.endFade(entry)
+    entry.gone = true
+    for (const part of entry.parts) part.mesh.visible = false
+  }
+
+  private getShadowTexture(): THREE.Texture | null {
+    if (this.shadowTex) return this.shadowTex
+    if (typeof document === 'undefined') return null
+    const canvas = document.createElement('canvas')
+    canvas.width = SHADOW_TEX_SIZE
+    canvas.height = SHADOW_TEX_SIZE
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      const half = SHADOW_TEX_SIZE * 0.5
+      const grad = ctx.createRadialGradient(half, half, 0, half, half, half)
+      grad.addColorStop(0, 'rgba(0, 0, 0, 1)')
+      grad.addColorStop(0.5, 'rgba(0, 0, 0, 0.6)')
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, SHADOW_TEX_SIZE, SHADOW_TEX_SIZE)
+    }
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.needsUpdate = true
+    this.shadowTex = tex
+    return tex
   }
 
   /** Turn upright cards around world Y toward the camera, leaning back slightly or flat under a steep top view. */
@@ -338,11 +602,14 @@ export class Standees {
     this.disposed = true
     this.group.clear()
     this.cards.length = 0
+    this.entries.length = 0
     for (const g of this.geometries) g.dispose()
     for (const m of this.materials) m.dispose()
     for (const t of this.textures.values()) t.dispose()
     this.geometries.length = 0
     this.materials.length = 0
     this.textures.clear()
+    this.shadowTex?.dispose()
+    this.shadowTex = null
   }
 }

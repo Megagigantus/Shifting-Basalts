@@ -2009,8 +2009,20 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
   ]) {
     if (!(reqKey in s)) fail(`map-3d.json standees: missing ${reqKey}`)
   }
+  const standeeLift = s.lift
+  if (!standeeLift || typeof standeeLift !== 'object' || Array.isArray(standeeLift)) {
+    fail('map-3d.json standees.lift: must be an object keyed by object art id')
+  } else {
+    for (const [id, v] of Object.entries(standeeLift as Record<string, unknown>)) {
+      if (!paletteArts.has(id)) fail(`map-3d.json standees.lift: "${id}" is not a palette art name in arenas.json`)
+      if (!isFiniteNum(v) || v <= 0 || v > 5) fail(`map-3d.json standees.lift "${id}": must be a number above 0 and at most 5 (squares)`)
+    }
+  }
+  for (const reqKey of ['liftBob', 'liftBobSeconds', 'liftShadowRadius', 'liftShadowOpacity', 'fadeSeconds', 'fadeSink']) {
+    if (!(reqKey in s)) fail(`map-3d.json standees: missing ${reqKey}`)
+  }
   for (const [k, v] of Object.entries(s)) {
-    if (k === '_note' || k === 'skip') continue
+    if (k === '_note' || k === 'skip' || k === 'lift') continue
     const field = `map-3d.json standees.${k}`
     if (!isFiniteNum(v)) {
       fail(`${field}: must be a finite number`)
@@ -2030,6 +2042,14 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
       if (v < 45 || v > 90) fail(`${field}: must be from 45 to 90`)
     } else if (k === 'topPitchDeg') {
       if (v < 45 || v > 89) fail(`${field}: must be from 45 to 89`)
+    } else if (k === 'liftBob') {
+      if (v < 0 || v > 0.5) fail(`${field}: must be from 0 to 0.5`)
+    } else if (k === 'liftShadowOpacity') {
+      if (v < 0 || v > 1) fail(`${field}: must be from 0 to 1`)
+    } else if (k === 'fadeSeconds') {
+      if (v < 0 || v > 5) fail(`${field}: must be from 0 to 5`)
+    } else if (k === 'fadeSink') {
+      if (v < 0 || v > 2) fail(`${field}: must be from 0 to 2`)
     } else if (v <= 0) {
       fail(`${field}: must be > 0`)
     }
@@ -2076,6 +2096,8 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     'hpRingGap',
     'hopMs',
     'hopHeight',
+    'portraitSwap',
+    'wallFusedSetback',
     'markerSize',
     'markerMinPx',
   ]
@@ -2295,6 +2317,23 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   checkScalar('hpRingGap', 0, 0.25, true, true)
   checkScalar('hopMs', 0, 5000, false, true)
   checkScalar('hopHeight', 0, 3, false, true)
+  checkScalar('wallFusedSetback', 0, 1.5, true, true)
+  if ('portraitSwap' in t) {
+    const ps = t.portraitSwap as Record<string, unknown> | undefined
+    if (!ps || typeof ps !== 'object' || Array.isArray(ps)) {
+      fail('map-3d.json tokens.portraitSwap: must be an object { seconds, flashPeak }')
+    } else {
+      for (const key of Object.keys(ps)) {
+        if (key !== 'seconds' && key !== 'flashPeak') fail(`map-3d.json tokens.portraitSwap: unknown key "${key}"`)
+      }
+      if (!isFiniteNum(ps.seconds) || ps.seconds < 0 || ps.seconds > 5) {
+        fail('map-3d.json tokens.portraitSwap.seconds: must be a number from 0 to 5')
+      }
+      if (!isFiniteNum(ps.flashPeak) || ps.flashPeak < 0 || ps.flashPeak > 5) {
+        fail('map-3d.json tokens.portraitSwap.flashPeak: must be a number from 0 to 5')
+      }
+    }
+  }
   checkScalar('markerSize', 0, 1, false, true)
   checkScalar('markerMinPx', 4, 64, true, true)
 }
@@ -3206,6 +3245,83 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       }
       if (!isFiniteNum(lift) || lift <= 0 || lift > 10) {
         fail(`${where}: must be a number above 0 and at most 10 (squares)`)
+      }
+    }
+  }
+
+  // Wall-fused bosses (map-3d.json tokenWallFused). Keep in sync with src/map3d/scene/tokens.ts.
+  const wallFused = (map3d as unknown as { tokenWallFused?: unknown }).tokenWallFused
+  if (!Array.isArray(wallFused)) {
+    fail('map-3d.json: tokenWallFused must be an array of "<art folder>:<file>" keys')
+  } else {
+    for (const artKey of wallFused) {
+      const where = `map-3d.json tokenWallFused "${String(artKey)}"`
+      if (typeof artKey !== 'string' || !/^[a-z0-9-]+:[a-z0-9-]+$/.test(artKey)) {
+        fail(`${where}: key must be "<art folder>:<file>"`)
+      } else if (!artFiles.has(artKey)) {
+        fail(`${where}: no art file "${artKey}"`)
+      }
+    }
+  }
+
+  // Look-only arena decor (map-3d.json arenaDecor). Keep in sync with src/map3d/scene/arenaDecor.ts.
+  const arenaDecor = (map3d as unknown as { arenaDecor?: Record<string, unknown> }).arenaDecor
+  if (!arenaDecor || typeof arenaDecor !== 'object' || Array.isArray(arenaDecor)) {
+    fail('map-3d.json: missing arenaDecor section')
+  } else {
+    const decorKeys = [
+      'phase', 'kind', 'center', 'radius', 'glow', 'rimWidth', 'rimColor', 'rimOpacity', 'shards', 'shardSize',
+      'shardColor', 'shardOpacity', 'glowOpacity', 'pulseSeconds', 'pulseAmount', 'fadeSeconds',
+    ]
+    for (const [arenaId, raw] of Object.entries(arenaDecor)) {
+      if (arenaId === '_note') continue
+      const where = `map-3d.json arenaDecor "${arenaId}"`
+      const arena = arenaData.arenas[arenaId]
+      if (!arena) fail(`${where}: no arena with that boss id in arenas.json`)
+      const d = raw as Record<string, unknown> | null
+      if (!d || typeof d !== 'object' || Array.isArray(d)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      if (d.phase !== 1 && d.phase !== 2) fail(`${where}.phase: must be 1 or 2`)
+      if (d.phase === 2 && arena && !arena.phase2) fail(`${where}.phase: the arena has no phase 2`)
+      if (d.kind !== 'crater') fail(`${where}.kind: must be "crater"`)
+      if (
+        !Array.isArray(d.center) ||
+        d.center.length !== 2 ||
+        !d.center.every((v) => isFiniteNum(v) && v >= 0 && v <= N)
+      ) {
+        fail(`${where}.center: must be [x, y] in squares inside the grid`)
+      }
+      if (!isFiniteNum(d.radius) || d.radius <= 0 || d.radius > N / 2) {
+        fail(`${where}.radius: must be a number above 0 and at most half the grid`)
+      }
+      for (const colorKey of ['glow', 'rimColor', 'shardColor']) checkColor(`${where}.${colorKey}`, d[colorKey])
+      if (!isFiniteNum(d.rimWidth) || d.rimWidth <= 0 || (isFiniteNum(d.radius) && d.rimWidth >= d.radius)) {
+        fail(`${where}.rimWidth: must be above 0 and less than radius`)
+      }
+      if (!Number.isInteger(d.shards) || (d.shards as number) < 0 || (d.shards as number) > 200) {
+        fail(`${where}.shards: must be a whole number from 0 to 200`)
+      }
+      const ss = d.shardSize
+      if (!Array.isArray(ss) || ss.length !== 2 || !ss.every((v) => isFiniteNum(v) && v > 0) || ss[0] > ss[1]) {
+        fail(`${where}.shardSize: must be [min, max] with 0 < min <= max`)
+      }
+      for (const opKey of ['rimOpacity', 'shardOpacity', 'glowOpacity']) {
+        const v = d[opKey]
+        if (!isFiniteNum(v) || v < 0 || v > 1) fail(`${where}.${opKey}: must be a number from 0 to 1`)
+      }
+      if (!isFiniteNum(d.pulseSeconds) || d.pulseSeconds <= 0 || d.pulseSeconds > 60) {
+        fail(`${where}.pulseSeconds: must be a number above 0 and at most 60`)
+      }
+      if (!isFiniteNum(d.pulseAmount) || d.pulseAmount < 0 || d.pulseAmount > 1) {
+        fail(`${where}.pulseAmount: must be a number from 0 to 1`)
+      }
+      if (!isFiniteNum(d.fadeSeconds) || d.fadeSeconds < 0 || d.fadeSeconds > 10) {
+        fail(`${where}.fadeSeconds: must be a number from 0 to 10`)
+      }
+      for (const key of Object.keys(d)) {
+        if (!decorKeys.includes(key)) fail(`${where}: unknown key "${key}"`)
       }
     }
   }

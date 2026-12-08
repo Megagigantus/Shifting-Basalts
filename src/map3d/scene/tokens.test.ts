@@ -8,7 +8,7 @@ import type { BoardPiece } from '../../screens/BattleBoard'
 import { roomPieces } from '../../screens/mapPieces'
 import type { Plan, Sq } from '../plan/layout'
 import { makePlan } from '../plan/layout'
-import { reviewLook } from '../review/room'
+import { reviewArena, reviewLook } from '../review/room'
 import {
   TEMPLATE_FILL_RENDER_ORDER,
   TEMPLATE_STROKE_RENDER_ORDER,
@@ -1772,5 +1772,265 @@ describe('Tokens hovering bosses (tokenLift)', () => {
     tokens.setSpecs(plain, 1, true)
     expect(group.children.some((c) => c.name === 'lift-stem')).toBe(false)
     tokens.dispose()
+  })
+})
+
+describe('Tokens portrait swap', () => {
+  const swapCfg = map3dData.tokens.portraitSwap
+  const ophaniel = artUrl('bosses', 'ophaniel')
+  const ophaniel2 = artUrl('bosses', 'ophaniel-phase-2')
+
+  const cardOf = (g: THREE.Object3D) =>
+    g.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry && c.name === '',
+    )!
+  const mapOf = (g: THREE.Object3D) => (cardOf(g).material as THREE.MeshBasicMaterial).map
+  const flashOf = (g: THREE.Object3D) => g.children.find((c) => c.name === 'portrait-swap-flash') as THREE.Mesh | undefined
+
+  function specsFor(art: string | null, key = 'boss:0', state: BoardPiece['state'] = null) {
+    return tokenSpecs([makePiece({ key, kind: 'boss', x: 4, y: 4, size: 2, art, state })], makeFlatPlan(14), { dm: false })
+  }
+
+  it('has the portrait swap timing and flash strength in data', () => {
+    expect(swapCfg).toEqual({ seconds: 0.7, flashPeak: 1.6 })
+    expect(ophaniel).toBeTruthy()
+    expect(ophaniel2).toBeTruthy()
+    expect(ophaniel2).not.toBe(ophaniel)
+  })
+
+  it('turns the card edge-on, swaps the picture at the half-way point and turns back with a rim flash', () => {
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs(specsFor(ophaniel), 0)
+    const group = tokens.group.children[0]
+    const oldMap = mapOf(group)
+    const fullWidth = cardOf(group).scale.x
+    expect(tokens.update(0)).toBe(false)
+
+    tokens.setSpecs(specsFor(ophaniel2), 1)
+    expect(tokens.update(1)).toBe(true)
+    // Still the old picture, at full width, before the card has turned.
+    expect(mapOf(group)).toBe(oldMap)
+    expect(cardOf(group).scale.x).toBeCloseTo(fullWidth, 6)
+    expect(flashOf(group)).toBeDefined()
+
+    expect(tokens.update(1 + swapCfg.seconds * 0.3)).toBe(true)
+    expect(mapOf(group)).toBe(oldMap)
+    expect(cardOf(group).scale.x).toBeLessThan(fullWidth)
+    expect(cardOf(group).scale.x).toBeGreaterThan(0)
+
+    // Edge-on at half-way, with the flash at its peak.
+    expect(tokens.update(1 + swapCfg.seconds * 0.5)).toBe(true)
+    expect(cardOf(group).scale.x).toBeLessThan(fullWidth * 0.1)
+    const flashMat = flashOf(group)!.material as THREE.MeshBasicMaterial
+    expect(flashMat.color.r + flashMat.color.g + flashMat.color.b).toBeGreaterThan(1)
+
+    // The picture changes at or after half-way.
+    expect(tokens.update(1 + swapCfg.seconds * 0.6)).toBe(true)
+    const newMap = mapOf(group)
+    expect(newMap).not.toBe(oldMap)
+    expect(cardOf(group).scale.x).toBeGreaterThan(fullWidth * 0.1)
+
+    // Done: full width again, no flash, no longer animating, and the card faces the camera.
+    expect(tokens.update(1 + swapCfg.seconds + 0.01)).toBe(false)
+    expect(mapOf(group)).toBe(newMap)
+    expect(cardOf(group).scale.x).toBeCloseTo(fullWidth, 6)
+    expect(flashOf(group)).toBeUndefined()
+
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200)
+    camera.position.set(8, 13, 9)
+    camera.lookAt(0, 0.4, 0)
+    tokens.faceCamera(camera)
+    tokens.group.updateMatrixWorld(true)
+    const camDir = new THREE.Vector3()
+    camera.getWorldDirection(camDir)
+    const expectedHoriz = new THREE.Vector2(-camDir.x, -camDir.z).normalize()
+    const normal = new THREE.Vector3(0, 0, 1).transformDirection(cardOf(group).matrixWorld)
+    expect(new THREE.Vector2(normal.x, normal.z).normalize().dot(expectedHoriz)).toBeCloseTo(1, 5)
+    tokens.dispose()
+  })
+
+  it('does not swap a new token, a different key, an instant rebuild or an unchanged picture', () => {
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs(specsFor(ophaniel, 'boss:a'), 0)
+    // First build: no swap.
+    expect(flashOf(tokens.group.children[0])).toBeUndefined()
+    expect(tokens.update(0)).toBe(false)
+
+    // A different key with other art is a new token (and the old one leaves), not a swap.
+    tokens.setSpecs(specsFor(ophaniel2, 'boss:b'), 1)
+    expect(tokens.group.children).toHaveLength(1)
+    expect(flashOf(tokens.group.children[0])).toBeUndefined()
+    expect(tokens.update(1.1)).toBe(false)
+
+    // The same picture again is not a swap, and an instant rebuild pops straight to the new picture.
+    tokens.setSpecs(specsFor(ophaniel2, 'boss:b'), 2)
+    expect(tokens.update(2.1)).toBe(false)
+    const before = mapOf(tokens.group.children[0])
+    tokens.setSpecs(specsFor(ophaniel, 'boss:b'), 3, true)
+    expect(flashOf(tokens.group.children[0])).toBeUndefined()
+    expect(mapOf(tokens.group.children[0])).not.toBe(before)
+    expect(tokens.update(3)).toBe(false)
+    tokens.dispose()
+  })
+
+  it('keeps the Bloodied badge and picking working through a swap, and ends cleanly if the token leaves mid-swap', () => {
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs(specsFor(ophaniel), 0)
+    tokens.setSpecs(specsFor(ophaniel2, 'boss:0', 'bloodied'), 1)
+    const group = tokens.group.children[0]
+    expect(group.children.some((c) => c.name === 'bloodied-badge')).toBe(true)
+    expect(tokens.keyOf(cardOf(group))).toBe('boss:0')
+    tokens.update(1.2)
+    tokens.setSpecs([], 1.3)
+    expect(tokens.group.children).toHaveLength(0)
+    expect(tokens.update(2)).toBe(false)
+    tokens.dispose()
+  })
+
+  it('swaps without the flash when it is a hidden token, and pops under reduced motion', () => {
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    const hiddenA = tokenSpecs([makePiece({ key: 'boss:h', kind: 'boss', size: 2, art: ophaniel, hidden: true })], makeFlatPlan(14), { dm: true })
+    const hiddenB = tokenSpecs([makePiece({ key: 'boss:h', kind: 'boss', size: 2, art: ophaniel2, hidden: true })], makeFlatPlan(14), { dm: true })
+    tokens.setSpecs(hiddenA, 0)
+    tokens.setSpecs(hiddenB, 1)
+    expect(tokens.update(1.1)).toBe(true)
+    expect(flashOf(tokens.group.children[0])).toBeUndefined()
+    tokens.update(2)
+    tokens.dispose()
+
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) })
+    try {
+      const reduced = new Tokens()
+      reduced.setQualityLevel('low')
+      reduced.setSpecs(specsFor(ophaniel), 0)
+      reduced.setSpecs(specsFor(ophaniel2), 1)
+      expect(flashOf(reduced.group.children[0])).toBeUndefined()
+      expect(reduced.update(1.1)).toBe(false)
+      reduced.dispose()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('swaps Kaelen and Vyr to the other form on the same token', () => {
+    const base = reviewArena({ bossId: 'kaelen-and-vyr' })
+    const swapped = reviewArena({ bossId: 'kaelen-and-vyr', form: 'swap' })
+    expect(swapped.pieces[0].key).toBe(base.pieces[0].key)
+    expect(swapped.pieces[0].art).not.toBe(base.pieces[0].art)
+
+    const plan = makePlan(base.look)
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs(tokenSpecs(base.pieces, plan, { dm: false }), 0)
+    const group = tokens.group.children[0]
+    const oldMap = mapOf(group)
+    tokens.setSpecs(tokenSpecs(swapped.pieces, plan, { dm: false }), 1)
+    expect(tokens.group.children[0]).toBe(group)
+    expect(flashOf(group)).toBeDefined()
+    expect(tokens.update(1 + swapCfg.seconds * 0.7)).toBe(true)
+    expect(mapOf(group)).not.toBe(oldMap)
+    expect(tokens.update(1 + swapCfg.seconds + 0.01)).toBe(false)
+    tokens.dispose()
+  })
+})
+
+describe('Tokens wall-fused bosses (tokenWallFused)', () => {
+  const huskArt = artUrl('bosses', 'sun-eaters-husk')
+  const husk2Art = artUrl('bosses', 'sun-eaters-husk-phase-2')
+  const plainArt = artUrl('bosses', 'halvard-quill')
+  const setback = map3dData.tokens.wallFusedSetback
+
+  const cardOf = (g: THREE.Object3D) =>
+    g.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry && c.name === '',
+    )!
+
+  it('lists the Husk in data and sets the card back 0.35 squares', () => {
+    expect((map3dData as unknown as { tokenWallFused: string[] }).tokenWallFused).toEqual(['bosses:sun-eaters-husk'])
+    expect(setback).toBe(0.35)
+    expect(huskArt).toBeTruthy()
+    expect(husk2Art).toBeTruthy()
+  })
+
+  it('stands the Husk at the floor of its non-wall squares, not on the wall stone, and sets it back toward the north wall', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    expect(boss.art).toBe(huskArt)
+    expect(boss.y).toBe(0)
+
+    let floorH = -Infinity
+    let wallTop = -Infinity
+    for (let dy = 0; dy < boss.size; dy++) {
+      for (let dx = 0; dx < boss.size; dx++) {
+        const sq = plan.sq[(boss.y + dy) * plan.n + boss.x + dx]
+        if (sq.kind === 'wall') wallTop = Math.max(wallTop, sq.h, sq.top)
+        else floorH = Math.max(floorH, sq.h)
+      }
+    }
+    expect(Number.isFinite(wallTop)).toBe(true)
+    expect(wallTop).toBeGreaterThan(floorH)
+
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
+    expect(spec.centre[1]).toBe(floorH)
+    expect(spec.wallFused).toEqual({ dx: 0, dz: -setback })
+
+    // The same footprint without wall fusion stands on top of the wall stone.
+    const [plain] = tokenSpecs([{ ...boss, art: plainArt }], plan, { dm: false })
+    expect(plain.centre[1]).toBe(wallTop)
+    expect(plain.wallFused).toBeUndefined()
+
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs([spec], 0)
+    const group = tokens.group.children[0]
+    expect(group.position.y).toBe(floorH)
+    // No tall drum or stem, a thin flush ring only; the card sits on the floor, back toward the wall.
+    expect(group.children.some((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry)).toBe(false)
+    const ring = group.children.find((c) => c.name === 'wall-fused-ring') as THREE.Mesh
+    expect(ring).toBeDefined()
+    expect(ring.position.y).toBeLessThan(0.05)
+    const card = cardOf(group)
+    expect(card.position.y).toBeLessThan(map3dData.tokens.baseHeight)
+    expect(card.position.x).toBeCloseTo(0, 6)
+    expect(card.position.z).toBeCloseTo(-setback, 6)
+    expect(tokens.keyOf(card)).toBe(boss.key)
+    tokens.dispose()
+  })
+
+  it('keeps the Bloodied badge with the set-back card and swaps to the phase 2 portrait', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const bloodied = reviewArena({ bossId: 'sun-eaters-husk', bloodied: true })
+    const plan = makePlan(look)
+    const boss = bloodied.pieces.find((p) => p.kind === 'boss')!
+    expect(boss.art).toBe(husk2Art)
+    expect(boss.state).toBe('bloodied')
+
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs(tokenSpecs(pieces, plan, { dm: false }), 0)
+    const group = tokens.group.children[0]
+    tokens.setSpecs(tokenSpecs(bloodied.pieces, plan, { dm: false }), 1)
+    expect(group.children.some((c) => c.name === 'portrait-swap-flash')).toBe(true)
+    const card = cardOf(group)
+    expect(card.position.z).toBeCloseTo(-setback, 6)
+    const badge = group.children.find((c) => c.name === 'bloodied-badge')!
+    expect(badge.position.z).toBeCloseTo(card.position.z, 1)
+    tokens.update(1 + map3dData.tokens.portraitSwap.seconds + 0.01)
+    tokens.dispose()
+  })
+
+  it('moves the card toward whichever map edge is nearest', () => {
+    const plan = makeFlatPlan(14)
+    const at = (x: number, y: number) =>
+      tokenSpecs([makePiece({ key: 'boss:w', kind: 'boss', x, y, size: 2, art: huskArt })], plan, { dm: false })[0].wallFused
+    expect(at(5, 0)).toEqual({ dx: 0, dz: -setback })
+    expect(at(5, 12)).toEqual({ dx: 0, dz: setback })
+    expect(at(0, 5)).toEqual({ dx: -setback, dz: 0 })
+    expect(at(12, 5)).toEqual({ dx: setback, dz: 0 })
   })
 })

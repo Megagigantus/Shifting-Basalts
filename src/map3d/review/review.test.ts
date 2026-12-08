@@ -3,6 +3,10 @@ import indexHtml from '../../../index.html?raw'
 import viteConfig from '../../../vite.config.ts?raw'
 import arenaData from '../../data/arenas.json'
 import { arenaHasPhase2 } from '../../rules/battleMap'
+import { makePlan } from '../plan/layout'
+import { buildArenaDecor } from '../scene/arenaDecor'
+import { standeeLayout } from '../scene/standees'
+import { tokenSpecs } from '../scene/tokens'
 import { reviewArena, reviewLook, type ReviewRoomOpts } from './room'
 import { REVIEW_SHOTS } from './shots'
 
@@ -136,6 +140,31 @@ describe('reviewArena', () => {
     expect(swapped.pieces[0].art).not.toBe(base.pieces[0].art)
 
     expect(() => reviewArena({ bossId: 'tessellated-warden', form: 'swap' })).toThrow()
+  })
+
+  it('builds every arena in phase 1 and when Bloodied through the plan, standees, tokens and decor without throwing', () => {
+    for (const bossId of arenaIds) {
+      for (const bloodied of [false, true]) {
+        const { look, pieces } = reviewArena({ bossId, bloodied })
+        const plan = makePlan(look)
+        expect(() => standeeLayout(plan, look), `${bossId} standees bloodied=${bloodied}`).not.toThrow()
+        const specs = tokenSpecs(pieces, plan, { dm: false })
+        expect(specs.length, `${bossId} tokens bloodied=${bloodied}`).toBeGreaterThan(0)
+        expect(() => buildArenaDecor(look, plan)?.dispose()).not.toThrow()
+      }
+    }
+  })
+
+  it('builds the Kaelen and Vyr arena with form: swap, Bloodied and in both forms', () => {
+    const base = reviewArena({ bossId: 'kaelen-and-vyr' })
+    for (const bloodied of [false, true]) {
+      const swapped = reviewArena({ bossId: 'kaelen-and-vyr', form: 'swap', bloodied })
+      expect(swapped.look.arena).toBe('kaelen-and-vyr')
+      expect(swapped.pieces).toHaveLength(base.pieces.length)
+      expect(swapped.pieces[0].key).toBe(base.pieces[0].key)
+      expect(swapped.pieces[0].art).not.toBe(base.pieces[0].art)
+      expect(tokenSpecs(swapped.pieces, makePlan(swapped.look), { dm: false })).toHaveLength(base.pieces.length)
+    }
   })
 
   it('throws on unknown boss id or unknown enemy id', () => {

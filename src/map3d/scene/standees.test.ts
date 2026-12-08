@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
 import { makePlan } from '../plan/layout'
@@ -386,5 +386,170 @@ describe('Standees', () => {
     }
 
     standees.dispose()
+  })
+})
+
+describe('Standees floating shards (standees.lift)', () => {
+  const objects = [
+    { art: 'floating-shard', x: 3, y: 3 },
+    { art: 'floating-shard', x: 9, y: 3 },
+    { art: 'statue', x: 6, y: 8 },
+  ]
+  const cardsOf = (s: Standees) =>
+    s.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry)
+  const cylindersOf = (s: Standees) =>
+    s.group.children.filter((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry)
+  const cardAt = (s: Standees, spec: { centre: number[] }) =>
+    cardsOf(s).find((c) => Math.abs(c.position.x - spec.centre[0]) < 1e-6 && Math.abs(c.position.z - spec.centre[2]) < 1e-6)!
+
+  it('lists the floating shard lift (0.8) in data and puts it on the shard specs only', () => {
+    expect(cfg.lift).toEqual({ 'floating-shard': 0.8 })
+    const { look, plan } = makeStandeesRoom(80, objects)
+    const specs = standeeLayout(plan, look)
+    expect(specs).toHaveLength(3)
+    expect(specs.filter((s) => s.id === 'floating-shard').every((s) => s.lift === 0.8)).toBe(true)
+    expect(specs.find((s) => s.id === 'statue')!.lift).toBeUndefined()
+  })
+
+  it('floats a shard card 0.8 above the floor with no basalt base and a soft floor shadow, and leaves a statue unchanged', () => {
+    const { look, plan } = makeStandeesRoom(80, objects)
+    const specs = standeeLayout(plan, look)
+    const standees = new Standees(specs)
+
+    // Only the statue has a stone base.
+    expect(cylindersOf(standees)).toHaveLength(1)
+    const shadows = standees.group.children.filter((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.CircleGeometry)
+    expect(shadows).toHaveLength(2)
+    for (const shadow of shadows as THREE.Mesh[]) {
+      const owner = specs.find(
+        (s) => Math.abs(s.centre[0] - shadow.position.x) < 1e-6 && Math.abs(s.centre[2] - shadow.position.z) < 1e-6,
+      )!
+      expect(owner.id).toBe('floating-shard')
+      // Lies flat on the floor under the shard, not up with the card.
+      expect(shadow.position.y).toBeGreaterThan(owner.floor)
+      expect(shadow.position.y - owner.floor).toBeLessThan(0.2)
+      expect((shadow.material as THREE.MeshBasicMaterial).transparent).toBe(true)
+    }
+
+    for (const spec of specs) {
+      const card = cardAt(standees, spec)
+      if (spec.id === 'floating-shard') {
+        expect(card.position.y - spec.floor).toBeCloseTo(0.8, 6)
+      } else {
+        expect(card.position.y).toBeCloseTo(spec.floor + cfg.baseHeight - cfg.cardSink, 6)
+      }
+    }
+    standees.dispose()
+  })
+
+  it('bobs shards slowly and out of step, and never moves a statue', () => {
+    const { look, plan } = makeStandeesRoom(80, objects)
+    const specs = standeeLayout(plan, look)
+    const standees = new Standees(specs)
+    const shardSpecs = specs.filter((s) => s.id === 'floating-shard')
+    const statue = specs.find((s) => s.id === 'statue')!
+    const statueY = cardAt(standees, statue).position.y
+
+    const offsets = (t: number) => {
+      expect(standees.update(t)).toBe(true)
+      return shardSpecs.map((s) => cardAt(standees, s).position.y - s.floor - 0.8)
+    }
+    const a = offsets(0.7)
+    const b = offsets(1.9)
+    for (const v of [...a, ...b]) expect(Math.abs(v)).toBeLessThanOrEqual(cfg.liftBob + 1e-9)
+    expect(Math.abs(a[0] - a[1])).toBeGreaterThan(1e-4)
+    expect(Math.abs(b[0] - b[1])).toBeGreaterThan(1e-4)
+    expect(Math.abs(a[0] - b[0])).toBeGreaterThan(1e-4)
+    expect(cardAt(standees, statue).position.y).toBe(statueY)
+
+    // A room with no floating objects has nothing to animate.
+    const still = new Standees(specs.filter((s) => s.id === 'statue'))
+    expect(still.update(1)).toBe(false)
+    still.dispose()
+    standees.dispose()
+  })
+
+  it('fades a standee that left the room out and sinks it instead of vanishing at once, and hides the ones that stayed', () => {
+    const { look, plan } = makeStandeesRoom(81, [
+      { art: 'brazier', x: 3, y: 4 },
+      { art: 'statue', x: 8, y: 6 },
+    ])
+    const specs = standeeLayout(plan, look)
+    const brazier = specs.find((s) => s.id === 'brazier')!
+    const statue = specs.find((s) => s.id === 'statue')!
+    const old = new Standees(specs)
+    const next = new Standees([statue])
+    const startY = cardAt(old, brazier).position.y
+
+    old.fadeOut(0, next.keys())
+    expect(old.hasActiveFades()).toBe(true)
+    // The statue stays in the new room, so the old copy is hidden at once; the brazier is still shown.
+    expect(cardAt(old, statue).visible).toBe(false)
+    expect(cardAt(old, brazier).visible).toBe(true)
+
+    expect(old.update(cfg.fadeSeconds * 0.5)).toBe(true)
+    const card = cardAt(old, brazier)
+    const mat = card.material as THREE.MeshBasicMaterial
+    expect(card.visible).toBe(true)
+    expect(mat.transparent).toBe(true)
+    expect(mat.opacity).toBeGreaterThan(0)
+    expect(mat.opacity).toBeLessThan(1)
+    expect(card.position.y).toBeLessThan(startY)
+
+    expect(old.update(cfg.fadeSeconds + 0.01)).toBe(false)
+    expect(card.visible).toBe(false)
+    expect(old.hasActiveFades()).toBe(false)
+    old.dispose()
+    next.dispose()
+  })
+
+  it('fades a new standee in and lets it rise, leaving the ones that were already there untouched', () => {
+    const { look, plan } = makeStandeesRoom(81, [
+      { art: 'brazier', x: 3, y: 4 },
+      { art: 'statue', x: 8, y: 6 },
+    ])
+    const specs = standeeLayout(plan, look)
+    const brazier = specs.find((s) => s.id === 'brazier')!
+    const statue = specs.find((s) => s.id === 'statue')!
+    const standees = new Standees(specs)
+    const brazierCard = cardAt(standees, brazier)
+    const statueCard = cardAt(standees, statue)
+    const restY = brazierCard.position.y
+    const originalMat = brazierCard.material
+
+    standees.fadeIn(0, new Set([`${statue.id}@${statue.centre[0].toFixed(3)},${statue.centre[2].toFixed(3)}`]))
+    expect(standees.update(0)).toBe(true)
+    expect((brazierCard.material as THREE.MeshBasicMaterial).opacity).toBeCloseTo(0, 6)
+    expect(brazierCard.position.y).toBeLessThan(restY)
+    expect((statueCard.material as THREE.MeshBasicMaterial).transparent).toBe(false)
+
+    expect(standees.update(cfg.fadeSeconds * 0.5)).toBe(true)
+    const midOpacity = (brazierCard.material as THREE.MeshBasicMaterial).opacity
+    expect(midOpacity).toBeGreaterThan(0)
+    expect(midOpacity).toBeLessThan(1)
+
+    expect(standees.update(cfg.fadeSeconds + 0.01)).toBe(false)
+    expect(brazierCard.material).toBe(originalMat)
+    expect(brazierCard.position.y).toBeCloseTo(restY, 6)
+    standees.dispose()
+  })
+
+  it('skips fades under reduced motion', () => {
+    const { look, plan } = makeStandeesRoom(81, [{ art: 'brazier', x: 3, y: 4 }])
+    const specs = standeeLayout(plan, look)
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) })
+    try {
+      const old = new Standees(specs)
+      old.fadeOut(0, new Set())
+      expect(old.hasActiveFades()).toBe(false)
+      expect(cardsOf(old)[0].visible).toBe(false)
+      const next = new Standees(specs)
+      next.fadeIn(0, new Set())
+      expect(next.hasActiveFades()).toBe(false)
+      old.dispose()
+      next.dispose()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

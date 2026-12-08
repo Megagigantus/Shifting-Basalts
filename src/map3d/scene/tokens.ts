@@ -120,6 +120,10 @@ export interface TokensConfig {
   hpRingGap: number
   hopMs: number
   hopHeight: number
+  /** A token whose picture changes (phase 2 portrait, form swap) turns edge-on, swaps and turns back over `seconds`, with a rim flash of `flashPeak`. */
+  portraitSwap: { seconds: number; flashPeak: number }
+  /** Squares a wall-fused boss's card is moved back toward the nearest wall. */
+  wallFusedSetback: number
   markerSize: number
   markerMinPx: number
 }
@@ -152,6 +156,8 @@ export interface TokenSpec {
   hpPct?: number
   /** Hovering creatures only: squares the card floats above the floor base ring (map-3d.json tokenLift). */
   lift?: number
+  /** Wall-fused bosses only: how far (world units) the card is moved back toward the nearest wall (map-3d.json tokenWallFused). */
+  wallFused?: { dx: number; dz: number }
 }
 
 export interface TokensOptions {
@@ -202,6 +208,20 @@ function builtCreatureFor(art: string | null, quality: QualityLevel): BuiltCreat
   return QUALITY_RANK[quality] >= QUALITY_RANK[cfg.minQuality] ? cfg : null
 }
 
+/** The art URLs for an art key "<folder>:<file>", its phase 2 art included (empty when there is no such art). */
+function artKeyUrls(artKey: string): string[] {
+  const sep = artKey.indexOf(':')
+  if (sep <= 0) return []
+  const folder = artKey.slice(0, sep) as ArtKind
+  const file = artKey.slice(sep + 1)
+  const urls: string[] = []
+  for (const id of [file, phase2ArtId(file)]) {
+    const url = artUrl(folder, id)
+    if (url) urls.push(url)
+  }
+  return urls
+}
+
 /** Squares a hovering boss's card floats above its floor ring, by art URL (map-3d.json tokenLift, phase 2 art included). */
 const TOKEN_LIFT_BY_URL = (() => {
   const map = new Map<string, number>()
@@ -209,16 +229,21 @@ const TOKEN_LIFT_BY_URL = (() => {
   if (!raw || typeof raw !== 'object') return map
   for (const [artKey, val] of Object.entries(raw)) {
     if (artKey === '_note' || typeof val !== 'number' || !(val > 0)) continue
-    const sep = artKey.indexOf(':')
-    if (sep <= 0) continue
-    const folder = artKey.slice(0, sep) as ArtKind
-    const file = artKey.slice(sep + 1)
-    for (const id of [file, phase2ArtId(file)]) {
-      const url = artUrl(folder, id)
-      if (url) map.set(url, val)
-    }
+    for (const url of artKeyUrls(artKey)) map.set(url, val)
   }
   return map
+})()
+
+/** Art URLs of bosses fused into a wall (map-3d.json tokenWallFused, phase 2 art included). */
+const TOKEN_WALL_FUSED_URLS = (() => {
+  const set = new Set<string>()
+  const raw = (map3dData as unknown as { tokenWallFused?: unknown }).tokenWallFused
+  if (!Array.isArray(raw)) return set
+  for (const artKey of raw) {
+    if (typeof artKey !== 'string') continue
+    for (const url of artKeyUrls(artKey)) set.add(url)
+  }
+  return set
 })()
 
 const BASE_RADIAL_SEGMENTS = 32
@@ -273,6 +298,10 @@ const LIFT_STEM_COLOR: RgbColor = [0.86, 0.9, 1]
 const LIFT_SHADOW_RADIUS_SHARE = 1.05
 const LIFT_SHADOW_OPACITY = 0.38
 const LIFT_SHADOW_LIFT = 0.006
+const WALL_FUSED_CARD_LIFT = 0.02
+const SWAP_FLASH_WIDTH_SHARE = 0.16
+const SWAP_FLASH_LIFT = 0.016
+const SWAP_MIN_SCALE = 0.02
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
@@ -307,7 +336,14 @@ function familyConfigFor(spec: TokenSpec): FamilyEffectConfig | null {
   return Object.hasOwn(TOKENS.families, spec.family) ? TOKENS.families[spec.family] : null
 }
 
-function highestFloorInFootprint(plan: Plan, x: number, y: number, w: number, h: number): number | null {
+function highestFloorInFootprint(
+  plan: Plan,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  skipWalls = false,
+): number | null {
   let highest = -Infinity
   for (let dy = 0; dy < h; dy++) {
     const gy = y + dy
@@ -316,6 +352,7 @@ function highestFloorInFootprint(plan: Plan, x: number, y: number, w: number, h:
       const gx = x + dx
       if (gx < 0 || gx >= plan.n) continue
       const sq = plan.sq[gy * plan.n + gx]
+      if (skipWalls && sq?.kind === 'wall') continue
       // Walls and blocks keep their base in h; a token there stands on the visible top.
       const stand = sq ? (sq.kind === 'wall' || sq.kind === 'block' ? Math.max(sq.h, sq.top) : sq.h) : -Infinity
       if (stand > highest) {
@@ -324,6 +361,21 @@ function highestFloorInFootprint(plan: Plan, x: number, y: number, w: number, h:
     }
   }
   return Number.isFinite(highest) ? highest : null
+}
+
+/** Offset toward the map edge nearest the footprint (north, south, west, then east on ties) by the wall-fused setback. */
+function wallFusedSetback(n: number, x: number, y: number, w: number, h: number): { dx: number; dz: number } {
+  const edges: { dist: number; dx: number; dz: number }[] = [
+    { dist: y, dx: 0, dz: -1 },
+    { dist: n - (y + h), dx: 0, dz: 1 },
+    { dist: x, dx: -1, dz: 0 },
+    { dist: n - (x + w), dx: 1, dz: 0 },
+  ]
+  let best = edges[0]
+  for (const edge of edges) {
+    if (edge.dist < best.dist) best = edge
+  }
+  return { dx: best.dx * TOKENS.wallFusedSetback, dz: best.dz * TOKENS.wallFusedSetback }
 }
 
 function footprintHasStair(plan: Plan, x: number, y: number, w: number, h: number): boolean {
@@ -380,7 +432,11 @@ export function tokenSpecs(pieces: readonly BoardPiece[], plan: Plan, opts: { dm
     const fp = dims(piece)
     if (fp.w <= 0 || fp.h <= 0) continue
 
-    const floor = highestFloorInFootprint(plan, piece.x, piece.y, fp.w, fp.h)
+    // A wall-fused boss stands at the floor of the non-wall squares it covers, not on top of the wall stone.
+    const fused = piece.art ? TOKEN_WALL_FUSED_URLS.has(piece.art) : false
+    const floor =
+      (fused ? highestFloorInFootprint(plan, piece.x, piece.y, fp.w, fp.h, true) : null) ??
+      highestFloorInFootprint(plan, piece.x, piece.y, fp.w, fp.h)
     if (floor === null) continue
 
     const wx = piece.x + fp.w * 0.5 - half
@@ -420,6 +476,7 @@ export function tokenSpecs(pieces: readonly BoardPiece[], plan: Plan, opts: { dm
     }
     const lift = piece.art ? TOKEN_LIFT_BY_URL.get(piece.art) : undefined
     if (lift) spec.lift = lift
+    if (fused) spec.wallFused = wallFusedSetback(plan.n, piece.x, piece.y, fp.w, fp.h)
     specs.push(spec)
   }
 
@@ -770,7 +827,9 @@ function sameNonStateVisuals(a: TokenSpec, b: TokenSpec): boolean {
     a.honor.green === b.honor.green &&
     a.honor.blue === b.honor.blue &&
     a.hidden === b.hidden &&
-    (a.lift ?? 0) === (b.lift ?? 0)
+    (a.lift ?? 0) === (b.lift ?? 0) &&
+    (a.wallFused?.dx ?? 0) === (b.wallFused?.dx ?? 0) &&
+    (a.wallFused?.dz ?? 0) === (b.wallFused?.dz ?? 0)
   )
 }
 
@@ -847,6 +906,16 @@ interface PetalAnim {
   size: number
 }
 
+interface PortraitSwapAnim {
+  startSec: number
+  durationSec: number
+  cardSize: number
+  oldMap: THREE.Texture
+  newMap: THREE.Texture
+  swapped: boolean
+  flash: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; color: THREE.Color } | null
+}
+
 interface TokenEntry {
   spec: TokenSpec
   group: THREE.Group
@@ -871,6 +940,7 @@ interface TokenEntry {
   shimmer: ShimmerAnim | null
   petals: PetalAnim[]
   light: THREE.PointLight | null
+  swap: PortraitSwapAnim | null
 }
 
 /** Owns 3D creature token meshes, shared portrait textures, camera facing, and move hops. */
@@ -1013,7 +1083,11 @@ export class Tokens {
         if (keepBuiltBody) {
           this.updateBuiltBodyState(existing, prevSpec, spec, nowSec)
         } else {
+          // Same token, new picture (phase 2 portrait, form swap): remember the old picture so the card can turn over to the new one.
+          const oldMap =
+            prevSpec.art !== spec.art && existing.card ? (existing.card.material as THREE.MeshBasicMaterial).map : null
           this.rebuildEntryVisuals(existing, spec)
+          if (oldMap && !reduced) this.startPortraitSwap(existing, spec, oldMap, nowSec)
         }
       } else if (prevSpec.hpPct !== spec.hpPct) {
         this.rebuildHpRing(existing, spec)
@@ -1106,6 +1180,28 @@ export class Tokens {
             this.applyEntryY(entry)
             animating = true
           }
+        }
+      }
+
+      if (entry.swap) {
+        const swap = entry.swap
+        const raw = reduced || swap.durationSec <= 0 ? 1 : (nowSec - swap.startSec) / swap.durationSec
+        if (raw >= 1 || !entry.card) {
+          this.finishPortraitSwap(entry)
+        } else {
+          const k = Math.max(0, raw)
+          const cardMat = entry.card.material as THREE.MeshBasicMaterial
+          if (k >= 0.5 && !swap.swapped) {
+            cardMat.map = swap.newMap
+            swap.swapped = true
+          }
+          // The card turns edge-on at the half-way point and back, so its picture changes while it is thin.
+          entry.card.scale.x = swap.cardSize * Math.max(SWAP_MIN_SCALE, Math.abs(Math.cos(Math.PI * k)))
+          if (swap.flash) {
+            const strength = TOKENS.portraitSwap.flashPeak * Math.sin(Math.PI * k)
+            swap.flash.mat.color.copy(swap.flash.color).multiplyScalar(strength)
+          }
+          animating = true
         }
       }
 
@@ -1354,6 +1450,7 @@ export class Tokens {
       shimmer: null,
       petals: [],
       light: null,
+      swap: null,
     }
     this.buildEntryContents(entry, spec)
     return entry
@@ -1405,14 +1502,78 @@ export class Tokens {
     this.buildEntryContents(entry, spec)
   }
 
+  /** Begin the portrait swap on a freshly rebuilt card: it shows the old picture until it is edge-on, with a rim flash on the base. */
+  private startPortraitSwap(entry: TokenEntry, spec: TokenSpec, oldMap: THREE.Texture, nowSec: number): void {
+    const card = entry.card
+    const newMap = card ? (card.material as THREE.MeshBasicMaterial).map : null
+    if (!card || !newMap || newMap === oldMap || !(TOKENS.portraitSwap.seconds > 0)) return
+    ;(card.material as THREE.MeshBasicMaterial).map = oldMap
+
+    let flash: PortraitSwapAnim['flash'] = null
+    if (TOKENS.portraitSwap.flashPeak > 0 && !spec.hidden) {
+      const color = srgbColor(cardRimColor(spec))
+      const mat = new THREE.MeshBasicMaterial({
+        color: color.clone().multiplyScalar(0),
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+      entry.materials.push(mat)
+      const mesh = new THREE.Mesh(
+        this.getRingGeom(spec.baseRadius * BASE_BEVEL, spec.baseRadius * (BASE_BEVEL + SWAP_FLASH_WIDTH_SHARE)),
+        mat,
+      )
+      mesh.name = 'portrait-swap-flash'
+      mesh.position.set(0, SWAP_FLASH_LIFT, 0)
+      mesh.renderOrder = TOKEN_RENDER_ORDER
+      mesh.userData.noGBuffer = true
+      mesh.castShadow = false
+      mesh.receiveShadow = false
+      entry.group.add(mesh)
+      flash = { mesh, mat, color }
+    }
+
+    entry.swap = {
+      startSec: nowSec,
+      durationSec: TOKENS.portraitSwap.seconds,
+      cardSize: card.scale.x,
+      oldMap,
+      newMap,
+      swapped: false,
+      flash,
+    }
+  }
+
+  /** End a portrait swap: the new picture, a full-width card, and no flash ring. */
+  private finishPortraitSwap(entry: TokenEntry): void {
+    const swap = entry.swap
+    if (!swap) return
+    entry.swap = null
+    if (entry.card) {
+      ;(entry.card.material as THREE.MeshBasicMaterial).map = swap.newMap
+      entry.card.scale.x = swap.cardSize
+    }
+    if (swap.flash) {
+      entry.group.remove(swap.flash.mesh)
+      swap.flash.mat.dispose()
+      const idx = entry.materials.indexOf(swap.flash.mat)
+      if (idx >= 0) entry.materials.splice(idx, 1)
+    }
+  }
+
   private buildEntryContents(entry: TokenEntry, spec: TokenSpec): void {
     // A hovering creature (card only) keeps just a faint ring on the floor; its card floats `lift` squares up.
     const lift = spec.lift && spec.lift > 0 && !builtCreatureFor(spec.art, this.qualityLevel) ? spec.lift : 0
+    // A wall-fused boss (card only) has no drum, just a thin flush ring; its card is set back toward the wall.
+    const fused = spec.wallFused && !builtCreatureFor(spec.art, this.qualityLevel) ? spec.wallFused : null
     const baseMat = this.getBaseMat(spec.hidden)
     const drumH = TOKENS.baseHeight * BASE_DRUM_SHARE
     const chamferH = TOKENS.baseHeight * BASE_CHAMFER_SHARE
 
-    if (lift === 0) {
+    if (fused) {
+      this.buildFlushRing(entry, spec, 'wall-fused-ring')
+    } else if (lift === 0) {
       const base = new THREE.Mesh(this.getBaseGeom(), baseMat)
       base.position.set(0, drumH * 0.5, 0)
       base.scale.set(spec.baseRadius, drumH, spec.baseRadius)
@@ -1509,7 +1670,9 @@ export class Tokens {
       entry.body = null
       entry.builtBossId = null
       entry.lensFlare = null
-      if (lift > 0) {
+      if (fused) {
+        // No stem: the card stands straight on the floor.
+      } else if (lift > 0) {
         this.buildLiftStem(entry, spec, lift)
       } else if (TOKENS.cardLift > 0) {
         const stemRadius = STEM_RADIUS * Math.max(0.75, Math.min(2.0, scaleFactor))
@@ -1525,12 +1688,12 @@ export class Tokens {
       const { mat: cardMat, uniforms: cardUniforms } = this.makeCardMaterial(spec, fam)
       entry.materials.push(cardMat)
 
-      const baseCardY = TOKENS.baseHeight + TOKENS.cardLift + lift
+      const baseCardY = fused ? WALL_FUSED_CARD_LIFT : TOKENS.baseHeight + TOKENS.cardLift + lift
       entry.baseCardY = baseCardY
 
       const card = new THREE.Mesh(this.getCardGeom(), cardMat)
       card.rotation.order = 'YXZ'
-      card.position.set(0, baseCardY, 0)
+      card.position.set(fused?.dx ?? 0, baseCardY, fused?.dz ?? 0)
       card.scale.set(cardSize, cardSize, 1)
       card.userData.noGBuffer = true
       if (spec.state === 'down') {
@@ -1641,25 +1804,7 @@ export class Tokens {
   /** Floor pieces of a hovering creature: a faint rim ring where its base would be and a soft shadow below the card. */
   private buildLiftFloor(entry: TokenEntry, spec: TokenSpec): void {
     const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
-
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: srgbColor(cardRimColor(spec)),
-      transparent: true,
-      opacity: LIFT_RING_OPACITY * opacityMult,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    })
-    entry.materials.push(ringMat)
-    const ring = new THREE.Mesh(
-      this.getRingGeom(spec.baseRadius * (BASE_BEVEL - LIFT_RING_WIDTH_SHARE), spec.baseRadius * BASE_BEVEL),
-      ringMat,
-    )
-    ring.name = 'lift-ring'
-    ring.position.set(0, RING_LIFT, 0)
-    ring.userData.noGBuffer = true
-    ring.castShadow = false
-    ring.receiveShadow = false
-    entry.group.add(ring)
+    this.buildFlushRing(entry, spec, 'lift-ring')
 
     const shadowMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0, 0, 0),
@@ -1677,6 +1822,30 @@ export class Tokens {
     shadow.castShadow = false
     shadow.receiveShadow = false
     entry.group.add(shadow)
+  }
+
+  /** A thin faint ring lying flush on the floor where a token's base would be (no stone drum). */
+  private buildFlushRing(entry: TokenEntry, spec: TokenSpec, name: string): void {
+    const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: srgbColor(cardRimColor(spec)),
+      transparent: true,
+      opacity: LIFT_RING_OPACITY * opacityMult,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    entry.materials.push(ringMat)
+    const ring = new THREE.Mesh(
+      this.getRingGeom(spec.baseRadius * (BASE_BEVEL - LIFT_RING_WIDTH_SHARE), spec.baseRadius * BASE_BEVEL),
+      ringMat,
+    )
+    ring.name = name
+    ring.position.set(0, RING_LIFT, 0)
+    ring.userData.noGBuffer = true
+    ring.castShadow = false
+    ring.receiveShadow = false
+    entry.group.add(ring)
   }
 
   /** The thin pale stem of light joining a hovering creature's floor ring to its floating card. */
@@ -2416,6 +2585,7 @@ uniform float uGhost;`,
     entry.builtBossId = null
     entry.lensFlare = null
     entry.card = null
+    entry.swap = null
     for (const mat of entry.materials) mat.dispose()
     entry.materials.length = 0
     if (entry.light) {
