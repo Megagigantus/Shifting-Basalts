@@ -792,14 +792,19 @@ describe('heights', () => {
       const sq = plan.sq[c.sy * plan.n + c.sx]
       const top = tops[i]
       if (sq.kind === 'void') {
+        // P1g review round 3: the band is narrow, so the chasm reads as a clean trench.
+        // The row of chasm-side half pavers along each edge must all sit below the floor.
         const near = nearestWalkable(plan, c.x, c.z, c.sx, c.sy, emptyHoles)
-        if (near.dist < cw.width) bandCount++
+        if (near.dist < 0.5) {
+          bandCount++
+          expect(top).toBeLessThanOrEqual(near.h - cw.topDrop + 1e-6)
+        }
       } else if (sq.kind === 'floor' || sq.kind === 'door' || sq.kind === 'entry') {
         expect(top).toBeGreaterThanOrEqual(sq.h - 0.1)
       }
     }
 
-    expect(bandCount).toBeGreaterThanOrEqual(40)
+    expect(bandCount).toBeGreaterThanOrEqual(20)
   })
 
   it('gives a pit hole broken ledge columns near its edge and keeps holeDepth in the middle', () => {

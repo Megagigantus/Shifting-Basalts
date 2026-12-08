@@ -37,6 +37,11 @@ export interface FacesConfig {
   brokenTopChance?: number
   brokenTopTilt?: [number, number]
   lean: number
+  /** Shallower chamfer for walkable floor pavers, so the floor reads as one laid surface. */
+  walk?: {
+    chamfer: [number, number]
+    chamferDrop: [number, number]
+  }
   block?: {
     topTilt: number
     lean: number
@@ -291,8 +296,9 @@ export function columnFaces(
     const isWalk = walkable(c)
     const kind: DrumKind = kindOf ? kindOf(c) : isWalk ? 'walk' : 'wall'
     const blockCfg = kind === 'block' ? cfg.block : undefined
-    const chamferRange = blockCfg ? blockCfg.chamfer : cfg.chamfer
-    const dropRange = blockCfg ? blockCfg.chamferDrop : cfg.chamferDrop
+    const walkCfg = kind === 'walk' ? cfg.walk : undefined
+    const chamferRange = blockCfg ? blockCfg.chamfer : walkCfg ? walkCfg.chamfer : cfg.chamfer
+    const dropRange = blockCfg ? blockCfg.chamferDrop : walkCfg ? walkCfg.chamferDrop : cfg.chamferDrop
     const topTilt = blockCfg ? blockCfg.topTilt : cfg.topTilt
     const leanMax = blockCfg ? blockCfg.lean : cfg.lean
     const colBrokenChance = blockCfg ? blockCfg.brokenTopChance : brokenTopChance

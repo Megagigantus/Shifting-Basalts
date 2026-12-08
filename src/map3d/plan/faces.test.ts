@@ -55,10 +55,13 @@ describe('columnFaces', () => {
       if (isW) walkableCount++
 
       const s = Math.max(0.5, Math.min(1.3, c.across / 0.6))
-      expect(f.chamfer).toBeGreaterThanOrEqual(FACES.chamfer[0] * s - 1e-9)
-      expect(f.chamfer).toBeLessThanOrEqual(FACES.chamfer[1] * s + 1e-9)
-      expect(f.drop).toBeGreaterThanOrEqual(FACES.chamferDrop[0] * s - 1e-9)
-      expect(f.drop).toBeLessThanOrEqual(FACES.chamferDrop[1] * s + 1e-9)
+      // Walkable pavers use the shallower faces.walk chamfer when it is set.
+      const cham = isW && FACES.walk ? FACES.walk.chamfer : FACES.chamfer
+      const drop = isW && FACES.walk ? FACES.walk.chamferDrop : FACES.chamferDrop
+      expect(f.chamfer).toBeGreaterThanOrEqual(cham[0] * s - 1e-9)
+      expect(f.chamfer).toBeLessThanOrEqual(cham[1] * s + 1e-9)
+      expect(f.drop).toBeGreaterThanOrEqual(drop[0] * s - 1e-9)
+      expect(f.drop).toBeLessThanOrEqual(drop[1] * s + 1e-9)
 
       const tiltSlope = Math.sqrt(f.tilt[0] * f.tilt[0] + f.tilt[1] * f.tilt[1])
       const maxWallTilt =

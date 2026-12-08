@@ -913,6 +913,20 @@ if (!faces || typeof faces !== 'object') {
       fail('map-3d.json faces.block.brokenTopTilt: values must be from 0 to 1')
     }
   }
+  const fw = faces.walk as Record<string, unknown> | undefined
+  if (fw !== undefined) {
+    if (!fw || typeof fw !== 'object' || Array.isArray(fw)) {
+      fail('map-3d.json faces.walk: must be an object')
+    } else {
+      for (const key of ['chamfer', 'chamferDrop']) {
+        checkRange(`map-3d.json faces.walk.${key}`, fw[key])
+        const r = fw[key] as number[]
+        if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && isFiniteNum(r[1]) && (r[0] < 0 || r[1] > 0.2)) {
+          fail(`map-3d.json faces.walk.${key}: values must be from 0 to 0.2`)
+        }
+      }
+    }
+  }
   const sj = faces.sideJoints as Record<string, unknown> | undefined
   if (!sj || typeof sj !== 'object' || Array.isArray(sj)) {
     fail('map-3d.json faces.sideJoints: must be an object')
