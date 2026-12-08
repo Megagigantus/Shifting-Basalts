@@ -5,7 +5,7 @@ import map3dData from '../../data/map-3d.json'
 import type { Stone } from '../plan/build'
 import { columnFaces, FACES, type ColumnFace, type DrumKind } from '../plan/faces'
 import type { Cell } from '../plan/lattice'
-import { GOLD, veinDistanceField, veinNetwork } from '../plan/veins'
+import { GOLD, groutGold, veinDistanceField, veinNetwork, type GroutEdge } from '../plan/veins'
 import { DARKNESS } from './darkness'
 import type { QualitySettings } from './quality'
 
@@ -66,8 +66,8 @@ vec4 m=max(.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.);m=m*m;return
 
 const VERT_HEAD = /* glsl */ `
 uniform sampler2D uCellA; uniform sampler2D uCellB; uniform sampler2D uCellC; uniform float uTime; uniform vec2 uCam; uniform float uCut; uniform float uHalfN;
-attribute float aK; attribute float aCell; attribute vec2 aCtr; attribute float aDy; attribute float aRimDy; attribute vec2 aLean; attribute float aTone; attribute vec3 aWear; attribute vec2 aSide; attribute float aFace;
-varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying float vRimDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz; varying vec2 vSide; flat varying float vFace;
+attribute float aK; attribute float aCell; attribute vec2 aCtr; attribute float aDy; attribute float aRimDy; attribute vec2 aLean; attribute float aTone; attribute vec3 aWear; attribute vec2 aSide; attribute float aFace; attribute float aGoldEdge;
+varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying float vRimDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz; varying vec2 vSide; flat varying float vFace; varying float vGoldEdge;
 `
 
 const VERT_BODY = /* glsl */ `
@@ -87,7 +87,7 @@ const VERT_BODY = /* glsl */ `
   vTopXz = transformed.xz;
   transformed.xz += aLean * (topY - transformed.y);
   vA = A; vB = B; vC = C; vDepth = max(0.0, -off); vRimDepth = max(0.0, topY + aRimDy - transformed.y); vCtr = aCtr; vCut = cut; vSeed = fract(sin(aCell * 0.1731 + 1.3) * 43758.5453);
-  vTone = aTone; vWear = aWear; vGrout = clamp(aK, 0.0, 1.0); vSide = aSide; vFace = aFace;
+  vTone = aTone; vWear = aWear; vGrout = clamp(aK, 0.0, 1.0); vSide = aSide; vFace = aFace; vGoldEdge = aGoldEdge;
   vWp = transformed; vNo = normal;
 `
 
@@ -137,6 +137,7 @@ export function buildGeometry(
   cells: Cell[],
   faces: ColumnFace[],
   maxDrums = DEFAULT_DETAIL.maxDrums,
+  groutEdges?: GroutEdge[],
 ): THREE.BufferGeometry {
   const pos: number[] = []
   const nor: number[] = []
@@ -150,7 +151,20 @@ export function buildGeometry(
   const wearAttr: number[] = []
   const sideAttr: number[] = []
   const faceAttr: number[] = []
+  const goldEdgeAttr: number[] = []
   const drumCap = Math.max(0, Math.floor(maxDrums))
+  const goldByCell = new Map<number, Set<number>>()
+  if (groutEdges) {
+    for (let i = 0; i < groutEdges.length; i++) {
+      const ge = groutEdges[i]
+      let set = goldByCell.get(ge.cell)
+      if (!set) {
+        set = new Set<number>()
+        goldByCell.set(ge.cell, set)
+      }
+      set.add(ge.edge)
+    }
+  }
 
   // Compute face normal from real local positions and ensure front-facing winding along the hint normal.
   const tri = (
@@ -163,6 +177,7 @@ export function buildGeometry(
     c: Cell,
     face: ColumnFace,
     faceKind: number,
+    goldEdge = 0,
   ) => {
     const lx = face.lean[0]
     const lz = face.lean[1]
@@ -215,6 +230,7 @@ export function buildGeometry(
       wearAttr.push(v.rim, v.chip, face.wear)
       sideAttr.push(v.sideU, v.sideW)
       faceAttr.push(faceKind)
+      goldEdgeAttr.push(goldEdge)
     }
   }
 
@@ -224,6 +240,9 @@ export function buildGeometry(
     const ring = face.ring
     const m = ring.length
     if (m < 3) continue
+    const cellGold = goldByCell.get(idx)
+    const polyLen = c.poly.length
+    const segs = cellGold && polyLen > 0 && m % polyLen === 0 ? m / polyLen : 0
 
     const tx = face.tilt[0]
     const tz = face.tilt[1]
@@ -378,8 +397,9 @@ export function buildGeometry(
         ox = -ox
         oz = -oz
       }
-      tri(inner[i], outerTop[i], outerTop[j], ox, 1, oz, c, face, 1)
-      tri(inner[i], outerTop[j], inner[j], ox, 1, oz, c, face, 1)
+      const segGold = segs > 0 && cellGold!.has(Math.floor(i / segs)) ? 1 : 0
+      tri(inner[i], outerTop[i], outerTop[j], ox, 1, oz, c, face, 1, segGold)
+      tri(inner[i], outerTop[j], inner[j], ox, 1, oz, c, face, 1, segGold)
 
       const sideMag = sideOfSeg[i] === chosenSide ? 3 : 2
       const sideFace = ex * -oz + ez * ox >= 0 ? sideMag : -sideMag
@@ -388,8 +408,8 @@ export function buildGeometry(
         const sBotI: VertexSpec = { ...outerBot[i], sideU: uStart[i], sideW: sideW[i] }
         const sTopJ: VertexSpec = { ...outerTop[j], sideU: uEnd[i], sideW: sideW[i] }
         const sBotJ: VertexSpec = { ...outerBot[j], sideU: uEnd[i], sideW: sideW[i] }
-        tri(sTopI, sBotI, sBotJ, ox, 0, oz, c, face, sideFace)
-        tri(sTopI, sBotJ, sTopJ, ox, 0, oz, c, face, sideFace)
+        tri(sTopI, sBotI, sBotJ, ox, 0, oz, c, face, sideFace, segGold)
+        tri(sTopI, sBotJ, sTopJ, ox, 0, oz, c, face, sideFace, segGold)
       } else {
         const dyChamI = outerTop[i].dy
         const dyChamJ = outerTop[j].dy
@@ -450,8 +470,8 @@ export function buildGeometry(
               sideU: uEnd[i],
               sideW: sideW[i],
             }
-            tri(topI, botI, botJ, ox, 0, oz, c, face, sideFace)
-            tri(topI, botJ, topJ, ox, 0, oz, c, face, sideFace)
+            tri(topI, botI, botJ, ox, 0, oz, c, face, sideFace, d === 0 ? segGold : 0)
+            tri(topI, botJ, topJ, ox, 0, oz, c, face, sideFace, d === 0 ? segGold : 0)
 
             const nxtX = drumX[d + 1]
             const nxtZ = drumZ[d + 1]
@@ -545,6 +565,7 @@ export function buildGeometry(
   g.setAttribute('aWear', new THREE.Float32BufferAttribute(wearAttr, 3))
   g.setAttribute('aSide', new THREE.Float32BufferAttribute(sideAttr, 2))
   g.setAttribute('aFace', new THREE.Float32BufferAttribute(faceAttr, 1))
+  g.setAttribute('aGoldEdge', new THREE.Float32BufferAttribute(goldEdgeAttr, 1))
   return g
 }
 
@@ -577,7 +598,7 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v19-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v20-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.vertexShader =
       'varying vec3 vSideTan;\n' +
@@ -592,6 +613,7 @@ uniform float uToneRange, uSideToneRange, uSideFacetTone, uSideMottle, uSideEdge
 uniform vec2 uSideBevel, uSideChipSize, uJointCount, uJointDepth;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldWidthVar, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
 uniform float uGoldSideChance, uGoldSideWander, uGoldSeamGlow, uGoldSeamHalo;
+uniform float uGoldGroutGlow, uGoldGroutWidth, uGoldGroutColorMix, uGoldMinPx;
 uniform vec2 uGoldSideLength, uGoldSideBranches;
 uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength, uUplight, uUplightHeight;
 uniform float uPitRimLine, uPitActive, uPitVisibleDepth, uPitFadeDepth, uPitWallHaze, uPitFloorHaze, uPitGridKeep;
@@ -604,7 +626,7 @@ uniform float uDarkStone, uDarkGridKeep, uDarkEdge;
 uniform float uFloorRough, uGridWidth, uGridStrength;
 uniform vec3 uWallCapTone;
 uniform vec3 uDarkColor;
-varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying float vRimDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz; varying vec2 vSide; flat varying float vFace; varying vec3 vSideTan;
+varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying float vRimDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz; varying vec2 vSide; flat varying float vFace; varying float vGoldEdge; varying vec3 vSideTan;
 float veinLineF; float veinSpecF; float groutF; vec3 veinEmF; float voidFadeF; float voidBlackF; float pitHazeF;
 float isTopF; float isChamF; float isSideF; float bevelMaskF; float bevelCornerSignF;
 ${NOISE_GLSL}
@@ -951,8 +973,9 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   float vPx = max(max(vFw.x, vFw.y), 1e-5);
   float vWidthN = clamp(snoise(vec3(veinXz * 2.5, 11.3)), -1.0, 1.0);
   float wv = uGoldWidth * (1.0 + uGoldWidthVar * vWidthN);
-  float vCov = clamp((2.0 * uGoldWidth) / vPx, 0.0, 1.0);
-  float vLine = (1.0 - smoothstep(wv - vaa, wv + vaa, vd)) * vCov;
+  float wvPx = max(wv, uGoldMinPx * 0.5 * vPx);
+  float vCov = clamp((2.0 * wvPx) / vPx, 0.0, 1.0);
+  float vLine = (1.0 - smoothstep(wvPx - vaa, wvPx + vaa, vd)) * vCov;
   float vSurf = clamp(isTop + isCham, 0.0, 1.0);
   float vInExt = 1.0 - smoothstep(uVeinExtent - 0.15, uVeinExtent, max(abs(veinXz.x), abs(veinXz.y)));
   float vRoom = 1.0 - smoothstep(0.0, max(uGoldMargin, 0.1), outD);
@@ -993,6 +1016,10 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   float goldEmScale = mix(1.0, 0.3, wallF);
   veinEmF += uGoldColor * (topVeinF * (restLineGlow + uPulse * uGoldFlareGlow) + topHaloEm) * goldEmScale;
   veinEmF += uGoldColor * (sideVeinF * (restLineGlow + uPulse * uGoldFlareGlow) * mix(1.0, 0.3, vCut) + sideHaloEm);
+  float gEdge = vGoldEdge * smoothstep(1.0 - uGoldGroutWidth, 1.0, groutF);
+  col = mix(col, uGoldColor, gEdge * uGoldGroutColorMix);
+  veinEmF += uGoldColor * gEdge * (restLineGlow + uPulse * uGoldFlareGlow) * uGoldGroutGlow * goldEmScale;
+  veinSpecF = max(veinSpecF, gEdge);
 #endif
   // Pit depth haze: walls sink into dark navy haze below the rim; drop floors stay dimly visible.
   float pitBelow = uPitRimLine - vWp.y;
@@ -1077,13 +1104,13 @@ if (voidFadeF >= 1.0) discard;`,
 
 function makeDepthMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshDepthMaterial {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-  injectFieldVertex(m, 'basalt-field-depth-v6', uniforms)
+  injectFieldVertex(m, 'basalt-field-depth-v7', uniforms)
   return m
 }
 
 function makeNormalMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshNormalMaterial {
   const m = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
-  injectFieldVertex(m, 'basalt-field-normal-v6', uniforms)
+  injectFieldVertex(m, 'basalt-field-normal-v7', uniforms)
   return m
 }
 
@@ -1256,6 +1283,10 @@ export class ColumnField {
       uGoldSideBranches: { value: new THREE.Vector2(sideBranches[0], sideBranches[1]) },
       uGoldSeamGlow: { value: goldCfg.seamGlow ?? 1.6 },
       uGoldSeamHalo: { value: goldCfg.seamHalo ?? 0.35 },
+      uGoldGroutGlow: { value: goldCfg.groutGlow ?? 1.6 },
+      uGoldGroutWidth: { value: goldCfg.groutWidth ?? 0.55 },
+      uGoldGroutColorMix: { value: goldCfg.groutColorMix ?? 0.85 },
+      uGoldMinPx: { value: goldCfg.minPixelWidth ?? 1.1 },
     }
     const faces = columnFaces(
       stone.cells,
@@ -1264,7 +1295,8 @@ export class ColumnField {
       this.detail.chips,
       (c) => drumKind(c, stone.plan),
     )
-    this.geometry = buildGeometry(stone.cells, faces, this.detail.maxDrums)
+    const groutEdges = this.detail.gold ? groutGold(stone, GOLD) : undefined
+    this.geometry = buildGeometry(stone.cells, faces, this.detail.maxDrums, groutEdges)
     this.material = makeMaterial(fieldUniforms, this.detail)
     this.depthMaterial = makeDepthMaterial(fieldUniforms)
     this.normalMaterial = makeNormalMaterial(fieldUniforms)

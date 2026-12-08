@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { buildStone } from '../plan/build'
 import { columnFaces, FACES } from '../plan/faces'
+import { GOLD, groutGold } from '../plan/veins'
 import { reviewLook } from '../review/room'
 import { buildGeometry, ColumnField, drumKind } from './field'
 
@@ -179,7 +180,7 @@ describe('basalt column drum geometry', () => {
     expect(outsideCount).toBeGreaterThan(0)
   })
 
-  it('compiles field, depth, and normal materials with v19 cache keys and toggles painted joints with maxDrums', () => {
+  it('compiles field, depth, and normal materials with v20 cache keys and toggles painted joints with maxDrums', () => {
     const fieldWithDrums = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 4 })
     const fieldPlain = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
     try {
@@ -187,9 +188,9 @@ describe('basalt column drum geometry', () => {
       const depthMat = fieldWithDrums.mesh.customDepthMaterial as THREE.MeshDepthMaterial
       const normalMat = fieldWithDrums.normalMaterial
 
-      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v19')
-      expect(depthMat.customProgramCacheKey()).toBe('basalt-field-depth-v6')
-      expect(normalMat.customProgramCacheKey()).toBe('basalt-field-normal-v6')
+      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v20')
+      expect(depthMat.customProgramCacheKey()).toBe('basalt-field-depth-v7')
+      expect(normalMat.customProgramCacheKey()).toBe('basalt-field-normal-v7')
 
       const mainShader = compileMaterial(mainMat, true)
       const depthShader = compileMaterial(depthMat, false)
@@ -208,6 +209,126 @@ describe('basalt column drum geometry', () => {
     } finally {
       fieldWithDrums.dispose()
       fieldPlain.dispose()
+    }
+  })
+
+  it('marks aGoldEdge only on chamfer and drum-0 side triangles of listed grout gold cells', () => {
+    const groutEdges = groutGold(stone, GOLD)
+    expect(groutEdges.length).toBeGreaterThan(0)
+    const listedCellIds = new Set(groutEdges.map((e) => stone.cells[e.cell].i))
+
+    const gPlain = buildGeometry(stone.cells, faces, 0, groutEdges)
+    const gDrums = buildGeometry(stone.cells, faces, 4, groutEdges)
+    try {
+      for (const g of [gPlain, gDrums]) {
+        const pos = g.getAttribute('position')
+        const aGoldEdge = g.getAttribute('aGoldEdge')
+        expect(aGoldEdge).toBeDefined()
+        expect(aGoldEdge.itemSize).toBe(1)
+        expect(aGoldEdge.count).toBe(pos.count)
+        let ones = 0
+        for (let i = 0; i < aGoldEdge.count; i++) {
+          const v = aGoldEdge.getX(i)
+          expect(v === 0 || v === 1).toBe(true)
+          if (v === 1) ones++
+        }
+        expect(ones).toBeGreaterThan(0)
+      }
+
+      // Single-drum build: every marked vertex is on a chamfer (aFace = 1) or drum-0 side (|aFace| >= 2, aK < 2.5).
+      {
+        const aGoldEdge = gPlain.getAttribute('aGoldEdge')
+        const aFace = gPlain.getAttribute('aFace')
+        const aK = gPlain.getAttribute('aK')
+        const aCell = gPlain.getAttribute('aCell')
+        for (let i = 0; i < aGoldEdge.count; i++) {
+          if (aGoldEdge.getX(i) !== 1) continue
+          const f = aFace.getX(i)
+          const k = aK.getX(i)
+          const isChamfer = Math.abs(f - 1) < 1e-4 && k < 1.5
+          const isDrum0Side = Math.abs(f) >= 2 - 1e-4 && k < 2.5
+          expect(isChamfer || isDrum0Side).toBe(true)
+          expect(listedCellIds.has(Math.round(aCell.getX(i)))).toBe(true)
+        }
+      }
+
+      // Multi-drum build: every marked triangle is a chamfer (not a notch) or drum-0 side (not a deeper drum).
+      {
+        const aGoldEdge = gDrums.getAttribute('aGoldEdge')
+        const aFace = gDrums.getAttribute('aFace')
+        const aK = gDrums.getAttribute('aK')
+        const aCell = gDrums.getAttribute('aCell')
+        for (let i = 0; i < aGoldEdge.count; i += 3) {
+          const g0 = aGoldEdge.getX(i)
+          const g1 = aGoldEdge.getX(i + 1)
+          const g2 = aGoldEdge.getX(i + 2)
+          expect(g1).toBe(g0)
+          expect(g2).toBe(g0)
+          if (g0 !== 1) continue
+          const f = aFace.getX(i)
+          const ks = [aK.getX(i), aK.getX(i + 1), aK.getX(i + 2)]
+          const isChamfer = Math.abs(f - 1) < 1e-4 && ks.every((k) => k < 1.5)
+          const isDrum0Side = Math.abs(f) >= 2 - 1e-4 && ks.some((k) => Math.abs(k - 1) < 1e-4)
+          expect(isChamfer || isDrum0Side).toBe(true)
+          for (let j = 0; j < 3; j++) {
+            expect(listedCellIds.has(Math.round(aCell.getX(i + j)))).toBe(true)
+          }
+        }
+      }
+    } finally {
+      gPlain.dispose()
+      gDrums.dispose()
+    }
+  })
+
+  it('sets all aGoldEdge to 0 and keeps positions identical when no grout edges are passed', () => {
+    const groutEdges = groutGold(stone, GOLD)
+    const gWithout = buildGeometry(stone.cells, faces, 4)
+    const gWith = buildGeometry(stone.cells, faces, 4, groutEdges)
+    try {
+      const aGoldEdge = gWithout.getAttribute('aGoldEdge')
+      expect(aGoldEdge).toBeDefined()
+      for (let i = 0; i < aGoldEdge.count; i++) {
+        expect(aGoldEdge.getX(i)).toBe(0)
+      }
+
+      const p0 = gWithout.getAttribute('position')
+      const p1 = gWith.getAttribute('position')
+      expect(p0.count).toBe(p1.count)
+      for (let i = 0; i < p0.count; i++) {
+        expect(p0.getX(i)).toBe(p1.getX(i))
+        expect(p0.getY(i)).toBe(p1.getY(i))
+        expect(p0.getZ(i)).toBe(p1.getZ(i))
+      }
+    } finally {
+      gWithout.dispose()
+      gWith.dispose()
+    }
+  })
+
+  it('compiles field, depth, and normal materials with gold enabled and exposes grout gold and min-pixel uniforms', () => {
+    const field = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: true, maxDrums: 4 })
+    try {
+      const mainMat = field.mesh.material as THREE.MeshStandardMaterial
+      const depthMat = field.mesh.customDepthMaterial as THREE.MeshDepthMaterial
+      const normalMat = field.normalMaterial
+
+      const mainShader = compileMaterial(mainMat, true)
+      const depthShader = compileMaterial(depthMat, false)
+      const normalShader = compileMaterial(normalMat, false)
+
+      for (const s of [mainShader, depthShader, normalShader]) {
+        expect(s.vertexShader).toContain('attribute float aGoldEdge;')
+        expect(s.vertexShader).toContain('vGoldEdge = aGoldEdge;')
+      }
+      expect(mainShader.fragmentShader).toContain('uGoldGroutGlow')
+      expect(mainShader.fragmentShader).toContain('uGoldMinPx')
+      expect(mainShader.uniforms.uGoldGroutGlow).toBeDefined()
+      expect(mainShader.uniforms.uGoldGroutWidth).toBeDefined()
+      expect(mainShader.uniforms.uGoldGroutColorMix).toBeDefined()
+      expect(mainShader.uniforms.uGoldMinPx).toBeDefined()
+    } finally {
+      field.dispose()
     }
   })
 })

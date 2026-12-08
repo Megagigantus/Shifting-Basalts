@@ -1041,6 +1041,18 @@ if (!extra.gold || typeof extra.gold !== 'object') {
     fail('map-3d.json gold.widthVariation: must be a number from 0 to 0.9')
   }
   if (![512, 1024, 2048, 4096].includes(g.textureSize as number)) fail('map-3d.json gold.textureSize: must be 512, 1024, 2048 or 4096')
+  if (!isFiniteNum(g.groutGlow) || g.groutGlow < 0 || g.groutGlow > 10) {
+    fail('map-3d.json gold.groutGlow: must be a number from 0 to 10')
+  }
+  for (const key of ['groutWidth', 'groutColorMix']) {
+    const val = g[key]
+    if (!isFiniteNum(val) || val < 0 || val > 1) {
+      fail(`map-3d.json gold.${key}: must be a number from 0 to 1`)
+    }
+  }
+  if (!isFiniteNum(g.minPixelWidth) || g.minPixelWidth < 0 || g.minPixelWidth > 4) {
+    fail('map-3d.json gold.minPixelWidth: must be a number from 0 to 4')
+  }
   checkColor('map-3d.json gold.color', g.color)
   if (g.floor !== undefined) {
     const fl = g.floor as Record<string, unknown>
