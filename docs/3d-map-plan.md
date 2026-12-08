@@ -407,6 +407,7 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 - Shift effects are boss-only: `ShiftEffect` in `src/rules/battleMap.ts`, data in `src/data/arenas.json`, applied by `planShift` (`src/rules/shiftEffects.ts`) through `useShiftMap`. Applying one only replaces the map; nothing tells other devices which kind ran, and a repeat of the same shift leaves no trace.
 - Tricks are `{id, revealed}` in `room.tricks` with a 1x1 `trick:<id>` piece. The DM's single "Spring / reveal" button only toggles `revealed`. There is no `sprung` flag and nowhere to keep a trap result. The pit is not a trick: it is an arena area (the Warden's sections outcome).
 - The 3D map rebuilds the whole room on any look change (`stage.setRoom`), draws no tricks, and `ColumnField` can only `snap` heights. Concept 2's `field.ts` has the wave, drop and shake to port.
+- The 3D planner (`src/map3d/plan/layout.ts`) raises stone only from terrain and objects in `look.structure`; it ignores `look.areas`. Arena areas such as the Warden's raised sections and pits, Reliquary chasms and the Gate Shear line change no column today. Tasks 4 to 6 and 9 must turn the area kinds that change height (`raised`, `pit`, `chasm`) into plan heights before their motions can show.
 
 #### P3 decisions (Brian, Dec 8, 2026)
 
