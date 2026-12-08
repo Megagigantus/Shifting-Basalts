@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
@@ -309,6 +310,30 @@ function makeAbyssMaterial(): THREE.ShaderMaterial {
       }
     `,
   })
+}
+
+/** Replaces NaN or infinite colour values with black so bloom cannot spread them. */
+const FINITE_COLOR_SHADER = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    // Test the exponent bits: some GPU compilers optimise isnan() and isinf() away.
+    bool badFloat(float x) { return (floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u; }
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      gl_FragColor = vec4(
+        badFloat(c.r) ? 0.0 : c.r,
+        badFloat(c.g) ? 0.0 : c.g,
+        badFloat(c.b) ? 0.0 : c.b,
+        badFloat(c.a) ? 1.0 : c.a
+      );
+    }
+  `,
 }
 
 /** Owns the WebGLRenderer, scene, lights, cameras, and active ColumnField for a container element. */
@@ -1373,6 +1398,9 @@ export class Stage {
     }
 
     if (tier.bloom.enabled) {
+      // One NaN or infinite pixel (seen at phone widths in play view) makes bloom blur
+      // black over the whole frame, so zero bad pixels before the bloom pass.
+      composer.addPass(new ShaderPass(FINITE_COLOR_SHADER))
       composer.addPass(
         new UnrealBloomPass(
           new THREE.Vector2(dbW, dbH),
