@@ -1,5 +1,6 @@
 // Dev-only entry point for map3d-review.html: mounts Stage directly and exposes window.__map3d.
 import type { RoomLook } from '../../rules/map3dLook'
+import type { SpellTemplate } from '../../rules/rooms'
 import type { BoardPiece } from '../../screens/BattleBoard'
 import { isQualityLevel, type QualityLevel } from '../scene/quality'
 import { Stage, type CameraMode, type ExitState, type ShiftMotionParams, type StagePose } from '../scene/stage'
@@ -23,6 +24,8 @@ export interface Map3DReviewHook {
   playShift(shift: ShiftMotionParams): void
   setTricks(pieces: BoardPiece[], dm: boolean, sprung: { id: string; count: number }[]): void
   playTrickSpring(id: string): void
+  setTokens(pieces: BoardPiece[], dm: boolean): void
+  setTemplates(list: SpellTemplate[], editable: boolean): void
   setCamera(modeOrPose: CameraMode | StagePose): void
   getCameraPose(): StagePose
   setQuality(level: QualityLevel): void
@@ -89,6 +92,14 @@ const hook: Map3DReviewHook = {
 
   playTrickSpring(id) {
     stage.playTrickSpring(id)
+  },
+
+  setTokens(pieces, dm) {
+    stage.setTokens(pieces, dm)
+  },
+
+  setTemplates(list, editable) {
+    stage.setTemplates(list, editable)
   },
 
   setCamera(modeOrPose) {
