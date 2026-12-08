@@ -1,5 +1,6 @@
 import latticeText from './lattice.ts?raw'
 import { describe, expect, it } from 'vitest'
+import map3dData from '../../data/map-3d.json'
 import { makeCells, type Cell } from './lattice'
 
 const SEEDS = [1, 2, 3, 4, 5, 6, 7]
@@ -171,5 +172,100 @@ describe('makeCells', () => {
         expect(cellsA[j].nb).toContain(c.i)
       }
     }
+  })
+
+  it('builds mostly six-sided, evenly sized hex pavers inside opts.paver', () => {
+    const paver = (x: number, z: number) => Math.abs(x) < 4 && Math.abs(z) < 4
+    for (const seed of SEEDS.slice(0, 3)) {
+      const cells = makeCells(12, seed, { paver })
+      const wellInside = cells.filter((c) => Math.abs(c.x) < 3 && Math.abs(c.z) < 3)
+      expect(wellInside.length).toBeGreaterThan(0)
+
+      let sixes = 0
+      let sum = 0
+      for (const c of wellInside) {
+        if (c.poly.length === 6) sixes++
+        sum += c.across
+        expect(c.across, `seed=${seed} across in [0.3, 1.0]`).toBeGreaterThanOrEqual(0.3)
+        expect(c.across, `seed=${seed} across in [0.3, 1.0]`).toBeLessThanOrEqual(1.0)
+      }
+
+      expect(sixes / wellInside.length, `seed=${seed} six-sided fraction`).toBeGreaterThanOrEqual(0.8)
+
+      const mean = sum / wellInside.length
+      let sqDiff = 0
+      for (const c of wellInside) {
+        const d = c.across - mean
+        sqDiff += d * d
+      }
+      const cv = Math.sqrt(sqDiff / wellInside.length) / mean
+      expect(cv, `seed=${seed} across CV`).toBeLessThan(0.2)
+    }
+  })
+
+  it('is deterministic with opts.paver, varies with seed, and leaves no-paver output unchanged', () => {
+    const paver = (x: number, z: number) => Math.abs(x) < 3 && Math.abs(z) < 3
+    const a = makeCells(10, 42, { paver })
+    const b = makeCells(10, 42, { paver })
+    const c = makeCells(10, 43, { paver })
+    expect(a).toEqual(b)
+    expect(a).not.toEqual(c)
+
+    const baseline = makeCells(10, 42)
+    expect(makeCells(10, 42, {})).toEqual(baseline)
+    expect(makeCells(10, 42, { paver: undefined })).toEqual(baseline)
+    expect(a).not.toEqual(baseline)
+  })
+
+  it('seeds regular hex columns inside opts.pillar and stays deterministic', () => {
+    const { margin, blockAcross } = map3dData.pavers
+    const pillar = (x: number, z: number) => Math.abs(x) < 1.5 && Math.abs(z) < 1.5
+    const a = makeCells(10, 42, { pillar })
+    const b = makeCells(10, 42, { pillar })
+    expect(a).toEqual(b)
+
+    for (const seed of SEEDS.slice(0, 3)) {
+      const cells = makeCells(10, seed, { pillar })
+      const inside = cells.filter((c) => Math.abs(c.x) < 1.5 - margin && Math.abs(c.z) < 1.5 - margin)
+      expect(inside.length).toBeGreaterThan(0)
+
+      let distSum = 0
+      let pairCount = 0
+      for (const c of inside) {
+        for (const j of c.nb) {
+          const nb = cells[j]
+          const dx = nb.x - c.x
+          const dz = nb.z - c.z
+          distSum += Math.sqrt(dx * dx + dz * dz)
+          pairCount++
+        }
+      }
+      expect(pairCount).toBeGreaterThan(0)
+      const meanSpacing = distSum / pairCount
+      expect(Math.abs(meanSpacing - blockAcross) / blockAcross, `seed=${seed} meanSpacing`).toBeLessThanOrEqual(0.2)
+    }
+  })
+
+  it('keeps floor paver sites unchanged when opts.pillar is added', () => {
+    const paver = (x: number, z: number) => x >= -5 && x <= 0 && Math.abs(z) <= 4
+    const pillar = (x: number, z: number) => x >= 2 && x <= 5 && Math.abs(z) <= 2
+    const withoutPillar = makeCells(12, 42, { paver })
+    const withPillar = makeCells(12, 42, { paver, pillar })
+
+    const floorSites = (cells: Cell[]) =>
+      cells
+        .filter((c) => c.x >= -4 && c.x <= -1 && Math.abs(c.z) <= 3)
+        .map((c) => [c.x, c.z] as [number, number])
+        .sort((p, q) => p[0] - q[0] || p[1] - q[1])
+
+    const sitesWithout = floorSites(withoutPillar)
+    const sitesWith = floorSites(withPillar)
+    expect(sitesWithout.length).toBeGreaterThan(0)
+    // Centroids are recomputed from a different point set, so allow floating-point noise only.
+    expect(sitesWith).toHaveLength(sitesWithout.length)
+    sitesWith.forEach(([x, z], i) => {
+      expect(Math.abs(x - sitesWithout[i][0])).toBeLessThan(1e-9)
+      expect(Math.abs(z - sitesWithout[i][1])).toBeLessThan(1e-9)
+    })
   })
 })

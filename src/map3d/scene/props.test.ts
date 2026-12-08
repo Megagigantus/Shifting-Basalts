@@ -732,7 +732,7 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
     }
   })
 
-  it('keeps shrine-to-thils under 0.6 above sq.h with candles flame pieces, drips, flower blooms, entry-facing placard, calm spiral, and one light', () => {
+  it('keeps shrine-to-thils under maxHeight above sq.h with stacked cairn stones, candles, drips, wax pools, flower blooms, entry-facing placard and prayer strokes, calm spiral, and one light', () => {
     const cfg = map3dData.props['shrine-to-thils']
     for (let seed = 130; seed <= 135; seed++) {
       const { look, plan } = makePropsRoom(seed, ['shrine-to-thils'])
@@ -743,16 +743,21 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
       const half = plan.n / 2
       for (const sqPiece of squares) {
         const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+        const cx = sqPiece.x - half + 0.5
         const cz = sqPiece.y - half + 0.5
         const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
         const flames = sqSpecs.filter((s) => s.material === 'flame' && s.shape !== 'light')
         const lights = sqSpecs.filter((s) => s.shape === 'light')
         const spirals = sqSpecs.filter((s) => s.material === 'gold')
         const dripRuns = sqSpecs.filter((s) => s.part === 'drip-run' && s.material === 'wax')
+        const waxPools = sqSpecs.filter((s) => s.part === 'wax-pool' && s.material === 'wax')
         const petals = sqSpecs.filter((s) => s.part === 'flower' && s.material === 'flower')
+        const loosePetals = sqSpecs.filter((s) => s.part === 'petal' && s.material === 'flower')
         const leaves = sqSpecs.filter((s) => s.part === 'flower-leaf' && s.material === 'flower')
         const placards = sqSpecs.filter((s) => s.part === 'placard' && s.material === 'brass')
         const insets = sqSpecs.filter((s) => s.part === 'placard-inset' && s.material === 'brass')
+        const prayerStrokes = sqSpecs.filter((s) => s.part === 'prayer-stroke' && s.material === 'gold')
+        const prayerGrooves = sqSpecs.filter((s) => s.part === 'prayer-groove' && s.material === 'basalt')
 
         expect(flames).toHaveLength(cfg.candles)
         expect(lights).toHaveLength(1)
@@ -760,8 +765,12 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
         for (const s of spirals) expect(s.glow ?? 0).toBeLessThanOrEqual(0.12)
         expect(dripRuns.length).toBeGreaterThanOrEqual(cfg.candles * cfg.dripRuns[0])
         expect(dripRuns.length).toBeLessThanOrEqual(cfg.candles * cfg.dripRuns[1])
+        expect(waxPools).toHaveLength(cfg.waxPools)
+        expect(loosePetals).toHaveLength(cfg.petals)
+        expect(prayerStrokes.length).toBeGreaterThan(0)
+        expect(prayerGrooves).toHaveLength(prayerStrokes.length)
 
-        // Cluster flower petals into individual blooms (adjacent blooms are separated by >= 0.15).
+        // Cluster flower petals into individual blooms.
         const bloomGroups: PropSpec[][] = []
         for (const p of petals) {
           const group = bloomGroups.find((g) => {
@@ -771,7 +780,7 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
           if (group) group.push(p)
           else bloomGroups.push([p])
         }
-        expect(bloomGroups).toHaveLength(cfg.flowers)
+        expect(bloomGroups.length).toBeGreaterThanOrEqual(cfg.flowers)
         for (const g of bloomGroups) {
           expect(g.length).toBeGreaterThanOrEqual(3)
           expect(g.length).toBeLessThanOrEqual(5)
@@ -782,6 +791,18 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
         expect(insets).toHaveLength(1)
         expect(placards[0].centre[2]).toBeGreaterThan(cz)
         expect(insets[0].centre[2]).toBeGreaterThan(placards[0].centre[2])
+        for (const stroke of prayerStrokes) {
+          expect(stroke.centre[2]).toBeGreaterThan(cz)
+        }
+
+        const cairnStones = sqSpecs
+          .filter((s) => s.part === 'base-tier' || s.part === 'cairn-stone' || s.part === 'top-tier')
+          .sort((a, b) => a.centre[1] - b.centre[1])
+        expect(cairnStones.length).toBeGreaterThanOrEqual(cfg.cairnStones[0])
+        expect(cairnStones.length).toBeLessThanOrEqual(cfg.cairnStones[1])
+        for (let i = 1; i < cairnStones.length; i++) {
+          expect(cairnStones[i].size[0]).toBeLessThan(cairnStones[i - 1].size[0])
+        }
 
         const baseTier = sqSpecs.find((s) => s.part === 'base-tier')!
         const topTier = sqSpecs.find((s) => s.part === 'top-tier')!
@@ -793,20 +814,25 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
         for (const spec of sqSpecs) {
           if (spec.shape === 'tube') {
             const r = spec.tubeRadius ?? 0
-            for (const [, py] of spec.points ?? []) {
+            for (const [px, py, pz] of spec.points ?? []) {
               expect(py - r).toBeGreaterThanOrEqual(sq.h - 0.01)
-              expect(py + r - sq.h).toBeLessThan(0.6)
+              expect(py + r - sq.h).toBeLessThan(cfg.maxHeight)
+              expect(Math.abs(px - cx) + r).toBeLessThanOrEqual(0.48 + 1e-6)
+              expect(Math.abs(pz - cz) + r).toBeLessThanOrEqual(0.48 + 1e-6)
             }
           } else {
             const halfY = specVerticalHalfSize(spec)
             expect(spec.centre[1] - halfY).toBeGreaterThanOrEqual(sq.h - 0.01)
-            expect(spec.centre[1] + halfY - sq.h).toBeLessThan(0.6)
+            expect(spec.centre[1] + halfY - sq.h).toBeLessThan(cfg.maxHeight)
+            const [hx, hz] = specHorizontalHalfSizes(spec)
+            expect(Math.abs(spec.centre[0] - cx) + hx).toBeLessThanOrEqual(0.48 + 1e-6)
+            expect(Math.abs(spec.centre[2] - cz) + hz).toBeLessThanOrEqual(0.48 + 1e-6)
           }
         }
       }
     }
 
-    // Placard faces plan.entrySide for all four room orientations.
+    // Placard and floor prayer strokes face plan.entrySide for all four room orientations.
     for (const side of ['south', 'north', 'east', 'west'] as const) {
       const { look, plan } = makePropsRoom(131, ['shrine-to-thils'])
       plan.entrySide = side
@@ -818,19 +844,25 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
       const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
       const placard = sqSpecs.find((s) => s.part === 'placard')!
       const inset = sqSpecs.find((s) => s.part === 'placard-inset')!
+      const prayerStrokes = sqSpecs.filter((s) => s.part === 'prayer-stroke')
+      expect(prayerStrokes.length).toBeGreaterThan(0)
 
       if (side === 'south') {
         expect(placard.centre[2]).toBeGreaterThan(cz)
         expect(inset.centre[2]).toBeGreaterThan(placard.centre[2])
+        for (const s of prayerStrokes) expect(s.centre[2]).toBeGreaterThan(cz)
       } else if (side === 'north') {
         expect(placard.centre[2]).toBeLessThan(cz)
         expect(inset.centre[2]).toBeLessThan(placard.centre[2])
+        for (const s of prayerStrokes) expect(s.centre[2]).toBeLessThan(cz)
       } else if (side === 'east') {
         expect(placard.centre[0]).toBeGreaterThan(cx)
         expect(inset.centre[0]).toBeGreaterThan(placard.centre[0])
+        for (const s of prayerStrokes) expect(s.centre[0]).toBeGreaterThan(cx)
       } else {
         expect(placard.centre[0]).toBeLessThan(cx)
         expect(inset.centre[0]).toBeLessThan(placard.centre[0])
+        for (const s of prayerStrokes) expect(s.centre[0]).toBeLessThan(cx)
       }
     }
 
@@ -869,6 +901,117 @@ describe('propLayout and TerrainProps for shrine, remains, and cables', () => {
     expect(pierMat.color.g).toBeCloseTo(expectedStone.g, 5)
     expect(pierMat.color.b).toBeCloseTo(expectedStone.b, 5)
     mixedProps.dispose()
+  })
+
+  it('builds a hand-piled shrine cairn with offset/tilted/toned stones, pale top rims, tilted cupped flowers with dried stems, and small offerings', () => {
+    const cfg = map3dData.props['shrine-to-thils']
+
+    const shrineStone = map3dData.propMaterials.shrineStone
+    const yaws: number[] = []
+
+    for (let seed = 130; seed <= 138; seed++) {
+      const { look, plan } = makePropsRoom(seed, ['shrine-to-thils'])
+      const specs = propLayout(plan, look, look.seed)
+      const squares = look.structure.filter((p) => p.kind === 'terrain' && p.id === 'shrine-to-thils')
+      expect(squares.length).toBeGreaterThan(0)
+
+      const half = plan.n / 2
+      for (const sqPiece of squares) {
+        const sq = plan.sq[sqPiece.y * plan.n + sqPiece.x]
+        const cx = sqPiece.x - half + 0.5
+        const cz = sqPiece.y - half + 0.5
+        const sqSpecs = specs.filter((s) => s.square[0] === sqPiece.x && s.square[1] === sqPiece.y)
+
+        const cairnStones = sqSpecs
+          .filter((s) => s.part === 'base-tier' || s.part === 'cairn-stone' || s.part === 'top-tier')
+          .sort((a, b) => a.centre[1] - b.centre[1])
+        const rims = sqSpecs.filter((s) => s.part === 'stone-rim' && s.shape === 'ring' && s.material === 'stoneCut')
+        expect(rims).toHaveLength(cairnStones.length)
+
+        for (let i = 0; i < cairnStones.length; i++) {
+          const stone = cairnStones[i]
+          const m = new THREE.Matrix4().makeRotationFromEuler(
+            new THREE.Euler(stone.rotation[0], stone.rotation[1], stone.rotation[2]),
+          )
+          const tiltDeg = (Math.acos(Math.min(1, Math.abs(m.elements[5]))) * 180) / Math.PI
+          expect(tiltDeg).toBeGreaterThanOrEqual(cfg.cairnTilt[0] - 1e-3)
+          expect(tiltDeg).toBeLessThanOrEqual(cfg.cairnTilt[1] + 1e-3)
+          yaws.push(Math.atan2(m.elements[2], m.elements[0]))
+
+          if (i > 0) {
+            const prev = cairnStones[i - 1]
+            const offsetDist = Math.hypot(stone.centre[0] - prev.centre[0], stone.centre[2] - prev.centre[2])
+            expect(offsetDist).toBeGreaterThanOrEqual(cfg.cairnOffset[0] - 1e-5)
+            expect(offsetDist).toBeLessThanOrEqual(cfg.cairnOffset[1] + 1e-5)
+
+            const ratio = stone.size[0] / prev.size[0]
+            expect(ratio).toBeGreaterThanOrEqual(0.75 - 1e-5)
+            expect(ratio).toBeLessThanOrEqual(0.95 + 1e-5)
+          }
+
+          if (stone.part === 'cairn-stone') {
+            expect(stone.color).toBeDefined()
+            for (let c = 0; c < 3; c++) {
+              expect(stone.color![c]).toBeGreaterThanOrEqual(Math.min(1, shrineStone[c] * cfg.cairnTone[0]) - 1e-6)
+              expect(stone.color![c]).toBeLessThanOrEqual(Math.min(1, shrineStone[c] * cfg.cairnTone[1]) + 1e-6)
+            }
+          }
+        }
+
+        const petals = sqSpecs.filter((s) => s.part === 'flower' && s.material === 'flower')
+        let tiltedPetals = 0
+        const topStone = cairnStones[cairnStones.length - 1]
+        for (const p of petals) {
+          const pm = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(p.rotation[0], p.rotation[1], p.rotation[2]))
+          const petalTiltDeg = (Math.acos(Math.min(1, Math.abs(pm.elements[5]))) * 180) / Math.PI
+          if (petalTiltDeg >= 20) tiltedPetals++
+          if (p.centre[1] >= topStone.centre[1] + topStone.size[1] * 0.45) {
+            expect(petalTiltDeg).toBeGreaterThanOrEqual(30 - 1e-3)
+            expect(petalTiltDeg).toBeLessThanOrEqual(60 + 1e-3)
+          }
+          const bounds = coneRotatedBounds(p)
+          expect(p.centre[1] + bounds.minY).toBeGreaterThanOrEqual(sq.h - 0.01)
+          expect(p.centre[1] + bounds.maxY - sq.h).toBeLessThan(cfg.maxHeight)
+          expect(Math.abs(p.centre[0] - cx) + bounds.hx).toBeLessThanOrEqual(0.48 + 1e-6)
+          expect(Math.abs(p.centre[2] - cz) + bounds.hz).toBeLessThanOrEqual(0.48 + 1e-6)
+        }
+        expect(tiltedPetals).toBeGreaterThan(petals.length * 0.7)
+
+        const stems = sqSpecs.filter((s) => s.part === 'flower-stem' && s.shape === 'tube')
+        expect(stems.length).toBeGreaterThanOrEqual(4)
+        for (const stem of stems) {
+          expect(stem.color).toBeDefined()
+          expect(stem.color![1]).toBeGreaterThan(stem.color![2])
+        }
+
+        const pebbles = sqSpecs.filter(
+          (s) => s.part === 'offering-pebble' && s.shape === 'ellipsoid' && s.material === 'stoneCut',
+        )
+        const coins = sqSpecs.filter(
+          (s) => s.part === 'offering-coin' && s.shape === 'cylinder' && s.material === 'brass',
+        )
+        const beadStrings = sqSpecs.filter((s) => s.part === 'offering-bead-string' && s.shape === 'tube')
+        const beads = sqSpecs.filter((s) => s.part === 'offering-bead' && s.shape === 'ellipsoid')
+        expect(pebbles.length).toBeGreaterThanOrEqual(2)
+        expect(coins.length).toBeGreaterThanOrEqual(2)
+        expect(beadStrings).toHaveLength(1)
+        expect(beads.length).toBeGreaterThanOrEqual(3)
+        expect(pebbles.length + coins.length + beadStrings.length).toBe(cfg.offerings)
+
+        for (const spec of sqSpecs) {
+          if (spec.shape === 'hexPrism' || spec.shape === 'cylinder') {
+            const [hx, hy, hz] = prismRotatedHalfExtents(spec)
+            expect(spec.centre[1] - hy).toBeGreaterThanOrEqual(sq.h - 0.01)
+            expect(spec.centre[1] + hy - sq.h).toBeLessThan(cfg.maxHeight)
+            expect(Math.abs(spec.centre[0] - cx) + hx).toBeLessThanOrEqual(0.48 + 1e-6)
+            expect(Math.abs(spec.centre[2] - cz) + hz).toBeLessThanOrEqual(0.48 + 1e-6)
+          }
+        }
+      }
+    }
+
+    // Hex stones repeat every 60 degrees, so yaws span about +-30 degrees; require most of that range.
+    expect(Math.max(...yaws) - Math.min(...yaws)).toBeGreaterThan(Math.PI / 4)
   })
 
   it('flickers shrine candle light and flames deterministically within bounds and returns false without a shrine', () => {

@@ -21,28 +21,53 @@ type ProfileConfig =
   | { profile: 'sides'; edge: number; height: number; jitter: number; limit?: number }
   | { profile: 'pillar'; radius: number; topJitter: number; baseJitter: number; limit?: number }
   | { profile: 'disc-over-void'; radius: number; height: number; jitter: number; limit?: number }
-  | { profile: 'causeway'; halfWidth: number; raise: number; limit?: number }
+  | {
+      profile: 'causeway'
+      raise: number
+      parapetWidth: number
+      parapetHeight: number
+      postSize: number
+      postHeight: number
+      limit?: number
+    }
 
 const HEIGHTS = map3dData.heights
 const WALLS = map3dData.walls
 const RIM = map3dData.void.rim
+const DROP_RIM = map3dData.void.dropRim
+const CHASM_RIM = map3dData.void.chasmRim
 const PROFILES = map3dData.profiles as unknown as Record<string, ProfileConfig>
 
 const FISSURE_NOISE_SALT = 0x2c1b3c6d
 const OUTSIDE_NOISE_SALT = 0x517cc1b7
 const WALL_BREAK_SALT = 0x7f4a7c15
+const STAIR_EDGE_MARGIN = 0.02
 
 const dist = (dx: number, dz: number): number => Math.sqrt(dx * dx + dz * dz)
 
 const isFloorLike = (s: Sq): boolean =>
   s.kind === 'floor' || s.kind === 'door' || s.kind === 'entry' || s.kind === 'drop'
 
-const effHeight = (s: Sq): number => (s.kind === 'wall' || s.kind === 'block' ? s.top : s.h)
+const causewayRaise = (s: Sq): number | null => {
+  if (s.kind === 'void' || s.kind === 'wall' || s.kind === 'block' || !s.feature) return null
+  const prof = PROFILES[s.feature]
+  return prof?.profile === 'causeway' ? prof.raise : null
+}
+
+const baseHeight = (s: Sq): number => (s.kind === 'wall' || s.kind === 'block' ? s.top : s.h)
 
 const isVoidOrDrop = (s: Sq): boolean => s.kind === 'void' || s.kind === 'drop'
 
-const squaresDiffer = (a: Sq, b: Sq): boolean =>
-  isVoidOrDrop(a) !== isVoidOrDrop(b) || Math.abs(effHeight(a) - effHeight(b)) > HEIGHTS.edgeTolerance
+const squaresDiffer = (a: Sq, b: Sq): boolean => {
+  if (isVoidOrDrop(a) !== isVoidOrDrop(b)) return true
+  const ra = causewayRaise(a)
+  const rb = causewayRaise(b)
+  if ((ra !== null) !== (rb !== null)) return true
+  const ba = baseHeight(a)
+  const bb = baseHeight(b)
+  if (Math.abs(ba - bb) > HEIGHTS.edgeTolerance) return true
+  return Math.abs(ba + (ra ?? 0) - (bb + (rb ?? 0))) > HEIGHTS.edgeTolerance
+}
 
 /** Top height of one Voronoi column from the room plan and dynamic state. */
 export function cellTop(c: Cell, ctx: HeightCtx): number {
@@ -85,13 +110,13 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
       break
     }
     case 'void':
-      h = rimLedge(c, plan, ctx.holes) ?? HEIGHTS.voidDepth
+      h = (RIM.voidLedges ? rimLedge(c, plan, ctx.holes, CHASM_RIM) : null) ?? HEIGHTS.voidDepth
       break
     case 'drop':
-      h = s.h + j(HEIGHTS.dropJitter)
+      h = dropLedge(c, s, lx, lz, plan, ctx.holes) ?? s.h + j(HEIGHTS.dropJitter)
       break
     default:
-      h = s.h + c.r1 * HEIGHTS.floorJitter
+      h = s.h + c.r1 * HEIGHTS.floorJitter - dropLip(c, s, plan, ctx.holes)
   }
 
   // Stairs: fine treads that follow the cell's position, not the square.
@@ -103,8 +128,7 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
   }
 
   if (prof?.profile === 'causeway' && s.kind !== 'void') {
-    const mid = causewayMidZ(plan, s.feature!)
-    h = Math.abs(c.z - mid) < prof.halfWidth ? s.h + prof.raise : HEIGHTS.voidDepth
+    h = causewayHeight(c, s, plan, prof)
   }
 
   if (s.kind !== 'wall' && s.kind !== 'void' && s.kind !== 'block' && prof) {
@@ -122,6 +146,9 @@ export function heightSeams(plan: Plan): { x0: number; z0: number; x1: number; z
   const half = n / 2
   const seams: { x0: number; z0: number; x1: number; z1: number }[] = []
   const isOpening = (s: Sq): boolean => s.kind === 'door' || s.kind === 'entry'
+  // Plain obstacle blocks in one cluster share one hex lattice, so no seams cut between them.
+  const plainBlock = (s: Sq): boolean => s.kind === 'block' && !s.wallish && !s.feature
+  const cut = (a: Sq, b: Sq): boolean => !(a.stair && b.stair) && !(plainBlock(a) && plainBlock(b)) && squaresDiffer(a, b)
 
   for (let y = 0; y <= n; y++) {
     const z = y - half
@@ -136,7 +163,7 @@ export function heightSeams(plan: Plan): { x0: number; z0: number; x1: number; z
         } else {
           const a = sq[(y - 1) * n + x]
           const b = sq[y * n + x]
-          emitH = !(a.stair && b.stair) && squaresDiffer(a, b)
+          emitH = cut(a, b)
         }
         if (emitH) seams.push({ x0: wx, z0: z, x1: wx + 1, z1: z })
       }
@@ -149,13 +176,128 @@ export function heightSeams(plan: Plan): { x0: number; z0: number; x1: number; z
         } else {
           const a = sq[y * n + (x - 1)]
           const b = sq[y * n + x]
-          emitV = !(a.stair && b.stair) && squaresDiffer(a, b)
+          emitV = cut(a, b)
         }
         if (emitV) seams.push({ x0: wx, z0: z, x1: wx, z1: z + 1 })
       }
     }
   }
+
+  const causeways = new Set<string>()
+  for (const q of sq) {
+    if (q.kind !== 'void' && q.feature && PROFILES[q.feature]?.profile === 'causeway') {
+      causeways.add(q.feature)
+    }
+  }
+  for (const featureId of causeways) {
+    const prof = PROFILES[featureId]
+    if (prof?.profile !== 'causeway') continue
+    const b = causewayBounds(plan, featureId)
+    if (!b) continue
+    const pw = prof.parapetWidth
+    const ps = prof.postSize
+    if (b.voidMinZ) seams.push({ x0: b.minX, z0: b.minZ + pw, x1: b.maxX, z1: b.minZ + pw })
+    if (b.voidMaxZ) seams.push({ x0: b.minX, z0: b.maxZ - pw, x1: b.maxX, z1: b.maxZ - pw })
+    if (b.voidMinX) seams.push({ x0: b.minX + pw, z0: b.minZ, x1: b.minX + pw, z1: b.maxZ })
+    if (b.voidMaxX) seams.push({ x0: b.maxX - pw, z0: b.minZ, x1: b.maxX - pw, z1: b.maxZ })
+    const addPost = (x0: number, z0: number, x1: number, z1: number) => {
+      seams.push(
+        { x0, z0, x1, z1: z0 },
+        { x0, z0: z1, x1, z1 },
+        { x0, z0, x1: x0, z1 },
+        { x0: x1, z0, x1, z1 },
+      )
+    }
+    if (b.voidMinZ || b.voidMinX) addPost(b.minX, b.minZ, b.minX + ps, b.minZ + ps)
+    if (b.voidMinZ || b.voidMaxX) addPost(b.maxX - ps, b.minZ, b.maxX, b.minZ + ps)
+    if (b.voidMaxZ || b.voidMinX) addPost(b.minX, b.maxZ - ps, b.minX + ps, b.maxZ)
+    if (b.voidMaxZ || b.voidMaxX) addPost(b.maxX - ps, b.maxZ - ps, b.maxX, b.maxZ)
+  }
+
+  addStairTreadSeams(plan, seams)
+
   return seams
+}
+
+/** World positions inside (c0 + 0.02, c1 - 0.02) where a clamped-linear rise crosses (k + 0.5) * stairTread. */
+function stairTreadCrossings(sample: (c: number) => number | null, c0: number, c1: number): number[] {
+  const v0 = sample(c0)
+  const v1 = sample(c1)
+  if (v0 === null || v1 === null || Math.abs(v1 - v0) < 1e-9) return []
+
+  const vm = sample((c0 + c1) * 0.5)
+  if (vm === null) return []
+
+  let refC = c0
+  let refV = v0
+  let slope = v1 - v0
+  if (Math.abs(vm - (v0 + v1) * 0.5) >= 1e-9) {
+    // One end of the square is clamped; measure the linear slope from the unclamped end.
+    if (Math.abs(v1 - vm) > Math.abs(vm - v0)) {
+      const vNear = sample(c1 - STAIR_EDGE_MARGIN)
+      if (vNear === null || Math.abs(vNear - v0) < 1e-9) return []
+      refC = c1
+      refV = v1
+      slope = (v1 - vNear) / STAIR_EDGE_MARGIN
+    } else {
+      const vNear = sample(c0 + STAIR_EDGE_MARGIN)
+      if (vNear === null || Math.abs(vNear - v1) < 1e-9) return []
+      slope = (vNear - v0) / STAIR_EDGE_MARGIN
+    }
+  }
+  if (Math.abs(slope) < 1e-9) return []
+
+  const step = HEIGHTS.stairTread
+  const lo = Math.min(v0, v1)
+  const hi = Math.max(v0, v1)
+  const kMin = Math.floor(lo / step - 0.5)
+  const kMax = Math.ceil(hi / step - 0.5)
+  const crossings: number[] = []
+  for (let k = kMin; k <= kMax; k++) {
+    const target = (k + 0.5) * step
+    if (target <= lo || target >= hi) continue
+    const c = refC + (target - refV) / slope
+    if (c - c0 > STAIR_EDGE_MARGIN && c1 - c > STAIR_EDGE_MARGIN) {
+      crossings.push(c)
+    }
+  }
+  return crossings
+}
+
+/** Axis-aligned tread boundary seams across each maximal run of stair squares. */
+function addStairTreadSeams(plan: Plan, seams: { x0: number; z0: number; x1: number; z1: number }[]): void {
+  const rise = plan.stairRise
+  if (!rise) return
+  const { n, sq } = plan
+  const half = n / 2
+  const climbZ = plan.entrySide === 'north' || plan.entrySide === 'south'
+
+  for (let climb = 0; climb < n; climb++) {
+    const c0 = climb - half
+    const c1 = c0 + 1
+    let across = 0
+    while (across < n) {
+      const idx = climbZ ? climb * n + across : across * n + climb
+      if (!sq[idx].stair) {
+        across++
+        continue
+      }
+      const runStart = across
+      while (across < n) {
+        const cur = climbZ ? climb * n + across : across * n + climb
+        if (!sq[cur].stair) break
+        across++
+      }
+      const a0 = runStart - half
+      const a1 = across - half
+      const aMid = a0 + 0.5
+      const sample = climbZ ? (c: number) => rise(aMid, c) : (c: number) => rise(c, aMid)
+      for (const pos of stairTreadCrossings(sample, c0, c1)) {
+        if (climbZ) seams.push({ x0: a0, z0: pos, x1: a1, z1: pos })
+        else seams.push({ x0: pos, z0: a0, x1: pos, z1: a1 })
+      }
+    }
+  }
 }
 
 /** Column width limit at a world point so large columns never hide height edges or features. */
@@ -244,43 +386,114 @@ function applyProfile(
   }
 }
 
-function causewayMidZ(plan: Plan, featureId: string): number {
+interface CausewayBounds {
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+  voidMinX: boolean
+  voidMaxX: boolean
+  voidMinZ: boolean
+  voidMaxZ: boolean
+}
+
+/** World bounding box of non-void causeway squares and which bbox edges border void. */
+function causewayBounds(plan: Plan, featureId: string): CausewayBounds | null {
+  const { n, sq } = plan
+  const half = n / 2
+  let minCol = Infinity
+  let maxCol = -Infinity
   let minRow = Infinity
   let maxRow = -Infinity
-  for (let k = 0; k < plan.sq.length; k++) {
-    const q = plan.sq[k]
+  for (let k = 0; k < sq.length; k++) {
+    const q = sq[k]
     if (q.feature === featureId && q.kind !== 'void') {
-      const row = Math.floor(k / plan.n)
+      const col = k % n
+      const row = (k / n) | 0
+      if (col < minCol) minCol = col
+      if (col > maxCol) maxCol = col
       if (row < minRow) minRow = row
       if (row > maxRow) maxRow = row
     }
   }
-  return minRow <= maxRow ? (minRow + maxRow + 1) / 2 - plan.n / 2 : 0
+  if (minCol > maxCol) return null
+
+  let voidMinX = false
+  let voidMaxX = false
+  let voidMinZ = false
+  let voidMaxZ = false
+  for (let row = minRow; row <= maxRow; row++) {
+    if (minCol > 0 && sq[row * n + (minCol - 1)].kind === 'void') voidMinX = true
+    if (maxCol + 1 < n && sq[row * n + (maxCol + 1)].kind === 'void') voidMaxX = true
+  }
+  for (let col = minCol; col <= maxCol; col++) {
+    if (minRow > 0 && sq[(minRow - 1) * n + col].kind === 'void') voidMinZ = true
+    if (maxRow + 1 < n && sq[(maxRow + 1) * n + col].kind === 'void') voidMaxZ = true
+  }
+
+  return {
+    minX: minCol - half,
+    maxX: maxCol + 1 - half,
+    minZ: minRow - half,
+    maxZ: maxRow + 1 - half,
+    voidMinX,
+    voidMaxX,
+    voidMinZ,
+    voidMaxZ,
+  }
 }
 
-/** Distance and floor height of the nearest non-hole floor-like square within 2 squares. */
-function nearestFloorFace(
+/** Column top height for a bridge square: full raised deck, void-side parapets, and corner posts. */
+function causewayHeight(
+  c: Cell,
+  s: Sq,
+  plan: Plan,
+  prof: Extract<ProfileConfig, { profile: 'causeway' }>,
+): number {
+  const b = causewayBounds(plan, s.feature!)
+  let extra = prof.raise
+  if (b) {
+    const ps = prof.postSize
+    const pw = prof.parapetWidth
+    const inPost =
+      ((b.voidMinZ || b.voidMinX) && c.x - b.minX < ps && c.z - b.minZ < ps) ||
+      ((b.voidMinZ || b.voidMaxX) && b.maxX - c.x < ps && c.z - b.minZ < ps) ||
+      ((b.voidMaxZ || b.voidMinX) && c.x - b.minX < ps && b.maxZ - c.z < ps) ||
+      ((b.voidMaxZ || b.voidMaxX) && b.maxX - c.x < ps && b.maxZ - c.z < ps)
+    const inParapet =
+      (b.voidMinZ && c.z - b.minZ < pw) ||
+      (b.voidMaxZ && b.maxZ - c.z < pw) ||
+      (b.voidMinX && c.x - b.minX < pw) ||
+      (b.voidMaxX && b.maxX - c.x < pw)
+    if (inPost) extra += prof.postHeight
+    else if (inParapet) extra += prof.parapetHeight
+  }
+  return s.h + extra + c.r1 * HEIGHTS.floorJitter
+}
+
+/** Distance and floor height of the nearest matching neighbour square within `reach` squares. */
+function nearestSquare(
   plan: Plan,
   x: number,
   z: number,
   sx: number,
   sy: number,
-  holes?: Set<string>,
+  reach: number,
+  match: (nb: Sq, nx: number, ny: number) => boolean,
 ): { dist: number; h: number } {
   const n = plan.n
   const half = n / 2
   let best = Infinity
   let bestH = 0
-  for (let dy = -2; dy <= 2; dy++) {
+  for (let dy = -reach; dy <= reach; dy++) {
     const ny = sy + dy
     if (ny < 0 || ny >= n) continue
-    for (let dx = -2; dx <= 2; dx++) {
+    for (let dx = -reach; dx <= reach; dx++) {
       if (dx === 0 && dy === 0) continue
       const nx = sx + dx
       if (nx < 0 || nx >= n) continue
-      if (holes?.has(`${nx},${ny}`)) continue
       const nb = plan.sq[ny * n + nx]
-      if (!isFloorLike(nb)) continue
+      if (!match(nb, nx, ny)) continue
       const rx = nx - half
       const rz = ny - half
       const cx = x < rx ? rx - x : x > rx + 1 ? x - (rx + 1) : 0
@@ -295,13 +508,77 @@ function nearestFloorFace(
   return { dist: best, h: bestH }
 }
 
-/** Broken stepped ledge height near a walkable edge of a void or pit hole, or null for a sheer drop. */
-function rimLedge(c: Cell, plan: Plan, holes: Set<string>): number | null {
-  const { dist: d, h: ref } = nearestFloorFace(plan, c.x, c.z, c.sx, c.sy, holes)
-  if (d >= RIM.width || c.r2 < RIM.gapChance) return null
-  const [lo, hi] = d < RIM.width / 2 || RIM.drops.length < 2 ? RIM.drops[0] : RIM.drops[1]
+/** Distance and floor height of the nearest non-hole floor-like square within 2 squares. */
+function nearestFloorFace(
+  plan: Plan,
+  x: number,
+  z: number,
+  sx: number,
+  sy: number,
+  holes?: Set<string>,
+): { dist: number; h: number } {
+  return nearestSquare(
+    plan,
+    x,
+    z,
+    sx,
+    sy,
+    2,
+    (nb, nx, ny) => !holes?.has(`${nx},${ny}`) && isFloorLike(nb),
+  )
+}
+
+interface RimBandConfig {
+  width: number
+  drops: number[][]
+  gapChance: number
+}
+
+/** Stepped ledge height from a rim band config and distance to the rim floor, or null for a sheer drop. */
+function ledgeFromRim(c: Cell, d: number, ref: number, cfg: RimBandConfig): number | null {
+  if (d >= cfg.width || c.r2 < cfg.gapChance) return null
+  const [lo, hi] = d < cfg.width / 2 || cfg.drops.length < 2 ? cfg.drops[0] : cfg.drops[1]
   const top = ref - (lo + (hi - lo) * c.r1)
-  return Math.min(top, ref - RIM.drops[0][0])
+  return Math.min(top, ref - cfg.drops[0][0])
+}
+
+/** Broken stepped ledge height near a walkable edge of a void or pit hole, or null for a sheer drop. */
+function rimLedge(c: Cell, plan: Plan, holes: Set<string>, cfg: RimBandConfig = RIM): number | null {
+  const { dist: d, h: ref } = nearestFloorFace(plan, c.x, c.z, c.sx, c.sy, holes)
+  return ledgeFromRim(c, d, ref, cfg)
+}
+
+/** Broken stepped ledge height inside a drop pit rim while keeping the square centre clear, or null for pit floor. */
+function dropLedge(c: Cell, s: Sq, lx: number, lz: number, plan: Plan, holes: Set<string>): number | null {
+  if (dist(lx, lz) <= DROP_RIM.clearRadius) return null
+  const { dist: d, h: ref } = nearestSquare(
+    plan,
+    c.x,
+    c.z,
+    c.sx,
+    c.sy,
+    1,
+    (nb, nx, ny) => !holes.has(`${nx},${ny}`) && isFloorLike(nb) && nb.kind !== 'drop' && nb.h > s.h,
+  )
+  const top = ledgeFromRim(c, d, ref, DROP_RIM)
+  return top === null ? null : Math.max(s.h, top)
+}
+
+/** Sink distance for a walkable non-drop column chipped along a lower drop pit edge. */
+function dropLip(c: Cell, s: Sq, plan: Plan, holes: Set<string>): number {
+  if (c.r1 >= DROP_RIM.lipChance) return 0
+  const { dist: d } = nearestSquare(
+    plan,
+    c.x,
+    c.z,
+    c.sx,
+    c.sy,
+    1,
+    (nb, nx, ny) => !holes.has(`${nx},${ny}`) && nb.kind === 'drop' && nb.h < s.h,
+  )
+  if (d >= DROP_RIM.lipWidth) return 0
+  const [lo, hi] = DROP_RIM.lipDrop
+  return lo + (hi - lo) * c.r3
 }
 
 /** Distance from a world point on square (sx, sy) to the nearest edge of a floor-like square within 2 squares. */
@@ -319,8 +596,11 @@ function wallHeight(c: Cell, s: Sq, lx: number, lz: number, plan: Plan): number 
   // A pilaster comes down over the stepped base, so it reads as an engaged column.
   if (d < stepCount * WALLS.stepWidth && !pilasterShaft) {
     const stepIdx = Math.min(stepCount - 1, Math.floor(d / WALLS.stepWidth))
-    const h = base + WALLS.steps[stepIdx] + (c.r1 - 0.5) * 0.06
-    return Math.max(h, base + WALLS.steps[0] - 0.05)
+    // Broken stepped base: some columns skip their step and rise with the wall body, the rest vary in height.
+    if (c.r3 >= WALLS.stepSkipChance) {
+      const h = base + WALLS.steps[stepIdx] + (c.r1 - 0.5) * WALLS.stepJitter
+      return Math.max(h, base + WALLS.steps[0] * 0.5)
+    }
   }
 
   let h = base + s.top + (c.r1 - 0.5) * WALLS.bodyJitter * (pilasterShaft ? 0.3 : 1)

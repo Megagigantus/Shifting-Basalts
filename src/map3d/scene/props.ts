@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
 import type { Plan } from '../plan/layout'
+import { inscriptionFor, runeLayout } from '../plan/runes'
 import { seeded } from '../plan/seeded'
 import { makeBasaltMaterial } from './doorways'
 
@@ -178,10 +179,13 @@ interface EchoingChamberConfig {
 }
 
 interface ShrineToThilsConfig {
-  baseRadius: number
-  baseHeight: number
-  topRadius: number
-  topHeight: number
+  cairnStones: Range
+  cairnRadius: Range
+  cairnStoneHeight: Range
+  cairnOffset: Range
+  cairnTilt: Range
+  cairnTone: Range
+  maxHeight: number
   spiralGlow: number
   spiralRoughness: number
   lightLift: number
@@ -192,6 +196,7 @@ interface ShrineToThilsConfig {
   dripRunRadius: Range
   dripPoolRadius: number
   dripPoolHeight: number
+  waxPools: number
   flameColor: RgbColor
   flameGlow: number
   lightIntensity: number
@@ -201,9 +206,13 @@ interface ShrineToThilsConfig {
   flowers: number
   flowerSize: Range
   flowerColors: RgbColor[]
+  petals: number
+  offerings?: number
   placardSize: [number, number, number]
   placardTilt: number
-  chalkMarks: number
+  prayerLines: number
+  prayerColor: RgbColor
+  prayerGlow: number
 }
 
 interface StriderRemainsConfig {
@@ -1183,6 +1192,37 @@ function layoutEchoingChamber(
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 
+function splitInscriptionLines(text: string, lineCount: number): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean)
+  if (words.length === 0 || lineCount <= 1) return words.length > 0 ? [words.join(' ')] : []
+  if (words.length <= lineCount) return words
+
+  const lines: string[] = []
+  let start = 0
+  for (let i = 0; i < lineCount; i++) {
+    const remainingLines = lineCount - i
+    if (remainingLines === 1) {
+      lines.push(words.slice(start).join(' '))
+      break
+    }
+    const remainingText = words.slice(start).join(' ')
+    const targetLen = remainingText.length / remainingLines
+    let bestEnd = start + 1
+    let bestDiff = Infinity
+    const maxEnd = words.length - (remainingLines - 1)
+    for (let end = start + 1; end <= maxEnd; end++) {
+      const diff = Math.abs(words.slice(start, end).join(' ').length - targetLen)
+      if (diff < bestDiff) {
+        bestDiff = diff
+        bestEnd = end
+      }
+    }
+    lines.push(words.slice(start, bestEnd).join(' '))
+    start = bestEnd
+  }
+  return lines
+}
+
 function layoutShrineToThils(
   cfg: ShrineToThilsConfig,
   cx: number,
@@ -1193,55 +1233,386 @@ function layoutShrineToThils(
   rnd: () => number,
   out: PropSpec[],
 ): void {
-  const octYaw = Math.PI / 8
+  const SHRINE_HALF_LIMIT = 0.48
+  const degToRad = Math.PI / 180
   const shrineBaseY = floorY + SHRINE_BASE_HEIGHT
-  const baseTopY = shrineBaseY + cfg.baseHeight
-  const topTopY = baseTopY + cfg.topHeight
+  const footY = floorY + map3dData.heights.floorJitter
+
+  // Local basis in XZ: forward points toward entrySide, right points left-to-right when viewed from entrySide.
+  const [fx, fz, rx, rz] =
+    entrySide === 'north'
+      ? [0, -1, -1, 0]
+      : entrySide === 'east'
+        ? [1, 0, 0, -1]
+        : entrySide === 'west'
+          ? [-1, 0, 0, 1]
+          : [0, 1, 1, 0]
+
+  const toOffset = (along: number, forward: number): [number, number] => [
+    rx * along + fx * forward,
+    rz * along + fz * forward,
+  ]
+
+  const clampOffset = (ox: number, oz: number, radius: number): [number, number] => {
+    const lim = Math.max(0, SHRINE_HALF_LIMIT - radius)
+    let x = clamp(ox, -lim, lim)
+    let z = clamp(oz, -lim, lim)
+    const d = Math.hypot(x, z)
+    if (d > lim && d > 1e-6) {
+      const s = lim / d
+      x *= s
+      z *= s
+    }
+    return [x, z]
+  }
+
+  const boxHalfExtents = (
+    size: readonly [number, number, number],
+    rot: readonly [number, number, number],
+  ): [number, number, number] => {
+    const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]))
+    const e = m.elements
+    const hx = size[0] * 0.5
+    const hy = size[1] * 0.5
+    const hz = size[2] * 0.5
+    return [
+      Math.abs(e[0]) * hx + Math.abs(e[4]) * hy + Math.abs(e[8]) * hz,
+      Math.abs(e[1]) * hx + Math.abs(e[5]) * hy + Math.abs(e[9]) * hz,
+      Math.abs(e[2]) * hx + Math.abs(e[6]) * hy + Math.abs(e[10]) * hz,
+    ]
+  }
+
+  const ellipsoidHalfExtents = (
+    size: readonly [number, number, number],
+    rot: readonly [number, number, number],
+  ): [number, number, number] => {
+    const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]))
+    const e = m.elements
+    const hx = size[0] * 0.5
+    const hy = size[1] * 0.5
+    const hz = size[2] * 0.5
+    return [
+      Math.hypot(e[0] * hx, e[4] * hy, e[8] * hz),
+      Math.hypot(e[1] * hx, e[5] * hy, e[9] * hz),
+      Math.hypot(e[2] * hx, e[6] * hy, e[10] * hz),
+    ]
+  }
+
+  const coneHalfBounds = (
+    size: readonly [number, number, number],
+    rot: readonly [number, number, number],
+  ): { hx: number; hz: number; minY: number; maxY: number } => {
+    const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]))
+    const e = m.elements
+    const r = Math.max(size[0], size[2]) * 0.5
+    const h = size[1]
+    const hx = 0.5 * h * Math.abs(e[4]) + r * Math.hypot(e[0], e[8])
+    const hz = 0.5 * h * Math.abs(e[6]) + r * Math.hypot(e[2], e[10])
+    const tipY = 0.5 * h * e[5]
+    const baseMidY = -0.5 * h * e[5]
+    const baseRadY = r * Math.hypot(e[1], e[9])
+    return {
+      hx,
+      hz,
+      minY: Math.min(tipY, baseMidY - baseRadY),
+      maxY: Math.max(tipY, baseMidY + baseRadY),
+    }
+  }
+
+  // Hand-piled cairn of tilted, offset, non-smoothly tapering basalt stones.
+  const cairnBack = 0.06
+  const stoneCount = Math.max(2, randInt(rnd, cfg.cairnStones))
+  const rBottom = Math.max(cfg.cairnRadius[0], cfg.cairnRadius[1])
+  const rTop = Math.min(cfg.cairnRadius[0], cfg.cairnRadius[1])
+
+  const radii: number[] = [rBottom]
+  const topTargetLo = rTop * 0.9
+  const topTargetHi = rTop * 1.2
+  for (let i = 1; i < stoneCount; i++) {
+    const rem = stoneCount - 1 - i
+    const stepLo = radii[i - 1] * 0.75
+    const stepHi = radii[i - 1] * 0.95
+    const reachLo = topTargetLo / Math.pow(0.95, rem)
+    const reachHi = topTargetHi / Math.pow(0.75, rem)
+    const lo = Math.max(stepLo, reachLo)
+    const hi = Math.min(stepHi, reachHi)
+    radii.push(lo <= hi ? lerp(lo, hi, rnd()) : lerp(stepLo, stepHi, rnd()))
+  }
+
+  interface StoneDraft {
+    along: number
+    forward: number
+    ox: number
+    oz: number
+    r: number
+    hRaw: number
+    yaw: number
+    qStone: THREE.Quaternion
+    rot: [number, number, number]
+    up: [number, number, number]
+    color: RgbColor
+  }
+
+  const drafts: StoneDraft[] = []
+  let prevAlong = 0
+  let prevForward = -cairnBack
+
+  for (let i = 0; i < stoneCount; i++) {
+    const r = radii[i]
+    const hRaw = randRange(rnd, cfg.cairnStoneHeight)
+    // Hex stones repeat every 60 degrees, so a +-30 degree yaw covers every look and keeps the Euler angles small.
+    const yaw = (rnd() - 0.5) * (Math.PI / 3)
+    const tiltRad = randRange(rnd, cfg.cairnTilt) * degToRad
+    const tiltAxisAngle = rnd() * Math.PI * 2
+    const tiltAxis = new THREE.Vector3(Math.cos(tiltAxisAngle), 0, Math.sin(tiltAxisAngle))
+    const qTilt = new THREE.Quaternion().setFromAxisAngle(tiltAxis, tiltRad)
+    const qYaw = new THREE.Quaternion().setFromAxisAngle(WORLD_UP, yaw)
+    const qStone = qTilt.multiply(qYaw)
+    const e = new THREE.Euler().setFromQuaternion(qStone, 'XYZ')
+    const rot: [number, number, number] = [e.x, e.y, e.z]
+    const upVec = new THREE.Vector3(0, 1, 0).applyQuaternion(qStone).normalize()
+    const up: [number, number, number] = [upVec.x, upVec.y, upVec.z]
+
+    const [hx, , hz] = hexHalfExtents([r * 2, hRaw, r * 2], rot)
+    const boundX = Math.max(hx, r) + 0.01
+    const boundZ = Math.max(hz, r) + 0.01
+
+    let along = 0
+    let forward = -cairnBack
+    let ox: number
+    let oz: number
+
+    if (i === 0) {
+      const [rawOx, rawOz] = toOffset(along, forward)
+      ;[ox, oz] = clampOffset(rawOx, rawOz, Math.max(boundX, boundZ))
+      along = rx * ox + rz * oz
+      forward = fx * ox + fz * oz
+    } else {
+      const stepD = randRange(rnd, cfg.cairnOffset)
+      const startA = rnd() * Math.PI * 2
+      const maxAxisR = Math.min(rBottom * 0.44, radii[i - 1] * 0.8 + 0.05)
+      let foundStep = false
+      ox = 0
+      oz = 0
+      for (let s = 0; s < 24; s++) {
+        const a = startA + (s / 24) * Math.PI * 2
+        const candAlong = prevAlong + Math.cos(a) * stepD
+        const candForward = prevForward + Math.sin(a) * stepD
+        const [cOx, cOz] = toOffset(candAlong, candForward)
+        if (Math.abs(cOx) + boundX > SHRINE_HALF_LIMIT || Math.abs(cOz) + boundZ > SHRINE_HALF_LIMIT) continue
+        if (Math.hypot(candAlong, candForward + cairnBack) > maxAxisR) continue
+        along = candAlong
+        forward = candForward
+        ox = cOx
+        oz = cOz
+        foundStep = true
+        break
+      }
+      if (!foundStep) {
+        const toCenterA = Math.atan2(-cairnBack - prevForward, -prevAlong)
+        along = prevAlong + Math.cos(toCenterA) * stepD
+        forward = prevForward + Math.sin(toCenterA) * stepD
+        const [rawOx, rawOz] = toOffset(along, forward)
+        ;[ox, oz] = clampOffset(rawOx, rawOz, Math.max(boundX, boundZ))
+        along = rx * ox + rz * oz
+        forward = fx * ox + fz * oz
+      }
+    }
+
+    let stoneColor: RgbColor = SHRINE_STONE_COLOR
+    if (i > 0 && i < stoneCount - 1) {
+      const tone = randRange(rnd, cfg.cairnTone)
+      stoneColor = [
+        clamp(SHRINE_STONE_COLOR[0] * tone, 0, 1),
+        clamp(SHRINE_STONE_COLOR[1] * tone, 0, 1),
+        clamp(SHRINE_STONE_COLOR[2] * tone, 0, 1),
+      ]
+    }
+
+    drafts.push({ along, forward, ox, oz, r, hRaw, yaw, qStone, rot, up, color: stoneColor })
+    prevAlong = along
+    prevForward = forward
+  }
+
+  const maxStoneTopY = floorY + cfg.maxHeight - 0.13
+  const computeHeights = (scale: number) => {
+    const placed: { centreY: number; h: number; hy: number; topCentreY: number }[] = []
+    for (let i = 0; i < stoneCount; i++) {
+      const d = drafts[i]
+      const h = d.hRaw * scale
+      const [, hy] = hexHalfExtents([d.r * 2, h, d.r * 2], d.rot)
+      let centreY: number
+      if (i === 0) {
+        centreY = shrineBaseY + hy
+      } else {
+        const prevD = drafts[i - 1]
+        const prevP = placed[i - 1]
+        const prevTopX = prevD.ox + prevD.up[0] * (prevP.h * 0.5)
+        const prevTopZ = prevD.oz + prevD.up[2] * (prevP.h * 0.5)
+        const planeY =
+          prevP.topCentreY -
+          (prevD.up[0] * (d.ox - prevTopX) + prevD.up[2] * (d.oz - prevTopZ)) / prevD.up[1]
+        centreY = Math.max(shrineBaseY + hy, planeY + d.up[1] * (h * 0.5) - 0.004)
+      }
+      placed.push({
+        centreY,
+        h,
+        hy,
+        topCentreY: centreY + d.up[1] * (h * 0.5),
+      })
+    }
+    return placed
+  }
+
+  let placedHeights = computeHeights(1)
+  const peakTop = Math.max(...placedHeights.map((p) => p.centreY + p.hy))
+  if (peakTop > maxStoneTopY) {
+    const excess = peakTop - maxStoneTopY
+    const sumRaw = drafts.reduce((acc, d) => acc + d.hRaw, 0)
+    const scale1 = clamp((sumRaw - excess) / Math.max(0.05, sumRaw), 0.55, 1)
+    placedHeights = computeHeights(scale1)
+    const peak2 = Math.max(...placedHeights.map((p) => p.centreY + p.hy))
+    if (peak2 > maxStoneTopY) {
+      const scale2 = clamp(
+        scale1 * ((maxStoneTopY - shrineBaseY) / Math.max(0.05, peak2 - shrineBaseY)),
+        0.45,
+        1,
+      )
+      placedHeights = computeHeights(scale2)
+    }
+  }
+
+  interface PlacedStone {
+    along: number
+    forward: number
+    ox: number
+    oz: number
+    r: number
+    h: number
+    topCentreX: number
+    topCentreY: number
+    topCentreZ: number
+    topY: number
+    yaw: number
+    qStone: THREE.Quaternion
+    up: [number, number, number]
+  }
+
+  const stones: PlacedStone[] = []
+  const qHexAlign = new THREE.Quaternion().setFromAxisAngle(WORLD_UP, Math.PI / 6)
+
+  for (let i = 0; i < stoneCount; i++) {
+    const d = drafts[i]
+    const p = placedHeights[i]
+    const topCentreX = d.ox + d.up[0] * (p.h * 0.5)
+    const topCentreY = p.topCentreY
+    const topCentreZ = d.oz + d.up[2] * (p.h * 0.5)
+
+    out.push({
+      id: 'shrine-to-thils',
+      part: i === 0 ? 'base-tier' : i === stoneCount - 1 ? 'top-tier' : 'cairn-stone',
+      shape: 'hexPrism',
+      centre: [cx + d.ox, p.centreY, cz + d.oz],
+      size: [d.r * 2, p.h, d.r * 2],
+      rotation: d.rot,
+      material: 'basalt',
+      color: d.color,
+      square,
+    })
+
+    // Pale worn top rim along the upper hex edge of each stone so stacked tiers separate against dark basalt.
+    const rimOuterR = Math.min(
+      d.r * 0.94,
+      SHRINE_HALF_LIMIT - Math.abs(topCentreX) - 0.002,
+      SHRINE_HALF_LIMIT - Math.abs(topCentreZ) - 0.002,
+    )
+    const rimInnerR = rimOuterR * 0.72
+    const qRim = d.qStone.clone().multiply(qHexAlign)
+    const rimEuler = new THREE.Euler().setFromQuaternion(qRim, 'XYZ')
+    const rimTone = i === 0 || i === stoneCount - 1 ? 1.24 : 1.18
+    const rimColor: RgbColor = [
+      clamp(d.color[0] * rimTone, 0, 1),
+      clamp(d.color[1] * rimTone, 0, 1),
+      clamp(d.color[2] * rimTone * 0.98, 0, 1),
+    ]
+    out.push({
+      id: 'shrine-to-thils',
+      part: 'stone-rim',
+      shape: 'ring',
+      centre: [
+        cx + topCentreX + d.up[0] * 0.001,
+        topCentreY + d.up[1] * 0.001,
+        cz + topCentreZ + d.up[2] * 0.001,
+      ],
+      size: [rimOuterR * 2, 0, rimOuterR * 2],
+      rotation: [rimEuler.x, rimEuler.y, rimEuler.z],
+      material: 'stoneCut',
+      color: rimColor,
+      innerRadius: rimInnerR,
+      segments: 6,
+      square,
+    })
+
+    stones.push({
+      along: d.along,
+      forward: d.forward,
+      ox: d.ox,
+      oz: d.oz,
+      r: d.r,
+      h: p.h,
+      topCentreX,
+      topCentreY,
+      topCentreZ,
+      topY: topCentreY,
+      yaw: d.yaw,
+      qStone: d.qStone,
+      up: d.up,
+    })
+  }
+
+  const stoneTopY = (s: PlacedStone, ox: number, oz: number): number =>
+    s.topCentreY - (s.up[0] * (ox - s.topCentreX) + s.up[2] * (oz - s.topCentreZ)) / s.up[1]
+
+  // Flat spiral-marked offering stone at the foot facing entrySide (front-left).
+  const spiralStoneR = 0.085
+  const spiralStoneH = 0.045
+  const spiralAlong = -0.13
+  const spiralForward = 0.24
+  const [spRawOx, spRawOz] = toOffset(spiralAlong, spiralForward)
+  const [spOx, spOz] = clampOffset(spRawOx, spRawOz, spiralStoneR)
+  const spiralStoneTopY = shrineBaseY + spiralStoneH
 
   out.push({
     id: 'shrine-to-thils',
-    part: 'base-tier',
-    shape: 'octPrism',
-    centre: [cx, shrineBaseY + cfg.baseHeight * 0.5, cz],
-    size: [cfg.baseRadius * 2, cfg.baseHeight, cfg.baseRadius * 2],
-    rotation: [0, octYaw, 0],
+    part: 'spiral-stone',
+    shape: 'hexPrism',
+    centre: [cx + spOx, shrineBaseY + spiralStoneH * 0.5, cz + spOz],
+    size: [spiralStoneR * 2, spiralStoneH, spiralStoneR * 2],
+    rotation: [0, rnd() * Math.PI * 2, 0],
     material: 'basalt',
     color: SHRINE_STONE_COLOR,
     square,
   })
 
-  out.push({
-    id: 'shrine-to-thils',
-    part: 'top-tier',
-    shape: 'octPrism',
-    centre: [cx, baseTopY + cfg.topHeight * 0.5, cz],
-    size: [cfg.topRadius * 2, cfg.topHeight, cfg.topRadius * 2],
-    rotation: [0, octYaw, 0],
-    material: 'basalt',
-    color: SHRINE_STONE_COLOR,
-    square,
-  })
-
-  // Carved gold spiral inlaid on the top face (calm glow and rougher brushed gold).
-  const spiralTubeR = 0.0045
+  const spiralTubeR = 0.004
   const spiralTurns = 2.5
   const spiralSteps = 44
-  const rStart = 0.02
-  const rEnd = cfg.topRadius * 0.72
-  const spiralY = topTopY + spiralTubeR * 0.6
+  const rStart = 0.012
+  const rEnd = spiralStoneR * 0.72
+  const spiralY = spiralStoneTopY + spiralTubeR * 0.6
   const spiralBaseAngle = rnd() * Math.PI * 2
   const spiralPoints: [number, number, number][] = []
   for (let i = 0; i <= spiralSteps; i++) {
     const t = i / spiralSteps
     const a = spiralBaseAngle + t * spiralTurns * Math.PI * 2
-    const r = lerp(rStart, rEnd, t)
-    spiralPoints.push([cx + Math.cos(a) * r, spiralY, cz + Math.sin(a) * r])
+    const sr = lerp(rStart, rEnd, t)
+    spiralPoints.push([cx + spOx + Math.cos(a) * sr, spiralY, cz + spOz + Math.sin(a) * sr])
   }
   out.push({
     id: 'shrine-to-thils',
     part: 'spiral',
     shape: 'tube',
-    centre: [cx, spiralY, cz],
+    centre: [cx + spOx, spiralY, cz + spOz],
     size: [rEnd * 2 + spiralTubeR * 2, spiralTubeR * 2, rEnd * 2 + spiralTubeR * 2],
     rotation: [0, 0, 0],
     material: 'gold',
@@ -1252,28 +1623,119 @@ function layoutShrineToThils(
     roughness: cfg.spiralRoughness,
   })
 
-  // Candles stand on the base tier ledge at the corners around the top tier, with wax runs and drip pools.
-  const apothemFactor = Math.cos(octYaw)
-  const candlePlaceR = (cfg.topRadius + cfg.baseRadius) * 0.5 * apothemFactor
+  // Brass placard leaning against the base stone on the entrySide (front-right, balancing the spiral stone).
+  const [placardW, placardH, placardT] = cfg.placardSize
+  const tilt = cfg.placardTilt
+  const halfV = 0.5 * (placardH * Math.cos(tilt) + placardT * Math.sin(tilt))
+  const halfDepth = 0.5 * (placardT * Math.cos(tilt) + placardH * Math.sin(tilt))
+  const placardAlong = 0.12
+  const placardForward =
+    -cairnBack + Math.sqrt(Math.max(0.04, (rBottom * 0.866) ** 2 - placardAlong ** 2)) + halfDepth * 0.75
+  const [plOx, plOz] = toOffset(placardAlong, placardForward)
+  const insetW = placardW * 0.76
+  const insetH = placardH * 0.7
+  const insetT = 0.004
+  const placardFace: {
+    size: [number, number, number]
+    insetSize: [number, number, number]
+    rot: [number, number, number]
+    normal: [number, number, number]
+  } =
+    entrySide === 'north'
+      ? {
+          size: [placardW, placardH, placardT],
+          insetSize: [insetW, insetH, insetT],
+          rot: [tilt, 0, 0],
+          normal: [0, Math.sin(tilt), -Math.cos(tilt)],
+        }
+      : entrySide === 'east'
+        ? {
+            size: [placardT, placardH, placardW],
+            insetSize: [insetT, insetH, insetW],
+            rot: [0, 0, tilt],
+            normal: [Math.cos(tilt), Math.sin(tilt), 0],
+          }
+        : entrySide === 'west'
+          ? {
+              size: [placardT, placardH, placardW],
+              insetSize: [insetT, insetH, insetW],
+              rot: [0, 0, -tilt],
+              normal: [-Math.cos(tilt), Math.sin(tilt), 0],
+            }
+          : {
+              size: [placardW, placardH, placardT],
+              insetSize: [insetW, insetH, insetT],
+              rot: [-tilt, 0, 0],
+              normal: [0, Math.sin(tilt), Math.cos(tilt)],
+            }
+
+  const placardCy = shrineBaseY + halfV
+  out.push({
+    id: 'shrine-to-thils',
+    part: 'placard',
+    shape: 'box',
+    centre: [cx + plOx, placardCy, cz + plOz],
+    size: placardFace.size,
+    rotation: placardFace.rot,
+    material: 'brass',
+    square,
+  })
+
+  const insetOffset = placardT * 0.5 + 0.0012
+  out.push({
+    id: 'shrine-to-thils',
+    part: 'placard-inset',
+    shape: 'box',
+    centre: [
+      cx + plOx + placardFace.normal[0] * insetOffset,
+      placardCy + placardFace.normal[1] * insetOffset,
+      cz + plOz + placardFace.normal[2] * insetOffset,
+    ],
+    size: placardFace.insetSize,
+    rotation: placardFace.rot,
+    material: 'brass',
+    square,
+    color: PLACARD_INSET_COLOR,
+  })
+
+  // Exclusion zone in front so floor candles, wax pools, flowers, offerings, and loose petals stay clear of prayer lines and front markers.
+  const inFrontExclusion = (along: number, forward: number, pad: number): boolean => {
+    if (forward >= 0.33 - pad && Math.abs(along) <= 0.19 + pad) return true
+    if (Math.hypot(along - spiralAlong, forward - spiralForward) <= spiralStoneR + pad) return true
+    if (
+      forward >= placardForward - halfDepth - pad &&
+      forward <= placardForward + halfDepth + pad &&
+      along >= placardAlong - placardW * 0.5 - pad &&
+      along <= placardAlong + placardW * 0.5 + pad
+    ) {
+      return true
+    }
+    return false
+  }
+
+  const insideBaseStone = (ox: number, oz: number, pad: number): boolean =>
+    Math.hypot(ox - stones[0].ox, oz - stones[0].oz) < stones[0].r + pad
+
+  // Candles on lower cairn ledges and at the foot, with wax pools, drip runs, and flames.
   const flameH = 0.028
   const flameR = cfg.candleRadius * 0.55
   const dripPoolH = cfg.dripPoolHeight
   const dripOuterR = cfg.dripPoolRadius
   const dripInnerR = cfg.candleRadius * 0.85
-  let maxFlameTop = topTopY
+  let maxFlameTop = stones[stoneCount - 1].topY
+  const placedCandles: { x: number; y: number; z: number }[] = []
 
-  for (let i = 0; i < cfg.candles; i++) {
-    const angle = Math.PI * 0.25 + (i / Math.max(1, cfg.candles)) * Math.PI * 2 + (rnd() - 0.5) * 0.1
-    const ox = Math.cos(angle) * candlePlaceR
-    const oz = Math.sin(angle) * candlePlaceR
-    const ch = randRange(rnd, cfg.candleHeight)
-    const candleTopY = baseTopY + ch
+  const addCandle = (ox: number, baseY: number, oz: number, maxCandleTop: number) => {
+    const rawH = randRange(rnd, cfg.candleHeight)
+    const ch = Math.max(0.035, Math.min(rawH, maxCandleTop - baseY - flameH))
+    const candleTopY = baseY + ch
+    const [cxOff, czOff] = clampOffset(ox, oz, Math.max(cfg.candleRadius, dripOuterR))
 
     out.push({
       id: 'shrine-to-thils',
       part: 'drip',
       shape: 'ring',
-      centre: [cx + ox, baseTopY + dripPoolH * 0.5, cz + oz],
+      centre: [cx + cxOff, Math.max(floorY + dripPoolH * 0.5, baseY + dripPoolH * 0.5 - 0.002), cz + czOff],
       size: [dripOuterR * 2, dripPoolH, dripOuterR * 2],
       rotation: [0, 0, 0],
       material: 'wax',
@@ -1286,7 +1748,7 @@ function layoutShrineToThils(
       id: 'shrine-to-thils',
       part: 'candle',
       shape: 'cylinder',
-      centre: [cx + ox, baseTopY + ch * 0.5, cz + oz],
+      centre: [cx + cxOff, baseY + ch * 0.5, cz + czOff],
       size: [cfg.candleRadius * 2, ch, cfg.candleRadius * 2],
       rotation: [0, 0, 0],
       material: 'wax',
@@ -1301,12 +1763,12 @@ function layoutShrineToThils(
       const runLen = ch * (0.45 + rnd() * 0.42)
       const runDist = cfg.candleRadius * 0.92
       const runTopY = candleTopY - 0.003
-      const runCentreY = Math.max(baseTopY + runLen * 0.5, runTopY - runLen * 0.5)
+      const runCentreY = Math.max(baseY + runLen * 0.5, runTopY - runLen * 0.5)
       out.push({
         id: 'shrine-to-thils',
         part: 'drip-run',
         shape: 'cone',
-        centre: [cx + ox + Math.cos(runAngle) * runDist, runCentreY, cz + oz + Math.sin(runAngle) * runDist],
+        centre: [cx + cxOff + Math.cos(runAngle) * runDist, runCentreY, cz + czOff + Math.sin(runAngle) * runDist],
         size: [runR * 2, runLen, runR * 2],
         rotation: [Math.PI, 0, 0],
         material: 'wax',
@@ -1321,7 +1783,7 @@ function layoutShrineToThils(
       id: 'shrine-to-thils',
       part: 'flame',
       shape: 'cone',
-      centre: [cx + ox, candleTopY + flameH * 0.5, cz + oz],
+      centre: [cx + cxOff, candleTopY + flameH * 0.5, cz + czOff],
       size: [flameR * 2, flameH, flameR * 2],
       rotation: [0, 0, 0],
       material: 'flame',
@@ -1329,119 +1791,234 @@ function layoutShrineToThils(
       color: cfg.flameColor,
       glow: cfg.flameGlow,
     })
+
+    placedCandles.push({ x: cx + cxOff, y: baseY, z: cz + czOff })
   }
 
-  // Brass placard leaning against the base tier on the side facing the play camera (entrySide).
-  const [placardW, placardH, placardT] = cfg.placardSize
-  const tilt = cfg.placardTilt
-  const halfV = 0.5 * (placardH * Math.cos(tilt) + placardT * Math.sin(tilt))
-  const halfDepth = 0.5 * (placardT * Math.cos(tilt) + placardH * Math.sin(tilt))
-  const distOut = cfg.baseRadius * apothemFactor + halfDepth
-  const insetW = placardW * 0.76
-  const insetH = placardH * 0.7
-  const insetT = 0.004
-  const placardFace: {
-    ox: number
-    oz: number
-    angle: number
-    size: [number, number, number]
-    insetSize: [number, number, number]
-    rot: [number, number, number]
-    normal: [number, number, number]
-  } =
-    entrySide === 'north'
-      ? {
-          ox: 0,
-          oz: -distOut,
-          angle: -Math.PI * 0.5,
-          size: [placardW, placardH, placardT],
-          insetSize: [insetW, insetH, insetT],
-          rot: [tilt, 0, 0],
-          normal: [0, Math.sin(tilt), -Math.cos(tilt)],
-        }
-      : entrySide === 'east'
-        ? {
-            ox: distOut,
-            oz: 0,
-            angle: 0,
-            size: [placardT, placardH, placardW],
-            insetSize: [insetT, insetH, insetW],
-            rot: [0, 0, tilt],
-            normal: [Math.cos(tilt), Math.sin(tilt), 0],
-          }
-        : entrySide === 'west'
-          ? {
-              ox: -distOut,
-              oz: 0,
-              angle: Math.PI,
-              size: [placardT, placardH, placardW],
-              insetSize: [insetT, insetH, insetW],
-              rot: [0, 0, -tilt],
-              normal: [-Math.cos(tilt), Math.sin(tilt), 0],
-            }
-          : {
-              ox: 0,
-              oz: distOut,
-              angle: Math.PI * 0.5,
-              size: [placardW, placardH, placardT],
-              insetSize: [insetW, insetH, insetT],
-              rot: [-tilt, 0, 0],
-              normal: [0, Math.sin(tilt), Math.cos(tilt)],
-            }
+  const maxPropTop = floorY + cfg.maxHeight - 0.015
+  const ledgeCandleCount = Math.min(stoneCount - 1, Math.ceil(cfg.candles * 0.6))
+  let skippedLedgeCandles = 0
+  for (let i = 0; i < ledgeCandleCount; i++) {
+    const lower = stones[i]
+    const upper = stones[i + 1]
+    let bestAlong = lower.along + lower.r * 0.72
+    let bestForward = lower.forward
+    let bestClearance = -Infinity
+    const startA = rnd() * Math.PI * 2
+    for (let s = 0; s < 16; s++) {
+      const a = startA + (s / 16) * Math.PI * 2
+      const rEdge = lower.r * 0.85
+      const candAlong = lower.along + Math.cos(a) * (rEdge - cfg.candleRadius * 0.55)
+      const candForward = lower.forward + Math.sin(a) * (rEdge - cfg.candleRadius * 0.55)
+      if (i === 0 && inFrontExclusion(candAlong, candForward, cfg.candleRadius)) continue
+      const [cOx, cOz] = toOffset(candAlong, candForward)
+      if (Math.abs(cOx) + dripOuterR > SHRINE_HALF_LIMIT || Math.abs(cOz) + dripOuterR > SHRINE_HALF_LIMIT) continue
+      const nearCandle = placedCandles.some(
+        (pc) => Math.hypot(cx + cOx - pc.x, cz + cOz - pc.z) < cfg.candleRadius * 2.5,
+      )
+      if (nearCandle) continue
+      const distFromUpper = Math.hypot(candAlong - upper.along, candForward - upper.forward) - upper.r
+      if (distFromUpper > bestClearance) {
+        bestClearance = distFromUpper
+        bestAlong = candAlong
+        bestForward = candForward
+      }
+    }
+    // A candle tucked under the next stone up would show only its flame, so skip ledges with no clear room.
+    if (bestClearance < cfg.candleRadius) {
+      skippedLedgeCandles++
+      continue
+    }
+    const [rawCOx, rawCOz] = toOffset(bestAlong, bestForward)
+    const [cOx, cOz] = clampOffset(rawCOx, rawCOz, Math.max(cfg.candleRadius, dripOuterR))
+    const cY = Math.max(floorY + 0.01, stoneTopY(lower, cOx, cOz) - 0.003)
+    addCandle(cOx, cY, cOz, maxPropTop)
+  }
 
-  const placardCy = shrineBaseY + halfV
-  out.push({
-    id: 'shrine-to-thils',
-    part: 'placard',
-    shape: 'box',
-    centre: [cx + placardFace.ox, placardCy, cz + placardFace.oz],
-    size: placardFace.size,
-    rotation: placardFace.rot,
-    material: 'brass',
-    square,
-  })
+  const footCandleCount = Math.max(0, cfg.candles - ledgeCandleCount) + skippedLedgeCandles
+  const footCandleBaseAngle = rnd() * Math.PI * 2
+  for (let i = 0; i < footCandleCount; i++) {
+    let placed = false
+    for (let t = 0; t < 32; t++) {
+      const a = footCandleBaseAngle + ((i + t * 0.25) / Math.max(1, footCandleCount)) * Math.PI * 2
+      const rFoot = 0.385 + rnd() * 0.03
+      const candAlong = Math.cos(a) * rFoot
+      const candForward = Math.sin(a) * rFoot
+      if (inFrontExclusion(candAlong, candForward, dripOuterR)) continue
+      const [cOx, cOz] = toOffset(candAlong, candForward)
+      if (insideBaseStone(cOx, cOz, cfg.candleRadius * 0.8)) continue
+      const nearCandle = placedCandles.some(
+        (pc) => Math.hypot(cx + cOx - pc.x, cz + cOz - pc.z) < dripOuterR * 2.2,
+      )
+      if (nearCandle) continue
+      addCandle(cOx, footY, cOz, maxPropTop)
+      placed = true
+      break
+    }
+    if (!placed) {
+      const side = i % 2 === 0 ? -1 : 1
+      const [cOx, cOz] = toOffset(side * 0.4, 0.06 + i * 0.07)
+      addCandle(cOx, footY, cOz, maxPropTop)
+    }
+  }
 
-  const insetOffset = placardT * 0.5 + 0.0012
-  out.push({
-    id: 'shrine-to-thils',
-    part: 'placard-inset',
-    shape: 'box',
-    centre: [
-      cx + placardFace.ox + placardFace.normal[0] * insetOffset,
-      placardCy + placardFace.normal[1] * insetOffset,
-      cz + placardFace.oz + placardFace.normal[2] * insetOffset,
-    ],
-    size: placardFace.insetSize,
-    rotation: placardFace.rot,
-    material: 'brass',
-    square,
-    color: PLACARD_INSET_COLOR,
-  })
+  // Larger irregular wax puddles on the floor near the foot.
+  const poolBaseAngle = rnd() * Math.PI * 2
+  const poolH = Math.max(0.006, cfg.dripPoolHeight)
+  const placedPools: { x: number; z: number }[] = []
+  for (let i = 0; i < cfg.waxPools; i++) {
+    const rxPool = 0.052 + rnd() * 0.026
+    const rzPool = rxPool * (0.68 + rnd() * 0.24)
+    const maxR = Math.max(rxPool, rzPool)
+    let pOx = 0
+    let pOz = 0
+    let found = false
+    for (let t = 0; t < 32; t++) {
+      const a = poolBaseAngle + ((i + t * 0.3) / Math.max(1, cfg.waxPools)) * Math.PI * 2
+      const rPool = 0.375 + rnd() * 0.035
+      const candAlong = Math.cos(a) * rPool
+      const candForward = Math.sin(a) * rPool
+      if (inFrontExclusion(candAlong, candForward, maxR)) continue
+      const [rawOx, rawOz] = toOffset(candAlong, candForward)
+      const [clOx, clOz] = clampOffset(rawOx, rawOz, maxR)
+      if (insideBaseStone(clOx, clOz, maxR * 0.4)) continue
+      if (placedPools.some((p) => Math.hypot(clOx - p.x, clOz - p.z) < 0.14)) continue
+      pOx = clOx
+      pOz = clOz
+      found = true
+      break
+    }
+    if (!found) {
+      const side = i % 2 === 0 ? -1 : 1
+      const [rawOx, rawOz] = toOffset(side * 0.39, 0.02 + i * 0.1)
+      ;[pOx, pOz] = clampOffset(rawOx, rawOz, maxR)
+    }
+    placedPools.push({ x: pOx, z: pOz })
+    const poolYaw = rnd() * Math.PI * 2
+    out.push({
+      id: 'shrine-to-thils',
+      part: 'wax-pool',
+      shape: 'cylinder',
+      centre: [cx + pOx, footY + poolH * 0.5, cz + pOz],
+      size: [rxPool * 2, poolH, rzPool * 2],
+      rotation: [0, poolYaw, 0],
+      material: 'wax',
+      square,
+    })
 
-  // Pressed flowers: a ring of blooms around the base tier and on the step between the tiers.
+    const lobeR = rzPool * (0.65 + rnd() * 0.25)
+    const lobeAngle = poolYaw + (rnd() - 0.5) * 1.4
+    const lobeDist = rxPool * 0.55
+    const [lOx, lOz] = clampOffset(pOx + Math.cos(lobeAngle) * lobeDist, pOz + Math.sin(lobeAngle) * lobeDist, lobeR)
+    out.push({
+      id: 'shrine-to-thils',
+      part: 'wax-pool-lobe',
+      shape: 'cylinder',
+      centre: [cx + lOx, footY + poolH * 0.45, cz + lOz],
+      size: [lobeR * 2, poolH * 0.9, lobeR * 1.7],
+      rotation: [0, lobeAngle, 0],
+      material: 'wax',
+      square,
+    })
+  }
+
+  // Cupped flower blooms upright or leaning outward over ledge edges (petals tilted 30 to 60 deg up from flat),
+  // plus short dried stems between stones and loose petals at the foot.
   const flowerPalette = cfg.flowerColors.length > 0 ? cfg.flowerColors : [[0.72, 0.16, 0.14] as RgbColor]
-  const addBloom = (bx: number, surfaceY: number, bz: number, color: RgbColor) => {
+  const placedBlooms: { x: number; y: number; z: number; stoneIdx: number; ox: number; oz: number }[] = []
+
+  interface BloomCandidate {
+    ox: number
+    y: number
+    oz: number
+    priority: number
+    stoneIdx: number
+    leanX: number
+    leanZ: number
+    overEdge: boolean
+  }
+
+  const addBloom = (cand: BloomCandidate, color: RgbColor) => {
     const bloomSpan = randRange(rnd, cfg.flowerSize)
     const bloomR = bloomSpan * 0.5
     const petalCount = 3 + Math.floor(rnd() * 3)
-    const petalDiam = bloomSpan * 0.52
-    const petalOffset = bloomR - petalDiam * 0.5
-    const petalH = 0.005
+    const petalDiam = bloomSpan * 0.5
+    const petalOffset = bloomR * 0.28
+    const petalH = 0.006
+    const safeMargin = petalOffset + petalDiam * 0.52 + 0.005
+    const [bxOff, bzOff] = clampOffset(cand.ox, cand.oz, safeMargin)
+    const bx = cx + bxOff
+    const bz = cz + bzOff
+    const baseSurfaceY = cand.stoneIdx < 0 ? cand.y + 0.014 : cand.y + 0.006
+
+    const leanLen = Math.hypot(cand.leanX, cand.leanZ)
+    const leanTiltRad = cand.overEdge
+      ? randRange(rnd, [22, 46]) * degToRad
+      : cand.stoneIdx === stoneCount - 1
+        ? 0
+        : randRange(rnd, [0, 14]) * degToRad
+    const dirX = leanLen > 1e-6 ? cand.leanX / leanLen : Math.cos(rnd() * Math.PI * 2)
+    const dirZ = leanLen > 1e-6 ? cand.leanZ / leanLen : Math.sin(rnd() * Math.PI * 2)
+    const bloomUp = new THREE.Vector3(
+      dirX * Math.sin(leanTiltRad),
+      Math.cos(leanTiltRad),
+      dirZ * Math.sin(leanTiltRad),
+    ).normalize()
+    const qLean = new THREE.Quaternion().setFromUnitVectors(WORLD_UP, bloomUp)
+    const bloomRight = new THREE.Vector3(1, 0, 0).applyQuaternion(qLean).normalize()
+    const bloomFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(qLean).normalize()
+
     const baseAngle = rnd() * Math.PI * 2
+    const radVec = new THREE.Vector3()
+    const tanVec = new THREE.Vector3()
+    const petalRad = new THREE.Vector3()
+    const petalUp = new THREE.Vector3()
+    const basisMat = new THREE.Matrix4()
+    const petalEuler = new THREE.Euler()
 
     for (let p = 0; p < petalCount; p++) {
       const pa = baseAngle + (p / petalCount) * Math.PI * 2 + (rnd() - 0.5) * 0.3
+      const cupTilt = randRange(rnd, [30, 60]) * degToRad
+      const cosA = Math.cos(pa)
+      const sinA = Math.sin(pa)
+      radVec.copy(bloomRight).multiplyScalar(cosA).addScaledVector(bloomFwd, sinA).normalize()
+      tanVec.copy(bloomRight).multiplyScalar(-sinA).addScaledVector(bloomFwd, cosA).normalize()
+      petalRad.copy(radVec).multiplyScalar(Math.cos(cupTilt)).addScaledVector(bloomUp, Math.sin(cupTilt)).normalize()
+      petalUp.copy(bloomUp).multiplyScalar(Math.cos(cupTilt)).addScaledVector(radVec, -Math.sin(cupTilt)).normalize()
+      basisMat.makeBasis(petalRad, petalUp, tanVec)
+      petalEuler.setFromRotationMatrix(basisMat, 'XYZ')
+
+      const petalSize: [number, number, number] = [petalDiam, petalH, petalDiam * 0.82]
+      const petalRot: [number, number, number] = [petalEuler.x, petalEuler.y, petalEuler.z]
+      const bounds = coneHalfBounds(petalSize, petalRot)
+      const maxHx = Math.max(bounds.hx, petalSize[0] * 0.5)
+      const maxHz = Math.max(bounds.hz, petalSize[2] * 0.5)
+      const minDown = Math.max(-bounds.minY, petalSize[1] * 0.5)
+      const maxUp = Math.max(bounds.maxY, petalSize[1] * 0.5)
+
+      const px = clamp(
+        bx + petalRad.x * petalOffset + bloomUp.x * 0.004,
+        cx - SHRINE_HALF_LIMIT + maxHx,
+        cx + SHRINE_HALF_LIMIT - maxHx,
+      )
+      const pz = clamp(
+        bz + petalRad.z * petalOffset + bloomUp.z * 0.004,
+        cz - SHRINE_HALF_LIMIT + maxHz,
+        cz + SHRINE_HALF_LIMIT - maxHz,
+      )
+      const py = clamp(
+        baseSurfaceY + petalRad.y * petalOffset + bloomUp.y * 0.004,
+        floorY + minDown + 0.002,
+        maxPropTop - maxUp,
+      )
+
       out.push({
         id: 'shrine-to-thils',
         part: 'flower',
         shape: 'cone',
-        centre: [
-          bx + Math.cos(pa) * petalOffset,
-          surfaceY + petalH * 0.5 + 0.0025,
-          bz + Math.sin(pa) * petalOffset,
-        ],
-        size: [petalDiam, petalH, petalDiam * 0.82],
-        rotation: [0, -pa, 0],
+        centre: [px, py, pz],
+        size: petalSize,
+        rotation: petalRot,
         material: 'flower',
         square,
         segments: 6,
@@ -1453,114 +2030,513 @@ function layoutShrineToThils(
     const leafLen = bloomSpan * 0.44
     const leafW = bloomSpan * 0.16
     const leafH = 0.003
-    const leafOffset = bloomR * 0.65
+    const leafOffset = bloomR * 0.55
     for (let l = 0; l < leafCount; l++) {
       const la = baseAngle + ((l + 0.5) / leafCount) * Math.PI * 2 + (rnd() - 0.5) * 0.4
+      const leafSize: [number, number, number] = [leafLen, leafH, leafW]
+      const leafRot: [number, number, number] = [0, -la, 0]
+      const [lHx, lHy, lHz] = boxHalfExtents(leafSize, leafRot)
+      const lx = clamp(bx + Math.cos(la) * leafOffset, cx - SHRINE_HALF_LIMIT + lHx, cx + SHRINE_HALF_LIMIT - lHx)
+      const lz = clamp(bz + Math.sin(la) * leafOffset, cz - SHRINE_HALF_LIMIT + lHz, cz + SHRINE_HALF_LIMIT - lHz)
+      const ly = clamp(cand.y + lHy + 0.002, floorY + lHy + 0.001, maxPropTop - lHy)
       out.push({
         id: 'shrine-to-thils',
         part: 'flower-leaf',
         shape: 'box',
-        centre: [bx + Math.cos(la) * leafOffset, surfaceY + leafH * 0.5 + 0.001, bz + Math.sin(la) * leafOffset],
-        size: [leafLen, leafH, leafW],
-        rotation: [0, -la, 0],
+        centre: [lx, ly, lz],
+        size: leafSize,
+        rotation: leafRot,
         material: 'flower',
         square,
         color: FLOWER_LEAF_COLOR,
       })
     }
+
+    placedBlooms.push({ x: bx, y: cand.y, z: bz, stoneIdx: cand.stoneIdx, ox: bxOff, oz: bzOff })
   }
 
-  const floorBlooms = cfg.flowers >= 2 ? Math.ceil(cfg.flowers * 0.67) : cfg.flowers
-  const skipArc = 0.48
-  const usableArc = Math.PI * 2 - skipArc * 2
-  for (let i = 0; i < floorBlooms; i++) {
-    const angle = placardFace.angle + skipArc + ((i + 0.5) / Math.max(1, floorBlooms)) * usableArc + (rnd() - 0.5) * 0.14
-    const distR = cfg.baseRadius + 0.022 + rnd() * 0.022
-    addBloom(
-      cx + Math.cos(angle) * distR,
-      shrineBaseY,
-      cz + Math.sin(angle) * distR,
-      flowerPalette[i % flowerPalette.length],
-    )
+  const bloomCandidates: BloomCandidate[] = []
+
+  // Top stone bloom candidate.
+  const topStone = stones[stoneCount - 1]
+  const topOx = topStone.ox + (rnd() - 0.5) * 0.025
+  const topOz = topStone.oz + (rnd() - 0.5) * 0.025
+  bloomCandidates.push({
+    ox: topOx,
+    y: stoneTopY(topStone, topOx, topOz),
+    oz: topOz,
+    priority: 0.1,
+    stoneIdx: stoneCount - 1,
+    leanX: topOx - topStone.ox,
+    leanZ: topOz - topStone.oz,
+    overEdge: false,
+  })
+
+  // Ledge candidates across all intermediate ledges, leaning outward near/over stone edges.
+  for (let i = 0; i < stoneCount - 1; i++) {
+    const lower = stones[i]
+    const upper = stones[i + 1]
+    const samples = 16
+    const phase = rnd() * Math.PI * 2
+    for (let s = 0; s < samples; s++) {
+      const a = phase + (s / samples) * Math.PI * 2
+      const ledgeR = lerp(upper.r + 0.015, lower.r * 0.98, 0.45 + rnd() * 0.55)
+      const candAlong = lower.along + Math.cos(a) * ledgeR
+      const candForward = lower.forward + Math.sin(a) * ledgeR
+      if (Math.hypot(candAlong - upper.along, candForward - upper.forward) < upper.r + 0.018) continue
+      if (i === 0 && inFrontExclusion(candAlong, candForward, 0.03)) continue
+      const [cOx, cOz] = toOffset(candAlong, candForward)
+      const [leanX, leanZ] = toOffset(Math.cos(a), Math.sin(a))
+      bloomCandidates.push({
+        ox: cOx,
+        y: stoneTopY(lower, cOx, cOz),
+        oz: cOz,
+        priority: 0.2 + rnd(),
+        stoneIdx: i,
+        leanX,
+        leanZ,
+        overEdge: ledgeR >= lower.r * 0.78,
+      })
+    }
   }
 
-  const stepBlooms = cfg.flowers - floorBlooms
-  const stepSlots = [0, 1, 3, 2]
-  for (let j = 0; j < stepBlooms; j++) {
-    const slotAngle =
-      j < stepSlots.length
-        ? placardFace.angle + stepSlots[j] * Math.PI * 0.5 + (rnd() - 0.5) * 0.1
-        : placardFace.angle + (j / Math.max(1, stepBlooms)) * Math.PI * 2
-    const stepR = candlePlaceR + (rnd() - 0.5) * 0.012
-    addBloom(
-      cx + Math.cos(slotAngle) * stepR,
-      baseTopY,
-      cz + Math.sin(slotAngle) * stepR,
-      flowerPalette[(floorBlooms + j) % flowerPalette.length],
-    )
+  // Foot candidates around the cairn.
+  const footSamples = 24
+  const footPhase = rnd() * Math.PI * 2
+  for (let s = 0; s < footSamples; s++) {
+    const a = footPhase + (s / footSamples) * Math.PI * 2
+    const rFoot = 0.37 + rnd() * 0.05
+    const candAlong = Math.cos(a) * rFoot
+    const candForward = Math.sin(a) * rFoot
+    if (inFrontExclusion(candAlong, candForward, 0.04)) continue
+    const [cOx, cOz] = toOffset(candAlong, candForward)
+    if (insideBaseStone(cOx, cOz, 0.02)) continue
+    const [leanX, leanZ] = toOffset(Math.cos(a), Math.sin(a))
+    bloomCandidates.push({
+      ox: cOx,
+      y: footY,
+      oz: cOz,
+      priority: 0.35 + rnd(),
+      stoneIdx: -1,
+      leanX,
+      leanZ,
+      overEdge: false,
+    })
   }
 
-  // Chalk arrow marks on the floor nearby inside the same square.
-  const corners: [number, number][] = [
-    [1, 1],
-    [-1, 1],
-    [-1, -1],
-    [1, -1],
+  bloomCandidates.sort((a, b) => a.priority - b.priority)
+
+  const tryPlaceBlooms = (minBloomDist: number, minCandleDist: number) => {
+    for (const cand of bloomCandidates) {
+      if (placedBlooms.length >= cfg.flowers) break
+      const wx = cx + cand.ox
+      const wz = cz + cand.oz
+      const tooCloseBloom = placedBlooms.some(
+        (b) => Math.hypot(wx - b.x, cand.y - b.y, wz - b.z) < minBloomDist,
+      )
+      if (tooCloseBloom) continue
+      const tooCloseCandle = placedCandles.some(
+        (c) => Math.abs(cand.y - c.y) < 0.06 && Math.hypot(wx - c.x, wz - c.z) < minCandleDist,
+      )
+      if (tooCloseCandle) continue
+      const color = flowerPalette[placedBlooms.length % flowerPalette.length]
+      addBloom(cand, color)
+    }
+  }
+
+  tryPlaceBlooms(0.112, cfg.candleRadius + 0.025)
+  if (placedBlooms.length < cfg.flowers) {
+    tryPlaceBlooms(0.098, cfg.candleRadius + 0.015)
+  }
+  if (placedBlooms.length < cfg.flowers) {
+    tryPlaceBlooms(0.094, cfg.candleRadius + 0.01)
+  }
+
+  // Short dried brown-green stems (thin tubes) tucked between stones and beneath ledge blooms.
+  const stemCount = Math.min(7, Math.max(4, stoneCount))
+  const clampStemPt = (pt: [number, number, number], rTube: number): [number, number, number] => [
+    clamp(pt[0], cx - SHRINE_HALF_LIMIT + rTube, cx + SHRINE_HALF_LIMIT - rTube),
+    clamp(pt[1], floorY + rTube + 0.002, maxPropTop - rTube),
+    clamp(pt[2], cz - SHRINE_HALF_LIMIT + rTube, cz + SHRINE_HALF_LIMIT - rTube),
   ]
-  const startCorner = Math.floor(rnd() * corners.length)
-  const shaftLen = 0.09
-  const headLen = 0.04
-  const lineW = 0.012
-  const lineH = 0.002
-  const chalkY = floorY + FLOOR_RING_LIFT
+  const ledgeBlooms = placedBlooms.filter((b) => b.stoneIdx >= 0 && b.stoneIdx < stoneCount - 1)
+  for (let i = 0; i < stemCount; i++) {
+    const stemTubeR = 0.0032 + rnd() * 0.0014
+    const sIdx =
+      i < ledgeBlooms.length ? ledgeBlooms[i].stoneIdx : i % Math.max(1, stoneCount - 1)
+    const lower = stones[sIdx]
+    const upper = stones[sIdx + 1]
+    const outAngle =
+      i < ledgeBlooms.length
+        ? Math.atan2(ledgeBlooms[i].oz - lower.oz, ledgeBlooms[i].ox - lower.ox)
+        : rnd() * Math.PI * 2
+    const dirX = Math.cos(outAngle)
+    const dirZ = Math.sin(outAngle)
+    const perpX = -dirZ
+    const perpZ = dirX
+    const curveSign = i % 2 === 0 ? 1 : -1
 
-  for (let i = 0; i < cfg.chalkMarks; i++) {
-    const [sx, sz] = corners[(startCorner + i) % corners.length]
-    const ax = sx * (0.31 + rnd() * 0.04)
-    const az = sz * (0.31 + rnd() * 0.04)
-    const dirAngle = Math.atan2(-az, -ax) + (rnd() - 0.5) * 0.3
-    const fx = Math.cos(dirAngle)
-    const fz = Math.sin(dirAngle)
+    const startOx = lerp(upper.ox, lower.ox, 0.35) + dirX * Math.max(0.03, upper.r * 0.72)
+    const startOz = lerp(upper.oz, lower.oz, 0.35) + dirZ * Math.max(0.03, upper.r * 0.72)
+    const midR = lerp(upper.r * 0.85, lower.r * 0.98, 0.55)
+    const midOx = lower.ox + dirX * midR + perpX * curveSign * 0.014
+    const midOz = lower.oz + dirZ * midR + perpZ * curveSign * 0.014
+    const tipR = lower.r * (0.98 + rnd() * 0.14)
+    const tipOx = lower.ox + dirX * tipR + perpX * curveSign * 0.022
+    const tipOz = lower.oz + dirZ * tipR + perpZ * curveSign * 0.022
 
+    const startY = stoneTopY(lower, startOx, startOz) + stemTubeR
+    const midY = stoneTopY(lower, midOx, midOz) + stemTubeR * 1.4
+    const tipY = stoneTopY(lower, tipOx, tipOz) - 0.008 - rnd() * 0.01
+
+    const stemPts: [number, number, number][] = [
+      clampStemPt([cx + startOx, startY, cz + startOz], stemTubeR),
+      clampStemPt([cx + midOx, midY, cz + midOz], stemTubeR),
+      clampStemPt([cx + tipOx, tipY, cz + tipOz], stemTubeR),
+    ]
+    const stemBox = tubeBounds(stemPts, stemTubeR)
+    const shade = 0.9 + rnd() * 0.25
+    const stemColor: RgbColor = [
+      clamp(0.34 * shade, 0, 1),
+      clamp(0.35 * shade, 0, 1),
+      clamp(0.17 * shade, 0, 1),
+    ]
     out.push({
       id: 'shrine-to-thils',
-      part: 'chalk-shaft',
-      shape: 'box',
-      centre: [cx + ax, chalkY, cz + az],
-      size: [shaftLen, lineH, lineW],
-      rotation: [0, -dirAngle, 0],
-      material: 'chalk',
+      part: 'flower-stem',
+      shape: 'tube',
+      centre: stemBox.centre,
+      size: stemBox.size,
+      rotation: [0, 0, 0],
+      material: 'flower',
+      color: stemColor,
+      points: stemPts,
+      tubeRadius: stemTubeR,
       square,
     })
+  }
 
-    const tipX = ax + fx * shaftLen * 0.5
-    const tipZ = az + fz * shaftLen * 0.5
-    for (const side of [-1, 1] as const) {
-      const headAngle = dirAngle + Math.PI + side * 0.65
+  // Loose petals scattered on the floor around the foot.
+  const petalStartAngle = rnd() * Math.PI * 2
+  for (let i = 0; i < cfg.petals; i++) {
+    let pAlong = 0
+    let pForward = 0
+    for (let t = 0; t < 20; t++) {
+      const a = petalStartAngle + (i / Math.max(1, cfg.petals)) * Math.PI * 2 + (t / 20) * Math.PI * 2
+      const rPetal = 0.375 + rnd() * 0.06
+      pAlong = Math.cos(a) * rPetal
+      pForward = Math.sin(a) * rPetal
+      const [tOx, tOz] = toOffset(pAlong, pForward)
+      if (!inFrontExclusion(pAlong, pForward, 0.02) && !insideBaseStone(tOx, tOz, 0.015)) break
+    }
+    const petalLen = 0.024 + rnd() * 0.012
+    const petalW = petalLen * (0.65 + rnd() * 0.2)
+    const [rawOx, rawOz] = toOffset(pAlong, pForward)
+    const [pOx, pOz] = clampOffset(rawOx, rawOz, petalLen * 0.55)
+    out.push({
+      id: 'shrine-to-thils',
+      part: 'petal',
+      shape: 'cone',
+      centre: [cx + pOx, footY + 0.003, cz + pOz],
+      size: [petalLen, 0.003, petalW],
+      rotation: [0, rnd() * Math.PI * 2, 0],
+      material: 'flower',
+      square,
+      segments: 6,
+      color: flowerPalette[(i + 1) % flowerPalette.length],
+    })
+  }
+
+  // Small tucked offerings on ledges and at the foot: smooth pale pebbles, brass coins, and one bead string.
+  const offeringCount = cfg.offerings ?? 6
+  if (offeringCount > 0) {
+    const beadStrings = offeringCount >= 3 ? 1 : 0
+    const coinCount = offeringCount >= 2 ? Math.max(1, Math.round((offeringCount - beadStrings) * 0.4)) : 0
+    const pebbleCount = Math.max(0, offeringCount - beadStrings - coinCount)
+
+    interface OfferingSpot {
+      ox: number
+      oz: number
+      y: number
+      stoneIdx: number
+      priority: number
+    }
+    const offeringSpots: OfferingSpot[] = []
+
+    for (let i = 0; i < stoneCount - 1; i++) {
+      const lower = stones[i]
+      const upper = stones[i + 1]
+      const phase = rnd() * Math.PI * 2
+      for (let s = 0; s < 12; s++) {
+        const a = phase + (s / 12) * Math.PI * 2
+        const rMid = lerp(upper.r + 0.022, lower.r * 0.84, 0.55)
+        if (rMid >= lower.r * 0.9) continue
+        const candAlong = lower.along + Math.cos(a) * rMid
+        const candForward = lower.forward + Math.sin(a) * rMid
+        if (Math.hypot(candAlong - upper.along, candForward - upper.forward) < upper.r + 0.024) continue
+        if (i === 0 && inFrontExclusion(candAlong, candForward, 0.03)) continue
+        const [cOx, cOz] = toOffset(candAlong, candForward)
+        if (Math.abs(cOx) > SHRINE_HALF_LIMIT - 0.055 || Math.abs(cOz) > SHRINE_HALF_LIMIT - 0.055) continue
+        offeringSpots.push({
+          ox: cOx,
+          oz: cOz,
+          y: stoneTopY(lower, cOx, cOz),
+          stoneIdx: i,
+          priority: 0.15 + rnd(),
+        })
+      }
+    }
+
+    const footOfferPhase = rnd() * Math.PI * 2
+    for (let s = 0; s < 18; s++) {
+      const a = footOfferPhase + (s / 18) * Math.PI * 2
+      const rFoot = 0.38 + rnd() * 0.04
+      const candAlong = Math.cos(a) * rFoot
+      const candForward = Math.sin(a) * rFoot
+      if (inFrontExclusion(candAlong, candForward, 0.035)) continue
+      const [cOx, cOz] = toOffset(candAlong, candForward)
+      if (insideBaseStone(cOx, cOz, 0.03)) continue
+      if (Math.abs(cOx) > SHRINE_HALF_LIMIT - 0.055 || Math.abs(cOz) > SHRINE_HALF_LIMIT - 0.055) continue
+      offeringSpots.push({
+        ox: cOx,
+        oz: cOz,
+        y: footY,
+        stoneIdx: -1,
+        priority: 0.25 + rnd(),
+      })
+    }
+
+    offeringSpots.sort((a, b) => a.priority - b.priority)
+    const placedOfferings: { x: number; y: number; z: number }[] = []
+
+    const pickOfferingSpot = (preferLedge: boolean, minDist: number): OfferingSpot | null => {
+      const ordered = preferLedge
+        ? [...offeringSpots.filter((s) => s.stoneIdx >= 0), ...offeringSpots.filter((s) => s.stoneIdx < 0)]
+        : offeringSpots
+      for (const distThreshold of [minDist, minDist * 0.55]) {
+        for (const spot of ordered) {
+          const wx = cx + spot.ox
+          const wz = cz + spot.oz
+          if (placedOfferings.some((o) => Math.hypot(wx - o.x, spot.y - o.y, wz - o.z) < distThreshold)) continue
+          if (placedCandles.some((c) => Math.abs(spot.y - c.y) < 0.05 && Math.hypot(wx - c.x, wz - c.z) < 0.06)) {
+            continue
+          }
+          if (placedBlooms.some((b) => Math.hypot(wx - b.x, spot.y - b.y, wz - b.z) < 0.065)) continue
+          if (
+            spot.stoneIdx < 0 &&
+            placedPools.some((p) => Math.hypot(spot.ox - p.x, spot.oz - p.z) < 0.065)
+          ) {
+            continue
+          }
+          placedOfferings.push({ x: wx, y: spot.y, z: wz })
+          return spot
+        }
+      }
+      const fallback = ordered[0] ?? null
+      if (fallback) placedOfferings.push({ x: cx + fallback.ox, y: fallback.y, z: cz + fallback.oz })
+      return fallback
+    }
+
+    if (beadStrings > 0) {
+      const spot = pickOfferingSpot(true, 0.08)
+      if (spot) {
+        const cordR = 0.0025
+        const beadR = 0.0055
+        const arcSpan = 0.026
+        const baseA = rnd() * Math.PI * 2
+        const cordPts: [number, number, number][] = []
+        const beadColors: RgbColor[] = [
+          [0.84, 0.76, 0.56],
+          [0.68, 0.52, 0.36],
+          [0.56, 0.68, 0.72],
+        ]
+        const clampCord = (px: number, py: number, pz: number): [number, number, number] => [
+          clamp(px, cx - SHRINE_HALF_LIMIT + beadR, cx + SHRINE_HALF_LIMIT - beadR),
+          clamp(py, floorY + beadR + 0.001, maxPropTop - beadR),
+          clamp(pz, cz - SHRINE_HALF_LIMIT + beadR, cz + SHRINE_HALF_LIMIT - beadR),
+        ]
+
+        const stone = spot.stoneIdx >= 0 ? stones[spot.stoneIdx] : null
+        for (let k = 0; k < 6; k++) {
+          const a = baseA + (k / 5) * Math.PI * 1.45
+          const lx = spot.ox + Math.cos(a) * arcSpan
+          const lz = spot.oz + Math.sin(a) * arcSpan * 0.75
+          const ly = stone ? stoneTopY(stone, lx, lz) + cordR + 0.002 : spot.y + cordR + 0.002
+          cordPts.push(clampCord(cx + lx, ly, cz + lz))
+        }
+        const cordBox = tubeBounds(cordPts, cordR)
+        out.push({
+          id: 'shrine-to-thils',
+          part: 'offering-bead-string',
+          shape: 'tube',
+          centre: cordBox.centre,
+          size: cordBox.size,
+          rotation: [0, 0, 0],
+          material: 'rope',
+          points: cordPts,
+          tubeRadius: cordR,
+          square,
+        })
+
+        for (let b = 0; b < 5; b++) {
+          const pt = cordPts[b]
+          out.push({
+            id: 'shrine-to-thils',
+            part: 'offering-bead',
+            shape: 'ellipsoid',
+            centre: [pt[0], pt[1] + 0.001, pt[2]],
+            size: [beadR * 2, beadR * 1.7, beadR * 2],
+            rotation: [0, rnd() * Math.PI * 2, 0],
+            material: 'stoneCut',
+            color: beadColors[b % beadColors.length],
+            square,
+          })
+        }
+      }
+    }
+
+    for (let c = 0; c < coinCount; c++) {
+      const spot = pickOfferingSpot(c % 2 === 0, 0.065)
+      if (!spot) break
+      const coinR = 0.013 + rnd() * 0.003
+      const coinH = 0.0045
+      const coinSize: [number, number, number] = [coinR * 2, coinH, coinR * 2]
+      const stone = spot.stoneIdx >= 0 ? stones[spot.stoneIdx] : null
+      let coinRot: [number, number, number] = [0, rnd() * Math.PI * 2, 0]
+      if (stone) {
+        const qCoin = stone.qStone.clone().multiply(new THREE.Quaternion().setFromAxisAngle(WORLD_UP, rnd() * Math.PI * 2))
+        const ce = new THREE.Euler().setFromQuaternion(qCoin, 'XYZ')
+        coinRot = [ce.x, ce.y, ce.z]
+      }
+      const [cHx, cHy, cHz] = hexHalfExtents(coinSize, coinRot)
+      const limX = Math.max(cHx, coinR)
+      const limZ = Math.max(cHz, coinR)
+      const safeY = Math.max(floorY + Math.max(cHy, coinH * 0.5) + 0.001, spot.y + coinH * 0.5)
       out.push({
         id: 'shrine-to-thils',
-        part: 'chalk-head',
-        shape: 'box',
+        part: 'offering-coin',
+        shape: 'cylinder',
         centre: [
-          cx + tipX + Math.cos(headAngle) * headLen * 0.5,
-          chalkY,
-          cz + tipZ + Math.sin(headAngle) * headLen * 0.5,
+          clamp(cx + spot.ox, cx - SHRINE_HALF_LIMIT + limX, cx + SHRINE_HALF_LIMIT - limX),
+          Math.min(maxPropTop - Math.max(cHy, coinH * 0.5), safeY),
+          clamp(cz + spot.oz, cz - SHRINE_HALF_LIMIT + limZ, cz + SHRINE_HALF_LIMIT - limZ),
         ],
-        size: [headLen, lineH, lineW],
-        rotation: [0, -headAngle, 0],
-        material: 'chalk',
+        size: coinSize,
+        rotation: coinRot,
+        material: 'brass',
+        square,
+      })
+    }
+
+    const pebblePalette: RgbColor[] = [
+      [0.78, 0.77, 0.73],
+      [0.71, 0.75, 0.8],
+      [0.83, 0.8, 0.74],
+    ]
+    for (let p = 0; p < pebbleCount; p++) {
+      const spot = pickOfferingSpot(p % 2 === 1, 0.065)
+      if (!spot) break
+      const pSize: [number, number, number] = [
+        0.032 + rnd() * 0.012,
+        0.015 + rnd() * 0.006,
+        0.024 + rnd() * 0.01,
+      ]
+      const stone = spot.stoneIdx >= 0 ? stones[spot.stoneIdx] : null
+      let pRot: [number, number, number] = [0, rnd() * Math.PI * 2, 0]
+      if (stone) {
+        const qPeb = stone.qStone.clone().multiply(new THREE.Quaternion().setFromAxisAngle(WORLD_UP, rnd() * Math.PI * 2))
+        const pe = new THREE.Euler().setFromQuaternion(qPeb, 'XYZ')
+        pRot = [pe.x, pe.y, pe.z]
+      }
+      const [pHx, pHy, pHz] = ellipsoidHalfExtents(pSize, pRot)
+      out.push({
+        id: 'shrine-to-thils',
+        part: 'offering-pebble',
+        shape: 'ellipsoid',
+        centre: [
+          clamp(cx + spot.ox, cx - SHRINE_HALF_LIMIT + pHx, cx + SHRINE_HALF_LIMIT - pHx),
+          clamp(spot.y + pHy - 0.001, floorY + pHy + 0.001, maxPropTop - pHy),
+          clamp(cz + spot.oz, cz - SHRINE_HALF_LIMIT + pHz, cz + SHRINE_HALF_LIMIT - pHz),
+        ],
+        size: pSize,
+        rotation: pRot,
+        material: 'stoneCut',
+        color: pebblePalette[p % pebblePalette.length],
         square,
       })
     }
   }
 
-  // One warm PointLight just above the candles (still < 0.6 above sq.h).
-  const lightY = Math.min(floorY + 0.59, maxFlameTop + cfg.lightLift)
+  // Carved stave-rune prayer strokes cut into the floor in front of the shrine (dark recessed groove + faint gold fill).
+  const inscriptionSeed = Math.floor(rnd() * 0x7fffffff)
+  const prayerText = inscriptionFor(inscriptionSeed, 0)
+  const lines = splitInscriptionLines(prayerText, Math.max(1, cfg.prayerLines))
+  const prayerY = floorY + FLOOR_RING_LIFT
+  const lineH = 0.034
+  const maxLineW = 0.3
+  const strokeW = 0.0028
+  const grooveW = 0.0056
+  const lineCount = lines.length
+  const firstForward = 0.382
+  const lineStep = lineCount > 1 ? Math.min(0.05, 0.072 / (lineCount - 1)) : 0
+  const grooveColor: RgbColor = [0.03, 0.038, 0.052]
+
+  for (let li = 0; li < lineCount; li++) {
+    const layout = runeLayout(lines[li])
+    if (layout.segments.length === 0 || layout.width <= 0 || layout.height <= 0) continue
+    const lineForward = firstForward + li * lineStep
+    const scale = Math.min(lineH / layout.height, maxLineW / layout.width)
+
+    for (const seg of layout.segments) {
+      const aAlong = (seg.x0 - layout.width * 0.5) * scale
+      const aForward = lineForward - (seg.y0 - layout.height * 0.5) * scale
+      const bAlong = (seg.x1 - layout.width * 0.5) * scale
+      const bForward = lineForward - (seg.y1 - layout.height * 0.5) * scale
+
+      const [axOff, azOff] = toOffset(aAlong, aForward)
+      const [bxOff, bzOff] = toOffset(bAlong, bForward)
+      const dx = bxOff - axOff
+      const dz = bzOff - azOff
+      const len = Math.hypot(dx, dz)
+      const rotY = -Math.atan2(dz, dx)
+      const mx = cx + (axOff + bxOff) * 0.5
+      const mz = cz + (azOff + bzOff) * 0.5
+
+      out.push({
+        id: 'shrine-to-thils',
+        part: 'prayer-groove',
+        shape: 'box',
+        centre: [mx, prayerY, mz],
+        size: [len + grooveW * 0.5, 0.0024, grooveW],
+        rotation: [0, rotY, 0],
+        material: 'basalt',
+        color: grooveColor,
+        square,
+      })
+
+      out.push({
+        id: 'shrine-to-thils',
+        part: 'prayer-stroke',
+        shape: 'box',
+        centre: [mx, prayerY + 0.0008, mz],
+        size: [len + strokeW * 0.4, 0.002, strokeW],
+        rotation: [0, rotY, 0],
+        material: 'gold',
+        color: cfg.prayerColor,
+        glow: cfg.prayerGlow,
+        roughness: cfg.spiralRoughness,
+        square,
+      })
+    }
+  }
+
+  // One warm PointLight above the candles, capped strictly below cfg.maxHeight above sq.h.
+  const lightY = Math.min(floorY + cfg.maxHeight - 0.01, maxFlameTop + cfg.lightLift)
   out.push({
     id: 'shrine-to-thils',
     part: 'light',
     shape: 'light',
-    centre: [cx, lightY, cz],
+    centre: [cx + fx * 0.04, lightY, cz + fz * 0.04],
     size: [0, 0, 0],
     rotation: [0, 0, 0],
     material: 'flame',

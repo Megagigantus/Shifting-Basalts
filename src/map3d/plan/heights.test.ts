@@ -197,7 +197,8 @@ describe('heights', () => {
 
         checked++
         const h = cellTop(c, ctx)
-        expect(h).toBeGreaterThanOrEqual(maxFloorH + steps[0] - 0.05)
+        // Broken stepped base: a step column never sinks below half the first step.
+        expect(h).toBeGreaterThanOrEqual(maxFloorH + steps[0] * 0.5 - 1e-9)
         if (wallFaceDepth(plan, c.x, c.z, c.sx, c.sy) >= bodyDepth) {
           bodyChecked++
           expect(h).toBeGreaterThanOrEqual(maxFloorH + 2)
@@ -257,7 +258,15 @@ describe('heights', () => {
 
         if (wallFaceDepth(plan, c.x, c.z, c.sx, c.sy) < stepWidth) {
           checked++
-          expect(Math.abs(cellTop(c, ctx) - (maxFloorH + steps[0]))).toBeLessThanOrEqual(0.05)
+          const { stepJitter, stepSkipChance } = map3dData.walls
+          const h = cellTop(c, ctx)
+          if (c.r3 >= stepSkipChance) {
+            // A first-step column, spread by stepJitter.
+            expect(Math.abs(h - (maxFloorH + steps[0]))).toBeLessThanOrEqual(stepJitter / 2 + 1e-9)
+          } else {
+            // A skipped step rises with the wall body.
+            expect(h).toBeGreaterThan(maxFloorH + steps[0])
+          }
         }
       }
     }
@@ -498,10 +507,13 @@ describe('heights', () => {
         voidChecked++
         const top = cellTop(c, ctx)
         const near = nearestWalkable(splitPlan, c.x, c.z, c.sx, c.sy, ctx.holes)
-        if (near.dist >= map3dData.void.rim.width) {
+        const chasm = map3dData.void.chasmRim
+        const lo = Math.min(...chasm.drops.map((d) => d[0]))
+        const hi = Math.max(...chasm.drops.map((d) => d[1]))
+        if (near.dist >= chasm.width) {
           expect(top).toBeLessThanOrEqual(-10)
         } else {
-          const isLedge = top >= near.h - 1.9 - 1e-9 && top <= near.h - 0.45 + 1e-9
+          const isLedge = top >= near.h - hi - 1e-9 && top <= near.h - lo + 1e-9
           expect(isLedge || top <= -10).toBe(true)
         }
       }
@@ -521,9 +533,15 @@ describe('heights', () => {
     const ctx: HeightCtx = { plan, raise: new Map(), holes: new Set() }
     const cells = makeCells(look.squares, look.seed, { limit: sizeLimit(plan) })
 
+    // Columns within void.dropRim.width of the pit edge may be broken rim ledges; the rest is the pit floor.
+    const half = plan.n / 2
+    const rimW = map3dData.void.dropRim.width
     let checked = 0
     for (const c of cells) {
       if (c.sx >= pit.x && c.sx < pit.x + pit.w && c.sy >= pit.y && c.sy < pit.y + pit.h) {
+        const inX = Math.min(c.x - (pit.x - half), pit.x + pit.w - half - c.x)
+        const inZ = Math.min(c.z - (pit.y - half), pit.y + pit.h - half - c.z)
+        if (Math.min(inX, inZ) < rimW) continue
         checked++
         expect(Math.abs(cellTop(c, ctx) - -map3dData.pitDepth)).toBeLessThanOrEqual(0.2)
       }
@@ -579,6 +597,9 @@ describe('heights', () => {
             const by = Math.floor(idx[b] / plan.n)
             if (Math.abs(ax - bx) + Math.abs(ay - by) !== 1) continue
             if (sa.stair && sb.stair) continue
+            // A plain obstacle cluster is one hex lattice; each column takes its own cluster height.
+            const plainBlock = (s: Sq) => s.kind === 'block' && !s.wallish && !s.feature
+            if (plainBlock(sa) && plainBlock(sb)) continue
             if (cellSq.stair && sa !== cellSq && sb !== cellSq && (sa.stair || sb.stair)) continue
             const diff = Math.abs(effHeight(sa) - effHeight(sb))
             expect(
@@ -591,7 +612,7 @@ describe('heights', () => {
     }
   })
 
-  it('adds broken rim ledges along split-chamber void edges while keeping most void columns at voidDepth', () => {
+  it('follows void.rim.voidLedges on split-chamber void edges (clean sheer chasm when off)', () => {
     const look = reviewLook({
       seed: 120,
       floor: 1,
@@ -621,20 +642,29 @@ describe('heights', () => {
       const sq = plan.sq[c.sy * plan.n + c.sx]
       if (sq.kind !== 'void') continue
       const top = tops[i]
-      expect(top).toBeLessThanOrEqual(lowestFloor - 0.45)
+      const chasm = map3dData.void.chasmRim
+      const minDrop = Math.min(...chasm.drops.map((d) => d[0]))
+      const maxDrop = Math.max(...chasm.drops.map((d) => d[1]))
+      expect(top).toBeLessThanOrEqual(lowestFloor - minDrop + 1e-9)
       if (top === map3dData.heights.voidDepth) {
         atVoidDepth++
       } else {
         const near = nearestWalkable(plan, c.x, c.z, c.sx, c.sy, emptyHoles)
-        expect(near.dist).toBeLessThan(map3dData.void.rim.width)
-        expect(top).toBeGreaterThanOrEqual(near.h - 1.9 - 1e-9)
-        expect(top).toBeLessThanOrEqual(near.h - 0.45 + 1e-9)
+        expect(near.dist).toBeLessThan(chasm.width)
+        expect(top).toBeGreaterThanOrEqual(near.h - maxDrop - 1e-9)
+        expect(top).toBeLessThanOrEqual(near.h - minDrop + 1e-9)
         ledges++
       }
     }
 
-    expect(ledges).toBeGreaterThan(0)
-    expect(atVoidDepth).toBeGreaterThan(ledges)
+    if (map3dData.void.rim.voidLedges) {
+      expect(ledges).toBeGreaterThan(0)
+      expect(atVoidDepth).toBeGreaterThan(ledges)
+    } else {
+      // A clean chasm: every void column drops sheer to voidDepth, with no floating ledges.
+      expect(ledges).toBe(0)
+      expect(atVoidDepth).toBeGreaterThan(0)
+    }
   })
 
   it('gives a pit hole broken ledge columns near its edge and keeps holeDepth in the middle', () => {
@@ -691,6 +721,191 @@ describe('heights', () => {
     expect(middleDepths).toBeGreaterThan(0)
   })
 
+  it('builds a deterministic walled bridge in R2 with full deck, void-edge parapets, and four corner posts', () => {
+    const r2Opts = {
+      seed: 202,
+      floor: 1,
+      shape: 'split-chamber',
+      size: 'medium',
+      elevation: 1,
+      lighting: 'bright-rune-light',
+      terrain: [] as string[],
+    }
+    const stoneA = buildStone(reviewLook(r2Opts))
+    const stoneB = buildStone(reviewLook(r2Opts))
+    expect(stoneA.cells).toEqual(stoneB.cells)
+    expect(Array.from(stoneA.tops)).toEqual(Array.from(stoneB.tops))
+
+    const { plan, cells, tops } = stoneA
+    const n = plan.n
+    const half = n / 2
+    const bridgeFeature = map3dData.shapes['split-chamber'].bridgeFeature
+    const cfg = map3dData.profiles.bridge
+    const maxEdgeDist = Math.max(cfg.parapetWidth, cfg.postSize)
+
+    let minCol = Infinity
+    let maxCol = -Infinity
+    let minRow = Infinity
+    let maxRow = -Infinity
+    for (let k = 0; k < plan.sq.length; k++) {
+      const q = plan.sq[k]
+      if (q.feature === bridgeFeature && q.kind !== 'void') {
+        const col = k % n
+        const row = (k / n) | 0
+        if (col < minCol) minCol = col
+        if (col > maxCol) maxCol = col
+        if (row < minRow) minRow = row
+        if (row > maxRow) maxRow = row
+      }
+    }
+    expect(minCol).toBeLessThanOrEqual(maxCol)
+    const minX = minCol - half
+    const maxX = maxCol + 1 - half
+    const minZ = minRow - half
+    const maxZ = maxRow + 1 - half
+
+    const bridgeCells = cells
+      .map((c, i) => ({ c, top: tops[i], sq: c.sx >= 0 ? plan.sq[c.sy * n + c.sx] : null }))
+      .filter((e): e is { c: (typeof cells)[number]; top: number; sq: Sq } =>
+        e.sq !== null && e.sq.feature === bridgeFeature && e.sq.kind !== 'void',
+      )
+    expect(bridgeCells.length).toBeGreaterThan(0)
+
+    const deckCols: typeof bridgeCells = []
+    const parapetCols: typeof bridgeCells = []
+    const postCols: typeof bridgeCells = []
+    for (const entry of bridgeCells) {
+      const { c, top, sq } = entry
+      expect(top).toBeGreaterThan(map3dData.heights.voidDepth + 1)
+
+      const deck = sq.h + cfg.raise
+      const parapet = deck + cfg.parapetHeight
+      const post = deck + cfg.postHeight
+      const inPost =
+        (c.x - minX < cfg.postSize || maxX - c.x < cfg.postSize) &&
+        (c.z - minZ < cfg.postSize || maxZ - c.z < cfg.postSize)
+      const inParapet = c.z - minZ < cfg.parapetWidth || maxZ - c.z < cfg.parapetWidth
+
+      if (inPost) {
+        postCols.push(entry)
+        expect(top).toBeGreaterThanOrEqual(post - 1e-6)
+        expect(top).toBeLessThanOrEqual(post + 0.04)
+      } else if (inParapet) {
+        parapetCols.push(entry)
+        expect(top).toBeGreaterThanOrEqual(parapet - 1e-6)
+        expect(top).toBeLessThanOrEqual(parapet + 0.04)
+      } else {
+        deckCols.push(entry)
+        expect(top).toBeGreaterThanOrEqual(deck - 1e-6)
+        expect(top).toBeLessThanOrEqual(deck + 0.04)
+      }
+    }
+
+    expect(deckCols.length).toBeGreaterThan(0)
+    expect(parapetCols.some((e) => e.c.z - minZ < cfg.parapetWidth)).toBe(true)
+    expect(parapetCols.some((e) => maxZ - e.c.z < cfg.parapetWidth)).toBe(true)
+
+    const corners = [
+      { name: 'NW', hit: (x: number, z: number) => x - minX < cfg.postSize && z - minZ < cfg.postSize },
+      { name: 'NE', hit: (x: number, z: number) => maxX - x < cfg.postSize && z - minZ < cfg.postSize },
+      { name: 'SW', hit: (x: number, z: number) => x - minX < cfg.postSize && maxZ - z < cfg.postSize },
+      { name: 'SE', hit: (x: number, z: number) => maxX - x < cfg.postSize && maxZ - z < cfg.postSize },
+    ]
+    for (const corner of corners) {
+      expect(postCols.some((e) => corner.hit(e.c.x, e.c.z)), `corner ${corner.name}`).toBe(true)
+    }
+
+    for (const { c } of [...parapetCols, ...postCols]) {
+      const edgeDist = Math.min(c.x - minX, maxX - c.x, c.z - minZ, maxZ - c.z)
+      expect(edgeDist).toBeLessThanOrEqual(maxEdgeDist + 1e-6)
+    }
+  })
+
+  it('orients walled bridge parapets and posts along x-void edges when the chasm runs east-west', () => {
+    const n = 10
+    const half = n / 2
+    const bridgeFeature = map3dData.shapes['split-chamber'].bridgeFeature
+    const cfg = map3dData.profiles.bridge
+    const sq: Sq[] = Array.from({ length: n * n }, (_, k) => {
+      const x = k % n
+      const y = (k / n) | 0
+      if (x === 0 || y === 0 || x === n - 1 || y === n - 1) {
+        return { kind: 'wall', h: 0, top: 5, arch: false }
+      }
+      if (y === 4 || y === 5) {
+        if (x === 4 || x === 5) return { kind: 'floor', h: 0, top: 0, arch: false, feature: bridgeFeature }
+        return { kind: 'void', h: -12, top: -12, arch: false }
+      }
+      return { kind: 'floor', h: 0, top: 0, arch: false }
+    })
+    sq[4].kind = 'door'
+    sq[9 * n + 4].kind = 'entry'
+
+    const plan: Plan = {
+      n,
+      sq,
+      doors: [{ x: 4, y: 0, side: 'north', exit: 1 }],
+      entry: [{ x: 4, y: 9 }],
+      entrySide: 'south',
+      routes: {},
+      unreachable: [],
+      carved: 0,
+      hanging: [],
+    }
+    const ctx: HeightCtx = { plan, raise: new Map(), holes: new Set() }
+    const cells = makeCells(n, 202, { limit: sizeLimit(plan), seams: heightSeams(plan) })
+
+    const minX = 4 - half
+    const maxX = 6 - half
+    const minZ = 4 - half
+    const maxZ = 6 - half
+
+    let deckCount = 0
+    let minXParapet = 0
+    let maxXParapet = 0
+    const postHits = [0, 0, 0, 0]
+
+    for (const c of cells) {
+      if (c.sx < 0) continue
+      const s = plan.sq[c.sy * n + c.sx]
+      if (s.feature !== bridgeFeature || s.kind === 'void') continue
+      const top = cellTop(c, ctx)
+      const deck = s.h + cfg.raise
+      const parapet = deck + cfg.parapetHeight
+      const post = deck + cfg.postHeight
+
+      const inLeft = c.x - minX < cfg.postSize
+      const inRight = maxX - c.x < cfg.postSize
+      const inTop = c.z - minZ < cfg.postSize
+      const inBot = maxZ - c.z < cfg.postSize
+      if ((inLeft || inRight) && (inTop || inBot)) {
+        expect(top).toBeGreaterThanOrEqual(post - 1e-6)
+        expect(top).toBeLessThanOrEqual(post + 0.04)
+        if (inLeft && inTop) postHits[0]++
+        if (inRight && inTop) postHits[1]++
+        if (inLeft && inBot) postHits[2]++
+        if (inRight && inBot) postHits[3]++
+      } else if (c.x - minX < cfg.parapetWidth) {
+        expect(top).toBeGreaterThanOrEqual(parapet - 1e-6)
+        expect(top).toBeLessThanOrEqual(parapet + 0.04)
+        minXParapet++
+      } else if (maxX - c.x < cfg.parapetWidth) {
+        expect(top).toBeGreaterThanOrEqual(parapet - 1e-6)
+        expect(top).toBeLessThanOrEqual(parapet + 0.04)
+        maxXParapet++
+      } else {
+        expect(top).toBeGreaterThanOrEqual(deck - 1e-6)
+        expect(top).toBeLessThanOrEqual(deck + 0.04)
+        deckCount++
+      }
+    }
+
+    expect(deckCount).toBeGreaterThan(0)
+    expect(minXParapet).toBeGreaterThan(0)
+    expect(maxXParapet).toBeGreaterThan(0)
+    for (const count of postHits) expect(count).toBeGreaterThan(0)
+  })
+
   it('contains no banned Math calls, rendering imports, or hardcoded terrain/tag id literals', () => {
     const bannedMath = /\bMath\.(random|sin|cos|tan|pow|exp|log|hypot)\b/
     expect(heightsText).not.toMatch(bannedMath)
@@ -710,5 +925,248 @@ describe('heights', () => {
       expect(heightsText).not.toContain(`'${id}'`)
       expect(heightsText).not.toContain(`"${id}"`)
     }
+  })
+
+  it('gives R4 elevation drop pit a broken stepped hex rim and chipped floor lip while keeping centres open', () => {
+    const look = reviewLook({
+      seed: 404,
+      floor: 1,
+      shape: 'column-forest',
+      size: 'large',
+      elevation: 4,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const { plan, cells, tops } = buildStone(look)
+    expect(plan.pit).toBeDefined()
+
+    const n = plan.n
+    const half = n / 2
+    const dropRim = map3dData.void.dropRim
+    const { dropJitter, floorJitter } = map3dData.heights
+
+    const nearestMatch = (
+      x: number,
+      z: number,
+      sx: number,
+      sy: number,
+      match: (nb: Sq) => boolean,
+    ): { dist: number; h: number } => {
+      let best = Infinity
+      let bestH = 0
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = sy + dy
+        if (ny < 0 || ny >= n) continue
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue
+          const nx = sx + dx
+          if (nx < 0 || nx >= n) continue
+          const nb = plan.sq[ny * n + nx]
+          if (!match(nb)) continue
+          const rx = nx - half
+          const rz = ny - half
+          const cx = x < rx ? rx - x : x > rx + 1 ? x - (rx + 1) : 0
+          const cz = z < rz ? rz - z : z > rz + 1 ? z - (rz + 1) : 0
+          const d = Math.sqrt(cx * cx + cz * cz)
+          if (d < best) {
+            best = d
+            bestH = nb.h
+          }
+        }
+      }
+      return { dist: best, h: bestH }
+    }
+
+    let ledgeCount = 0
+    let gapCount = 0
+    let chippedCount = 0
+    let farFloorCount = 0
+
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]
+      if (c.sx < 0) continue
+      const sq = plan.sq[c.sy * n + c.sx]
+      const top = tops[i]
+
+      if (sq.kind === 'drop') {
+        const lx = c.x - (c.sx - half + 0.5)
+        const lz = c.z - (c.sy - half + 0.5)
+        const centreDist = Math.sqrt(lx * lx + lz * lz)
+        const near = nearestMatch(
+          c.x,
+          c.z,
+          c.sx,
+          c.sy,
+          (nb) => (nb.kind === 'floor' || nb.kind === 'door' || nb.kind === 'entry') && nb.h > sq.h,
+        )
+
+        if (centreDist <= dropRim.clearRadius) {
+          expect(top).toBeLessThanOrEqual(sq.h + dropJitter + 1e-6)
+          expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
+        } else if (near.dist < dropRim.width) {
+          if (top > sq.h + dropJitter) {
+            ledgeCount++
+            const [lo, hi] = near.dist < dropRim.width / 2 ? dropRim.drops[0] : dropRim.drops[1]
+            expect(top).toBeGreaterThanOrEqual(Math.max(sq.h, near.h - hi) - 1e-5)
+            expect(top).toBeLessThanOrEqual(near.h - Math.max(lo, dropRim.drops[0][0]) + 1e-5)
+          } else {
+            gapCount++
+            expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
+          }
+        } else {
+          expect(Math.abs(top - sq.h)).toBeLessThanOrEqual(dropJitter * 0.5 + 1e-5)
+        }
+      } else if ((sq.kind === 'floor' || sq.kind === 'door' || sq.kind === 'entry') && !sq.feature && !sq.stair) {
+        const nearDrop = nearestMatch(c.x, c.z, c.sx, c.sy, (nb) => nb.kind === 'drop' && nb.h < sq.h)
+        if (nearDrop.dist < dropRim.lipWidth) {
+          if (top < sq.h - 1e-5) {
+            chippedCount++
+            expect(sq.h - top).toBeLessThanOrEqual(dropRim.lipDrop[1] + 1e-5)
+          } else {
+            expect(top).toBeGreaterThanOrEqual(sq.h - 1e-6)
+            expect(top).toBeLessThanOrEqual(sq.h + floorJitter + 1e-6)
+          }
+        } else {
+          farFloorCount++
+          expect(top).toBeGreaterThanOrEqual(sq.h - 1e-6)
+          expect(top).toBeLessThanOrEqual(sq.h + floorJitter + 1e-6)
+        }
+      }
+    }
+
+    expect(ledgeCount).toBeGreaterThan(0)
+    expect(gapCount).toBeGreaterThan(0)
+    expect(chippedCount).toBeGreaterThan(0)
+    expect(farFloorCount).toBeGreaterThan(0)
+  })
+
+  it('keeps tiered-stair treads on clean rounded steps without partial jagged neighbours', () => {
+    const look = reviewLook({
+      seed: 303,
+      floor: 2,
+      shape: 'tiered-stair',
+      size: 'medium',
+      elevation: 1,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const { plan, cells, tops } = buildStone(look)
+    expect(plan.stairRise).toBeDefined()
+
+    const { stairTread, stairJitter } = map3dData.heights
+    let stairCells = 0
+    let stairNbPairs = 0
+
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]
+      if (c.sx < 0) continue
+      const sq = plan.sq[c.sy * plan.n + c.sx]
+      if (!sq.stair) continue
+
+      stairCells++
+      const top = tops[i]
+      const nearestMultiple = Math.round(top / stairTread) * stairTread
+      expect(Math.abs(top - nearestMultiple)).toBeLessThanOrEqual(stairJitter + 1e-6)
+
+      const cellBin = Math.round(plan.stairRise!(c.x, c.z)! / stairTread)
+      for (const [vx, vz] of c.poly) {
+        const px = vx + (c.x - vx) * 0.02
+        const pz = vz + (c.z - vz) * 0.02
+        expect(Math.round(plan.stairRise!(px, pz)! / stairTread)).toBe(cellBin)
+      }
+
+      for (const j of c.nb) {
+        const nb = cells[j]
+        if (nb.sx < 0) continue
+        const nbSq = plan.sq[nb.sy * plan.n + nb.sx]
+        if (!nbSq.stair) continue
+
+        stairNbPairs++
+        const diff = Math.abs(top - tops[j])
+        const sameTread = diff <= 2 * stairJitter + 1e-6
+        const fullStep = diff >= stairTread - 2 * stairJitter - 1e-6
+        expect(sameTread || fullStep).toBe(true)
+      }
+    }
+
+    expect(stairCells).toBeGreaterThan(0)
+    expect(stairNbPairs).toBeGreaterThan(0)
+  })
+
+  it('adds no interior-square seams for non-stair, non-causeway rooms like hex-hall', () => {
+    const look = reviewLook({
+      seed: 240,
+      floor: 1,
+      shape: 'hex-hall',
+      size: 'large',
+      elevation: 1,
+      lighting: 'dim-seam-light',
+      terrain: [],
+    })
+    const plan = makePlan(look)
+    expect(plan.stairRise).toBeUndefined()
+
+    const seams = heightSeams(plan)
+    expect(seams.length).toBeGreaterThan(0)
+    const half = plan.n / 2
+    for (const s of seams) {
+      for (const v of [s.x0, s.z0, s.x1, s.z1]) {
+        expect(Math.abs(v + half - Math.round(v + half))).toBeLessThanOrEqual(1e-9)
+      }
+    }
+  })
+
+  it('orients tread seams across the climb axis and handles clamped ends accurately', () => {
+    const n = 4
+    const makeStairPlan = (
+      entrySide: Plan['entrySide'],
+      stairAt: (x: number, y: number) => boolean,
+      stairRise: Plan['stairRise'],
+    ): Plan => ({
+      n,
+      sq: Array.from({ length: n * n }, (_, k) => ({
+        kind: 'floor',
+        h: 0,
+        top: 0,
+        arch: false,
+        stair: stairAt(k % n, (k / n) | 0),
+      })),
+      doors: [],
+      entry: [],
+      entrySide,
+      routes: {},
+      unreachable: [],
+      carved: 0,
+      hanging: [],
+      stairRise,
+    })
+
+    const nsPlan = makeStairPlan(
+      'north',
+      (x, y) => (x === 1 || x === 2) && y >= 0,
+      (_wx, wz) => Math.max(0, Math.min(2, wz + 0.5)),
+    )
+    const nsInterior = heightSeams(nsPlan).filter((s) => Math.abs(s.z0 + 2 - Math.round(s.z0 + 2)) > 1e-9)
+    expect(nsInterior.length).toBe(5)
+    for (const s of nsInterior) {
+      expect(s.z0).toBe(s.z1)
+      expect(s.x0).toBe(-1)
+      expect(s.x1).toBe(1)
+    }
+    expect(nsInterior.map((s) => Number(s.z0.toFixed(6)))).toEqual([-0.3, 0.1, 0.5, 0.9, 1.3])
+
+    const ewPlan = makeStairPlan(
+      'east',
+      (x, y) => x === 1 && (y === 1 || y === 2),
+      (wx) => Math.max(0, Math.min(2, 0.5 - wx)),
+    )
+    const ewInterior = heightSeams(ewPlan).filter((s) => Math.abs(s.x0 + 2 - Math.round(s.x0 + 2)) > 1e-9)
+    expect(ewInterior.length).toBe(3)
+    for (const s of ewInterior) {
+      expect(s.x0).toBe(s.x1)
+      expect(s.z0).toBe(-1)
+      expect(s.z1).toBe(1)
+    }
+    expect(ewInterior.map((s) => Number(s.x0.toFixed(6))).sort((a, b) => a - b)).toEqual([-0.9, -0.5, -0.1])
   })
 })

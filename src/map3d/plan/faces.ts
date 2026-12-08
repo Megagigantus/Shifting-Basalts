@@ -4,6 +4,15 @@
 import map3dData from '../../data/map-3d.json'
 import type { Cell } from './lattice'
 
+/** Tunable horizontal cross-joint parameters for basalt column side faces. */
+export interface SideJointsConfig {
+  count: [number, number]
+  depth: [number, number]
+  width: number
+  darkness: number
+  wobble: number
+}
+
 /** Tunable column face parameters loaded from src/data/map-3d.json. */
 export interface FacesConfig {
   chamfer: [number, number]
@@ -12,6 +21,8 @@ export interface FacesConfig {
   rimVariation: number
   topTilt: number
   floorTilt: number
+  brokenTopChance?: number
+  brokenTopTilt?: [number, number]
   lean: number
   chipChance: number
   floorChipChance: number
@@ -19,17 +30,36 @@ export interface FacesConfig {
   chipInset: [number, number]
   toneRange: number
   toneMinStep: number
+  sideToneRange?: number
+  /** Soft low-contrast tone variation around column sides (0 to 1; 0 disables). */
+  sideFacetTone?: number
+  /** Soft irregular mottling strength on column sides (0 to 1). */
+  sideMottle?: number
+  /** Broken vertical edge wear brightening on column sides (0 to 1). */
+  sideEdgeWear?: number
   lowerDarken: number
   banding: number
   grit: number
   fracture: number
   edgeWear: number
+  sideBevel?: [number, number]
+  sideChipChance?: number
+  sideChipSize?: [number, number]
+  sideJoints?: SideJointsConfig
   /** Top mottling strength (soft blotches, as in the painted pavers). */
   mottle: number
   hueMottle?: number
   edgeVariation?: number
   wearRange?: [number, number]
   topCrackChance?: number
+  /** Walkable floor top roughness (lower = glossier). */
+  floorRoughness?: number
+  /** 5 ft grid line half-width in squares. */
+  gridWidth?: number
+  /** How strongly the grid line tints the stone (0 to 1). */
+  gridStrength?: number
+  /** Multiplier on wall column tops and chamfers (linear RGB). */
+  wallCapTone?: [number, number, number]
   secondCrackChance?: number
   sideGrit?: number
   topColor: [number, number, number]
@@ -150,6 +180,8 @@ export function columnFaces(
   const rimVar = cfg.rimVariation ?? 0.1
   const edgeVar = cfg.edgeVariation ?? 0
   const wearRange = cfg.wearRange ?? [1, 1]
+  const brokenTopChance = cfg.brokenTopChance ?? 0.3
+  const brokenTopTilt = cfg.brokenTopTilt ?? [0.18, 0.45]
   const tonesById = new Map<number, number>()
   const out: ColumnFace[] = new Array(cells.length)
 
@@ -163,7 +195,10 @@ export function columnFaces(
     const drop = lerp(cfg.chamferDrop[0], cfg.chamferDrop[1], hashU(salt, 2)) * sizeScale
 
     const [tx, tz] = unitDir(salt, 10)
-    const tiltMag = (isWalk ? cfg.floorTilt : cfg.topTilt) * hashU(salt, 3)
+    const isBroken = !isWalk && hashU(salt, 8) < brokenTopChance
+    const tiltMag = isBroken
+      ? lerp(brokenTopTilt[0], brokenTopTilt[1], hashU(salt, 3))
+      : (isWalk ? cfg.floorTilt : cfg.topTilt) * hashU(salt, 3)
     const tilt: [number, number] = [tx * tiltMag, tz * tiltMag]
 
     const [lx, lz] = unitDir(salt, 50)
