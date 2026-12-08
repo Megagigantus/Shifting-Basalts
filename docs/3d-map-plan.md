@@ -427,7 +427,7 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 3. **Animate instead of rebuild (neon):** when only heights, areas or objects change, the Stage animates from the old room to the new one with the column API instead of `setRoom`; tokens ride their columns; dust from the seams, gold veins flare, a small shake. This is the generic shift wave every kind builds on.
 4. **Shift kinds, part 1 (Hydrogen):** data-keyed motions for `conveyor`, `march`, `mirror`, `push`, `tilt`.
 5. **Shift kinds, part 2 (Hydrogen):** `rotate`, `gravity`, `sections` (the Warden's Piston Floor, including the pit drop), `tracks`, `orbit`.
-6. **Shift kinds, part 3 (Hydrogen):** `chasms`, `halves`, `eclipse`, `highlight`, `place`.
+6. **Rule zones, then shift kinds part 3 (Hydrogen, two tasks):** 6a draws the public map areas (meadow, stone, zenith, umbra, mirror, tracks, portals and the rest) on the column tops with the 2D colours and pictures, fading in after a shift (Brian, Dec 8: zones first, since halves, eclipse and highlight change only zones). 6b adds the motions for `chasms`, `halves`, `eclipse`, `highlight`, `place`.
 7. **Trick pieces in 3D (Hydrogen):** revealed tricks drawn as objects modeled on their icon art (`src/art/objects/`, for example `armed-trick`, `snare-shard`, `stride-pool`, `statue`), in their sprung after-state once sprung; DM sees unrevealed ones as faint ghosts like hidden tokens.
 8. **Trick springs, part 1 (Hydrogen):** spring motions from the art bible table for Snap-Pillar, Static Vent, Shatter-Step, Crushing Columns, Ricochet Monolith, Magnetic Floor.
 9. **Trick springs, part 2 (Hydrogen):** Gate Shear (the chasm line opening), Stride Vent, Gravity Inversion Tile, Unseen Aperture, Looping Corridor, Memory Drain.
