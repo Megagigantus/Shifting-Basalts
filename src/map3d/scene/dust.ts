@@ -81,7 +81,7 @@ export class Dust {
 
     this.material = new THREE.ShaderMaterial({
       transparent: true,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       depthWrite: false,
       fog: false,
       uniforms: {
@@ -115,8 +115,8 @@ export class Dust {
           if (d > 0.5) discard;
           float soft = 1.0 - smoothstep(0.05, 0.5, d);
           soft *= soft;
-          vec3 col = uColor * (uOpacity * vAlpha * soft);
-          gl_FragColor = vec4(col, 1.0);
+          // Ordinary alpha blending: stone-grey dust that dims what is behind it instead of glowing.
+          gl_FragColor = vec4(uColor, uOpacity * vAlpha * soft);
         }
       `,
     })

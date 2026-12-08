@@ -2348,13 +2348,15 @@ export class Stage {
         fired: false,
         fire: () => {
           const pts: [number, number, number][] = []
-          const spots = Math.max(1, Math.round(cfg.rowLength))
+          const spots = Math.max(1, Math.round(cfg.perRow))
           for (const entry of entries) {
             shakeCells(entry.tile, impactSec, cfg.shake, 1)
             const floorY = entry.tile.centre[1] - TRICK_TILES.lift
             for (let i = 0; i < spots; i++) {
               const ox = ((i + 0.5) / spots - 0.5) * cfg.rowLength
-              pts.push([entry.tile.centre[0] + ox, floorY, entry.tile.centre[2]])
+              // The meeting line plus the outer foot of each row, so the puff shows past the closed columns.
+              const foot = cfg.meet + cfg.diameter * 0.5
+              for (const dz of [0, -foot, foot]) pts.push([entry.tile.centre[0] + ox, floorY, entry.tile.centre[2] + dz])
             }
           }
           burstDust(pts, impactSec)
