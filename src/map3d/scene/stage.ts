@@ -39,7 +39,15 @@ import { recipeFor, shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
 import { standeeLayout, Standees } from './standees'
 import { surfaceHeightAt, TEMPLATES, Templates } from './templates'
 import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
-import { gateShearTrench, TRICK_SPRINGS, trickResultSpecs, trickSpringPose, trickSpringTimeline } from './trickSprings'
+import {
+  gateShearTrench,
+  nearestWallSide,
+  TRICK_SPRINGS,
+  trickResultSpecs,
+  trickSpringPose,
+  trickSpringTimeline,
+  wallFacePoint,
+} from './trickSprings'
 import { TrickFx } from './trickFx'
 import { TRICK_TILES, TrickTiles, trickTileSpecs, type TrickTileSpec } from './trickTiles'
 import { zoneLayout, Zones, ZONES } from './zones'
@@ -1730,7 +1738,7 @@ export class Stage {
       if (sprungSpecs.length > 0) {
         const group = new THREE.Group()
         group.name = 'trick-results'
-        const ctx = { holes, n }
+        const ctx = { holes, n, plan: this.stone.plan }
         for (const spec of sprungSpecs) {
           const propSpecs = trickResultSpecs(spec, this.stone.seed, ctx)
           if (propSpecs.length === 0) continue
@@ -2347,6 +2355,89 @@ export class Stage {
           for (let i = 0; i < entries.length; i++) {
             const fxSeed = (this.stone.seed + this.trickFxSeedCounter++ * 1009 + i * 97) >>> 0
             fx.play('gravity-inversion-tile', entries[i].tile, this.stone.plan, startSec, fxSeed)
+          }
+          this.trickFxAnimating = fx.update(this.clockSeconds)
+        },
+      })
+    } else if (id === 'unseen-aperture') {
+      const cfg = TRICK_SPRINGS['unseen-aperture']
+      events.push({
+        atSec: startSec,
+        fired: false,
+        fire: () => {
+          if (!this.stone) return
+          const fx = this.ensureTrickFx()
+          for (let i = 0; i < entries.length; i++) {
+            const fxSeed = (this.stone.seed + this.trickFxSeedCounter++ * 1009 + i * 97) >>> 0
+            fx.play('unseen-aperture', entries[i].tile, this.stone.plan, startSec, fxSeed)
+          }
+          this.trickFxAnimating = fx.update(this.clockSeconds)
+        },
+      })
+      const biteSec = startSec + cfg.open + cfg.bite
+      events.push({
+        atSec: biteSec,
+        fired: false,
+        fire: () => {
+          if (cfg.shake > 0) {
+            this.startCameraShake(cfg.shake, false, cfg.shake, biteSec)
+          }
+        },
+      })
+    } else if (id === 'looping-corridor') {
+      const cfg = TRICK_SPRINGS['looping-corridor']
+      events.push({
+        atSec: startSec,
+        fired: false,
+        fire: () => {
+          if (!this.stone) return
+          const { plan, cells } = this.stone
+          const n = plan.n
+          const half = n * 0.5
+          const fx = this.ensureTrickFx()
+          const shakeSet = new Set<number>()
+          for (let i = 0; i < entries.length; i++) {
+            const tile = entries[i].tile
+            const fxSeed = (this.stone.seed + this.trickFxSeedCounter++ * 1009 + i * 97) >>> 0
+            fx.play('looping-corridor', tile, plan, startSec, fxSeed)
+
+            const sx = Math.min(n - 1, Math.max(0, Math.floor(tile.centre[0] + half)))
+            const sy = Math.min(n - 1, Math.max(0, Math.floor(tile.centre[2] + half)))
+            const side = nearestWallSide(plan, sx, sy)
+            const oppSide = side === 'N' ? 'S' : side === 'S' ? 'N' : side === 'E' ? 'W' : 'E'
+            const p1 = wallFacePoint(plan, sx, sy, side)
+            const p2 = wallFacePoint(plan, sx, sy, oppSide)
+            for (let cIdx = 0; cIdx < cells.length; cIdx++) {
+              const c = cells[cIdx]
+              if (plan.sq[c.sy * n + c.sx]?.kind !== 'wall') continue
+              if (
+                Math.hypot(c.x - p1.x, c.z - p1.z) <= 1.5 ||
+                Math.hypot(c.x - p2.x, c.z - p2.z) <= 1.5
+              ) {
+                shakeSet.add(cIdx)
+              }
+            }
+          }
+          if (this.field && cfg.ripple > 0 && shakeSet.size > 0) {
+            this.field.shake([...shakeSet], startSec, cfg.ripple)
+            this.fieldAnimating = this.field.busy
+          }
+          if (cfg.shake > 0) {
+            this.startCameraShake(cfg.shake, false, cfg.shake, startSec)
+          }
+          this.trickFxAnimating = fx.update(this.clockSeconds)
+        },
+      })
+    } else if (id === 'memory-drain') {
+      events.push({
+        atSec: startSec,
+        fired: false,
+        fire: () => {
+          if (!this.stone) return
+          const fx = this.ensureTrickFx()
+          for (let i = 0; i < entries.length; i++) {
+            const fxSeed = (this.stone.seed + this.trickFxSeedCounter++ * 1009 + i * 97) >>> 0
+            fx.play('memory-drain', entries[i].tile, this.stone.plan, startSec, fxSeed)
           }
           this.trickFxAnimating = fx.update(this.clockSeconds)
         },

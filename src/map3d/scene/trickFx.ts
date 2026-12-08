@@ -3,8 +3,18 @@ import * as THREE from 'three'
 import map3dData from '../../data/map-3d.json'
 import type { Plan } from '../plan/layout'
 import { seeded } from '../plan/seeded'
+import { inOut } from './motion'
 import { surfaceHeightAt } from './templates'
-import { gateShearTrench, staticVentAxis, TRICK_SPRINGS } from './trickSprings'
+import {
+  gateShearTrench,
+  loopingCorridorBands,
+  loopingCorridorRingLife,
+  memoryDrainLayout,
+  staticVentAxis,
+  TRICK_SPRINGS,
+  trickSpringTimeline,
+  unseenApertureAnchor,
+} from './trickSprings'
 import { TRICK_TILES, type RgbColor, type TrickTileSpec } from './trickTiles'
 
 export type TrickFxKind =
@@ -14,6 +24,9 @@ export type TrickFxKind =
   | 'gate-shear'
   | 'stride-vent'
   | 'gravity-inversion-tile'
+  | 'unseen-aperture'
+  | 'looping-corridor'
+  | 'memory-drain'
 
 export interface TrickFxBounce {
   atSec: number
@@ -254,6 +267,15 @@ export class TrickFx {
         return []
       case 'gravity-inversion-tile':
         this.spawnGravityInversionTile(tile, startSec, seed)
+        return []
+      case 'unseen-aperture':
+        this.spawnUnseenAperture(tile, plan, startSec)
+        return []
+      case 'looping-corridor':
+        this.spawnLoopingCorridor(tile, plan, startSec)
+        return []
+      case 'memory-drain':
+        this.spawnMemoryDrain(tile, startSec, seed)
         return []
     }
   }
@@ -1072,6 +1094,432 @@ export class TrickFx {
         p.mesh.position.set(cx + p.ox, floorY + 0.04 + cfg.rise * p.speedScale * (up * up), cz + p.oz)
         p.mesh.rotation.x += p.spinX * 0.016
         p.mesh.rotation.y += p.spinY * 0.016
+      }
+
+      return true
+    }
+
+    this.group.add(root)
+    const eff: ActiveEffect = {
+      startSec,
+      endSec: startSec + duration,
+      root,
+      geometries,
+      materials,
+      update,
+    }
+    this.effects.push(eff)
+    update(startSec)
+  }
+
+  private spawnUnseenAperture(
+    tile: TrickTileSpec,
+    plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
+    startSec: number,
+  ): void {
+    const cfg = TRICK_SPRINGS['unseen-aperture']
+    const anchor = unseenApertureAnchor(tile, plan)
+    const root = new THREE.Group()
+    const geometries: THREE.BufferGeometry[] = []
+    const materials: THREE.Material[] = []
+
+    const mouthRoot = new THREE.Group()
+    mouthRoot.position.set(anchor.x - anchor.dirX * 0.03, anchor.y, anchor.z - anchor.dirZ * 0.03)
+    mouthRoot.rotation.y = anchor.faceYaw
+    root.add(mouthRoot)
+
+    const mouthGeom = new THREE.CircleGeometry(0.5, 20)
+    const mouthMat = new THREE.MeshBasicMaterial({
+      color: srgbColor([0.01, 0.012, 0.02]),
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.NormalBlending,
+      side: THREE.DoubleSide,
+    })
+    geometries.push(mouthGeom)
+    materials.push(mouthMat)
+
+    const mouthMesh = new THREE.Mesh(mouthGeom, mouthMat)
+    markOverlay(mouthMesh)
+    mouthRoot.add(mouthMesh)
+
+    const toothCount = Math.max(0, Math.floor(cfg.teeth))
+    const mouthOpenW = cfg.riftWidth * 1.5
+    const toothDiam = Math.min(0.1, (mouthOpenW * 0.75) / Math.max(1, toothCount))
+    const toothGeom = new THREE.ConeGeometry(0.5, 1, 6)
+    const toothMat = new THREE.MeshBasicMaterial({
+      color: srgbColor([0.92, 0.9, 0.82]),
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.NormalBlending,
+    })
+    geometries.push(toothGeom)
+    materials.push(toothMat)
+
+    const spanW = mouthOpenW * 0.72
+    const teeth: { mesh: THREE.Mesh; x: number; z: number; row: number }[] = []
+    for (const row of [1, -1] as const) {
+      for (let i = 0; i < toothCount; i++) {
+        const u = toothCount > 1 ? i / (toothCount - 1) - 0.5 : 0
+        const stagger = toothCount > 1 ? (row > 0 ? 0.2 : -0.2) * (spanW / toothCount) : 0
+        const x = u * spanW + stagger
+        const z = row > 0 ? 0.04 : 0.02
+        const mesh = new THREE.Mesh(toothGeom, toothMat)
+        if (row > 0) mesh.rotation.x = Math.PI
+        markOverlay(mesh)
+        mouthRoot.add(mesh)
+        teeth.push({ mesh, x, z, row })
+      }
+    }
+
+    const pulseColor = srgbColor(cfg.color).multiplyScalar(1.7)
+    const pulseGeom = new THREE.RingGeometry(0.68, 1, 28)
+    const pulseMat = new THREE.MeshBasicMaterial({
+      color: pulseColor,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    })
+    const pulseMesh = new THREE.Mesh(pulseGeom, pulseMat)
+    pulseMesh.position.set(0, 0, 0.06)
+    pulseMesh.visible = false
+    markOverlay(pulseMesh)
+    mouthRoot.add(pulseMesh)
+    geometries.push(pulseGeom)
+    materials.push(pulseMat)
+
+    const flashGeom = new THREE.SphereGeometry(0.16, 10, 8)
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: pulseColor.clone(),
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+    })
+    const flashMesh = new THREE.Mesh(flashGeom, flashMat)
+    flashMesh.position.set(0, 0, 0.06)
+    flashMesh.visible = false
+    markOverlay(flashMesh)
+    mouthRoot.add(flashMesh)
+    geometries.push(flashGeom)
+    materials.push(flashMat)
+
+    const openEnd = Math.max(0, cfg.open)
+    const biteEnd = openEnd + Math.max(0, cfg.bite)
+    const holdEnd = biteEnd + Math.max(0, cfg.hold)
+    const duration = holdEnd + Math.max(0, cfg.close)
+
+    const update = (nowSec: number): boolean => {
+      const age = nowSec - startSec
+      if (age < 0) {
+        root.visible = false
+        return true
+      }
+      if (age >= duration) {
+        return false
+      }
+      root.visible = true
+
+      let openFrac: number
+      let jawFrac: number
+      let opacity: number
+      if (age < openEnd) {
+        const k = openEnd > 0 ? age / openEnd : 1
+        const e = inOut(k)
+        openFrac = e
+        jawFrac = e
+        opacity = Math.min(1, k * 3)
+      } else if (age < biteEnd) {
+        const k = cfg.bite > 0 ? (age - openEnd) / cfg.bite : 1
+        openFrac = 1
+        jawFrac = 1 - k * k
+        opacity = 1
+      } else if (age < holdEnd) {
+        openFrac = 1
+        jawFrac = 0
+        opacity = 1
+      } else {
+        const k = cfg.close > 0 ? (age - holdEnd) / cfg.close : 1
+        const e = inOut(k)
+        openFrac = 1 - e
+        jawFrac = 0
+        opacity = 1 - e
+      }
+
+      const mw = cfg.riftWidth * (0.6 + 0.9 * openFrac)
+      const mh = cfg.riftHeight * (0.35 + 0.75 * openFrac)
+      mouthMesh.scale.set(mw, mh, 1)
+      mouthMat.opacity = opacity
+
+      const toothScale = Math.min(1, openFrac * 1.4)
+      toothMat.opacity = opacity
+      const jawGap = cfg.riftHeight * 0.65 * jawFrac
+      for (const th of teeth) {
+        if (toothScale <= 0.01) {
+          th.mesh.visible = false
+        } else {
+          th.mesh.visible = true
+          th.mesh.scale.set(toothDiam * toothScale, cfg.toothLength * toothScale, toothDiam * toothScale)
+          th.mesh.position.set(th.x, th.row * (jawGap * 0.5 + cfg.toothLength * 0.32 * toothScale), th.z)
+        }
+      }
+
+      if (age >= biteEnd) {
+        const pk = (age - biteEnd) / Math.max(0.05, duration - biteEnd)
+        const pr = 0.15 + 0.7 * pk
+        pulseMesh.visible = true
+        pulseMesh.scale.set(pr, pr, 1)
+        pulseMat.opacity = (1 - pk) * (1 - pk)
+        flashMesh.visible = pk < 0.5
+        flashMesh.scale.setScalar(1 + 1.2 * pk)
+        flashMat.opacity = Math.max(0, 1 - pk * 2)
+      } else {
+        pulseMesh.visible = false
+        flashMesh.visible = false
+      }
+
+      return true
+    }
+
+    this.group.add(root)
+    const eff: ActiveEffect = {
+      startSec,
+      endSec: startSec + duration,
+      root,
+      geometries,
+      materials,
+      update,
+    }
+    this.effects.push(eff)
+    update(startSec)
+  }
+
+  private spawnLoopingCorridor(
+    tile: TrickTileSpec,
+    plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
+    startSec: number,
+  ): void {
+    const cfg = TRICK_SPRINGS['looping-corridor']
+    const bands = loopingCorridorBands(tile, plan)
+    const root = new THREE.Group()
+    const geometries: THREE.BufferGeometry[] = []
+    const materials: THREE.Material[] = []
+
+    const ringCount = Math.max(0, Math.floor(cfg.rings))
+    const ringLife = loopingCorridorRingLife()
+    const duration = trickSpringTimeline('looping-corridor')
+    const fxColor = srgbColor(cfg.color).multiplyScalar(1.45)
+
+    const ringGeom = new THREE.RingGeometry(PULSE_RING_INNER, 1, PULSE_RING_SEGMENTS)
+    geometries.push(ringGeom)
+
+    const rings: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; delay: number }[] = []
+    for (const band of bands) {
+      for (let i = 0; i < ringCount; i++) {
+        const mat = new THREE.MeshBasicMaterial({
+          color: fxColor.clone(),
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          toneMapped: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        })
+        materials.push(mat)
+        const mesh = new THREE.Mesh(ringGeom, mat)
+        mesh.position.set(band.x + band.normX * 0.03, band.y, band.z + band.normZ * 0.03)
+        mesh.rotation.y = band.faceYaw
+        mesh.visible = false
+        markOverlay(mesh)
+        root.add(mesh)
+        rings.push({ mesh, mat, delay: i * cfg.ringEvery })
+      }
+    }
+
+    const startRadius = Math.min(cfg.ringRadius * 0.4, Math.max(cfg.bandWidth, 0.15) * 0.6)
+
+    const update = (nowSec: number): boolean => {
+      const age = nowSec - startSec
+      if (age < 0) {
+        root.visible = false
+        return true
+      }
+      if (age >= duration || ringCount === 0) {
+        return false
+      }
+      root.visible = true
+
+      for (const r of rings) {
+        const rAge = age - r.delay
+        if (ringLife > 0 && rAge >= 0 && rAge < ringLife) {
+          const k = rAge / ringLife
+          const rad = startRadius + (cfg.ringRadius - startRadius) * k
+          const fadeIn = Math.min(1, k * 6)
+          r.mesh.visible = true
+          r.mesh.scale.set(rad, rad, 1)
+          r.mat.opacity = fadeIn * (1 - k) * (1 - k)
+        } else {
+          r.mesh.visible = false
+        }
+      }
+
+      return true
+    }
+
+    this.group.add(root)
+    const eff: ActiveEffect = {
+      startSec,
+      endSec: startSec + duration,
+      root,
+      geometries,
+      materials,
+      update,
+    }
+    this.effects.push(eff)
+    update(startSec)
+  }
+
+  private spawnMemoryDrain(tile: TrickTileSpec, startSec: number, seed: number): void {
+    const cfg = TRICK_SPRINGS['memory-drain']
+    const layout = memoryDrainLayout(tile)
+    const root = new THREE.Group()
+    const geometries: THREE.BufferGeometry[] = []
+    const materials: THREE.Material[] = []
+
+    const fxColor = srgbColor(cfg.color)
+    const duration = trickSpringTimeline('memory-drain')
+
+    const tearMat = new THREE.MeshBasicMaterial({
+      color: fxColor.clone().multiplyScalar(1.35),
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+    })
+    materials.push(tearMat)
+
+    for (const path of layout.tearPaths) {
+      const curve = new THREE.CatmullRomCurve3(path.map(([x, y, z]) => new THREE.Vector3(x, y, z)))
+      const geom = new THREE.TubeGeometry(curve, 20, 0.015, 8, false)
+      geometries.push(geom)
+      const mesh = new THREE.Mesh(geom, tearMat)
+      markOverlay(mesh)
+      root.add(mesh)
+    }
+
+    const dropCount = Math.max(0, Math.floor(cfg.drops))
+    const dropGeom = new THREE.SphereGeometry(0.022, 8, 6)
+    geometries.push(dropGeom)
+    const rnd = seeded((seed ^ 0x4b1d9c37) >>> 0)
+    const staggerSpan = Math.max(0, cfg.weep - cfg.dropFall)
+    const drops: {
+      mesh: THREE.Mesh
+      mat: THREE.MeshBasicMaterial
+      delay: number
+      startX: number
+      startY: number
+      startZ: number
+      jitterX: number
+      landZOff: number
+    }[] = []
+
+    for (let i = 0; i < dropCount; i++) {
+      const eye = layout.eyes[i % layout.eyes.length]
+      const delay = dropCount > 1 ? (i / (dropCount - 1)) * staggerSpan : 0
+      const mat = new THREE.MeshBasicMaterial({
+        color: fxColor.clone().multiplyScalar(1.5),
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        toneMapped: false,
+        blending: THREE.AdditiveBlending,
+      })
+      materials.push(mat)
+      const mesh = new THREE.Mesh(dropGeom, mat)
+      mesh.scale.set(1, 1.45, 1)
+      mesh.visible = false
+      markOverlay(mesh)
+      root.add(mesh)
+      drops.push({
+        mesh,
+        mat,
+        delay,
+        startX: eye[0],
+        startY: eye[1],
+        startZ: eye[2],
+        jitterX: (rnd() - 0.5) * 0.025,
+        landZOff: 0.04 + rnd() * 0.05,
+      })
+    }
+
+    const ringGeom = new THREE.RingGeometry(0.9, 1, 48)
+    ringGeom.rotateX(-Math.PI * 0.5)
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: fxColor.clone().multiplyScalar(1.25),
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    })
+    geometries.push(ringGeom)
+    materials.push(ringMat)
+
+    const ringMesh = new THREE.Mesh(ringGeom, ringMat)
+    ringMesh.position.set(tile.centre[0], layout.floorY + 0.035, tile.centre[2])
+    ringMesh.visible = false
+    markOverlay(ringMesh)
+    root.add(ringMesh)
+
+    const startR = cfg.pedestal * 0.5
+    const pedLandY = layout.pedestalTopY + 0.02
+
+    const update = (nowSec: number): boolean => {
+      const age = nowSec - startSec
+      if (age < 0) {
+        root.visible = false
+        return true
+      }
+      if (age >= duration) {
+        return false
+      }
+      root.visible = true
+
+      const u = duration > 0 ? age / duration : 1
+      tearMat.opacity = Math.sin(Math.PI * Math.min(1, Math.max(0, u)))
+
+      for (const d of drops) {
+        const dAge = age - d.delay
+        if (cfg.dropFall > 0 && dAge >= 0 && dAge < cfg.dropFall) {
+          const k = dAge / cfg.dropFall
+          const y = d.startY - (d.startY - pedLandY) * (k * k)
+          const z = d.startZ + d.landZOff * k
+          d.mesh.visible = true
+          d.mesh.position.set(d.startX + d.jitterX, y, z)
+          d.mat.opacity = Math.min(1, k * 5) * (1 - k * k)
+        } else {
+          d.mesh.visible = false
+        }
+      }
+
+      if (cfg.pulse > 0 && age < cfg.pulse) {
+        const pk = age / cfg.pulse
+        const rad = startR + (3 - startR) * pk
+        ringMesh.visible = true
+        ringMesh.scale.set(rad, 1, rad)
+        ringMat.opacity = Math.min(1, pk * 6) * (1 - pk) * (1 - pk)
+      } else {
+        ringMesh.visible = false
       }
 
       return true

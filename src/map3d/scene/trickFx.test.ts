@@ -5,6 +5,7 @@ import type { Plan, Sq } from '../plan/layout'
 import { seeded } from '../plan/seeded'
 import { bouncePath, lightningArc, sparkPositions, TrickFx } from './trickFx'
 import trickFxText from './trickFx.ts?raw'
+import { trickSpringTimeline } from './trickSprings'
 import { TRICK_TILES, type TrickTileSpec } from './trickTiles'
 
 const ventCfg = map3dData.trickSprings['static-vent']
@@ -243,6 +244,39 @@ describe('TrickFx controller', () => {
       strideVentCfg.burst,
       strideVentCfg.flash,
       gravityCfg.riseTime,
+    )
+    expect(fx.update(maxEnd + 0.1)).toBe(false)
+    expect(fx.group.children).toHaveLength(0)
+
+    expect(() => fx.dispose()).not.toThrow()
+  })
+
+  it('builds, updates, and finishes unseen-aperture, looping-corridor, and memory-drain effects without a DOM', () => {
+    const plan = makeWallRingPlan(10)
+    const fx = new TrickFx()
+
+    fx.play('unseen-aperture', makeTile('unseen-aperture', { centre: [-3.5, TRICK_TILES.lift, -0.5] }), plan, 1, 101)
+    fx.play('looping-corridor', makeTile('looping-corridor', { centre: [-3.5, TRICK_TILES.lift, -0.5] }), plan, 1, 202)
+    fx.play('memory-drain', makeTile('memory-drain', { centre: [0.5, TRICK_TILES.lift, 0.5] }), plan, 1, 303)
+
+    expect(fx.group.children.length).toBe(3)
+    expect(fx.update(1.1)).toBe(true)
+
+    fx.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+        expect(obj.userData.noGBuffer).toBe(true)
+        expect(obj.renderOrder).toBe(6)
+        const mat = obj.material as THREE.Material
+        expect(mat.transparent).toBe(true)
+        expect(mat.depthWrite).toBe(false)
+        expect(mat.toneMapped).toBe(false)
+      }
+    })
+
+    const maxEnd = 1 + Math.max(
+      trickSpringTimeline('unseen-aperture'),
+      trickSpringTimeline('looping-corridor'),
+      trickSpringTimeline('memory-drain'),
     )
     expect(fx.update(maxEnd + 0.1)).toBe(false)
     expect(fx.group.children).toHaveLength(0)

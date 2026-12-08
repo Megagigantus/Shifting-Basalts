@@ -6,10 +6,12 @@ import type { Plan, Sq } from '../plan/layout'
 import { TerrainProps } from './props'
 import {
   gateShearTrench,
+  nearestWallSide,
   TRICK_SPRINGS,
   trickResultSpecs,
   trickSpringPose,
   trickSpringTimeline,
+  wallFacePoint,
 } from './trickSprings'
 import trickSpringsText from './trickSprings.ts?raw'
 import { TRICK_TILES, trickTileSpecs, type TrickTileSpec } from './trickTiles'
@@ -23,6 +25,9 @@ const magCfg = map3dData.trickSprings['magnetic-floor']
 const shearCfg = map3dData.trickSprings['gate-shear']
 const strideVentCfg = map3dData.trickSprings['stride-vent']
 const gravityCfg = map3dData.trickSprings['gravity-inversion-tile']
+const apertureCfg = map3dData.trickSprings['unseen-aperture']
+const corridorCfg = map3dData.trickSprings['looping-corridor']
+const drainCfg = map3dData.trickSprings['memory-drain']
 
 function makeTile(id: string, overrides: Partial<TrickTileSpec> = {}): TrickTileSpec {
   return {
@@ -415,6 +420,132 @@ describe('player visibility and GPU resource disposal', () => {
     const props = new TerrainProps(specs)
     const meshes = props.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
     expect(meshes).toHaveLength(7)
+
+    const matSpies = [...new Set(meshes.map((m) => m.material as THREE.Material))].map((m) =>
+      vi.spyOn(m, 'dispose'),
+    )
+    const geomSpies = [...new Set(meshes.map((m) => m.geometry))].map((g) => vi.spyOn(g, 'dispose'))
+
+    props.dispose()
+    expect(props.group.children).toHaveLength(0)
+    for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1)
+    for (const spy of geomSpies) expect(spy).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('nearestWallSide, wallFacePoint, unseen-aperture, looping-corridor, and memory-drain', () => {
+  function makeWallRingPlan(n = 10): Plan {
+    const sq: Sq[] = []
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const isWall = x === 0 || x === n - 1 || y === 0 || y === n - 1
+        sq.push({ kind: isWall ? 'wall' : 'floor', h: 0, top: isWall ? 5 : 0, arch: false })
+      }
+    }
+    return {
+      n,
+      sq,
+      doors: [],
+      entry: [],
+      entrySide: 'south',
+      routes: {},
+      unreachable: [],
+      carved: 0,
+      hanging: [],
+    }
+  }
+
+  it('finds nearestWallSide and wallFacePoint on a 10x10 wall-ring plan with N, E, S, W tie order', () => {
+    const plan = makeWallRingPlan(10)
+    expect(nearestWallSide(plan, 1, 4)).toBe('W')
+    const westFace = wallFacePoint(plan, 1, 4, 'W')
+    expect(westFace.x).toBeCloseTo(-4, 6)
+    expect(westFace.z).toBeCloseTo(-0.5, 6)
+    expect(westFace.y).toBeCloseTo(0, 6)
+
+    const eastFace = wallFacePoint(plan, 1, 4, 'E')
+    expect(eastFace.x).toBeCloseTo(4, 6)
+    expect(eastFace.z).toBeCloseTo(-0.5, 6)
+
+    expect(nearestWallSide(plan, 1, 1)).toBe('N')
+    expect(nearestWallSide(plan, 8, 1)).toBe('N')
+    expect(nearestWallSide(plan, 8, 8)).toBe('E')
+    expect(nearestWallSide(plan, 1, 8)).toBe('S')
+  })
+
+  it('builds deterministic lasting results for unseen-aperture, looping-corridor, and memory-drain within glow limits', () => {
+    const plan = makeWallRingPlan(10)
+    const half = plan.n * 0.5
+    const ctx = { holes: new Set<string>(), n: plan.n, plan }
+    const floorY = 0.5
+
+    const westSquare = { x: 1, y: 4 }
+    const apertureTile = makeTile('unseen-aperture', {
+      centre: [westSquare.x - half + 0.5, floorY + TRICK_TILES.lift, westSquare.y - half + 0.5],
+    })
+    const apertureSpecs = trickResultSpecs(apertureTile, 42, ctx)
+    expect(apertureSpecs.length).toBeGreaterThanOrEqual(3)
+    expect(apertureSpecs).toEqual(trickResultSpecs(apertureTile, 42, ctx))
+    const tear = apertureSpecs.find((s) => s.part === 'tear')
+    expect(tear).toBeDefined()
+    expect(tear!.shape).toBe('box')
+    expect(tear!.centre[0]).toBeLessThan(apertureTile.centre[0])
+    expect(tear!.size[1]).toBeCloseTo(apertureCfg.riftHeight, 6)
+
+    const corridorTile = makeTile('looping-corridor', {
+      centre: [westSquare.x - half + 0.5, floorY + TRICK_TILES.lift, westSquare.y - half + 0.5],
+    })
+    const corridorSpecs = trickResultSpecs(corridorTile, 42, ctx)
+    expect(corridorSpecs).toHaveLength(2)
+    expect(corridorSpecs).toEqual(trickResultSpecs(corridorTile, 42, ctx))
+    const xs = corridorSpecs.map((s) => s.centre[0]).sort((a, b) => a - b)
+    expect(xs[0]).toBeLessThan(-3.5)
+    expect(xs[1]).toBeGreaterThan(3.5)
+    expect(corridorSpecs[0].centre[2]).toBeCloseTo(corridorSpecs[1].centre[2], 6)
+    for (const b of corridorSpecs) {
+      expect(b.shape).toBe('box')
+      expect(b.material).toBe('rune')
+      expect(b.size[1]).toBeCloseTo(corridorCfg.bandHeight, 6)
+    }
+
+    const drainTile = makeTile('memory-drain', {
+      centre: [0.5, floorY + TRICK_TILES.lift, 0.5],
+    })
+    const drainSpecs = trickResultSpecs(drainTile, 42, ctx)
+    expect(drainSpecs.length).toBeGreaterThanOrEqual(5)
+    expect(drainSpecs).toEqual(trickResultSpecs(drainTile, 42, ctx))
+    const head = drainSpecs.find((s) => s.part === 'head')
+    expect(head).toBeDefined()
+    expect(head!.shape).toBe('ellipsoid')
+    expect(Math.abs(head!.centre[1] + head!.size[1] * 0.5 - (floorY + drainCfg.height))).toBeLessThanOrEqual(0.05)
+
+    for (const spec of [...apertureSpecs, ...corridorSpecs, ...drainSpecs]) {
+      expect(spec.glow ?? 0).toBeLessThanOrEqual(0.35)
+    }
+  })
+
+  it('has positive timelines and settles poses to {0, 0, 1} for the last three tricks', () => {
+    for (const id of ['unseen-aperture', 'looping-corridor', 'memory-drain'] as const) {
+      const total = trickSpringTimeline(id)
+      expect(total).toBeGreaterThan(0)
+      expect(trickSpringPose(id, 'part', 0, total, [0, 0, 0])).toEqual({ dy: 0, dz: 0, scale: 1 })
+      expect(trickSpringPose(id, 'part', 0, total + 1, [0, 0, 0])).toEqual({ dy: 0, dz: 0, scale: 1 })
+    }
+  })
+
+  it('builds TerrainProps meshes for unseen-aperture, looping-corridor, and memory-drain and disposes cleanly', () => {
+    const plan = makeWallRingPlan(10)
+    const ctx = { holes: new Set<string>(), n: plan.n, plan }
+    const specs = [
+      ...trickResultSpecs(makeTile('unseen-aperture', { centre: [-3.5, TRICK_TILES.lift, -0.5] }), 11, ctx),
+      ...trickResultSpecs(makeTile('looping-corridor', { centre: [-3.5, TRICK_TILES.lift, -0.5] }), 11, ctx),
+      ...trickResultSpecs(makeTile('memory-drain', { centre: [0.5, TRICK_TILES.lift, 0.5] }), 11, ctx),
+    ]
+    expect(specs.length).toBeGreaterThan(0)
+
+    const props = new TerrainProps(specs)
+    const meshes = props.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    expect(meshes).toHaveLength(specs.length)
 
     const matSpies = [...new Set(meshes.map((m) => m.material as THREE.Material))].map((m) =>
       vi.spyOn(m, 'dispose'),

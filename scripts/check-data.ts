@@ -2387,8 +2387,11 @@ if (!extra.trickSprings || typeof extra.trickSprings !== 'object' || Array.isArr
     'gate-shear': ['energyDepth', 'energyGlow', 'arcs', 'crackle', 'color', 'shake'],
     'stride-vent': ['ventSize', 'lipStones', 'lipHeight', 'glow', 'burstHeight', 'burst', 'flash', 'flashIntensity', 'color', 'shake'],
     'gravity-inversion-tile': ['runeSize', 'glow', 'flare', 'motes', 'rise', 'riseTime', 'pebbles', 'color'],
+    'unseen-aperture': ['riftWidth', 'riftHeight', 'riftGlow', 'open', 'bite', 'hold', 'close', 'teeth', 'toothLength', 'color', 'shake'],
+    'looping-corridor': ['bandWidth', 'bandHeight', 'glow', 'ripple', 'rings', 'ringEvery', 'ringRadius', 'color', 'shake'],
+    'memory-drain': ['pedestal', 'height', 'tearGlow', 'weep', 'drops', 'dropFall', 'pulse', 'color'],
   }
-  const intKeys = new Set(['count', 'perRow', 'arcs', 'arcSegments', 'bounces', 'pulses', 'sparks', 'lipStones', 'motes', 'pebbles'])
+  const intKeys = new Set(['count', 'perRow', 'arcs', 'arcSegments', 'bounces', 'pulses', 'sparks', 'lipStones', 'motes', 'pebbles', 'teeth', 'rings', 'drops'])
   for (const [id, rawCfg] of Object.entries(ts)) {
     if (id === '_note') continue
     const where = `map-3d.json trickSprings "${id}"`
