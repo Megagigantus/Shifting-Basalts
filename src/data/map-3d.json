@@ -731,11 +731,11 @@
       "glow": 0.22
     },
     "shrine-to-thils": {
-      "cairnStones": [4, 6],
+      "cairnStones": [7, 10],
       "cairnRadius": [0.09, 0.27],
-      "cairnStoneHeight": [0.1, 0.16],
+      "cairnStoneHeight": [0.06, 0.1],
       "cairnOffset": [0.05, 0.09],
-      "cairnTilt": [7, 14],
+      "cairnTilt": [8, 16],
       "cairnTone": [0.85, 1.2],
       "maxHeight": 0.95,
       "spiralGlow": 0.1,
@@ -762,9 +762,9 @@
       "offerings": 6,
       "placardSize": [0.16, 0.11, 0.014],
       "placardTilt": 0.28,
-      "prayerLines": 2,
+      "prayerLines": 4,
       "prayerColor": [0.7, 0.55, 0.28],
-      "prayerGlow": 0.08
+      "prayerGlow": 0.12
     },
     "strider-remains": {
       "packSize": [0.34, 0.18, 0.24],
