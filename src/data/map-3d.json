@@ -927,11 +927,15 @@
   "tokens": {
     "_note": "Creature portrait tokens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; colours are [r, g, b] sRGB in [0, 1].",
     "baseRadius": 0.42,
-    "baseHeight": 0.07,
-    "baseTone": 1.25,
-    "cardHeight": 0.86,
-    "cardLift": 0.02,
-    "rimWidth": 0.045,
+    "baseHeight": 0.06,
+    "baseTone": 0.55,
+    "cardHeight": 1.15,
+    "cardLift": 0.06,
+    "rimWidth": 0.1,
+    "portraitBrightness": 1.25,
+    "portraitContrast": 1.15,
+    "cardEmissive": 0.15,
+    "haloOpacity": 0.22,
     "kindRim": {
       "player": [0.788, 0.639, 0.353],
       "summon": [0.416, 0.725, 0.541],
@@ -969,8 +973,8 @@
         "glow": 0.7,
         "effect": "gateLight",
         "lightColor": [0.58, 0.5, 1.0],
-        "intensity": 1.4,
-        "distance": 2.8
+        "intensity": 2.6,
+        "distance": 3.4
       },
       "mazework": {
         "color": [0.35, 0.78, 0.82],
@@ -1010,7 +1014,8 @@
     "hpRingGap": 0.02,
     "hopMs": 320,
     "hopHeight": 0.45,
-    "markerSize": 0.14
+    "markerSize": 0.18,
+    "markerMinPx": 22
   },
   "picking": {
     "_note": "Token picking, selection ring, and drag preview parameters (proposed; easy to tune). Units: 1 = one 5 ft square; colours are [r, g, b] sRGB in [0, 1].",

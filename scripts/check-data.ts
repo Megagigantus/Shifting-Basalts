@@ -1986,6 +1986,10 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     'cardHeight',
     'cardLift',
     'rimWidth',
+    'portraitBrightness',
+    'portraitContrast',
+    'cardEmissive',
+    'haloOpacity',
     'kindRim',
     'outlineOnly',
     'outlineWidth',
@@ -2009,6 +2013,7 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     'hopMs',
     'hopHeight',
     'markerSize',
+    'markerMinPx',
   ]
   for (const reqKey of requiredKeys) {
     if (!(reqKey in t)) fail(`map-3d.json tokens: missing ${reqKey}`)
@@ -2187,6 +2192,10 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   checkScalar('cardHeight', 0, 2, false, true)
   checkScalar('cardLift', 0, 0.5, true, true)
   checkScalar('rimWidth', 0, 0.25, false, true)
+  checkScalar('portraitBrightness', 0.5, 3, false, true)
+  checkScalar('portraitContrast', 0.5, 3, false, true)
+  checkScalar('cardEmissive', 0, 0.5, true, true)
+  checkScalar('haloOpacity', 0, 1, true, true)
   checkScalar('outlineWidth', 1, 24, true, true)
   checkScalar('downTilt', 45, 90, true, true)
   checkScalar('ghostOpacity', 0, 1, false, false)
@@ -2195,6 +2204,7 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   checkScalar('hopMs', 0, 5000, false, true)
   checkScalar('hopHeight', 0, 3, false, true)
   checkScalar('markerSize', 0, 1, false, true)
+  checkScalar('markerMinPx', 4, 64, true, true)
 }
 
 // 3D token picking and drag preview (map-3d.json picking). Keep in sync with src/map3d/scene/picking.ts.

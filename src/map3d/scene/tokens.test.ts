@@ -8,7 +8,17 @@ import { roomPieces } from '../../screens/mapPieces'
 import type { Plan, Sq } from '../plan/layout'
 import { makePlan } from '../plan/layout'
 import { reviewLook } from '../review/room'
-import { drawOutlinePortraitDisc, parseHonorClass, TOKEN_FAMILY_EFFECTS, TOKEN_KINDS, tokenSpecs, Tokens } from './tokens'
+import {
+  drawBloodiedBadge,
+  drawDownBadge,
+  drawOutlinePortraitDisc,
+  drawPortraitDisc,
+  parseHonorClass,
+  TOKEN_FAMILY_EFFECTS,
+  TOKEN_KINDS,
+  tokenSpecs,
+  Tokens,
+} from './tokens'
 import tokensText from './tokens.ts?raw'
 
 const cfg = map3dData.tokens
@@ -209,23 +219,31 @@ describe('Tokens', () => {
     const initial = tokenSpecs(
       [
         makePiece({ key: 'pc:1', kind: 'player', x: 1, y: 1, art: '/fake/a.webp' }),
+        makePiece({ key: 'pc:2', kind: 'player', x: 2, y: 2, art: '/fake/a.webp' }),
         makePiece({ key: 'enemy:1', kind: 'enemy', x: 3, y: 3, art: '/fake/a.webp' }),
       ],
       plan,
       { dm: false },
     )
     tokens.setSpecs(initial, 0)
-    expect(tokens.group.children).toHaveLength(2)
+    expect(tokens.group.children).toHaveLength(3)
 
+    // Sorted keys: enemy:1 (0), pc:1 (1), pc:2 (2).
+    const enemyCard = tokens.group.children[0].children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+    )!
     const pcGroup = tokens.group.children[1]
     const pcCard = pcGroup.children.find(
       (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
     )!
-    const enemyCard = tokens.group.children[0].children.find(
+    const pc2Card = tokens.group.children[2].children.find(
       (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
     )!
-    // Shared texture for identical art URL.
+    // Shared texture when art URL and rim color match; distinct when rim color differs.
     expect((pcCard.material as THREE.MeshBasicMaterial).map).toBe(
+      (pc2Card.material as THREE.MeshBasicMaterial).map,
+    )
+    expect((pcCard.material as THREE.MeshBasicMaterial).map).not.toBe(
       (enemyCard.material as THREE.MeshBasicMaterial).map,
     )
 
@@ -741,5 +759,319 @@ describe('Tokens family effects', () => {
     // Interior and exterior stay transparent.
     expect(alphaAt(128, 128)).toBe(0)
     expect(alphaAt(10, 10)).toBe(0)
+  })
+
+  it('renders Bloodied and Down badges with depthTest false, right colors, and removes octahedron markers', () => {
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    const specs = tokenSpecs(
+      [
+        makePiece({ key: 'enemy:bloodied', kind: 'enemy', x: 1, y: 1, state: 'bloodied', creature: 'hexling', family: 'wardstones' }),
+        makePiece({ key: 'enemy:down', kind: 'enemy', x: 2, y: 2, state: 'down', creature: 'hexling', family: 'wardstones' }),
+        makePiece({ key: 'enemy:healthy', kind: 'enemy', x: 3, y: 3, creature: 'hexling', family: 'wardstones' }),
+      ],
+      plan,
+      { dm: false },
+    )
+    tokens.setSpecs(specs, 0)
+
+    let octaCount = 0
+    tokens.group.traverse((o) => {
+      if (o instanceof THREE.Mesh && o.geometry instanceof THREE.OctahedronGeometry) octaCount++
+    })
+    expect(octaCount).toBe(0)
+
+    // Sorted keys: enemy:bloodied (0), enemy:down (1), enemy:healthy (2).
+    const bloodiedGroup = tokens.group.children[0]
+    const downGroup = tokens.group.children[1]
+    const healthyGroup = tokens.group.children[2]
+
+    const bloodiedBadge = bloodiedGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'bloodied-badge',
+    )!
+    const downBadge = downGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'down-badge',
+    )!
+    expect(bloodiedBadge).toBeDefined()
+    expect(downBadge).toBeDefined()
+    expect(healthyGroup.children.some((c) => c.name === 'bloodied-badge' || c.name === 'down-badge')).toBe(false)
+
+    const bloodiedMat = bloodiedBadge.material as THREE.MeshBasicMaterial
+    const downMat = downBadge.material as THREE.MeshBasicMaterial
+    expect(bloodiedMat.depthTest).toBe(false)
+    expect(bloodiedMat.depthWrite).toBe(false)
+    expect(bloodiedBadge.renderOrder).toBeGreaterThanOrEqual(50)
+    expect(downMat.depthTest).toBe(false)
+    expect(downMat.depthWrite).toBe(false)
+    expect(downBadge.renderOrder).toBeGreaterThanOrEqual(50)
+
+    // Faint red tint remains on Bloodied card; Down card uses downColor.
+    const bloodiedCard = bloodiedGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+    )!
+    const expectedBloodiedTint = new THREE.Color(1, 1, 1).lerp(
+      new THREE.Color().setRGB(cfg.bloodiedColor[0], cfg.bloodiedColor[1], cfg.bloodiedColor[2], THREE.SRGBColorSpace),
+      0.35,
+    )
+    expect((bloodiedCard.material as THREE.MeshBasicMaterial).color.getHex()).toBe(expectedBloodiedTint.getHex())
+
+    const downCard = downGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+    )!
+    const expectedDownTint = new THREE.Color().setRGB(
+      cfg.downColor[0],
+      cfg.downColor[1],
+      cfg.downColor[2],
+      THREE.SRGBColorSpace,
+    )
+    expect((downCard.material as THREE.MeshBasicMaterial).color.getHex()).toBe(expectedDownTint.getHex())
+
+    // Verify canvas badge colors directly (works headless without native canvas).
+    const toCss = (c: readonly number[]) =>
+      `rgb(${Math.round(c[0] * 255)}, ${Math.round(c[1] * 255)}, ${Math.round(c[2] * 255)})`
+    const makeMockCanvas = () => {
+      const fills: string[] = []
+      const strokes: string[] = []
+      const noop = () => {}
+      const ctx = {
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        lineJoin: 'miter',
+        lineCap: 'butt',
+        clearRect: noop,
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        closePath: noop,
+        moveTo: noop,
+        lineTo: noop,
+        bezierCurveTo: noop,
+        arc: noop,
+        fill: () => {
+          fills.push(String(ctx.fillStyle))
+        },
+        stroke: () => {
+          strokes.push(String(ctx.strokeStyle))
+        },
+      }
+      const canvas = {
+        width: 128,
+        height: 128,
+        getContext: () => ctx,
+      } as unknown as HTMLCanvasElement
+      return { canvas, fills, strokes }
+    }
+
+    const bloodMock = makeMockCanvas()
+    drawBloodiedBadge(bloodMock.canvas)
+    expect(bloodMock.fills).toContain(toCss(cfg.bloodiedColor))
+    expect(bloodMock.strokes).toContain('#ffffff')
+
+    const downMock = makeMockCanvas()
+    drawDownBadge(downMock.canvas)
+    expect(downMock.strokes).toContain(toCss(cfg.downColor))
+    expect(downMock.fills.length).toBeGreaterThanOrEqual(1)
+
+    tokens.dispose()
+  })
+
+  it('uses dark matte basalt bases (roughness >= 0.85, darker than stone) with family bands and halos', () => {
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    const specs = tokenSpecs(
+      [
+        makePiece({ key: 'boss:large', kind: 'boss', x: 1, y: 1, size: 2 }),
+        makePiece({ key: 'enemy:large', kind: 'enemy', x: 4, y: 4, size: 2, creature: 'wrong-turn-stalker', family: 'mazework' }),
+        makePiece({ key: 'enemy:hidden-large', kind: 'enemy', x: 6, y: 6, size: 2, hidden: true, creature: 'hexling', family: 'wardstones' }),
+        makePiece({ key: 'pc:med', kind: 'player', x: 0, y: 0, size: 1 }),
+      ],
+      plan,
+      { dm: true },
+    )
+    tokens.setSpecs(specs, 0)
+
+    const stoneColor = new THREE.Color().setRGB(
+      map3dData.propMaterials.stone[0],
+      map3dData.propMaterials.stone[1],
+      map3dData.propMaterials.stone[2],
+      THREE.SRGBColorSpace,
+    )
+
+    // Sorted keys: boss:large (0), enemy:hidden-large (1), enemy:large (2), pc:med (3).
+    for (const idx of [0, 2, 3]) {
+      const g = tokens.group.children[idx]
+      const base = g.children.find(
+        (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry,
+      )!
+      const mat = base.material as THREE.MeshStandardMaterial
+      expect(mat.roughness).toBeGreaterThanOrEqual(0.85)
+      expect(mat.transparent).toBe(false)
+      expect(mat.color.r).toBeLessThan(stoneColor.r)
+      expect(mat.color.g).toBeLessThan(stoneColor.g)
+      expect(mat.color.b).toBeLessThan(stoneColor.b)
+    }
+
+    // Large hidden enemy stays a DM ghost.
+    const hiddenBase = tokens.group.children[1].children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry,
+    )!
+    expect((hiddenBase.material as THREE.MeshStandardMaterial).transparent).toBe(true)
+    expect((hiddenBase.material as THREE.MeshStandardMaterial).opacity).toBeCloseTo(cfg.ghostOpacity, 6)
+
+    // Enemy has side family-band and additive family-halo behind card; player/boss do not.
+    const enemyGroup = tokens.group.children[2]
+    const enemyBand = enemyGroup.children.find((c) => c.name === 'family-band') as THREE.Mesh | undefined
+    const enemyCard = enemyGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+    )!
+    const enemyHalo = enemyCard.children.find((c) => c.name === 'family-halo') as THREE.Mesh | undefined
+    expect(enemyBand).toBeDefined()
+    expect(enemyHalo).toBeDefined()
+    expect((enemyHalo!.material as THREE.MeshBasicMaterial).blending).toBe(THREE.AdditiveBlending)
+    expect((enemyHalo!.material as THREE.MeshBasicMaterial).opacity).toBeCloseTo(cfg.haloOpacity, 6)
+
+    const bossGroup = tokens.group.children[0]
+    expect(bossGroup.children.some((c) => c.name === 'family-band')).toBe(false)
+    const pcCard = tokens.group.children[3].children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+    )!
+    expect(pcCard.children.some((c) => c.name === 'family-halo')).toBe(false)
+
+    tokens.dispose()
+  })
+
+  it('keeps ghost and dm-only behavior intact for Bloodied and Down badges', () => {
+    const plan = makeFlatPlan(10)
+    const pieces: BoardPiece[] = [
+      makePiece({ key: 'enemy:ghost-bloodied', kind: 'enemy', x: 2, y: 2, hidden: true, state: 'bloodied', hpPct: 0.4 }),
+      makePiece({ key: 'enemy:solid', kind: 'enemy', x: 4, y: 4, hidden: false }),
+    ]
+
+    const playerTokens = new Tokens()
+    playerTokens.setSpecs(tokenSpecs(pieces, plan, { dm: false }), 0)
+    expect(playerTokens.group.children).toHaveLength(1)
+    expect(playerTokens.group.children[0].children.some((c) => c.name === 'bloodied-badge' || c.name === 'hp-arc')).toBe(false)
+    playerTokens.dispose()
+
+    const dmTokens = new Tokens()
+    dmTokens.setSpecs(tokenSpecs(pieces, plan, { dm: true }), 0)
+    expect(dmTokens.group.children).toHaveLength(2)
+    const ghostGroup = dmTokens.group.children[0]
+    const solidBase = dmTokens.group.children[1].children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry,
+    )!
+    const ghostBadge = ghostGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'bloodied-badge',
+    )!
+    expect(ghostBadge).toBeDefined()
+    expect((ghostBadge.material as THREE.MeshBasicMaterial).opacity).toBeCloseTo(cfg.ghostOpacity, 6)
+    expect((ghostBadge.material as THREE.MeshBasicMaterial).depthTest).toBe(false)
+    ghostGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        expect(o.castShadow).toBe(false)
+        expect((o.material as THREE.Material).depthWrite).toBe(false)
+        expect(o.renderOrder).toBeGreaterThan(solidBase.renderOrder)
+      }
+    })
+    dmTokens.dispose()
+  })
+
+  it('scales Bloodied and Down badges in faceCamera to stay at least markerMinPx when the camera is far', () => {
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    tokens.setViewportHeight(600)
+    const specs = tokenSpecs(
+      [
+        makePiece({ key: 'enemy:bloodied', kind: 'enemy', x: 5, y: 5, state: 'bloodied' }),
+        makePiece({ key: 'enemy:down', kind: 'enemy', x: 5, y: 5, state: 'down' }),
+      ],
+      plan,
+      { dm: false },
+    )
+    tokens.setSpecs(specs, 0)
+
+    const bloodiedBadge = tokens.group.children[0].children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'bloodied-badge',
+    )!
+    const downBadge = tokens.group.children[1].children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'down-badge',
+    )!
+
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200)
+    camera.position.set(0, 2, 3)
+    camera.lookAt(0, 0, 0)
+    tokens.faceCamera(camera)
+    const closeBloodiedScale = bloodiedBadge.scale.x
+    const closeDownScale = downBadge.scale.x
+
+    camera.position.set(0, 30, 40)
+    camera.lookAt(0, 0, 0)
+    tokens.faceCamera(camera)
+    const farBloodiedScale = bloodiedBadge.scale.x
+    const farDownScale = downBadge.scale.x
+
+    expect(farBloodiedScale).toBeGreaterThan(closeBloodiedScale)
+    expect(farDownScale).toBeGreaterThan(closeDownScale)
+
+    const badgeWorld = tokens.group.children[0].position.clone().add(bloodiedBadge.position)
+    const dist = camera.position.distanceTo(badgeWorld)
+    const expectedMin = (cfg.markerMinPx / 600) * 2 * dist * Math.tan(THREE.MathUtils.degToRad(38) * 0.5)
+    expect(farBloodiedScale).toBeCloseTo(expectedMin, 5)
+
+    // Smaller viewport height (e.g. phone) enlarges world badge size to preserve markerMinPx.
+    tokens.setViewportHeight(300)
+    tokens.faceCamera(camera)
+    expect(bloodiedBadge.scale.x).toBeCloseTo(farBloodiedScale * 2, 5)
+
+    tokens.dispose()
+  })
+
+  it('applies portrait brightness and contrast per-pixel when canvas filter is unsupported', () => {
+    const pixels = new Uint8ClampedArray([100, 100, 100, 255, 0, 0, 0, 0])
+    const putData: Uint8ClampedArray[] = []
+    const strokes: string[] = []
+    const noop = () => {}
+    const ctx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      clearRect: noop,
+      save: noop,
+      restore: noop,
+      beginPath: noop,
+      arc: noop,
+      clip: noop,
+      drawImage: noop,
+      stroke: () => {
+        strokes.push(String(ctx.strokeStyle))
+      },
+      getImageData: () => ({ data: pixels }),
+      putImageData: (imgData: { data: Uint8ClampedArray }) => {
+        putData.push(imgData.data)
+      },
+    }
+    const canvas = {
+      width: 64,
+      height: 64,
+      getContext: () => ctx,
+    } as unknown as HTMLCanvasElement
+    const img = { naturalWidth: 64, naturalHeight: 64, width: 64, height: 64 } as HTMLImageElement
+
+    drawPortraitDisc(canvas, img, 'rgb(200, 100, 50)', false)
+
+    expect(putData).toHaveLength(1)
+    const expectedChannel = Math.min(
+      255,
+      Math.max(0, Math.round((100 * cfg.portraitBrightness - 127.5) * cfg.portraitContrast + 127.5)),
+    )
+    expect(pixels[0]).toBe(expectedChannel)
+    expect(pixels[1]).toBe(expectedChannel)
+    expect(pixels[2]).toBe(expectedChannel)
+    // Transparent pixel stays untouched.
+    expect(pixels[4]).toBe(0)
+    // Dark inner separator line + thick rim color drawn.
+    expect(strokes).toContain('#0a0c10')
+    expect(strokes).toContain('rgb(200, 100, 50)')
   })
 })

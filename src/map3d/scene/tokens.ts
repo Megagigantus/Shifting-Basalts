@@ -88,6 +88,10 @@ export interface TokensConfig {
   cardHeight: number
   cardLift: number
   rimWidth: number
+  portraitBrightness: number
+  portraitContrast: number
+  cardEmissive: number
+  haloOpacity: number
   kindRim: Record<TokenKind, RgbColor>
   outlineOnly: string[]
   outlineWidth: number
@@ -111,6 +115,7 @@ export interface TokensConfig {
   hopMs: number
   hopHeight: number
   markerSize: number
+  markerMinPx: number
 }
 
 export const TOKENS = map3dData.tokens as unknown as TokensConfig
@@ -153,7 +158,31 @@ const STANDEES_LEAN = map3dData.standees as unknown as {
 }
 
 const BASE_RADIAL_SEGMENTS = 32
-const BASE_BEVEL = 0.88
+const BASE_BEVEL = 0.94
+const BASE_DRUM_SHARE = 0.78
+const BASE_CHAMFER_SHARE = 1 - BASE_DRUM_SHARE
+const BASE_ROUGHNESS = 0.92
+const BASE_METALNESS = 0.02
+const STEM_RADIAL_SEGMENTS = 12
+const STEM_RADIUS = 0.04
+const STEM_OVERLAP = 0.015
+const SIDE_BAND_RADIUS_MULT = 1.004
+const SIDE_BAND_HEIGHT_SHARE = 0.36
+const SIDE_BAND_Y_SHARE = 0.4
+const TOP_FAMILY_RING_WIDTH_SHARE = 0.04
+const TOP_FAMILY_RING_GLOW_MULT = 0.55
+const HALO_RADIUS = 0.62
+const HALO_TEX_SIZE = 128
+const HALO_Z_OFFSET = -0.005
+const BADGE_TEX_SIZE = 128
+const BADGE_RENDER_ORDER = 50
+const BADGE_OFFSET_X = 0.36
+const BADGE_OFFSET_Y = 0.86
+const BADGE_OFFSET_Z = 0.02
+const CARD_EMISSIVE_CEILING = 0.85
+const INNER_RIM_LINE_COLOR = '#0a0c10'
+const DOWN_DISC_COLOR = '#14161c'
+const DEFAULT_VIEWPORT_HEIGHT = 600
 const RING_RADIAL_SEGMENTS = 40
 const RING_LIFT = 0.012
 const CARD_TEX_SIZE = 256
@@ -316,6 +345,45 @@ export function tokenSpecs(pieces: readonly BoardPiece[], plan: Plan, opts: { dm
   return specs
 }
 
+function cardRimColor(spec: TokenSpec): RgbColor {
+  const fam = familyConfigFor(spec)
+  return fam ? fam.color : TOKENS.kindRim[spec.kind]
+}
+
+function applyBrightnessContrastFallback(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  brightness: number,
+  contrast: number,
+  down: boolean,
+): void {
+  try {
+    const imgData = ctx.getImageData(0, 0, size, size)
+    const data = imgData.data
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue
+      let r = data[i] * brightness
+      let g = data[i + 1] * brightness
+      let b = data[i + 2] * brightness
+      r = (r - 127.5) * contrast + 127.5
+      g = (g - 127.5) * contrast + 127.5
+      b = (b - 127.5) * contrast + 127.5
+      if (down) {
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b
+        r = lum
+        g = lum
+        b = lum
+      }
+      data[i] = Math.min(255, Math.max(0, Math.round(r)))
+      data[i + 1] = Math.min(255, Math.max(0, Math.round(g)))
+      data[i + 2] = Math.min(255, Math.max(0, Math.round(b)))
+    }
+    ctx.putImageData(imgData, 0, 0)
+  } catch {
+    // Ignore tainted canvas errors in restricted environments.
+  }
+}
+
 function drawFallbackDisc(canvas: HTMLCanvasElement, fallback: string, rimColor: string, down: boolean): void {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
@@ -323,6 +391,8 @@ function drawFallbackDisc(canvas: HTMLCanvasElement, fallback: string, rimColor:
   const half = size * 0.5
   const rimPx = Math.max(2, half * TOKENS.rimWidth)
   const radius = half - rimPx * 0.5 - 1
+  const innerLinePx = Math.max(1.5, size * 0.012)
+  const innerLineRadius = radius - rimPx * 0.5 - innerLinePx * 0.5
 
   ctx.clearRect(0, 0, size, size)
   ctx.save()
@@ -330,6 +400,12 @@ function drawFallbackDisc(canvas: HTMLCanvasElement, fallback: string, rimColor:
   ctx.beginPath()
   ctx.arc(half, half, radius, 0, Math.PI * 2)
   ctx.fill()
+
+  ctx.lineWidth = innerLinePx
+  ctx.strokeStyle = INNER_RIM_LINE_COLOR
+  ctx.beginPath()
+  ctx.arc(half, half, innerLineRadius, 0, Math.PI * 2)
+  ctx.stroke()
 
   ctx.lineWidth = rimPx
   ctx.strokeStyle = down ? '#6d717a' : rimColor
@@ -346,22 +422,31 @@ function drawFallbackDisc(canvas: HTMLCanvasElement, fallback: string, rimColor:
   ctx.restore()
 }
 
-function drawPortraitDisc(canvas: HTMLCanvasElement, img: HTMLImageElement, rimColor: string, down: boolean): void {
+export function drawPortraitDisc(canvas: HTMLCanvasElement, img: HTMLImageElement, rimColor: string, down: boolean): void {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
   const size = canvas.width
   const half = size * 0.5
   const rimPx = Math.max(2, half * TOKENS.rimWidth)
   const radius = half - rimPx * 0.5 - 1
+  const innerLinePx = Math.max(1.5, size * 0.012)
+  const innerLineRadius = radius - rimPx * 0.5 - innerLinePx * 0.5
 
   ctx.clearRect(0, 0, size, size)
   ctx.save()
   ctx.beginPath()
   ctx.arc(half, half, radius, 0, Math.PI * 2)
   ctx.clip()
-  if (down) {
-    ctx.filter = 'grayscale(1)'
+
+  const filters = [`brightness(${TOKENS.portraitBrightness})`, `contrast(${TOKENS.portraitContrast})`]
+  if (down) filters.push('grayscale(1)')
+  const filterStr = filters.join(' ')
+  let usedFilter = false
+  if (typeof ctx.filter === 'string') {
+    ctx.filter = filterStr
+    usedFilter = ctx.filter !== 'none' && ctx.filter.includes('brightness')
   }
+
   const iw = img.naturalWidth || img.width || size
   const ih = img.naturalHeight || img.height || size
   const scale = Math.max((radius * 2) / iw, (radius * 2) / ih)
@@ -369,12 +454,84 @@ function drawPortraitDisc(canvas: HTMLCanvasElement, img: HTMLImageElement, rimC
   const dh = ih * scale
   ctx.drawImage(img, half - dw * 0.5, half - dh * 0.5, dw, dh)
   ctx.restore()
+  if (usedFilter) {
+    ctx.filter = 'none'
+  }
+
+  if (!usedFilter) {
+    applyBrightnessContrastFallback(ctx, size, TOKENS.portraitBrightness, TOKENS.portraitContrast, down)
+  }
 
   ctx.save()
+  ctx.lineWidth = innerLinePx
+  ctx.strokeStyle = INNER_RIM_LINE_COLOR
+  ctx.beginPath()
+  ctx.arc(half, half, innerLineRadius, 0, Math.PI * 2)
+  ctx.stroke()
+
   ctx.lineWidth = rimPx
   ctx.strokeStyle = down ? '#6d717a' : rimColor
   ctx.beginPath()
   ctx.arc(half, half, radius, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.restore()
+}
+
+export function drawBloodiedBadge(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const size = canvas.width
+  const half = size * 0.5
+  const cy = size * 0.64
+  const r = size * 0.27
+
+  ctx.clearRect(0, 0, size, size)
+  ctx.save()
+  ctx.beginPath()
+  ctx.moveTo(half, size * 0.1)
+  ctx.bezierCurveTo(half + size * 0.06, size * 0.28, half + r, size * 0.48, half + r, cy)
+  ctx.arc(half, cy, r, 0, Math.PI, false)
+  ctx.bezierCurveTo(half - r, size * 0.48, half - size * 0.06, size * 0.28, half, size * 0.1)
+  ctx.closePath()
+
+  ctx.lineWidth = Math.max(3, size * 0.12)
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = '#ffffff'
+  ctx.stroke()
+
+  ctx.fillStyle = rgbCss(TOKENS.bloodiedColor)
+  ctx.fill()
+  ctx.restore()
+}
+
+export function drawDownBadge(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const size = canvas.width
+  const half = size * 0.5
+  const radius = half - size * 0.06
+  const arm = size * 0.24
+  const grey = rgbCss(TOKENS.downColor)
+
+  ctx.clearRect(0, 0, size, size)
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(half, half, radius, 0, Math.PI * 2)
+  ctx.fillStyle = DOWN_DISC_COLOR
+  ctx.fill()
+
+  ctx.lineWidth = Math.max(2, size * 0.06)
+  ctx.strokeStyle = grey
+  ctx.stroke()
+
+  ctx.lineWidth = Math.max(3, size * 0.12)
+  ctx.lineCap = 'round'
+  ctx.strokeStyle = grey
+  ctx.beginPath()
+  ctx.moveTo(half - arm, half - arm)
+  ctx.lineTo(half + arm, half + arm)
+  ctx.moveTo(half + arm, half - arm)
+  ctx.lineTo(half - arm, half + arm)
   ctx.stroke()
   ctx.restore()
 }
@@ -566,6 +723,7 @@ interface HopState {
 
 interface FadeAnim {
   mat: THREE.MeshBasicMaterial
+  haloMat: THREE.MeshBasicMaterial | null
   minOpacity: number
   period: number
   slip: number
@@ -587,7 +745,14 @@ interface CardShaderUniforms {
   uTokenPhase: THREE.IUniform<number>
   uEchoPale: THREE.IUniform<number>
   uGlowMult: THREE.IUniform<number>
+  uCardEmissive: THREE.IUniform<number>
   uGhost: THREE.IUniform<number>
+}
+
+interface BadgeInfo {
+  mesh: THREE.Mesh
+  cardSize: number
+  baseSize: number
 }
 
 interface ShimmerAnim {
@@ -615,6 +780,7 @@ interface TokenEntry {
   group: THREE.Group
   card: THREE.Mesh
   baseCardY: number
+  badge: BadgeInfo | null
   materials: THREE.Material[]
   hpMeshes: THREE.Mesh[]
   hpMaterials: THREE.Material[]
@@ -636,19 +802,38 @@ export class Tokens {
   private readonly sharedGeometries: THREE.BufferGeometry[] = []
   private readonly sharedMaterials: THREE.Material[] = []
   private readonly camDir = new THREE.Vector3()
+  private readonly camPos = new THREE.Vector3()
+  private readonly badgeOffset = new THREE.Vector3()
+  private readonly badgeWorldPos = new THREE.Vector3()
 
+  private viewportHeight = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : DEFAULT_VIEWPORT_HEIGHT
   private baseGeom: THREE.CylinderGeometry | null = null
+  private baseTopGeom: THREE.CylinderGeometry | null = null
+  private stemGeom: THREE.CylinderGeometry | null = null
+  private sideBandGeom: THREE.CylinderGeometry | null = null
   private cardGeom: THREE.PlaneGeometry | null = null
-  private markerGeom: THREE.OctahedronGeometry | null = null
+  private haloGeom: THREE.CircleGeometry | null = null
+  private badgeGeom: THREE.PlaneGeometry | null = null
   private petalGeom: THREE.PlaneGeometry | null = null
   private baseMat: THREE.MeshStandardMaterial | null = null
   private hiddenBaseMat: THREE.MeshStandardMaterial | null = null
+  private stemMat: THREE.MeshStandardMaterial | null = null
+  private hiddenStemMat: THREE.MeshStandardMaterial | null = null
+  private haloTex: THREE.Texture | null = null
   private liftKey: string | null = null
   private liftHeight = 0
   private disposed = false
 
   constructor(opts: TokensOptions = {}) {
     this.opts = opts
+  }
+
+  /** Set the viewport height in CSS pixels so state badges keep a minimum on-screen size. */
+  setViewportHeight(px: number): void {
+    if (this.disposed) return
+    if (Number.isFinite(px) && px > 0) {
+      this.viewportHeight = px
+    }
   }
 
   /** Return the token key owning `obj`, or null if it is not part of a live token. */
@@ -798,6 +983,9 @@ export class Tokens {
           : 0.5 + 0.5 * Math.cos((2 * Math.PI * nowSec) / Math.max(1e-4, fade.period) + fade.phase)
         const opacity = fade.minOpacity + (1 - fade.minOpacity) * frac
         fade.mat.opacity = opacity * hiddenMult
+        if (fade.haloMat) {
+          fade.haloMat.opacity = opacity * hiddenMult * TOKENS.haloOpacity
+        }
         entry.card.position.y = entry.baseCardY - (1 - frac) * fade.slip * fade.scaleFactor
         if (!reduced) animating = true
       }
@@ -830,11 +1018,12 @@ export class Tokens {
     return animating
   }
 
-  /** Turn every portrait card around world Y toward the camera; Down tokens keep their tilt. */
+  /** Turn every portrait card around world Y toward the camera; billboard and scale state badges. */
   faceCamera(camera: THREE.Camera): void {
     if (this.disposed || this.entries.size === 0) return
 
     camera.getWorldDirection(this.camDir)
+    camera.getWorldPosition(this.camPos)
     let dirX = -this.camDir.x
     let dirZ = -this.camDir.z
     let horiz = Math.hypot(dirX, dirZ)
@@ -856,9 +1045,38 @@ export class Tokens {
     const uprightLeanRad = THREE.MathUtils.degToRad(uprightLeanDeg)
     const downLeanRad = THREE.MathUtils.degToRad(TOKENS.downTilt)
 
+    let tanHalfFov: number | null = null
+    let orthoWorldHeight: number | null = null
+    if ('fov' in camera && typeof (camera as THREE.PerspectiveCamera).fov === 'number') {
+      tanHalfFov = Math.tan(THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov) * 0.5)
+    } else if ('top' in camera && 'bottom' in camera && 'zoom' in camera) {
+      const ortho = camera as THREE.OrthographicCamera
+      orthoWorldHeight = Math.abs(ortho.top - ortho.bottom) / Math.max(1e-4, ortho.zoom)
+    }
+
     for (const entry of this.entries.values()) {
       const leanRad = entry.spec.state === 'down' ? downLeanRad : uprightLeanRad
       entry.card.rotation.set(-leanRad, yaw, 0)
+
+      if (entry.badge) {
+        const b = entry.badge
+        this.badgeOffset
+          .set(BADGE_OFFSET_X * b.cardSize, BADGE_OFFSET_Y * b.cardSize, BADGE_OFFSET_Z)
+          .applyQuaternion(entry.card.quaternion)
+        b.mesh.position.copy(entry.card.position).add(this.badgeOffset)
+        b.mesh.quaternion.copy(camera.quaternion)
+
+        let minWorldSize = 0
+        if (tanHalfFov !== null) {
+          this.badgeWorldPos.copy(entry.group.position).add(b.mesh.position)
+          const dist = Math.max(0.1, this.camPos.distanceTo(this.badgeWorldPos))
+          minWorldSize = (TOKENS.markerMinPx / Math.max(1, this.viewportHeight)) * 2 * dist * tanHalfFov
+        } else if (orthoWorldHeight !== null) {
+          minWorldSize = (TOKENS.markerMinPx / Math.max(1, this.viewportHeight)) * orthoWorldHeight
+        }
+        const badgeSize = Math.max(b.baseSize, minWorldSize)
+        b.mesh.scale.set(badgeSize, badgeSize, 1)
+      }
     }
   }
 
@@ -883,13 +1101,23 @@ export class Tokens {
 
     for (const t of this.textures.values()) t.dispose()
     this.textures.clear()
+    if (this.haloTex) {
+      this.haloTex.dispose()
+      this.haloTex = null
+    }
 
     this.baseGeom = null
+    this.baseTopGeom = null
+    this.stemGeom = null
+    this.sideBandGeom = null
     this.cardGeom = null
-    this.markerGeom = null
+    this.haloGeom = null
+    this.badgeGeom = null
     this.petalGeom = null
     this.baseMat = null
     this.hiddenBaseMat = null
+    this.stemMat = null
+    this.hiddenStemMat = null
     this.liftKey = null
     this.liftHeight = 0
   }
@@ -902,6 +1130,7 @@ export class Tokens {
       group,
       card: new THREE.Mesh(),
       baseCardY: TOKENS.baseHeight + TOKENS.cardLift,
+      badge: null,
       materials: [],
       hpMeshes: [],
       hpMaterials: [],
@@ -923,18 +1152,71 @@ export class Tokens {
   }
 
   private buildEntryContents(entry: TokenEntry, spec: TokenSpec): void {
-    const base = new THREE.Mesh(this.getBaseGeom(), this.getBaseMat(spec.hidden))
-    base.position.set(0, TOKENS.baseHeight * 0.5, 0)
-    base.scale.set(spec.baseRadius, TOKENS.baseHeight, spec.baseRadius)
+    const baseMat = this.getBaseMat(spec.hidden)
+    const drumH = TOKENS.baseHeight * BASE_DRUM_SHARE
+    const chamferH = TOKENS.baseHeight * BASE_CHAMFER_SHARE
+
+    const base = new THREE.Mesh(this.getBaseGeom(), baseMat)
+    base.position.set(0, drumH * 0.5, 0)
+    base.scale.set(spec.baseRadius, drumH, spec.baseRadius)
     base.castShadow = !spec.hidden
     base.receiveShadow = true
     entry.group.add(base)
+
+    const baseChamfer = new THREE.Mesh(this.getBaseTopGeom(), baseMat)
+    baseChamfer.position.set(0, drumH + chamferH * 0.5, 0)
+    baseChamfer.scale.set(spec.baseRadius, chamferH, spec.baseRadius)
+    baseChamfer.castShadow = !spec.hidden
+    baseChamfer.receiveShadow = true
+    entry.group.add(baseChamfer)
+
+    const fam = familyConfigFor(spec)
+    const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
+    if (fam) {
+      const bandColor = srgbColor(fam.color)
+      const bandMat = new THREE.MeshStandardMaterial({
+        color: bandColor,
+        emissive: bandColor,
+        emissiveIntensity: fam.glow * 1.25 * opacityMult,
+        roughness: 0.35,
+        metalness: 0.2,
+        side: THREE.DoubleSide,
+        transparent: spec.hidden,
+        opacity: opacityMult,
+        depthWrite: !spec.hidden,
+      })
+      entry.materials.push(bandMat)
+
+      const band = new THREE.Mesh(this.getSideBandGeom(), bandMat)
+      band.name = 'family-band'
+      band.position.set(0, TOKENS.baseHeight * SIDE_BAND_Y_SHARE, 0)
+      band.scale.set(
+        spec.baseRadius * SIDE_BAND_RADIUS_MULT,
+        TOKENS.baseHeight * SIDE_BAND_HEIGHT_SHARE,
+        spec.baseRadius * SIDE_BAND_RADIUS_MULT,
+      )
+      band.userData.noGBuffer = true
+      band.castShadow = false
+      band.receiveShadow = false
+      entry.group.add(band)
+    }
 
     this.buildBaseRings(entry, spec)
 
     const scaleFactor = spec.baseRadius / TOKENS.baseRadius
     const cardSize = TOKENS.cardHeight * scaleFactor
-    const fam = familyConfigFor(spec)
+
+    if (TOKENS.cardLift > 0) {
+      const stemRadius = STEM_RADIUS * Math.max(0.75, Math.min(2.0, scaleFactor))
+      const stem = new THREE.Mesh(this.getStemGeom(), this.getStemMat(spec.hidden))
+      stem.name = 'card-stem'
+      stem.position.set(0, TOKENS.baseHeight + TOKENS.cardLift * 0.5, 0)
+      stem.scale.set(stemRadius, TOKENS.cardLift + STEM_OVERLAP, stemRadius)
+      stem.castShadow = !spec.hidden
+      stem.receiveShadow = true
+      entry.group.add(stem)
+    }
+
     const { mat: cardMat, uniforms: cardUniforms } = this.makeCardMaterial(spec, fam)
     entry.materials.push(cardMat)
 
@@ -952,14 +1234,45 @@ export class Tokens {
     entry.card = card
     entry.group.add(card)
 
+    const renderOrder = spec.hidden ? GHOST_RENDER_ORDER : 0
+
+    let haloMat: THREE.MeshBasicMaterial | null = null
+    if (fam && TOKENS.haloOpacity > 0) {
+      const haloTex = this.getHaloTexture()
+      haloMat = new THREE.MeshBasicMaterial({
+        color: srgbColor(fam.color),
+        ...(haloTex ? { map: haloTex } : {}),
+        transparent: true,
+        opacity: TOKENS.haloOpacity * opacityMult,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: true,
+        toneMapped: true,
+      })
+      entry.materials.push(haloMat)
+
+      const halo = new THREE.Mesh(this.getHaloGeom(), haloMat)
+      halo.name = 'family-halo'
+      halo.position.set(0, 0.5, HALO_Z_OFFSET)
+      halo.userData.noGBuffer = true
+      halo.castShadow = false
+      halo.receiveShadow = false
+      halo.renderOrder = renderOrder
+      card.add(halo)
+    }
+
     if (fam?.effect === 'fade') {
-      const hiddenMult = spec.hidden ? TOKENS.ghostOpacity : 1
       const midFrac = 0.5
       const midOpacity = fam.minOpacity + (1 - fam.minOpacity) * midFrac
-      cardMat.opacity = midOpacity * hiddenMult
+      cardMat.opacity = midOpacity * opacityMult
+      if (haloMat) {
+        haloMat.opacity = midOpacity * opacityMult * TOKENS.haloOpacity
+      }
       card.position.y = baseCardY - (1 - midFrac) * fam.slip * scaleFactor
       entry.fade = {
         mat: cardMat,
+        haloMat,
         minOpacity: fam.minOpacity,
         period: fam.period,
         slip: fam.slip,
@@ -1009,10 +1322,11 @@ export class Tokens {
 
     this.buildHpRing(entry, spec)
 
-    const renderOrder = spec.hidden ? GHOST_RENDER_ORDER : 0
     for (const child of entry.group.children) {
       if (child instanceof THREE.Mesh) {
-        child.renderOrder = renderOrder
+        if (child !== entry.badge?.mesh) {
+          child.renderOrder = renderOrder
+        }
         if (spec.hidden) {
           child.castShadow = false
         }
@@ -1124,7 +1438,7 @@ export class Tokens {
 
     const fam = familyConfigFor(spec)
     if (fam) {
-      addRing(spec.baseRadius * 0.1, fam.color, fam.glow, 0.95)
+      addRing(spec.baseRadius * TOP_FAMILY_RING_WIDTH_SHARE, fam.color, fam.glow * TOP_FAMILY_RING_GLOW_MULT, 0.85)
       if (fam.effect === 'echo') {
         const runeMat = addRing(spec.baseRadius * 0.055, fam.runeColor, fam.runeStrength, 0.95)
         entry.echo = {
@@ -1266,32 +1580,74 @@ export class Tokens {
     }
   }
 
+  private getBadgeTexture(kind: 'bloodied' | 'down'): THREE.Texture {
+    const key = `badge:${kind}`
+    const existing = this.textures.get(key)
+    if (existing) return existing
+
+    if (typeof document === 'undefined') {
+      const tex = new THREE.Texture()
+      tex.colorSpace = THREE.SRGBColorSpace
+      this.textures.set(key, tex)
+      return tex
+    }
+
+    const canvas = document.createElement('canvas')
+    canvas.width = BADGE_TEX_SIZE
+    canvas.height = BADGE_TEX_SIZE
+    if (kind === 'bloodied') {
+      drawBloodiedBadge(canvas)
+    } else {
+      drawDownBadge(canvas)
+    }
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 4
+    tex.needsUpdate = true
+    this.textures.set(key, tex)
+    return tex
+  }
+
   private buildStateMarker(entry: TokenEntry, spec: TokenSpec, cardSize: number, scaleFactor: number): THREE.Mesh {
     const isBloodied = spec.state === 'bloodied'
-    const color = srgbColor(isBloodied ? TOKENS.bloodiedColor : TOKENS.downColor)
-    const mat = new THREE.MeshStandardMaterial({
-      color,
-      emissive: isBloodied ? color : new THREE.Color(0, 0, 0),
-      emissiveIntensity: isBloodied ? (spec.hidden ? 0.2 : 0.45) : 0,
-      roughness: isBloodied ? 0.35 : 0.7,
-      metalness: 0.1,
-      transparent: spec.hidden,
+    const kind = isBloodied ? 'bloodied' : 'down'
+    const tex = this.getBadgeTexture(kind)
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      color: spec.hidden ? srgbColor(TOKENS.ghostTint) : new THREE.Color(1, 1, 1),
+      transparent: true,
+      alphaTest: 0.05,
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+      toneMapped: true,
       opacity: spec.hidden ? TOKENS.ghostOpacity : 1,
-      depthWrite: !spec.hidden,
     })
     entry.materials.push(mat)
 
-    const mSize = TOKENS.markerSize * Math.max(0.7, Math.min(2.2, scaleFactor))
-    const marker = new THREE.Mesh(this.getMarkerGeom(), mat)
-    marker.userData.noGBuffer = true
-    if (isBloodied) {
-      marker.position.set(0, TOKENS.baseHeight + TOKENS.cardLift + cardSize + mSize * 0.75, 0)
-      marker.scale.set(mSize * 0.7, mSize * 1.15, mSize * 0.7)
-    } else {
-      marker.position.set(0, TOKENS.baseHeight + TOKENS.cardLift + mSize * 0.85, 0)
-      marker.scale.set(mSize * 0.9, mSize * 0.45, mSize * 0.9)
+    const baseSize = TOKENS.markerSize * Math.max(0.7, Math.min(2.2, scaleFactor))
+    const badge = new THREE.Mesh(this.getBadgeGeom(), mat)
+    badge.name = isBloodied ? 'bloodied-badge' : 'down-badge'
+    badge.userData.noGBuffer = true
+    badge.castShadow = false
+    badge.receiveShadow = false
+    badge.renderOrder = BADGE_RENDER_ORDER
+
+    const offset = new THREE.Vector3(
+      BADGE_OFFSET_X * cardSize,
+      BADGE_OFFSET_Y * cardSize,
+      BADGE_OFFSET_Z,
+    ).applyQuaternion(entry.card.quaternion)
+    badge.position.copy(entry.card.position).add(offset)
+    badge.scale.set(baseSize, baseSize, 1)
+
+    entry.badge = {
+      mesh: badge,
+      cardSize,
+      baseSize,
     }
-    return marker
+    return badge
   }
 
   private makeCardMaterial(
@@ -1299,7 +1655,8 @@ export class Tokens {
     fam: FamilyEffectConfig | null,
   ): { mat: THREE.MeshBasicMaterial; uniforms: CardShaderUniforms | null } {
     const down = spec.state === 'down'
-    const tex = this.getCardTexture(spec.art, spec.fallback, spec.kind, down, spec.outlineOnly)
+    const rim = rgbCss(cardRimColor(spec))
+    const tex = this.getCardTexture(spec.art, spec.fallback, rim, down, spec.outlineOnly)
     const tint = new THREE.Color(1, 1, 1)
     if (spec.outlineOnly && fam) {
       tint.copy(srgbColor(fam.color))
@@ -1331,7 +1688,9 @@ export class Tokens {
       toneMapped: true,
     })
 
-    const needsShader = fam?.effect === 'shimmer' || fam?.effect === 'echo' || spec.outlineOnly || spec.hidden
+    const cardEmissive = spec.outlineOnly ? 0 : TOKENS.cardEmissive
+    const needsShader =
+      fam?.effect === 'shimmer' || fam?.effect === 'echo' || spec.outlineOnly || spec.hidden || cardEmissive > 0
     if (!needsShader) {
       return { mat, uniforms: null }
     }
@@ -1345,10 +1704,11 @@ export class Tokens {
       uGlowMult: {
         value: spec.outlineOnly && fam ? 1 + (spec.hidden ? fam.glow * TOKENS.ghostOpacity : fam.glow) : 1,
       },
+      uCardEmissive: { value: cardEmissive },
       uGhost: { value: spec.hidden ? 1 : 0 },
     }
 
-    mat.customProgramCacheKey = () => 'token-card-effect-v2'
+    mat.customProgramCacheKey = () => 'token-card-effect-v3'
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms)
       shader.fragmentShader = shader.fragmentShader
@@ -1361,6 +1721,7 @@ uniform float uShimmerSpeed;
 uniform float uTokenPhase;
 uniform float uEchoPale;
 uniform float uGlowMult;
+uniform float uCardEmissive;
 uniform float uGhost;`,
         )
         .replace(
@@ -1384,6 +1745,9 @@ uniform float uGhost;`,
     sampledDiffuseColor.rgb = vec3(ghostLum);
   }
   diffuseColor *= sampledDiffuseColor;
+  if (uCardEmissive > 0.0) {
+    diffuseColor.rgb = min(diffuseColor.rgb * (1.0 + uCardEmissive), vec3(${CARD_EMISSIVE_CEILING.toFixed(2)}));
+  }
   diffuseColor.rgb *= uGlowMult;
 #endif`,
         )
@@ -1395,12 +1759,14 @@ uniform float uGhost;`,
   private getCardTexture(
     art: string | null,
     fallback: string,
-    kind: TokenKind,
+    rimColor: string,
     down: boolean,
     outlineOnly: boolean,
   ): THREE.Texture {
     const suffix = `${down ? '|down' : ''}${outlineOnly ? '|outline' : ''}`
-    const key = art ? `${art}${suffix}` : `fallback:${kind}:${fallback}${suffix}`
+    const key = art
+      ? `${art}${outlineOnly ? '' : `|${rimColor}`}${suffix}`
+      : `fallback:${outlineOnly ? 'outline' : rimColor}:${fallback}${suffix}`
     const existing = this.textures.get(key)
     if (existing) return existing
 
@@ -1419,11 +1785,10 @@ uniform float uGhost;`,
     tex.anisotropy = 4
     this.textures.set(key, tex)
 
-    const rim = rgbCss(TOKENS.kindRim[kind])
     if (outlineOnly) {
       drawOutlineFallbackDisc(canvas, fallback, down)
     } else {
-      drawFallbackDisc(canvas, fallback, rim, down)
+      drawFallbackDisc(canvas, fallback, rimColor, down)
     }
     tex.needsUpdate = true
 
@@ -1434,7 +1799,7 @@ uniform float uGhost;`,
         if (outlineOnly) {
           drawOutlinePortraitDisc(canvas, img, fallback, down)
         } else {
-          drawPortraitDisc(canvas, img, rim, down)
+          drawPortraitDisc(canvas, img, rimColor, down)
         }
         tex.needsUpdate = true
         this.opts.onLoad?.()
@@ -1451,10 +1816,34 @@ uniform float uGhost;`,
 
   private getBaseGeom(): THREE.CylinderGeometry {
     if (!this.baseGeom) {
-      this.baseGeom = new THREE.CylinderGeometry(BASE_BEVEL, 1, 1, BASE_RADIAL_SEGMENTS)
+      this.baseGeom = new THREE.CylinderGeometry(1, 1, 1, BASE_RADIAL_SEGMENTS)
       this.sharedGeometries.push(this.baseGeom)
     }
     return this.baseGeom
+  }
+
+  private getBaseTopGeom(): THREE.CylinderGeometry {
+    if (!this.baseTopGeom) {
+      this.baseTopGeom = new THREE.CylinderGeometry(BASE_BEVEL, 1, 1, BASE_RADIAL_SEGMENTS)
+      this.sharedGeometries.push(this.baseTopGeom)
+    }
+    return this.baseTopGeom
+  }
+
+  private getStemGeom(): THREE.CylinderGeometry {
+    if (!this.stemGeom) {
+      this.stemGeom = new THREE.CylinderGeometry(1, 1, 1, STEM_RADIAL_SEGMENTS)
+      this.sharedGeometries.push(this.stemGeom)
+    }
+    return this.stemGeom
+  }
+
+  private getSideBandGeom(): THREE.CylinderGeometry {
+    if (!this.sideBandGeom) {
+      this.sideBandGeom = new THREE.CylinderGeometry(1, 1, 1, BASE_RADIAL_SEGMENTS, 1, true)
+      this.sharedGeometries.push(this.sideBandGeom)
+    }
+    return this.sideBandGeom
   }
 
   private getCardGeom(): THREE.PlaneGeometry {
@@ -1466,12 +1855,43 @@ uniform float uGhost;`,
     return this.cardGeom
   }
 
-  private getMarkerGeom(): THREE.OctahedronGeometry {
-    if (!this.markerGeom) {
-      this.markerGeom = new THREE.OctahedronGeometry(0.5, 0)
-      this.sharedGeometries.push(this.markerGeom)
+  private getHaloGeom(): THREE.CircleGeometry {
+    if (!this.haloGeom) {
+      this.haloGeom = new THREE.CircleGeometry(HALO_RADIUS, BASE_RADIAL_SEGMENTS)
+      this.sharedGeometries.push(this.haloGeom)
     }
-    return this.markerGeom
+    return this.haloGeom
+  }
+
+  private getBadgeGeom(): THREE.PlaneGeometry {
+    if (!this.badgeGeom) {
+      this.badgeGeom = new THREE.PlaneGeometry(1, 1)
+      this.sharedGeometries.push(this.badgeGeom)
+    }
+    return this.badgeGeom
+  }
+
+  private getHaloTexture(): THREE.Texture | null {
+    if (this.haloTex) return this.haloTex
+    if (typeof document === 'undefined') return null
+    const canvas = document.createElement('canvas')
+    canvas.width = HALO_TEX_SIZE
+    canvas.height = HALO_TEX_SIZE
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      const half = HALO_TEX_SIZE * 0.5
+      const grad = ctx.createRadialGradient(half, half, half * 0.62, half, half, half)
+      grad.addColorStop(0, 'rgba(255, 255, 255, 1)')
+      grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.55)')
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, HALO_TEX_SIZE, HALO_TEX_SIZE)
+    }
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.needsUpdate = true
+    this.haloTex = tex
+    return tex
   }
 
   private getPetalGeom(): THREE.PlaneGeometry {
@@ -1551,14 +1971,19 @@ uniform float uGhost;`,
     if (!this.baseMat) {
       const stone = map3dData.propMaterials.stone as RgbColor
       const color = srgbColor(stone).multiplyScalar(TOKENS.baseTone)
-      this.baseMat = makeBasaltMaterial(color)
-      this.sharedMaterials.push(this.baseMat)
+      const mat = makeBasaltMaterial(color)
+      mat.roughness = BASE_ROUGHNESS
+      mat.metalness = BASE_METALNESS
+      this.baseMat = mat
+      this.sharedMaterials.push(mat)
     }
     if (!hidden) return this.baseMat
     if (!this.hiddenBaseMat) {
       const stone = map3dData.propMaterials.stone as RgbColor
       const color = srgbColor(stone).multiplyScalar(TOKENS.baseTone).multiply(srgbColor(TOKENS.ghostTint))
       const mat = makeBasaltMaterial(color)
+      mat.roughness = BASE_ROUGHNESS
+      mat.metalness = BASE_METALNESS
       mat.transparent = true
       mat.opacity = TOKENS.ghostOpacity
       mat.depthWrite = false
@@ -1566,6 +1991,38 @@ uniform float uGhost;`,
       this.sharedMaterials.push(mat)
     }
     return this.hiddenBaseMat
+  }
+
+  private getStemMat(hidden: boolean): THREE.MeshStandardMaterial {
+    if (!this.stemMat) {
+      const stone = map3dData.propMaterials.stone as RgbColor
+      const color = srgbColor(stone).multiplyScalar(TOKENS.baseTone * 0.55)
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: BASE_ROUGHNESS,
+        metalness: BASE_METALNESS,
+      })
+      this.stemMat = mat
+      this.sharedMaterials.push(mat)
+    }
+    if (!hidden) return this.stemMat
+    if (!this.hiddenStemMat) {
+      const stone = map3dData.propMaterials.stone as RgbColor
+      const color = srgbColor(stone)
+        .multiplyScalar(TOKENS.baseTone * 0.55)
+        .multiply(srgbColor(TOKENS.ghostTint))
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: BASE_ROUGHNESS,
+        metalness: BASE_METALNESS,
+        transparent: true,
+        opacity: TOKENS.ghostOpacity,
+        depthWrite: false,
+      })
+      this.hiddenStemMat = mat
+      this.sharedMaterials.push(mat)
+    }
+    return this.hiddenStemMat
   }
 
   private disposeEntry(entry: TokenEntry): void {
@@ -1577,6 +2034,7 @@ uniform float uGhost;`,
       entry.light.dispose()
       entry.light = null
     }
+    entry.badge = null
     entry.fade = null
     entry.echo = null
     entry.shimmer = null

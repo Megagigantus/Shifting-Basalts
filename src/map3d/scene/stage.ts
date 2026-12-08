@@ -1282,6 +1282,7 @@ export class Stage {
     if (!this.stone) return
     if (!this.tokens) {
       this.tokens = new Tokens({ onLoad: () => this.requestRender() })
+      this.tokens.setViewportHeight(this.height)
       this.scene.add(this.tokens.group)
     }
     const specs = tokenSpecs(this.tokenPieces, this.stone.plan, { dm: this.tokenDm })
@@ -1655,6 +1656,7 @@ export class Stage {
       this.gbufferTarget.setSize(Math.max(1, this.drawingSize.x), Math.max(1, this.drawingSize.y))
     }
     this.camera.aspect = w / h
+    this.tokens?.setViewportHeight(h)
 
     if (this.manualPose) {
       this.applyDirectPose(this.manualPose)
