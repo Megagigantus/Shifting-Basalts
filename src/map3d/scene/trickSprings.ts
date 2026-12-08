@@ -35,6 +35,10 @@ export interface CrushingColumnsConfig {
   drums: number
   drumGap: number
   drumTaper: number
+  /** Stone colour (sRGB) and how much each column's tint and height may vary, as fractions. */
+  color: [number, number, number]
+  tintJitter: number
+  heightJitter: number
   rest: number
   meet: number
   rise: number
@@ -331,7 +335,11 @@ function buildCrushingColumns(tile: TrickTileSpec, seed: number, floorY: number)
       const ox = ((i + 0.5) / cfg.perRow - 0.5) * cfg.rowLength
       // Each column is a stack of basalt drums, each turned a little, so it reads as jointed stone.
       const drums = Math.max(1, Math.floor(cfg.drums))
-      const drumH = Math.max(0.05, (cfg.height - cfg.drumGap * (drums - 1)) / drums)
+      // No identical neighbours: each column is a little shorter and lighter or darker than the next.
+      const colH = cfg.height * (1 - cfg.heightJitter * rnd())
+      const drumH = Math.max(0.05, (colH - cfg.drumGap * (drums - 1)) / drums)
+      const tint = 1 + cfg.tintJitter * (rnd() * 2 - 1)
+      const color: [number, number, number] = [cfg.color[0] * tint, cfg.color[1] * tint, cfg.color[2] * tint]
       const turn = rnd() * Math.PI * 2
       for (let d = 0; d < drums; d++) {
         const diam = cfg.diameter * (1 - cfg.drumTaper * d)
@@ -343,6 +351,7 @@ function buildCrushingColumns(tile: TrickTileSpec, seed: number, floorY: number)
           size: [diam, drumH, diam],
           rotation: [0, turn + (rnd() - 0.5) * 0.5, 0],
           material: 'basalt',
+          color,
           square,
         })
       }
