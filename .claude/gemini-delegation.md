@@ -9,7 +9,8 @@ You (Claude) are the **orchestrator and quality gate** for this project. Gemini,
 | Orchestrator (this session) | Claude Opus 5.5, medium effort | Planning, specs, routing, diff review, independent verification |
 | Default worker | `gemini-4-hydrogen-high` | Everyday feature implementation, frontend components, API wiring, unit tests |
 | Escalation worker | `gemini-4-neon-medium` | Long-horizon multi-file refactors, tricky debugging, anything Hydrogen got stuck on |
-| Fallback worker | `sonnet-implementer` subagent (Claude Sonnet 5.5, high effort) | Implementation when Gemini fails, is unavailable, or neon also gets stuck |
+| Local fallback worker | `ollama/qwen4-35b-local#high` through `opencode run` (runs on this laptop) | Implementation when `agy` itself is unavailable (see Gemini Unavailable Fallback) |
+| Fallback worker | `sonnet-implementer` subagent (Claude Sonnet 5.5, high effort) | Implementation when Gemini fails, is unavailable and the local worker also fails, or neon also gets stuck |
 | Final gate | Claude Opus 5.5, medium effort | Full testing and design bible check before any feature is called complete |
 
 Pick the starting worker by task type:
@@ -117,8 +118,21 @@ If `agy` itself fails (command not found, auth or sign-in error, rate limit or q
 
 1. Do not retry more than once.
 2. Tell the user in one line what failed.
-3. Route all remaining implementation tasks in this session to the **`sonnet-implementer`** subagent, using the same specs and the same Review process.
+3. Route the remaining implementation tasks in this session to the **local worker** (Qwen4 35B through opencode), using the same specs, checkpoints and Review process.
 4. Try `agy` again only if the user asks.
+
+**Running the local worker.** Write the spec to a scratchpad file, then from the project root:
+```bash
+timeout 1800 opencode run --model ollama/qwen4-35b-local#high --title "<task name>" --archived "$(cat <spec file>)"
+```
+- The project's `opencode.json` allows file edits and denies shell commands, web access and folders outside the repo, so the worker edits files only. Claude runs all tests, installs and git.
+- Never pass `--auto`, and never loosen `opencode.json` to let the worker run commands.
+- `timeout 1800` stops a stuck run after 30 minutes; the local model is slower than Gemini.
+- Keep tasks small (one or two files). The local model is weaker on long multi-file work.
+
+**Local worker unavailable.** If `opencode` or Ollama fails (command not found, connection refused on `localhost:11434`, model not found, timeout with no edits, or empty output twice in a row), tell the user in one line and route the remaining tasks to the **`sonnet-implementer`** subagent.
+
+**Local worker escalation.** If the local worker fails review twice on the same task, reset to the checkpoint and send the task to the **`sonnet-implementer`** subagent with notes on what it got wrong. Then follow the Escalation Ladder from step 3.
 
 ## Missing Subagents
 
@@ -164,7 +178,7 @@ Every prompt to a worker must include these sections:
 ## Rules
 
 - One task per worker call. Smaller tasks fail less.
-- Never call `agy` more than 3 times in a row without the user's input.
+- Never call `agy` or `opencode` more than 3 times in a row, counted together, without the user's input.
 - Workers never run terminal commands. Claude runs all tests, installs, and git commands.
 - If a worker reports a missing or ambiguous game rule, ask the user. Do not resolve it yourself from guesswork.
 - Never pass secrets or `.env` contents into a prompt.
