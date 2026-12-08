@@ -384,7 +384,11 @@ function drapeClosedOutline(
       const t = s / steps
       const sx = a[0] + dx * t
       const sy = a[1] + dy * t
-      const wy = surfaceHeightAt(plan, sx + (cx - sx) * INWARD_NUDGE, sy + (cy - sy) * INWARD_NUDGE) + lift
+      // Sit on the higher side of the edge, so a pit or chasm rim keeps its outline at floor level
+      // and a raised section keeps it on its top.
+      const inside = surfaceHeightAt(plan, sx + (cx - sx) * INWARD_NUDGE, sy + (cy - sy) * INWARD_NUDGE)
+      const outside = surfaceHeightAt(plan, sx - (cx - sx) * INWARD_NUDGE, sy - (cy - sy) * INWARD_NUDGE)
+      const wy = Math.max(inside, outside) + lift
       out.push([sx - half, wy, sy - half])
     }
   }

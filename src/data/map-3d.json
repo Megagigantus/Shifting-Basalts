@@ -1353,9 +1353,9 @@
     "cameraShake": { "amplitude": 0.06, "seconds": 0.8 }
   },
   "areaHeights": {
-    "_note": "Map area kinds that change floor height in 3D (proposed; easy to tune). raise is in squares (1 = 5 ft) added to the floor; hole makes the squares an open drop. Warden Piston Floor: raised 15 ft up, pit 10 ft down (arenas.json).",
+    "_note": "Map area kinds that change floor height in 3D (proposed; easy to tune). raise is in squares (1 = 5 ft) added to the floor; hole makes the squares an open drop. drop makes them a sunken pit with the broken rim and column walls of a pit edge (with raise below 0). Warden Piston Floor: raised 15 ft up, pit 10 ft down (arenas.json).",
     "raised": { "raise": 3 },
-    "pit": { "raise": -2 },
+    "pit": { "raise": -2, "drop": true },
     "chasm": { "hole": true }
   },
   "zones": {

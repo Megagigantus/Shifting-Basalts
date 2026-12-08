@@ -2820,7 +2820,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       }
       const entry = rawEntry as Record<string, unknown>
       for (const k of Object.keys(entry)) {
-        if (k !== 'raise' && k !== 'hole') {
+        if (k !== 'raise' && k !== 'hole' && k !== 'drop') {
           fail(`${where}: unknown key "${k}"`)
         }
       }
@@ -2836,6 +2836,9 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       }
       if (hasHole && entry.hole !== true) {
         fail(`${where}.hole: must be true`)
+      }
+      if ('drop' in entry && (entry.drop !== true || !hasRaise || !isFiniteNum(entry.raise) || entry.raise >= 0)) {
+        fail(`${where}.drop: must be true, with a raise below 0`)
       }
     }
   }

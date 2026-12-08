@@ -7,6 +7,8 @@ import type { Plan, Sq } from './layout'
 export interface AreaHeightEntry {
   raise?: number
   hole?: boolean
+  /** Turn the squares into a sunken pit (plan kind "drop"), drawn with the broken rim and steep column walls of a pit edge. */
+  drop?: boolean
 }
 
 const rawAreaHeights = map3dData.areaHeights as unknown as Record<string, unknown>
@@ -46,6 +48,10 @@ export function applyAreaHeights(
           holes.add(`${gx},${gy}`)
         } else if (entry.raise !== undefined) {
           s.h += entry.raise
+          if (entry.drop) {
+            s.kind = 'drop'
+            s.top = s.h
+          }
         }
       }
     }

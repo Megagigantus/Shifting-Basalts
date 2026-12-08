@@ -53,7 +53,7 @@ describe('applyAreaHeights', () => {
     }
   })
 
-  it('lowers a 2x2 pit area by 2 on floor squares', () => {
+  it('turns a 2x2 pit area into drop squares 2 below the floor', () => {
     const look = smallFlatLook()
     const plan = makePlan(look)
     const fresh = makePlan(look)
@@ -68,6 +68,8 @@ describe('applyAreaHeights', () => {
         const inArea = x >= 1 && x < 3 && y >= 1 && y < 3
         if (inArea) {
           expect(plan.sq[i].h).toBe(fresh.sq[i].h - 2)
+          expect(plan.sq[i].kind).toBe('drop')
+          expect(plan.sq[i].top).toBe(plan.sq[i].h)
         } else {
           expect(plan.sq[i]).toEqual(fresh.sq[i])
         }
