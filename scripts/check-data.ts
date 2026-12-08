@@ -2687,6 +2687,69 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   }
 }
 
+// 3D column animation parameters (map-3d.json motion). Keep in sync with src/map3d/scene/motion.ts.
+{
+  const motion = (map3d as unknown as { motion?: Record<string, unknown> }).motion
+  if (!motion || typeof motion !== 'object' || Array.isArray(motion)) {
+    fail('map-3d.json: missing motion section')
+  } else {
+    const checkSection = (
+      section: string,
+      required: readonly string[],
+      checkField: (key: string, val: number) => void,
+    ) => {
+      const obj = motion[section]
+      const where = `map-3d.json motion.${section}`
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        fail(`${where}: missing object`)
+        return
+      }
+      const rec = obj as Record<string, unknown>
+      for (const reqKey of required) {
+        if (!(reqKey in rec)) fail(`${where}: missing ${reqKey}`)
+      }
+      for (const [k, v] of Object.entries(rec)) {
+        if (k === '_note') continue
+        if (!required.includes(k)) {
+          fail(`${where}: unknown key "${k}"`)
+          continue
+        }
+        if (!isFiniteNum(v)) {
+          fail(`${where}.${k}: must be a finite number`)
+          continue
+        }
+        checkField(k, v)
+      }
+    }
+
+    checkSection(
+      'wave',
+      ['speed', 'jitter', 'duration', 'durationJitter', 'overshoot', 'ripple', 'flare'],
+      (k, v) => {
+        if (k === 'speed' || k === 'duration') {
+          if (v <= 0) fail(`map-3d.json motion.wave.${k}: must be > 0`)
+        } else if (v < 0) {
+          fail(`map-3d.json motion.wave.${k}: must be >= 0`)
+        }
+      },
+    )
+
+    checkSection('drop', ['shudder', 'spread', 'jitter', 'gravity', 'floor'], (k, v) => {
+      if (k === 'shudder' || k === 'gravity') {
+        if (v <= 0) fail(`map-3d.json motion.drop.${k}: must be > 0`)
+      } else if (k === 'floor') {
+        if (v >= 0) fail('map-3d.json motion.drop.floor: must be < 0')
+      } else if (v < 0) {
+        fail(`map-3d.json motion.drop.${k}: must be >= 0`)
+      }
+    })
+
+    checkSection('shake', ['seconds'], (_k, v) => {
+      if (v <= 0) fail('map-3d.json motion.shake.seconds: must be > 0')
+    })
+  }
+}
+
 // 3D lintel inscriptions and rune alphabet (rune-alphabet.json, lintel-inscriptions.json).
 const runeAlphabet = loadObject<{
   cell?: unknown

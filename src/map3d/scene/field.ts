@@ -8,6 +8,17 @@ import type { Cell } from '../plan/lattice'
 import type { Plan, Sq } from '../plan/layout'
 import { GOLD, groutGold, veinDistanceField, veinNetwork, type GroutEdge } from '../plan/veins'
 import { DARKNESS } from './darkness'
+import {
+  columnHeight,
+  dropDuration,
+  dropStart,
+  flareAt,
+  MOTION,
+  segmentDone,
+  waveDuration,
+  waveStart,
+  type ColumnSegment,
+} from './motion'
 import type { QualitySettings } from './quality'
 
 export const CHAMFER = 0.045
@@ -1189,8 +1200,20 @@ export class ColumnField {
   readonly mesh: THREE.Mesh
   readonly normalMaterial: THREE.MeshNormalMaterial
   readonly detail: QualitySettings['detail']
+  onLand?: (cellIdx: number, drop: number) => void
   private readonly cells: Cell[]
   private readonly topByIndex: Float32Array
+  private readonly segFrom: Float32Array
+  private readonly segTo: Float32Array
+  private readonly segT0: Float64Array
+  private readonly segDur: Float64Array
+  private readonly segRipple: Float32Array
+  private readonly segFall: Uint8Array
+  private readonly segFallFrom: Float32Array
+  private readonly segBottom: Float32Array
+  private readonly segActive: Uint8Array
+  private readonly shakeUntil: Float64Array
+  private isBusy = false
   private readonly dataA: Float32Array
   private readonly dataB: Float32Array
   private readonly dataC: Float32Array
@@ -1217,6 +1240,16 @@ export class ColumnField {
     const rows = Math.max(1, Math.ceil(count / TEXW))
 
     this.topByIndex = new Float32Array(count)
+    this.segFrom = new Float32Array(count)
+    this.segTo = new Float32Array(count)
+    this.segT0 = new Float64Array(count)
+    this.segDur = new Float64Array(count)
+    this.segRipple = new Float32Array(count)
+    this.segFall = new Uint8Array(count)
+    this.segFallFrom = new Float32Array(count)
+    this.segBottom = new Float32Array(count)
+    this.segActive = new Uint8Array(count)
+    this.shakeUntil = new Float64Array(count)
     this.dataA = new Float32Array(TEXW * rows * 4)
     this.dataB = new Float32Array(TEXW * rows * 4)
     this.dataC = new Float32Array(TEXW * rows * 4)
@@ -1382,21 +1415,251 @@ export class ColumnField {
     this.mesh.receiveShadow = true
   }
 
-  /** Set every column's resting height immediately and update contact AO. */
+  /** True while any column is still animating or shaking. */
+  get busy(): boolean {
+    return this.isBusy
+  }
+
+  /** Current (possibly animated) top height of `stone.cells[cellIdx]`. */
+  topAt(cellIdx: number): number {
+    const cell = this.cells[cellIdx]
+    return cell ? this.topByIndex[cell.i] : 0
+  }
+
+  /** Set every column's resting height immediately, clear any motion/shake/flare, and update contact AO. */
   snap(tops: Float32Array): void {
     const A = this.dataA
     for (let idx = 0; idx < this.cells.length; idx++) {
       const ci = this.cells[idx].i
       const top = tops[idx] ?? 0
       this.topByIndex[ci] = top
+      this.segFrom[ci] = top
+      this.segTo[ci] = top
+      this.segT0[ci] = 0
+      this.segDur[ci] = 0
+      this.segRipple[ci] = 0
+      this.segFall[ci] = 0
+      this.segFallFrom[ci] = top
+      this.segBottom[ci] = Math.max(top + BOTTOM, 0.3)
+      this.segActive[ci] = 0
+      this.shakeUntil[ci] = 0
       const off = ci * 4
       A[off] = top
       A[off + 1] = Math.max(top + BOTTOM, 0.3)
       A[off + 2] = 0
       A[off + 3] = 0
     }
+    this.isBusy = false
     this.texA.needsUpdate = true
     this.computeAO()
+  }
+
+  /** Animate columns to new heights in a wave from `origin`. Returns seconds until the last column lands. */
+  wave(
+    tops: Float32Array,
+    now: number,
+    origin: { x: number; z: number },
+    opts?: { ripple?: boolean; instant?: boolean },
+  ): number {
+    if (opts?.instant) {
+      this.snap(tops)
+      return 0
+    }
+    const allowRipple = (opts?.ripple ?? true) && MOTION.wave.ripple > 0
+    let maxEnd = now
+    let anyMoving = false
+    let clearedActive = false
+
+    for (let idx = 0; idx < this.cells.length; idx++) {
+      const c = this.cells[idx]
+      const ci = c.i
+      const newTop = tops[idx] ?? 0
+      const curTop = this.currentTop(ci, now)
+      if (this.segFall[ci]) {
+        this.shakeUntil[ci] = 0
+        this.dataA[ci * 4 + 2] = 0
+        clearedActive = true
+      }
+      const dist = Math.sqrt((c.x - origin.x) * (c.x - origin.x) + (c.z - origin.z) * (c.z - origin.z))
+      const t0 = waveStart(dist, c.r2, now)
+      const dur = waveDuration(c.r1)
+
+      if (Math.abs(newTop - curTop) > 0.01) {
+        this.segFrom[ci] = curTop
+        this.segTo[ci] = newTop
+        this.segT0[ci] = t0
+        this.segDur[ci] = dur
+        this.segRipple[ci] = 0
+        this.segFall[ci] = 0
+        this.segActive[ci] = 1
+        anyMoving = true
+        if (t0 + dur > maxEnd) maxEnd = t0 + dur
+      } else if (allowRipple) {
+        this.segFrom[ci] = newTop
+        this.segTo[ci] = newTop
+        this.segT0[ci] = t0
+        this.segDur[ci] = dur
+        this.segRipple[ci] = MOTION.wave.ripple * (0.4 + 0.6 * c.r3)
+        this.segFall[ci] = 0
+        this.segActive[ci] = 1
+        anyMoving = true
+        if (t0 + dur > maxEnd) maxEnd = t0 + dur
+      } else if (this.segActive[ci]) {
+        this.segActive[ci] = 0
+        this.segFall[ci] = 0
+        this.segRipple[ci] = 0
+        this.dataA[ci * 4 + 3] = 0
+        clearedActive = true
+      }
+    }
+
+    if (clearedActive) this.texA.needsUpdate = true
+    if (!anyMoving) return 0
+    this.isBusy = true
+    return this.remainingSeconds(now, maxEnd)
+  }
+
+  /** Shudder and then drop the listed columns (indices into `stone.cells`) outward from `centre`. */
+  drop(cellIdxs: number[], now: number, centre: { x: number; z: number }): number {
+    let maxEnd = now
+    let anyDropped = false
+
+    for (const idx of cellIdxs) {
+      const c = this.cells[idx]
+      if (!c) continue
+      const ci = c.i
+      const fallFrom = this.currentTop(ci, now)
+      const dist = Math.sqrt((c.x - centre.x) * (c.x - centre.x) + (c.z - centre.z) * (c.z - centre.z))
+      const t0 = dropStart(dist, c.r1, now)
+      const fallDur = dropDuration(fallFrom)
+
+      if (!this.segFall[ci]) {
+        this.segBottom[ci] = Math.max(fallFrom + BOTTOM, 0.3)
+      }
+      this.segFall[ci] = 1
+      this.segFallFrom[ci] = fallFrom
+      this.segFrom[ci] = fallFrom
+      this.segTo[ci] = MOTION.drop.floor
+      this.segT0[ci] = t0
+      this.segDur[ci] = fallDur
+      this.segRipple[ci] = 0
+      this.segActive[ci] = 1
+      this.shakeUntil[ci] = Math.max(this.shakeUntil[ci], t0)
+      anyDropped = true
+      if (t0 + fallDur > maxEnd) maxEnd = t0 + fallDur
+    }
+
+    if (!anyDropped) return 0
+    this.isBusy = true
+    return this.remainingSeconds(now, maxEnd)
+  }
+
+  /** Shake the listed columns (indices into `stone.cells`) for `seconds`. */
+  shake(cellIdxs: number[], now: number, seconds = MOTION.shake.seconds): void {
+    if (seconds <= 0) return
+    const until = now + seconds
+    let anyShaking = false
+    for (const idx of cellIdxs) {
+      const c = this.cells[idx]
+      if (!c) continue
+      const ci = c.i
+      if (until > this.shakeUntil[ci]) {
+        this.shakeUntil[ci] = until
+      }
+      anyShaking = true
+    }
+    if (anyShaking) this.isBusy = true
+  }
+
+  /** Advance active column animations to `now` seconds. Returns true while anything is still animating or shaking. */
+  update(now: number): boolean {
+    if (!this.isBusy) return false
+
+    const A = this.dataA
+    let texDirty = false
+    let heightChanged = false
+    let stillBusy = false
+    const landed: [number, number][] = []
+
+    for (let idx = 0; idx < this.cells.length; idx++) {
+      const ci = this.cells[idx].i
+      const active = this.segActive[ci] === 1
+      const shaking = this.shakeUntil[ci] > 0
+      if (!active && !shaking) continue
+
+      const off = ci * 4
+      if (active) {
+        const seg = this.segmentAt(ci)
+        const h = columnHeight(seg, now)
+        const done = segmentDone(seg, now)
+        this.topByIndex[ci] = h
+        A[off] = h
+        A[off + 1] = seg.falling ? this.segBottom[ci] : Math.max(h + BOTTOM, 0.3)
+        A[off + 3] = flareAt(seg, now)
+        heightChanged = true
+        texDirty = true
+        if (done) {
+          this.segActive[ci] = 0
+          const isRipple = seg.ripple > 0 && seg.from === seg.to
+          const wasFalling = seg.falling
+          this.segFall[ci] = 0
+          this.segRipple[ci] = 0
+          if (!wasFalling && !isRipple) {
+            landed.push([idx, Math.abs(seg.to - seg.from)])
+          }
+        } else {
+          stillBusy = true
+        }
+      }
+
+      if (shaking) {
+        if (now < this.shakeUntil[ci]) {
+          A[off + 2] = 1
+          stillBusy = true
+        } else {
+          A[off + 2] = 0
+          this.shakeUntil[ci] = 0
+        }
+        texDirty = true
+      }
+    }
+
+    if (texDirty) this.texA.needsUpdate = true
+    if (heightChanged) this.computeAO()
+    this.isBusy = stillBusy
+
+    if (this.onLand && landed.length > 0) {
+      for (const [idx, dropAmount] of landed) {
+        this.onLand(idx, dropAmount)
+      }
+    }
+
+    return this.isBusy
+  }
+
+  private segmentAt(ci: number): ColumnSegment {
+    return {
+      from: this.segFrom[ci],
+      to: this.segTo[ci],
+      t0: this.segT0[ci],
+      dur: this.segDur[ci],
+      ripple: this.segRipple[ci],
+      falling: this.segFall[ci] === 1,
+      fallFrom: this.segFallFrom[ci],
+    }
+  }
+
+  private currentTop(ci: number, now: number): number {
+    return this.segActive[ci] ? columnHeight(this.segmentAt(ci), now) : this.topByIndex[ci]
+  }
+
+  private remainingSeconds(now: number, endTime: number): number {
+    let dt = endTime - now
+    if (dt <= 0) return 0
+    if (now + dt < endTime) {
+      dt += 2 * Number.EPSILON * Math.max(1, Math.abs(now), Math.abs(endTime))
+    }
+    return dt
   }
 
   /** Free GPU geometry, materials, and column state textures. */

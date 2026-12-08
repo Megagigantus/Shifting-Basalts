@@ -7,6 +7,7 @@ import { GOLD, groutGold } from '../plan/veins'
 import { reviewLook } from '../review/room'
 import { shotById } from '../review/shots'
 import { buildGeometry, ColumnField, drumKind, stairDownDir } from './field'
+import { MOTION, waveStart } from './motion'
 
 function makeMediumStone() {
   return buildStone(
@@ -478,6 +479,131 @@ describe('basalt column drum geometry', () => {
       expect(mainShader.vertexShader).toContain('vNose = aNose;')
       expect(mainShader.fragmentShader).toContain('uTreadNoseLighten')
       expect(mainShader.uniforms.uTreadNoseLighten.value).toBe(FACES.treadNosing!.lighten)
+    } finally {
+      field.dispose()
+    }
+  })
+})
+
+describe('ColumnField motion API', () => {
+  it('animates a raised column via wave, updates topAt mid-way, and fires onLand once on finish', () => {
+    const stone = makeMediumStone()
+    const field = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
+    try {
+      const baseTops = Float32Array.from(stone.tops)
+      field.snap(baseTops)
+      expect(field.busy).toBe(false)
+      expect(field.update(0)).toBe(false)
+
+      const targetIdx = 0
+      const cell = stone.cells[targetIdx]
+      const oldTop = baseTops[targetIdx]
+      const newTop = oldTop + 2
+      const nextTops = Float32Array.from(baseTops)
+      nextTops[targetIdx] = newTop
+
+      const landed: { cellIdx: number; drop: number }[] = []
+      field.onLand = (cellIdx, drop) => landed.push({ cellIdx, drop })
+
+      const total = field.wave(nextTops, 1, { x: cell.x, z: cell.z }, { ripple: true })
+      expect(total).toBeGreaterThan(0)
+      expect(field.busy).toBe(true)
+
+      const mid = waveStart(0, cell.r2, 1) + 0.15
+      expect(field.update(mid)).toBe(true)
+      expect(field.busy).toBe(true)
+      expect(field.topAt(targetIdx)).toBeGreaterThan(oldTop)
+      expect(field.topAt(targetIdx)).toBeLessThan(newTop)
+      expect(landed).toEqual([])
+
+      expect(field.update(1 + total)).toBe(false)
+      expect(field.busy).toBe(false)
+      expect(field.topAt(targetIdx)).toBe(newTop)
+      expect(landed).toEqual([{ cellIdx: targetIdx, drop: 2 }])
+      expect(field.update(2 + total)).toBe(false)
+    } finally {
+      field.dispose()
+    }
+  })
+
+  it('snaps immediately on instant wave and returns 0 when nothing moves', () => {
+    const stone = makeMediumStone()
+    const field = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
+    try {
+      const baseTops = Float32Array.from(stone.tops)
+      field.snap(baseTops)
+      expect(field.wave(baseTops, 1, { x: 0, z: 0 }, { ripple: false })).toBe(0)
+      expect(field.busy).toBe(false)
+
+      const nextTops = Float32Array.from(baseTops)
+      nextTops[0] += 3
+      expect(field.wave(nextTops, 2, { x: 0, z: 0 }, { instant: true })).toBe(0)
+      expect(field.busy).toBe(false)
+      expect(field.topAt(0)).toBe(nextTops[0])
+    } finally {
+      field.dispose()
+    }
+  })
+
+  it('drops columns to floor and raises them back with a later wave', () => {
+    const stone = makeMediumStone()
+    const field = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
+    try {
+      const baseTops = Float32Array.from(stone.tops)
+      field.snap(baseTops)
+
+      const landed: number[] = []
+      field.onLand = (cellIdx) => landed.push(cellIdx)
+
+      const dropIdxs = [0, 1, 2]
+      const origin = { x: stone.cells[0].x, z: stone.cells[0].z }
+      const dropDur = field.drop(dropIdxs, 1, origin)
+      expect(dropDur).toBeGreaterThan(0)
+      expect(field.busy).toBe(true)
+
+      expect(field.update(1 + dropDur * 0.5)).toBe(true)
+      expect(field.update(1 + dropDur)).toBe(false)
+      expect(field.busy).toBe(false)
+      for (const idx of dropIdxs) {
+        expect(field.topAt(idx)).toBe(MOTION.drop.floor)
+      }
+      expect(landed).toEqual([])
+
+      const waveDur = field.wave(baseTops, 10, origin, { ripple: false })
+      expect(waveDur).toBeGreaterThan(0)
+      expect(field.update(10 + waveDur)).toBe(false)
+      expect(field.busy).toBe(false)
+      for (const idx of dropIdxs) {
+        expect(field.topAt(idx)).toBe(baseTops[idx])
+      }
+      expect(landed).toEqual(dropIdxs)
+    } finally {
+      field.dispose()
+    }
+  })
+
+  it('tracks shake duration and clears all motion on snap', () => {
+    const stone = makeMediumStone()
+    const field = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
+    try {
+      const baseTops = Float32Array.from(stone.tops)
+      field.snap(baseTops)
+
+      field.shake([0], 1, 0.5)
+      expect(field.busy).toBe(true)
+      expect(field.update(1.2)).toBe(true)
+      expect(field.update(1.5)).toBe(false)
+      expect(field.busy).toBe(false)
+
+      const nextTops = Float32Array.from(baseTops)
+      nextTops[0] += 2
+      field.wave(nextTops, 5, { x: 0, z: 0 })
+      expect(field.busy).toBe(true)
+
+      field.snap(baseTops)
+      expect(field.busy).toBe(false)
+      expect(field.update(6)).toBe(false)
+      expect(field.topAt(0)).toBe(baseTops[0])
     } finally {
       field.dispose()
     }
