@@ -397,7 +397,6 @@ type PlaqueSpan = [number, number]
 
 function plaqueCentreSpans(
   plan: Plan,
-  side: Door['side'],
   isNS: boolean,
   wallFixed: number,
   floorFixed: number,
@@ -522,7 +521,7 @@ export function plaqueLayout(plan: Plan, seed: number): PlaqueSpec | null {
   let bestU = 0
   if (overDoor) {
     const overCentreSpans = excludeDoorSpans(
-      plaqueCentreSpans(plan, side, isNS, wallFixed, floorFixed, half, halfW, overDoor),
+      plaqueCentreSpans(plan, isNS, wallFixed, floorFixed, half, halfW, overDoor),
       plan.doors,
       side,
       isNS,
@@ -538,7 +537,7 @@ export function plaqueLayout(plan: Plan, seed: number): PlaqueSpec | null {
 
   if (!placedOverDoor) {
     const centreSpans = excludeDoorSpans(
-      plaqueCentreSpans(plan, side, isNS, wallFixed, floorFixed, half, halfW),
+      plaqueCentreSpans(plan, isNS, wallFixed, floorFixed, half, halfW),
       plan.doors,
       side,
       isNS,
