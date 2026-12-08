@@ -46,8 +46,10 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
 
   const pieces = playerBoardPieces({ state, myIds, readOnly, tokens, looks })
 
-  const showSwitch = readOnly && mapView.enabled
-  const is3d = readOnly && mapView.view === '3d'
+  // The 2D/3D switch shows on every player map (phones included) once the
+  // device has the 3D flag; mapView.view is always '2d' without it.
+  const showSwitch = mapView.enabled
+  const is3d = mapView.view === '3d'
 
   const boardProps: BattleBoardProps = {
     squares: map.squares,

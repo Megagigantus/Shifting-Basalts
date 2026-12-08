@@ -827,6 +827,7 @@ export default function Map3D({
           <button
             type="button"
             aria-pressed={activeCamera === 'play'}
+            aria-label="Play view"
             onClick={() => selectCamera('play')}
             className={cx(
               'rounded-sm border-0 px-2 py-1 text-xs font-medium transition-colors',
@@ -835,11 +836,12 @@ export default function Map3D({
                 : 'bg-transparent text-stone-300 hover:bg-stone-800/80 hover:text-stone-100',
             )}
           >
-            Play view
+            Play<span className="hidden sm:inline"> view</span>
           </button>
           <button
             type="button"
             aria-pressed={activeCamera === 'top'}
+            aria-label="Top view"
             onClick={() => selectCamera('top')}
             className={cx(
               'rounded-sm border-0 px-2 py-1 text-xs font-medium transition-colors',
@@ -848,7 +850,7 @@ export default function Map3D({
                 : 'bg-transparent text-stone-300 hover:bg-stone-800/80 hover:text-stone-100',
             )}
           >
-            Top view
+            Top<span className="hidden sm:inline"> view</span>
           </button>
           <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-stone-700/80" />
           <button
@@ -859,7 +861,7 @@ export default function Map3D({
               setInspectTip(null)
               stageRef.current?.turnCamera(-1)
             }}
-            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
+            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1 sm:p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -871,7 +873,7 @@ export default function Map3D({
               setInspectTip(null)
               stageRef.current?.turnCamera(1)
             }}
-            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
+            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1 sm:p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
           >
             <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -883,7 +885,7 @@ export default function Map3D({
               setInspectTip(null)
               stageRef.current?.zoomCamera(CAMERA_CONFIG.buttonZoomStep)
             }}
-            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
+            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1 sm:p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
           >
             <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -895,7 +897,7 @@ export default function Map3D({
               setInspectTip(null)
               stageRef.current?.zoomCamera(1 / CAMERA_CONFIG.buttonZoomStep)
             }}
-            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
+            className="inline-flex items-center justify-center rounded-sm border-0 bg-transparent p-1 sm:p-1.5 text-stone-300 transition-colors hover:bg-stone-800/80 hover:text-stone-100"
           >
             <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
