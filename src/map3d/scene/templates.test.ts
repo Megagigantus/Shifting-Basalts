@@ -5,7 +5,17 @@ import type { SpellTemplate } from '../../rules/rooms'
 import { LINE_WIDTH_FEET } from '../../rules/templates'
 import type { Plan, Sq } from '../plan/layout'
 import { pointUnderRay } from './picking'
-import { drapeOutline, surfaceHeightAt, TEMPLATES, templateOutline, Templates } from './templates'
+import {
+  buildColumnFillGeometry,
+  columnTopAt,
+  type ColumnSurface,
+  drapeOutline,
+  FILL_LIFT_FACTOR,
+  surfaceHeightAt,
+  TEMPLATES,
+  templateOutline,
+  Templates,
+} from './templates'
 
 function makePlanGrid(n = 10, overrides?: Map<string, Partial<Sq>>): Plan {
   const sq: Sq[] = Array.from({ length: n * n }, (_, idx) => {
@@ -145,6 +155,20 @@ describe('drapeOutline', () => {
     for (const [, wy] of blockPts) expect(wy).toBeCloseTo(2.5 + lift, 6)
     for (const [, wy] of wallPts) expect(wy).toBeCloseTo(1 + lift, 6)
     for (const [, wy] of draped) expect(wy).toBeLessThanOrEqual(2.5 + lift + 1e-6)
+  })
+
+  it('uses custom heightAt callback when provided', () => {
+    const plan = makePlanGrid(10)
+    const outline = templateOutline({ id: 'c1', shape: 'cube', size: 10, x: 5, y: 5, angle: 0 }, 0.5, 32)
+    const lift = 0.04
+    const heightAt = (sx: number, sy: number) => sx * 0.5 + sy * 0.25
+    const draped = drapeOutline(outline, plan, 0.5, lift, heightAt)
+
+    expect(draped.length).toBeGreaterThan(4)
+    const half = plan.n * 0.5
+    for (const [wx, wy, wz] of draped) {
+      expect(wy).toBeCloseTo(heightAt(wx + half, wz + half) + lift, 6)
+    }
   })
 })
 
@@ -355,5 +379,161 @@ describe('pointUnderRay', () => {
 
     // Upward ray returns null.
     expect(pointUnderRay([0, 5, 0], [0, 1, 0], plan)).toBeNull()
+  })
+})
+
+function shrinkTowardCenter(poly: readonly [number, number][], cx: number, cz: number, inset: number): [number, number][] {
+  return poly.map(([px, pz]) => {
+    const dx = cx - px
+    const dz = cz - pz
+    const dist = Math.hypot(dx, dz)
+    if (dist <= 1e-12) return [px, pz]
+    const scale = Math.min(inset, dist) / dist
+    return [px + dx * scale, pz + dz * scale]
+  })
+}
+
+function pointInsideConvexPoly(px: number, pz: number, poly: readonly [number, number][], tol = 1e-6): boolean {
+  let area2 = 0
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    area2 += a[0] * b[1] - b[0] * a[1]
+  }
+  const winding = area2 >= 0 ? 1 : -1
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    const ex = b[0] - a[0]
+    const ez = b[1] - a[1]
+    const len = Math.hypot(ex, ez)
+    if (len < 1e-12) continue
+    const nx = (-ez * winding) / len
+    const nz = (ex * winding) / len
+    if ((px - a[0]) * nx + (pz - a[1]) * nz < -tol) return false
+  }
+  return true
+}
+
+describe('columnTopAt', () => {
+  it('returns the top of the nearest valid cell including near shared edges and ignores sx < 0', () => {
+    const surface: ColumnSurface = {
+      cells: [
+        { x: -1, z: -1, sx: 0, poly: [[-2, -2], [0, -2], [0, 0], [-2, 0]] },
+        { x: 1, z: -1, sx: 1, poly: [[0, -2], [2, -2], [2, 0], [0, 0]] },
+        { x: -1, z: 1, sx: 0, poly: [[-2, 0], [0, 0], [0, 2], [-2, 2]] },
+        { x: 1, z: 1, sx: 1, poly: [[0, 0], [2, 0], [2, 2], [0, 2]] },
+        { x: 0, z: 0, sx: -1, poly: [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] },
+      ],
+      tops: [0.5, 2.0, -1.0, 3.5, 99],
+    }
+
+    expect(columnTopAt(surface, -1, -1)).toBeCloseTo(0.5, 6)
+    expect(columnTopAt(surface, 1, -1)).toBeCloseTo(2.0, 6)
+    expect(columnTopAt(surface, -1, 1)).toBeCloseTo(-1.0, 6)
+    expect(columnTopAt(surface, 1, 1)).toBeCloseTo(3.5, 6)
+
+    // Near shared vertical edge x = 0 between (-1, -1) and (1, -1)
+    expect(columnTopAt(surface, -0.02, -1)).toBeCloseTo(0.5, 6)
+    expect(columnTopAt(surface, 0.02, -1)).toBeCloseTo(2.0, 6)
+
+    // Near shared horizontal edge z = 0 between (1, -1) and (1, 1)
+    expect(columnTopAt(surface, 1, -0.02)).toBeCloseTo(2.0, 6)
+    expect(columnTopAt(surface, 1, 0.02)).toBeCloseTo(3.5, 6)
+
+    // Empty and outside-only surfaces return 0
+    expect(columnTopAt({ cells: [], tops: [] }, 0, 0)).toBe(0)
+    expect(
+      columnTopAt({ cells: [{ x: 0, z: 0, sx: -1, poly: [] }], tops: [4] }, 0, 0),
+    ).toBe(0)
+  })
+})
+
+describe('buildColumnFillGeometry', () => {
+  it('places vertices at exact cell tops + lift inside both outline and inset cell polygons, ignoring outside cells', () => {
+    const n = 10
+    const radius = 2
+    const outline = templateOutline({ id: 'c', shape: 'circle', size: radius * 5, x: 5, y: 5, angle: 0 }, 1, 48)
+    const poly0: [number, number][] = [[-2, -1.5], [0, -1.5], [0, 1.5], [-2, 1.5]]
+    const poly1: [number, number][] = [[0, -1.5], [2, -1.5], [2, 1.5], [0, 1.5]]
+    const outsidePoly: [number, number][] = [[3.5, 3.5], [4.5, 3.5], [4.5, 4.5], [3.5, 4.5]]
+    const ignoredPoly: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+
+    const surface: ColumnSurface = {
+      cells: [
+        { x: -1, z: 0, sx: 4, poly: poly0 },
+        { x: 1, z: 0, sx: 5, poly: poly1 },
+        { x: 4, z: 4, sx: 9, poly: outsidePoly },
+        { x: 0, z: 0, sx: -1, poly: ignoredPoly },
+      ],
+      tops: [0, 2, 5, 9],
+    }
+
+    const lift = 0.05
+    const inset = 0.03
+    const geom = buildColumnFillGeometry(outline, n, surface, lift, inset)
+    expect(geom).not.toBeNull()
+
+    const expectedY0 = 0 + lift * FILL_LIFT_FACTOR
+    const expectedY1 = 2 + lift * FILL_LIFT_FACTOR
+    const inset0 = shrinkTowardCenter(poly0, -1, 0, inset)
+    const inset1 = shrinkTowardCenter(poly1, 1, 0, inset)
+
+    const pos = geom!.getAttribute('position')
+    expect(pos.count).toBeGreaterThan(0)
+    let saw0 = false
+    let saw1 = false
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i)
+      const wy = pos.getY(i)
+      const wz = pos.getZ(i)
+      expect(Math.hypot(wx, wz)).toBeLessThanOrEqual(radius + 1e-6)
+      if (Math.abs(wy - expectedY0) < 1e-6) {
+        saw0 = true
+        expect(pointInsideConvexPoly(wx, wz, inset0, 1e-6)).toBe(true)
+      } else if (Math.abs(wy - expectedY1) < 1e-6) {
+        saw1 = true
+        expect(pointInsideConvexPoly(wx, wz, inset1, 1e-6)).toBe(true)
+      } else {
+        throw new Error(`Unexpected fill vertex height y=${wy}`)
+      }
+    }
+    expect(saw0).toBe(true)
+    expect(saw1).toBe(true)
+    geom!.dispose()
+
+    const outsideOnly: ColumnSurface = {
+      cells: [{ x: 4, z: 4, sx: 9, poly: outsidePoly }],
+      tops: [5],
+    }
+    expect(buildColumnFillGeometry(outline, n, outsideOnly, lift, inset)).toBeNull()
+  })
+})
+
+describe('Templates with ColumnSurface', () => {
+  it('rebuilds when surface identity changes and skips rebuilding when the same surface is passed', () => {
+    const plan = makePlanGrid(10)
+    const templates = new Templates()
+    const tpl: SpellTemplate = { id: 'tpl-surf', shape: 'circle', size: 15, x: 5, y: 5, angle: 0 }
+    const cells: ColumnSurface['cells'] = [
+      { x: -0.5, z: 0, sx: 4, poly: [[-1.5, -1.5], [0, -1.5], [0, 1.5], [-1.5, 1.5]] },
+      { x: 0.5, z: 0, sx: 5, poly: [[0, -1.5], [1.5, -1.5], [1.5, 1.5], [0, 1.5]] },
+    ]
+    const surfaceA: ColumnSurface = { cells, tops: [0, 1.5] }
+    const surfaceB: ColumnSurface = { cells, tops: [0, 2.5] }
+
+    templates.setTemplates([tpl], 10, plan, false, surfaceA)
+    const initialGroup = templates.group.getObjectByName('template:tpl-surf')
+    expect(initialGroup).toBeDefined()
+
+    // Same surface identity does not rebuild.
+    templates.setTemplates([{ ...tpl }], 10, plan, false, surfaceA)
+    expect(templates.group.getObjectByName('template:tpl-surf')).toBe(initialGroup)
+
+    // New surface identity triggers a rebuild.
+    templates.setTemplates([{ ...tpl }], 10, plan, false, surfaceB)
+    expect(templates.group.getObjectByName('template:tpl-surf')).not.toBe(initialGroup)
+
+    templates.dispose()
   })
 })

@@ -9,15 +9,21 @@ import type { Plan, Sq } from '../plan/layout'
 import { makePlan } from '../plan/layout'
 import { reviewLook } from '../review/room'
 import {
+  TEMPLATE_FILL_RENDER_ORDER,
+  TEMPLATE_STROKE_RENDER_ORDER,
+} from './templates'
+import {
   drawBloodiedBadge,
   drawDownBadge,
   drawOutlinePortrait,
   drawPortraitDisc,
+  GHOST_RENDER_ORDER,
   outlinePathToCanvas,
   parseHonorClass,
   type RgbColor,
   TOKEN_FAMILY_EFFECTS,
   TOKEN_KINDS,
+  TOKEN_RENDER_ORDER,
   tokenSpecs,
   Tokens,
 } from './tokens'
@@ -624,7 +630,7 @@ describe('Tokens family effects', () => {
     )!
     expect(solidBase.castShadow).toBe(true)
     expect((solidBase.material as THREE.MeshStandardMaterial).depthWrite).toBe(true)
-    expect(solidBase.renderOrder).toBe(0)
+    expect(solidBase.renderOrder).toBe(TOKEN_RENDER_ORDER)
     expect(solidGroup.children.some((c) => c.name === 'ghost-ring')).toBe(false)
 
     ghostGroup.traverse((o) => {
@@ -756,7 +762,44 @@ describe('Tokens family effects', () => {
       (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry,
     )!
     expect(base.castShadow).toBe(true)
-    expect(base.renderOrder).toBe(0)
+    expect(base.renderOrder).toBe(TOKEN_RENDER_ORDER)
+
+    tokens.dispose()
+  })
+
+  it('draws visible and ghost tokens after template fill and stroke render orders', () => {
+    expect(TOKEN_RENDER_ORDER).toBeGreaterThan(TEMPLATE_FILL_RENDER_ORDER)
+    expect(TOKEN_RENDER_ORDER).toBeGreaterThan(TEMPLATE_STROKE_RENDER_ORDER)
+    expect(GHOST_RENDER_ORDER).toBeGreaterThan(TEMPLATE_FILL_RENDER_ORDER)
+    expect(GHOST_RENDER_ORDER).toBeGreaterThan(TEMPLATE_STROKE_RENDER_ORDER)
+    expect(GHOST_RENDER_ORDER).toBeGreaterThan(TOKEN_RENDER_ORDER)
+
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    const specs = tokenSpecs(
+      [
+        makePiece({ key: 'enemy:ghost', kind: 'enemy', x: 1, y: 1, hidden: true, hpPct: 0.5, state: 'bloodied' }),
+        makePiece({ key: 'enemy:solid', kind: 'enemy', x: 2, y: 2, hidden: false, hpPct: 0.8, state: 'bloodied' }),
+      ],
+      plan,
+      { dm: true },
+    )
+    tokens.setSpecs(specs, 0)
+
+    const ghostGroup = tokens.group.children[0]
+    const solidGroup = tokens.group.children[1]
+    ghostGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        expect(o.renderOrder).toBeGreaterThan(TEMPLATE_STROKE_RENDER_ORDER)
+        expect(o.renderOrder).toBeGreaterThan(TEMPLATE_FILL_RENDER_ORDER)
+      }
+    })
+    solidGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        expect(o.renderOrder).toBeGreaterThan(TEMPLATE_STROKE_RENDER_ORDER)
+        expect(o.renderOrder).toBeGreaterThan(TEMPLATE_FILL_RENDER_ORDER)
+      }
+    })
 
     tokens.dispose()
   })

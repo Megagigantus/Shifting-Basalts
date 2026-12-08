@@ -193,7 +193,8 @@ const TRANSPARENT_ALPHA_TEST = 0.02
 const BLOODIED_TINT_MIX = 0.35
 const OUTLINE_TINT_MIX = 0.45
 const OUTLINE_HIGHLIGHT_MIX = 0.65
-const GHOST_RENDER_ORDER = 10
+export const TOKEN_RENDER_ORDER = 12
+export const GHOST_RENDER_ORDER = 13
 const GHOST_DASH_COUNT = 12
 const GHOST_DASH_FILL = 0.55
 const GHOST_RING_LIFT = 0.002
@@ -1241,7 +1242,7 @@ export class Tokens {
     entry.card = card
     entry.group.add(card)
 
-    const renderOrder = spec.hidden ? GHOST_RENDER_ORDER : 0
+    const renderOrder = spec.hidden ? GHOST_RENDER_ORDER : TOKEN_RENDER_ORDER
 
     let haloMat: THREE.MeshBasicMaterial | null = null
     if (fam && TOKENS.haloOpacity > 0) {
@@ -1364,7 +1365,7 @@ export class Tokens {
     const inner = spec.baseRadius + TOKENS.hpRingGap * scaleFactor
     const outer = inner + TOKENS.hpRingWidth * scaleFactor
     const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
-    const renderOrder = spec.hidden ? GHOST_RENDER_ORDER : 0
+    const renderOrder = spec.hidden ? GHOST_RENDER_ORDER : TOKEN_RENDER_ORDER
 
     const trackMat = new THREE.MeshBasicMaterial({
       color: srgbColor(TOKENS.hpTrack),

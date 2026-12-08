@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import map3dData from '../../data/map-3d.json'
 import type { SpellTemplate } from '../../rules/rooms'
 import { LINE_WIDTH_FEET } from '../../rules/templates'
+import type { Cell } from '../plan/lattice'
 import type { Plan } from '../plan/layout'
 
 export type RgbColor = [number, number, number]
@@ -12,6 +13,7 @@ export interface TemplatesConfig {
   lift: number
   sampleStep: number
   fillCell: number
+  fillInset: number
   circleSegments: number
   strokeColor: RgbColor
   strokeOpacity: number
@@ -22,11 +24,17 @@ export interface TemplatesConfig {
   handleColor: RgbColor
 }
 
+/** Voronoi column top surface in world coordinates (`cells` + matching `tops` array). */
+export interface ColumnSurface {
+  cells: readonly Pick<Cell, 'x' | 'z' | 'poly' | 'sx'>[]
+  tops: ArrayLike<number>
+}
+
 export const TEMPLATES = map3dData.templates as unknown as TemplatesConfig
 
 const LINE_WIDTH_SQUARES = LINE_WIDTH_FEET / 5
 const DEFAULT_FILL_CELL = 0.25
-const FILL_LIFT_FACTOR = 0.6
+export const FILL_LIFT_FACTOR = 0.6
 const HANDLE_LIFT_EXTRA = 0.005
 const HANDLE_SEGMENTS = 24
 const HANDLE_DISC_SCALE = 0.72
@@ -34,12 +42,13 @@ const HANDLE_DISC_OPACITY = 0.45
 const HANDLE_RING_OPACITY = 0.95
 const HANDLE_SELECT_INNER = 1.15
 const HANDLE_SELECT_OUTER = 1.38
-const TEMPLATE_FILL_RENDER_ORDER = 9
-const TEMPLATE_STROKE_RENDER_ORDER = 10
-const TEMPLATE_HANDLE_RENDER_ORDER = 11
+export const TEMPLATE_FILL_RENDER_ORDER = 9
+export const TEMPLATE_STROKE_RENDER_ORDER = 10
+export const TEMPLATE_HANDLE_RENDER_ORDER = 11
 const MAX_MITER_SCALE = 2.5
 const MIN_MITER_DOT = 0.35
 const MAX_FILL_CELLS_PER_AXIS = 200
+const MAX_BUCKET_GRID_CELLS = 65536
 
 function srgbColor(rgb: RgbColor): THREE.Color {
   return new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace)
@@ -118,22 +127,164 @@ export function surfaceHeightAt(plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>, sx: 
   return cell.kind === 'block' ? Math.max(cell.h, cell.top) : cell.h
 }
 
+interface SurfaceBucketGrid {
+  minBx: number
+  maxBx: number
+  minBz: number
+  maxBz: number
+  strideX: number
+  buckets: (number[] | undefined)[] | null
+  validIndices: number[]
+}
+
+const surfaceBuckets = new WeakMap<ColumnSurface, SurfaceBucketGrid>()
+
+function getSurfaceBucketGrid(surface: ColumnSurface): SurfaceBucketGrid {
+  const cached = surfaceBuckets.get(surface)
+  if (cached) return cached
+
+  let minBx = Infinity
+  let maxBx = -Infinity
+  let minBz = Infinity
+  let maxBz = -Infinity
+  const validIndices: number[] = []
+
+  for (let i = 0; i < surface.cells.length; i++) {
+    const cell = surface.cells[i]
+    if (cell.sx < 0 || !Number.isFinite(cell.x) || !Number.isFinite(cell.z)) continue
+    validIndices.push(i)
+    const bx = Math.floor(cell.x)
+    const bz = Math.floor(cell.z)
+    if (bx < minBx) minBx = bx
+    if (bx > maxBx) maxBx = bx
+    if (bz < minBz) minBz = bz
+    if (bz > maxBz) maxBz = bz
+  }
+
+  let strideX = 0
+  let buckets: (number[] | undefined)[] | null = null
+  if (validIndices.length > 0) {
+    strideX = maxBx - minBx + 1
+    const strideZ = maxBz - minBz + 1
+    if (strideX * strideZ <= MAX_BUCKET_GRID_CELLS) {
+      buckets = new Array<number[] | undefined>(strideX * strideZ)
+      for (const idx of validIndices) {
+        const cell = surface.cells[idx]
+        const bx = Math.floor(cell.x) - minBx
+        const bz = Math.floor(cell.z) - minBz
+        const bIdx = bz * strideX + bx
+        let list = buckets[bIdx]
+        if (!list) {
+          list = []
+          buckets[bIdx] = list
+        }
+        list.push(idx)
+      }
+    }
+  }
+
+  const grid: SurfaceBucketGrid = { minBx, maxBx, minBz, maxBz, strideX, buckets, validIndices }
+  surfaceBuckets.set(surface, grid)
+  return grid
+}
+
+/**
+ * Top height of the column (`sx >= 0`) whose centre is nearest to world `(wx, wz)`,
+ * using a cached 1 × 1 world bucket grid per surface. Returns 0 when there are no valid cells.
+ */
+export function columnTopAt(surface: ColumnSurface, wx: number, wz: number): number {
+  if (!Number.isFinite(wx) || !Number.isFinite(wz)) return 0
+  const grid = getSurfaceBucketGrid(surface)
+  if (grid.validIndices.length === 0) return 0
+
+  let bestIdx = -1
+  let bestDist2 = Infinity
+
+  const checkCell = (idx: number) => {
+    const c = surface.cells[idx]
+    const dx = c.x - wx
+    const dz = c.z - wz
+    const d2 = dx * dx + dz * dz
+    if (d2 < bestDist2) {
+      bestDist2 = d2
+      bestIdx = idx
+    }
+  }
+
+  const qx = Math.floor(wx)
+  const qz = Math.floor(wz)
+  const { minBx, maxBx, minBz, maxBz, strideX, buckets } = grid
+
+  if (!buckets || qx < minBx - 2 || qx > maxBx + 2 || qz < minBz - 2 || qz > maxBz + 2) {
+    for (const idx of grid.validIndices) checkCell(idx)
+    const top = bestIdx >= 0 ? surface.tops[bestIdx] : 0
+    return Number.isFinite(top) ? top : 0
+  }
+
+  const maxSpan = Math.max(
+    Math.abs(qx - minBx),
+    Math.abs(maxBx - qx),
+    Math.abs(qz - minBz),
+    Math.abs(maxBz - qz),
+    1,
+  )
+
+  for (let radius = 1; radius <= maxSpan; radius++) {
+    const x0 = Math.max(minBx, qx - radius)
+    const x1 = Math.min(maxBx, qx + radius)
+    const z0 = Math.max(minBz, qz - radius)
+    const z1 = Math.min(maxBz, qz + radius)
+
+    for (let gz = z0; gz <= z1; gz++) {
+      const rowOffset = (gz - minBz) * strideX
+      for (let gx = x0; gx <= x1; gx++) {
+        if (radius > 1 && gx > qx - radius && gx < qx + radius && gz > qz - radius && gz < qz + radius) {
+          continue
+        }
+        const list = buckets[rowOffset + (gx - minBx)]
+        if (!list) continue
+        for (let k = 0; k < list.length; k++) {
+          checkCell(list[k])
+        }
+      }
+    }
+
+    if (bestIdx >= 0) {
+      const minOutDist = Math.min(
+        wx - (qx - radius),
+        qx + radius + 1 - wx,
+        wz - (qz - radius),
+        qz + radius + 1 - wz,
+      )
+      if (bestDist2 <= minOutDist * minOutDist) break
+    }
+    if (qx - radius <= minBx && qx + radius >= maxBx && qz - radius <= minBz && qz + radius >= maxBz) {
+      break
+    }
+  }
+
+  const top = bestIdx >= 0 ? surface.tops[bestIdx] : 0
+  return Number.isFinite(top) ? top : 0
+}
+
 /**
  * Resample a square-coordinate outline every `sampleStep` squares and drape each point
- * onto world coordinates `[wx, wy, wz]` at the standing height of the square under it plus `lift`.
+ * onto world coordinates `[wx, wy, wz]` at the standing height under it plus `lift`.
  */
 export function drapeOutline(
   points: readonly [number, number][],
   plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
   sampleStep: number,
   lift = TEMPLATES.lift,
+  heightAt?: (sx: number, sy: number) => number,
 ): [number, number, number][] {
   if (points.length === 0) return []
   const half = plan.n * 0.5
   const step = Math.max(1e-4, sampleStep)
+  const sampleY = heightAt ?? ((sx: number, sy: number) => surfaceHeightAt(plan, sx, sy))
   const toWorld = (sx: number, sy: number): [number, number, number] => [
     sx - half,
-    surfaceHeightAt(plan, sx, sy) + lift,
+    sampleY(sx, sy) + lift,
     sy - half,
   ]
 
@@ -280,14 +431,17 @@ function clipPolygonToHalfPlane(poly: readonly [number, number][], edge: ClipEdg
   return out
 }
 
-function buildFillGeometry(
-  outline: readonly [number, number][],
-  plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
-  lift: number,
-  fillCell = TEMPLATES.fillCell,
-): THREE.BufferGeometry | null {
-  if (outline.length < 3 || plan.n <= 0) return null
-  const poly = [...outline]
+interface PreparedOutline {
+  edges: ClipEdge[]
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+}
+
+function prepareOutlineClip(outline: readonly [number, number][], offset = 0): PreparedOutline | null {
+  if (outline.length < 3) return null
+  const poly: [number, number][] = outline.map(([x, y]) => [x - offset, y - offset])
   if (poly.length > 1) {
     const first = poly[0]
     const last = poly[poly.length - 1]
@@ -330,7 +484,107 @@ function buildFillGeometry(
     })
   }
   if (edges.length < 3) return null
+  return { edges, minX, maxX, minY, maxY }
+}
 
+function clipPolyToEdges(poly: readonly [number, number][], edges: readonly ClipEdge[]): [number, number][] | null {
+  let clipped: [number, number][] = poly as [number, number][]
+  for (const edge of edges) {
+    clipped = clipPolygonToHalfPlane(clipped, edge)
+    if (clipped.length < 3) return null
+  }
+  let clipArea2 = 0
+  for (let i = 0; i < clipped.length; i++) {
+    const a = clipped[i]
+    const b = clipped[(i + 1) % clipped.length]
+    clipArea2 += a[0] * b[1] - b[0] * a[1]
+  }
+  if (Math.abs(clipArea2) < 1e-10) return null
+  return clipped
+}
+
+/**
+ * Build flat spell-template fill geometry on each column's own top polygon (`sx >= 0`),
+ * shrunk toward its centre by `inset` and clipped to the convex template outline.
+ */
+export function buildColumnFillGeometry(
+  outline: readonly [number, number][],
+  n: number,
+  surface: ColumnSurface,
+  lift = TEMPLATES.lift,
+  inset = TEMPLATES.fillInset,
+): THREE.BufferGeometry | null {
+  if (n <= 0 || surface.cells.length === 0) return null
+  const prepared = prepareOutlineClip(outline, n * 0.5)
+  if (!prepared) return null
+
+  const { edges, minX, maxX, minY: minZ, maxY: maxZ } = prepared
+  const safeInset = Number.isFinite(inset) && inset > 0 ? inset : 0
+  const fillLift = lift * FILL_LIFT_FACTOR
+  const verts: number[] = []
+  const indices: number[] = []
+
+  for (let i = 0; i < surface.cells.length; i++) {
+    const cell = surface.cells[i]
+    if (cell.sx < 0 || cell.poly.length < 3) continue
+
+    let cMinX = Infinity
+    let cMaxX = -Infinity
+    let cMinZ = Infinity
+    let cMaxZ = -Infinity
+    for (let p = 0; p < cell.poly.length; p++) {
+      const [px, pz] = cell.poly[p]
+      if (px < cMinX) cMinX = px
+      if (px > cMaxX) cMaxX = px
+      if (pz < cMinZ) cMinZ = pz
+      if (pz > cMaxZ) cMaxZ = pz
+    }
+    if (cMaxX < minX || cMinX > maxX || cMaxZ < minZ || cMinZ > maxZ) continue
+
+    const insetPoly: [number, number][] = safeInset > 0
+      ? cell.poly.map(([px, pz]) => {
+          const dx = cell.x - px
+          const dz = cell.z - pz
+          const dist = Math.hypot(dx, dz)
+          if (dist <= 1e-12) return [px, pz]
+          const scale = Math.min(safeInset, dist) / dist
+          return [px + dx * scale, pz + dz * scale]
+        })
+      : cell.poly.map(([px, pz]) => [px, pz])
+
+    const clipped = clipPolyToEdges(insetPoly, edges)
+    if (!clipped) continue
+
+    const top = surface.tops[i]
+    const wy = (Number.isFinite(top) ? top : 0) + fillLift
+    const base = verts.length / 3
+    for (const p of clipped) {
+      verts.push(p[0], wy, p[1])
+    }
+    for (let k = 1; k < clipped.length - 1; k++) {
+      indices.push(base, base + k, base + k + 1)
+    }
+  }
+
+  if (indices.length === 0) return null
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+  geom.setIndex(indices)
+  geom.computeVertexNormals()
+  return geom
+}
+
+function buildFillGeometry(
+  outline: readonly [number, number][],
+  plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
+  lift: number,
+  fillCell = TEMPLATES.fillCell,
+): THREE.BufferGeometry | null {
+  if (plan.n <= 0) return null
+  const prepared = prepareOutlineClip(outline)
+  if (!prepared) return null
+
+  const { edges, minX, maxX, minY, maxY } = prepared
   const spanX = maxX - minX
   const spanY = maxY - minY
   const cellSize = Number.isFinite(fillCell) && fillCell > 0 ? fillCell : DEFAULT_FILL_CELL
@@ -353,29 +607,23 @@ function buildFillGeometry(
     for (let c = 0; c < cols; c++) {
       const cx0 = startX + c * stepX
       const cx1 = cx0 + stepX
-      let clipped: [number, number][] = [
-        [cx0, cy0],
-        [cx1, cy0],
-        [cx1, cy1],
-        [cx0, cy1],
-      ]
-      for (const edge of edges) {
-        clipped = clipPolygonToHalfPlane(clipped, edge)
-        if (clipped.length < 3) break
-      }
-      if (clipped.length < 3) continue
+      const clipped = clipPolyToEdges(
+        [
+          [cx0, cy0],
+          [cx1, cy0],
+          [cx1, cy1],
+          [cx0, cy1],
+        ],
+        edges,
+      )
+      if (!clipped) continue
 
-      let clipArea2 = 0
       let sumX = 0
       let sumY = 0
       for (let i = 0; i < clipped.length; i++) {
-        const a = clipped[i]
-        const b = clipped[(i + 1) % clipped.length]
-        clipArea2 += a[0] * b[1] - b[0] * a[1]
-        sumX += a[0]
-        sumY += a[1]
+        sumX += clipped[i][0]
+        sumY += clipped[i][1]
       }
-      if (Math.abs(clipArea2) < 1e-10) continue
 
       const centerX = sumX / clipped.length
       const centerY = sumY / clipped.length
@@ -424,6 +672,7 @@ interface TemplateEntry {
   template: SpellTemplate
   n: number
   plan: Plan
+  surface: ColumnSurface | undefined
   group: THREE.Group
   geometries: THREE.BufferGeometry[]
   handleGroup: THREE.Group | null
@@ -504,7 +753,13 @@ export class Templates {
   }
 
   /** Sync active templates on the stage, updating by id without rebuilding unchanged ones. */
-  setTemplates(list: readonly SpellTemplate[], n: number, plan: Plan, editable = false): void {
+  setTemplates(
+    list: readonly SpellTemplate[],
+    n: number,
+    plan: Plan,
+    editable = false,
+    surface?: ColumnSurface,
+  ): void {
     if (this.disposed) return
     this.editable = editable
 
@@ -512,14 +767,20 @@ export class Templates {
     for (const t of list) {
       nextIds.add(t.id)
       const existing = this.entries.get(t.id)
-      if (existing && existing.n === n && existing.plan === plan && sameTemplate(existing.template, t)) {
+      if (
+        existing &&
+        existing.n === n &&
+        existing.plan === plan &&
+        existing.surface === surface &&
+        sameTemplate(existing.template, t)
+      ) {
         this.syncHandle(existing, editable)
         continue
       }
       if (existing) {
         this.removeEntry(t.id, existing)
       }
-      const entry = this.buildEntry(t, n, plan, editable)
+      const entry = this.buildEntry(t, n, plan, editable, surface)
       this.entries.set(t.id, entry)
       this.group.add(entry.group)
     }
@@ -578,14 +839,22 @@ export class Templates {
     this.handleSelectMat.dispose()
   }
 
-  private buildEntry(t: SpellTemplate, n: number, plan: Plan, editable: boolean): TemplateEntry {
+  private buildEntry(
+    t: SpellTemplate,
+    n: number,
+    plan: Plan,
+    editable: boolean,
+    surface?: ColumnSurface,
+  ): TemplateEntry {
     const entryGroup = new THREE.Group()
     entryGroup.name = `template:${t.id}`
     const geometries: THREE.BufferGeometry[] = []
 
     const outline = templateOutline(t, LINE_WIDTH_SQUARES, TEMPLATES.circleSegments)
     if (outline.length >= 3) {
-      const fillGeom = buildFillGeometry(outline, plan, TEMPLATES.lift, TEMPLATES.fillCell)
+      const fillGeom = surface
+        ? buildColumnFillGeometry(outline, n, surface, TEMPLATES.lift, TEMPLATES.fillInset)
+        : buildFillGeometry(outline, plan, TEMPLATES.lift, TEMPLATES.fillCell)
       if (fillGeom) {
         geometries.push(fillGeom)
         const fillMesh = new THREE.Mesh(fillGeom, this.fillMat)
@@ -594,7 +863,11 @@ export class Templates {
         entryGroup.add(fillMesh)
       }
 
-      const draped = drapeOutline(outline, plan, TEMPLATES.sampleStep, TEMPLATES.lift)
+      const half = n * 0.5
+      const heightAt = surface
+        ? (sx: number, sy: number) => columnTopAt(surface, sx - half, sy - half)
+        : undefined
+      const draped = drapeOutline(outline, plan, TEMPLATES.sampleStep, TEMPLATES.lift, heightAt)
       const ribbonGeom = buildRibbonGeometry(draped, TEMPLATES.ribbonWidth)
       if (ribbonGeom) {
         geometries.push(ribbonGeom)
@@ -609,6 +882,7 @@ export class Templates {
       template: { ...t },
       n,
       plan,
+      surface,
       group: entryGroup,
       geometries,
       handleGroup: null,
@@ -636,7 +910,12 @@ export class Templates {
       const half = n * 0.5
       const handleGroup = new THREE.Group()
       handleGroup.name = `template-handle:${template.id}`
-      const hy = surfaceHeightAt(plan, template.x, template.y) + TEMPLATES.lift + HANDLE_LIFT_EXTRA
+      const hy =
+        (entry.surface
+          ? columnTopAt(entry.surface, template.x - half, template.y - half)
+          : surfaceHeightAt(plan, template.x, template.y)) +
+        TEMPLATES.lift +
+        HANDLE_LIFT_EXTRA
       handleGroup.position.set(template.x - half, hy, template.y - half)
 
       const disc = new THREE.Mesh(this.handleDiscGeom, this.handleDiscMat)

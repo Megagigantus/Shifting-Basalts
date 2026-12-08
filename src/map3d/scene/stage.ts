@@ -37,7 +37,7 @@ import { RuneBands } from './runeBands'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
 import { recipeFor, shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
 import { standeeLayout, Standees } from './standees'
-import { surfaceHeightAt, TEMPLATES, Templates } from './templates'
+import { surfaceHeightAt, TEMPLATES, Templates, type ColumnSurface } from './templates'
 import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
 import {
   gateShearTrench,
@@ -484,6 +484,7 @@ export class Stage {
   private trickFxAnimating = false
   private trickFxSeedCounter = 0
   private templates: Templates | null = null
+  private readonly templateSurfaces = new WeakMap<Stone, ColumnSurface>()
   private templateList: SpellTemplate[] = []
   private templatesEditable = false
   private selectedTemplateId: string | null = null
@@ -1793,7 +1794,12 @@ export class Stage {
       this.templates = new Templates()
       this.scene.add(this.templates.group)
     }
-    this.templates.setTemplates(this.templateList, this.stone.plan.n, this.stone.plan, this.templatesEditable)
+    let surface = this.templateSurfaces.get(this.stone)
+    if (!surface) {
+      surface = { cells: this.stone.cells, tops: this.stone.tops }
+      this.templateSurfaces.set(this.stone, surface)
+    }
+    this.templates.setTemplates(this.templateList, this.stone.plan.n, this.stone.plan, this.templatesEditable, surface)
     this.templates.setSelected(this.templatesEditable ? this.selectedTemplateId : null)
   }
 
