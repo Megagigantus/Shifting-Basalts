@@ -16,6 +16,8 @@ export interface Map3DReviewHook {
   shots: string[]
   setRoom(opts: ReviewRoomOpts): ReviewRoomSummary
   look(): RoomLook | null
+  /** Apply an edited look; animate plays the shift wave as if the same room changed. */
+  applyLook(look: RoomLook, animate?: boolean): void
   setCamera(modeOrPose: CameraMode | StagePose): void
   getCameraPose(): StagePose
   setQuality(level: QualityLevel): void
@@ -65,6 +67,11 @@ const hook: Map3DReviewHook = {
 
   look() {
     return currentLook
+  },
+
+  applyLook(look, animate = false) {
+    currentLook = look
+    stage.setRoom(look, animate ? { animate: true } : undefined)
   },
 
   setCamera(modeOrPose) {

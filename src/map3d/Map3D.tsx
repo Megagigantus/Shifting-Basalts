@@ -650,8 +650,14 @@ export default function Map3D({
     }
 
     if (appliedLookRef.current !== stableLook) {
+      const prevLook = appliedLookRef.current
       appliedLookRef.current = stableLook
-      stage.setRoom(stableLook)
+      const sameRoom =
+        prevLook !== null &&
+        prevLook.seed === stableLook.seed &&
+        prevLook.squares === stableLook.squares &&
+        prevLook.floor === stableLook.floor
+      stage.setRoom(stableLook, sameRoom ? { animate: true } : undefined)
     }
 
     if (!initialCamera && appliedCameraRef.current !== activeCamera) {

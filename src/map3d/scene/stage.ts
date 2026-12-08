@@ -16,6 +16,7 @@ import type { Plan } from '../plan/layout'
 import { CAMERA_CONFIG, cameraPose, clampPan, clampZoom, normalizeTurn, type CameraMode } from './cameraRig'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
+import { Dust, DUST_CONFIG } from './dust'
 import { ColumnField, stairDownDir } from './field'
 import { falseWallLayout } from './falseWall'
 import { flavorLighting } from './flavorLook'
@@ -30,6 +31,7 @@ import {
   type DragPreviewSpec,
 } from './picking'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
+import { changedCells, changedSquares, keepChangedOnly, nearestCellIndex, remapTops, waveOrigin } from './remap'
 import { RuneBands } from './runeBands'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
 import { standeeLayout, Standees } from './standees'
@@ -205,6 +207,22 @@ export interface StagePose {
 }
 
 const CAMERA_EASE_MS = 650
+
+const CAMERA_SHAKE = map3dData.motion.cameraShake as unknown as {
+  amplitude: number
+  seconds: number
+}
+
+const EMPTY_OFFSETS: ReadonlyMap<string, number> = new Map()
+
+interface CameraShake {
+  startSec: number
+  durationSec: number
+  amplitude: number
+  phaseX: number
+  phaseY: number
+  phaseZ: number
+}
 
 interface CameraPose {
   pos: THREE.Vector3
@@ -382,6 +400,10 @@ export class Stage {
   private stairFillPos: { target: [number, number, number]; from: [number, number] } | null = null
   private isBoss = false
   private field: ColumnField | null = null
+  private fieldAnimating = false
+  private readonly dust: Dust
+  private dustAnimating = false
+  private cameraShake: CameraShake | null = null
   private doorways: Doorways | null = null
   private runeBands: RuneBands | null = null
   private darkness: DarknessVolumes | null = null
@@ -395,6 +417,8 @@ export class Stage {
   private tokens: Tokens | null = null
   private tokenPieces: BoardPiece[] = []
   private tokenSpecsList: TokenSpec[] = []
+  private readonly tokenCellIndex = new Map<string, number>()
+  private readonly tokenGroundOffsets = new Map<string, number>()
   private tokenDm = false
   private tokensAnimating = false
   private templates: Templates | null = null
@@ -491,6 +515,8 @@ export class Stage {
 
     this.plainNormalMaterial = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
     this.scene.add(this.picking.group)
+    this.dust = new Dust()
+    this.scene.add(this.dust.points)
 
     const islandColor = new THREE.Color().setRGB(
       ATMOSPHERE.islandColor[0],
@@ -549,6 +575,7 @@ export class Stage {
       this.renderer.setSize(this.width, this.height, false)
       this.renderer.getDrawingBufferSize(this.drawingSize)
       this.shafts?.setPixelScale(this.drawingSize.y * 0.5)
+      this.dust.setPixelScale(this.drawingSize.y * 0.5)
     }
 
     this.renderer.shadowMap.enabled = tier.shadows
@@ -565,26 +592,90 @@ export class Stage {
 
     if (this.stone) {
       this.rebuildField(this.stone, tier.detail)
+      this.fieldAnimating = false
+      this.tokens?.setGroundOffsets(EMPTY_OFFSETS)
     }
 
     this.requestRender()
   }
 
-  /** Build and display a room's static stone field from its public RoomLook. */
-  setRoom(look: RoomLook): void {
+  /** Build and display a room's stone field from its public RoomLook, optionally animating from the current room. */
+  setRoom(look: RoomLook, opts?: { animate?: boolean }): void {
     if (this.disposed) return
 
+    const oldStone = this.stone
+    const oldField = this.field
     const stone = buildStone(look)
     this.stone = stone
     this.isBoss = Boolean(look.arena)
     this.floor = look.floor
     const n = stone.plan.n
 
+    const canAnimate = Boolean(
+      opts?.animate && oldStone && oldField && oldStone.plan.n === n && oldStone.seed === stone.seed,
+    )
+
     this.uniforms.uHalf.value = (n / 2) % 1
     this.uniforms.uHalfN.value = n / 2
     ;(this.abyss.material as THREE.ShaderMaterial).uniforms.uSpeckExtent.value = n / 2
 
-    this.rebuildField(stone, qualityTier(this.quality).detail)
+    if (canAnimate && oldStone && oldField) {
+      const oldTops = new Float32Array(oldStone.cells.length)
+      for (let i = 0; i < oldStone.cells.length; i++) {
+        oldTops[i] = oldField.topAt(i)
+      }
+      const remapped = keepChangedOnly(
+        remapTops(oldStone.cells, oldTops, stone.cells, n),
+        stone.tops,
+        stone.cells,
+        n,
+        changedSquares(oldStone.plan.sq, stone.plan.sq),
+      )
+      const changed = changedCells(remapped, stone.tops)
+      const origin = waveOrigin(stone.cells, changed, n)
+      const reduced = prefersReducedMotion()
+
+      this.rebuildField(stone, qualityTier(this.quality).detail, remapped)
+
+      const field = this.field
+      if (field) {
+        if (!reduced && changed.length > 0 && DUST_CONFIG.maxBursts > 0) {
+          const stride = Math.max(1, Math.ceil(changed.length / DUST_CONFIG.maxBursts))
+          let landCount = 0
+          let burstCount = 0
+          field.onLand = (cellIdx) => {
+            if (prefersReducedMotion() || burstCount >= DUST_CONFIG.maxBursts) return
+            if (landCount++ % stride !== 0) return
+            const cell = stone.cells[cellIdx]
+            if (!cell) return
+            this.dust.burst([[cell.x, field.topAt(cellIdx), cell.z]], this.clockSeconds)
+            burstCount++
+            this.dustAnimating = this.dust.liveCount > 0
+          }
+        }
+        const waveDur = field.wave(stone.tops, this.clockSeconds, origin, { instant: reduced })
+        this.fieldAnimating = field.busy
+        if (!reduced && waveDur > 0 && CAMERA_SHAKE.amplitude > 0 && CAMERA_SHAKE.seconds > 0) {
+          this.cameraShake = {
+            startSec: this.clockSeconds,
+            durationSec: CAMERA_SHAKE.seconds,
+            amplitude: CAMERA_SHAKE.amplitude,
+            phaseX: Math.random() * Math.PI * 2,
+            phaseY: Math.random() * Math.PI * 2,
+            phaseZ: Math.random() * Math.PI * 2,
+          }
+        } else {
+          this.cameraShake = null
+        }
+      }
+    } else {
+      this.fieldAnimating = false
+      this.dust.clear()
+      this.dustAnimating = false
+      this.cameraShake = null
+      this.rebuildField(stone, qualityTier(this.quality).detail)
+    }
+
     this.rebuildDoorways(stone, look)
     this.rebuildDarkness(stone, look)
     this.rebuildShafts(stone, look)
@@ -607,9 +698,13 @@ export class Stage {
     this.key.shadow.camera.updateProjectionMatrix()
 
     this.baseFogDensity = ATMOSPHERE.fogDensityScale / (n + 4)
-    this.viewZoom = 1
-    this.viewPan = [0, 0]
-    this.applyCameraPose(this.cameraMode, true)
+    if (canAnimate) {
+      this.viewPan = clampPan(this.viewPan, n)
+    } else {
+      this.viewZoom = 1
+      this.viewPan = [0, 0]
+      this.applyCameraPose(this.cameraMode, true)
+    }
     this.updateCameraUniforms()
     this.requestRender()
   }
@@ -1048,6 +1143,9 @@ export class Stage {
     this.uniforms.uTime.value = this.clockSeconds
     this.lastFrameMs = null
     this.updateFlicker()
+    this.updateField()
+    this.updateDust()
+    this.updateCameraShake()
     this.updateProps()
     this.updateTokens()
     this.requestRender()
@@ -1057,7 +1155,7 @@ export class Stage {
   setTimeScale(v: number): void {
     if (this.disposed) return
     this.clockScale = Number.isFinite(v) ? v : 0
-    if ((this.flickerEase || ((this.propsAnimating || this.tokensAnimating) && !prefersReducedMotion())) && this.clockScale > 0) {
+    if (this.hasClockAnimation() && this.clockScale > 0) {
       this.scheduleFrame()
     }
   }
@@ -1087,6 +1185,9 @@ export class Stage {
       this.updateFogForDistance()
     }
     this.updateFlicker()
+    this.updateField()
+    this.updateDust()
+    this.updateCameraShake()
     this.updateProps()
     this.updateTokens()
     this.renderFrame()
@@ -1097,6 +1198,9 @@ export class Stage {
     if (this.disposed) return
     this.disposed = true
     this.flickerEase = null
+    this.fieldAnimating = false
+    this.dustAnimating = false
+    this.cameraShake = null
     this.propsAnimating = false
     this.propsReducedApplied = false
     this.tokensAnimating = false
@@ -1110,9 +1214,13 @@ export class Stage {
 
     this.scene.remove(this.picking.group)
     this.picking.dispose()
+    this.scene.remove(this.dust.points)
+    this.dust.dispose()
     this.dragPreview = null
     this.selectedKey = null
     this.tokenSpecsList = []
+    this.tokenCellIndex.clear()
+    this.tokenGroundOffsets.clear()
     this.onRender = null
     this.templateList = []
     this.templatesEditable = false
@@ -1178,14 +1286,14 @@ export class Stage {
     this.renderer.domElement.remove()
   }
 
-  private rebuildField(stone: Stone, detail: QualitySettings['detail']): void {
+  private rebuildField(stone: Stone, detail: QualitySettings['detail'], initialTops: Float32Array = stone.tops): void {
     if (this.field) {
       this.scene.remove(this.field.mesh)
       this.field.dispose()
       this.field = null
     }
     const field = new ColumnField(stone, this.uniforms, detail)
-    field.snap(stone.tops)
+    field.snap(initialTops)
     this.field = field
     this.scene.add(field.mesh)
   }
@@ -1312,11 +1420,34 @@ export class Stage {
     }
     const specs = tokenSpecs(this.tokenPieces, this.stone.plan, { dm: this.tokenDm })
     this.tokenSpecsList = specs
+    this.tokenCellIndex.clear()
+    for (const spec of specs) {
+      const cellIdx = nearestCellIndex(this.stone.cells, spec.centre[0], spec.centre[2])
+      if (cellIdx >= 0) {
+        this.tokenCellIndex.set(spec.key, cellIdx)
+      }
+    }
     this.tokens.setSpecs(specs, this.clockSeconds, instant)
     this.tokens.setLift(this.dragPreview ? this.dragPreview.key : null, this.dragPreview ? PICKING.liftHeight : 0)
+    if (this.field?.busy) {
+      this.syncTokenGroundOffsets()
+    } else {
+      this.tokens.setGroundOffsets(EMPTY_OFFSETS)
+    }
     this.tokensAnimating = this.tokens.update(this.clockSeconds)
     this.syncSelectionOverlay()
     this.picking.setDragPreview(this.dragPreview, this.stone.plan)
+  }
+
+  private syncTokenGroundOffsets(): void {
+    if (!this.tokens || !this.field || !this.stone) return
+    this.tokenGroundOffsets.clear()
+    for (const [key, cellIdx] of this.tokenCellIndex) {
+      const finalTop = this.stone.tops[cellIdx] ?? 0
+      const curTop = this.field.topAt(cellIdx)
+      this.tokenGroundOffsets.set(key, curTop - finalTop)
+    }
+    this.tokens.setGroundOffsets(this.tokenGroundOffsets)
   }
 
   private applyTemplates(): void {
@@ -1566,6 +1697,71 @@ export class Stage {
     return this.tokensAnimating
   }
 
+  private updateField(): boolean {
+    if (!this.field || !this.field.busy) {
+      if (this.fieldAnimating) {
+        this.fieldAnimating = false
+        this.tokens?.setGroundOffsets(EMPTY_OFFSETS)
+      }
+      return false
+    }
+    const busy = this.field.update(this.clockSeconds)
+    this.fieldAnimating = busy
+    if (busy) {
+      this.syncTokenGroundOffsets()
+    } else {
+      this.tokens?.setGroundOffsets(EMPTY_OFFSETS)
+    }
+    return busy
+  }
+
+  private updateDust(): boolean {
+    if (prefersReducedMotion()) {
+      if (this.dust.liveCount > 0) {
+        this.dust.clear()
+      }
+      this.dustAnimating = false
+      return false
+    }
+    this.dustAnimating = this.dust.update(this.clockSeconds)
+    return this.dustAnimating
+  }
+
+  private updateCameraShake(): boolean {
+    if (!this.cameraShake) return false
+    if (prefersReducedMotion() || this.clockSeconds - this.cameraShake.startSec >= this.cameraShake.durationSec) {
+      this.cameraShake = null
+      return false
+    }
+    return true
+  }
+
+  private currentShakeOffset(): [number, number, number] | null {
+    const shake = this.cameraShake
+    if (!shake || prefersReducedMotion()) return null
+    const age = this.clockSeconds - shake.startSec
+    if (age < 0 || age >= shake.durationSec) return null
+    const t = age / shake.durationSec
+    const decay = (1 - t) * (1 - t)
+    const amp = shake.amplitude * decay
+    return [
+      Math.sin(age * 37 + shake.phaseX) * amp,
+      Math.sin(age * 43 + shake.phaseY) * amp * 0.6,
+      Math.sin(age * 29 + shake.phaseZ) * amp,
+    ]
+  }
+
+  private hasClockAnimation(): boolean {
+    if (this.flickerEase !== null || this.fieldAnimating) return true
+    if (
+      !prefersReducedMotion() &&
+      (this.propsAnimating || this.tokensAnimating || this.dustAnimating || this.cameraShake !== null)
+    ) {
+      return true
+    }
+    return false
+  }
+
   private floorPointAtNdc(ndcX: number, ndcY: number): [number, number] | null {
     this.camera.updateMatrixWorld()
     const pt = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera)
@@ -1676,6 +1872,7 @@ export class Stage {
     this.renderer.setSize(w, h, false)
     this.renderer.getDrawingBufferSize(this.drawingSize)
     this.shafts?.setPixelScale(this.drawingSize.y * 0.5)
+    this.dust.setPixelScale(this.drawingSize.y * 0.5)
     if (this.composer) {
       this.composer.setPixelRatio(dpr)
       this.composer.setSize(w, h)
@@ -1721,8 +1918,7 @@ export class Stage {
       this.live ||
       this.needsRender ||
       this.transition !== null ||
-      ((this.flickerEase !== null || ((this.propsAnimating || this.tokensAnimating) && !prefersReducedMotion())) &&
-        this.clockScale > 0)
+      (this.hasClockAnimation() && this.clockScale > 0)
     ) {
       this.scheduleFrame()
     }
@@ -1741,24 +1937,34 @@ export class Stage {
   private renderFrame(): void {
     if (this.width <= 0 || this.height <= 0 || !this.composer) return
     this.needsRender = false
-    this.updateCameraUniforms()
-    this.standees?.faceCamera(this.camera)
-    this.tokens?.faceCamera(this.camera)
-    if (this.gbufferTarget) {
-      this.renderGBuffer()
+    const shake = this.currentShakeOffset()
+    const savedX = this.camera.position.x
+    const savedY = this.camera.position.y
+    const savedZ = this.camera.position.z
+    if (shake) {
+      this.camera.position.set(savedX + shake[0], savedY + shake[1], savedZ + shake[2])
     }
-    this.composer.render()
-    this.onRender?.()
+    try {
+      this.updateCameraUniforms()
+      this.standees?.faceCamera(this.camera)
+      this.tokens?.faceCamera(this.camera)
+      if (this.gbufferTarget) {
+        this.renderGBuffer()
+      }
+      this.composer.render()
+      this.onRender?.()
+    } finally {
+      if (shake) {
+        this.camera.position.set(savedX, savedY, savedZ)
+      }
+    }
   }
 
   private tick = (nowMs: number): void => {
     this.rafId = null
     if (this.disposed || document.hidden) return
 
-    const advancingClock =
-      this.live ||
-      ((this.flickerEase !== null || ((this.propsAnimating || this.tokensAnimating) && !prefersReducedMotion())) &&
-        this.clockScale > 0)
+    const advancingClock = this.live || (this.hasClockAnimation() && this.clockScale > 0)
     if (advancingClock) {
       if (this.lastFrameMs !== null && this.clockScale !== 0) {
         const dtSec = Math.max(0, (nowMs - this.lastFrameMs) / 1000)
@@ -1778,6 +1984,27 @@ export class Stage {
       this.updateFlicker()
       this.needsRender = true
       if (this.flickerEase !== null && this.clockScale > 0) {
+        animating = true
+      }
+    }
+    const wasFieldAnimating = this.fieldAnimating
+    if (this.updateField() || wasFieldAnimating) {
+      this.needsRender = true
+      if (this.fieldAnimating && this.clockScale > 0) {
+        animating = true
+      }
+    }
+    const wasDustAnimating = this.dustAnimating
+    if (this.updateDust() || wasDustAnimating) {
+      this.needsRender = true
+      if (this.dustAnimating && this.clockScale > 0) {
+        animating = true
+      }
+    }
+    const wasShakeAnimating = this.cameraShake !== null
+    if (this.updateCameraShake() || wasShakeAnimating) {
+      this.needsRender = true
+      if (this.cameraShake !== null && this.clockScale > 0) {
         animating = true
       }
     }

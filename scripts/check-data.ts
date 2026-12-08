@@ -2747,6 +2747,60 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     checkSection('shake', ['seconds'], (_k, v) => {
       if (v <= 0) fail('map-3d.json motion.shake.seconds: must be > 0')
     })
+
+    checkSection('cameraShake', ['amplitude', 'seconds'], (k, v) => {
+      if (k === 'seconds') {
+        if (v <= 0) fail('map-3d.json motion.cameraShake.seconds: must be > 0')
+      } else if (v < 0) {
+        fail('map-3d.json motion.cameraShake.amplitude: must be >= 0')
+      }
+    })
+
+    const dustObj = motion.dust
+    const dustWhere = 'map-3d.json motion.dust'
+    if (!dustObj || typeof dustObj !== 'object' || Array.isArray(dustObj)) {
+      fail(`${dustWhere}: missing object`)
+    } else {
+      const dustRec = dustObj as Record<string, unknown>
+      const dustRequired = [
+        'perColumn',
+        'maxBursts',
+        'maxParticles',
+        'life',
+        'rise',
+        'spread',
+        'size',
+        'color',
+        'opacity',
+      ]
+      for (const reqKey of dustRequired) {
+        if (!(reqKey in dustRec)) fail(`${dustWhere}: missing ${reqKey}`)
+      }
+      for (const [k, v] of Object.entries(dustRec)) {
+        if (k === '_note') continue
+        if (!dustRequired.includes(k)) {
+          fail(`${dustWhere}: unknown key "${k}"`)
+          continue
+        }
+        if (k === 'color') {
+          checkColor(`${dustWhere}.color`, v)
+          continue
+        }
+        if (!isFiniteNum(v)) {
+          fail(`${dustWhere}.${k}: must be a finite number`)
+          continue
+        }
+        if (k === 'perColumn' || k === 'maxBursts' || k === 'maxParticles') {
+          if (!Number.isInteger(v) || v <= 0) fail(`${dustWhere}.${k}: must be a positive integer`)
+        } else if (k === 'life' || k === 'size') {
+          if (v <= 0) fail(`${dustWhere}.${k}: must be > 0`)
+        } else if (k === 'opacity') {
+          if (v < 0 || v > 1) fail(`${dustWhere}.opacity: must be from 0 to 1`)
+        } else if (v < 0) {
+          fail(`${dustWhere}.${k}: must be >= 0`)
+        }
+      }
+    }
   }
 }
 

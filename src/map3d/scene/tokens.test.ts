@@ -1282,4 +1282,50 @@ describe('Tokens family effects', () => {
     expect(strokes).toContain('#0a0c10')
     expect(strokes).toContain('rgb(200, 100, 50)')
   })
+
+  it('applies and clears setGroundOffsets without breaking resting height or lift', () => {
+    const plan = makeFlatPlan(10, new Map([['2,2', 1.25]]))
+    const tokens = new Tokens()
+    const specs = tokenSpecs(
+      [
+        makePiece({ key: 'pc:1', kind: 'player', x: 2, y: 2 }),
+        makePiece({ key: 'pc:2', kind: 'player', x: 4, y: 4 }),
+      ],
+      plan,
+      { dm: false },
+    )
+    tokens.setSpecs(specs, 0)
+
+    // Sorted keys: pc:1 (0), pc:2 (1).
+    const g1 = tokens.group.children[0]
+    const g2 = tokens.group.children[1]
+    expect(g1.position.y).toBeCloseTo(1.25, 6)
+    expect(g2.position.y).toBeCloseTo(0, 6)
+
+    // Without lift: offset raises only the targeted token, and does not double-add on repeat calls.
+    tokens.setGroundOffsets(new Map([['pc:1', 0.75]]))
+    expect(g1.position.y).toBeCloseTo(2.0, 6)
+    expect(g2.position.y).toBeCloseTo(0, 6)
+    tokens.setGroundOffsets(new Map([['pc:1', 0.75]]))
+    expect(g1.position.y).toBeCloseTo(2.0, 6)
+
+    // Clearing offsets returns to resting y.
+    tokens.setGroundOffsets(new Map())
+    expect(g1.position.y).toBeCloseTo(1.25, 6)
+
+    // With lift set: offset composes cleanly on top of lift, and clearing offset preserves lift.
+    tokens.setLift('pc:1', 0.4)
+    expect(g1.position.y).toBeCloseTo(1.65, 6)
+
+    tokens.setGroundOffsets(new Map([['pc:1', -0.5]]))
+    expect(g1.position.y).toBeCloseTo(1.15, 6)
+
+    tokens.setGroundOffsets(new Map())
+    expect(g1.position.y).toBeCloseTo(1.65, 6)
+
+    tokens.setLift(null, 0)
+    expect(g1.position.y).toBeCloseTo(1.25, 6)
+
+    tokens.dispose()
+  })
 })

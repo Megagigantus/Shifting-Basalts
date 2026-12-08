@@ -762,6 +762,7 @@ interface TokenEntry {
   spec: TokenSpec
   group: THREE.Group
   card: THREE.Mesh
+  baseY: number
   baseCardY: number
   badge: BadgeInfo | null
   materials: THREE.Material[]
@@ -805,6 +806,7 @@ export class Tokens {
   private haloTex: THREE.Texture | null = null
   private liftKey: string | null = null
   private liftHeight = 0
+  private readonly groundOffsets = new Map<string, number>()
   private disposed = false
 
   constructor(opts: TokensOptions = {}) {
@@ -837,23 +839,30 @@ export class Tokens {
     if (this.liftKey === key && this.liftHeight === nextHeight) return
 
     const prevKey = this.liftKey
-    const prevHeight = this.liftHeight
     this.liftKey = key
     this.liftHeight = nextHeight
 
     if (prevKey && prevKey !== key) {
       const prev = this.entries.get(prevKey)
-      if (prev) {
-        if (prev.hop) prev.group.position.y -= prevHeight
-        else prev.group.position.y = prev.spec.centre[1]
-      }
+      if (prev) this.applyEntryY(prev)
     }
     if (key) {
       const entry = this.entries.get(key)
-      if (entry) {
-        if (entry.hop) entry.group.position.y += nextHeight - (prevKey === key ? prevHeight : 0)
-        else entry.group.position.y = entry.spec.centre[1] + nextHeight
+      if (entry) this.applyEntryY(entry)
+    }
+  }
+
+  /** Apply per-token vertical offsets (e.g. riding shifting stone columns); missing keys default to 0. */
+  setGroundOffsets(offsets: ReadonlyMap<string, number>): void {
+    if (this.disposed) return
+    this.groundOffsets.clear()
+    for (const [key, offset] of offsets) {
+      if (Number.isFinite(offset) && offset !== 0) {
+        this.groundOffsets.set(key, offset)
       }
+    }
+    for (const entry of this.entries.values()) {
+      this.applyEntryY(entry)
     }
   }
 
@@ -870,8 +879,9 @@ export class Tokens {
 
       if (!existing) {
         const entry = this.createEntry(spec)
-        const lift = spec.key === this.liftKey ? this.liftHeight : 0
-        entry.group.position.set(spec.centre[0], spec.centre[1] + lift, spec.centre[2])
+        entry.baseY = spec.centre[1]
+        entry.group.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
+        this.applyEntryY(entry)
         this.group.add(entry.group)
         this.entries.set(spec.key, entry)
         continue
@@ -890,13 +900,14 @@ export class Tokens {
         this.rebuildHpRing(existing, spec)
       }
 
-      const lift = spec.key === this.liftKey ? this.liftHeight : 0
       if (reduced) {
         existing.hop = null
-        existing.group.position.set(spec.centre[0], spec.centre[1] + lift, spec.centre[2])
+        existing.baseY = spec.centre[1]
+        existing.group.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
+        this.applyEntryY(existing)
       } else if (squareChanged && TOKENS.hopMs > 0) {
         existing.hop = {
-          from: existing.group.position.clone(),
+          from: new THREE.Vector3(existing.group.position.x, existing.baseY, existing.group.position.z),
           to: new THREE.Vector3(spec.centre[0], spec.centre[1], spec.centre[2]),
           startSec: nowSec,
           durationSec: TOKENS.hopMs / 1000,
@@ -905,7 +916,9 @@ export class Tokens {
         if (existing.hop) {
           existing.hop.to.set(spec.centre[0], spec.centre[1], spec.centre[2])
         } else {
-          existing.group.position.set(spec.centre[0], spec.centre[1] + lift, spec.centre[2])
+          existing.baseY = spec.centre[1]
+          existing.group.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
+          this.applyEntryY(existing)
         }
       }
 
@@ -918,6 +931,7 @@ export class Tokens {
         this.liftKey = null
         this.liftHeight = 0
       }
+      this.groundOffsets.delete(key)
       this.group.remove(entry.group)
       this.disposeEntry(entry)
       this.entries.delete(key)
@@ -936,22 +950,24 @@ export class Tokens {
     for (const entry of this.entries.values()) {
       const hop = entry.hop
       if (hop) {
-        const lift = entry.spec.key === this.liftKey ? this.liftHeight : 0
         if (reduced || hop.durationSec <= 0) {
           entry.group.position.copy(hop.to)
-          entry.group.position.y += lift
+          entry.baseY = hop.to.y
           entry.hop = null
+          this.applyEntryY(entry)
         } else {
           const raw = (nowSec - hop.startSec) / hop.durationSec
           if (raw >= 1) {
             entry.group.position.copy(hop.to)
-            entry.group.position.y += lift
+            entry.baseY = hop.to.y
             entry.hop = null
+            this.applyEntryY(entry)
           } else {
             const k = Math.max(0, raw)
             const eased = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2
             entry.group.position.lerpVectors(hop.from, hop.to, eased)
-            entry.group.position.y += Math.sin(k * Math.PI) * TOKENS.hopHeight + lift
+            entry.baseY = entry.group.position.y + Math.sin(k * Math.PI) * TOKENS.hopHeight
+            this.applyEntryY(entry)
             animating = true
           }
         }
@@ -1103,6 +1119,13 @@ export class Tokens {
     this.hiddenStemMat = null
     this.liftKey = null
     this.liftHeight = 0
+    this.groundOffsets.clear()
+  }
+
+  private applyEntryY(entry: TokenEntry): void {
+    const lift = entry.spec.key === this.liftKey ? this.liftHeight : 0
+    const ground = this.groundOffsets.get(entry.spec.key) ?? 0
+    entry.group.position.y = entry.baseY + lift + ground
   }
 
   private createEntry(spec: TokenSpec): TokenEntry {
@@ -1112,6 +1135,7 @@ export class Tokens {
       spec,
       group,
       card: new THREE.Mesh(),
+      baseY: spec.centre[1],
       baseCardY: TOKENS.baseHeight + TOKENS.cardLift,
       badge: null,
       materials: [],

@@ -1346,8 +1346,10 @@
   },
   "motion": {
     "_note": "Column animation for shifts and tricks (proposed; easy to tune). Times in seconds, distances in squares.",
-    "wave": { "speed": 0.085, "jitter": 0.3, "duration": 0.7, "durationJitter": 0.5, "overshoot": 1.7, "ripple": 0.25, "flare": 1.0 },
+    "wave": { "speed": 0.085, "jitter": 0.3, "duration": 0.7, "durationJitter": 0.5, "overshoot": 1.7, "ripple": 0.25, "flare": 0.35 },
     "drop": { "shudder": 0.5, "spread": 0.22, "jitter": 0.08, "gravity": 9, "floor": -14 },
-    "shake": { "seconds": 0.6 }
+    "shake": { "seconds": 0.6 },
+    "dust": { "perColumn": 3, "maxBursts": 120, "maxParticles": 600, "life": 1.4, "rise": 0.6, "spread": 0.25, "size": 0.12, "color": [0.62, 0.58, 0.52], "opacity": 0.55 },
+    "cameraShake": { "amplitude": 0.06, "seconds": 0.8 }
   }
 }
