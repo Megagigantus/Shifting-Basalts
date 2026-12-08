@@ -443,6 +443,26 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 - Then the other 3D-suited bosses and Wardstones in the bible's order. Bosses that stay portraits get their arena objects in 3D.
 - **Done when:** R6 and R7 pass review, and the Warden beside its portrait reads as the same creature with more depth.
 
+#### P4 decisions (Brian, Dec 8, 2026)
+
+| Question | Decision |
+| --- | --- |
+| Scope | The Tessellated Warden built in 3D, plus all 15 boss arenas playing well in 3D: portrait bosses, arena objects, phase 2 swaps and Kaelen and Vyr's form swaps. The other built creatures (Wardstones, Golem, Hydra, Choir, Spinner, Stride Core, the Gatewright's portals) stay in P7 |
+| Columnar Slam | A DM **Raise pillar** action on a square: a 5 ft pillar column surges up there on every device, with dust. The DM moves the pushed token by hand, as now. The pillar is ordinary synced map state, so 2D shows it too |
+| The cracked lens | Shows a crop of the meadow from the Warden's own portrait art behind cracked glass, so it reads as the same creature |
+
+**Defaults (not asked):** Piston Floor reuses P3's `sections` motion. The Bloodied lens flare and phase changes fire from the existing boss Bloodied state (automatic, plus the DM's button) and the existing one-time phase reveal, so every device plays them once. The Warden's look and motion values (column counts, rune band glow, lens crop, idle sway, slam rise) live in `map-3d.json` and are checked by `check-data`. The rune hum sound stays in P5; P4 does the rune pulse you can see. Players never learn the Warden's HP; Bloodied shows as on every token.
+
+#### P4 tasks (`feature/3d-map-p4-arenas`)
+
+1. **Raise pillar (Hydrogen):** a synced DM action that adds a 5 ft pillar on a chosen square in the Warden's arena (shown on 2D and 3D), and a 3D rise with overshoot, dust and a vein flare, using P3's column motion. Rules and leak tests updated.
+2. **The Warden, body (neon):** an assembly of hex columns from the stone's own material in the Warden's silhouette, matching its portrait, standing on its 2 × 2 footprint in place of the portrait card, with an idle sway. Falls back to the portrait card on Low quality if it can't hold the frame rate.
+3. **The Warden, runes and lens (Hydrogen):** gold-veined transit rune bands in the Archive script from P1 that pulse slowly, and the cracked chest lens showing the portrait's meadow crop.
+4. **The Warden, moves and Bloodied (Hydrogen):** Columnar Slam and Magnetic Pull read as short body motions when the DM uses the matching cue, Piston Floor plays with the body bracing, and at Bloodied the lens flares once on every device and its cracks widen.
+5. **Arena pass, part 1 (Hydrogen):** go through the first half of the 15 arenas in 3D: portrait boss tokens at the right size and spot (including hovering and wall-fused bosses), arena objects as standees or existing props, and their areas, shifts and Bloodied effects playing.
+6. **Arena pass, part 2 (Hydrogen):** the second half, plus phase 2 swaps (for example the Sun-Eater's Husk crater arena) and Kaelen and Vyr's form swaps on the DM's command.
+7. **Review and ship:** review shots R6 (boss arena) and R7 (the Warden top-down with Piston Floor sections up and down) judged against the reference art and the Warden's portrait, reviewer rounds, a live check with the DM and a player in two browsers on the `local` emulator, the **Final Gate** and the PR.
+
 ### P5. Production sound
 
 - The cue list below, layered, varied, placed and normalized, added to `src/moments/synth.ts` and keyed in `src/data/sound-cues.json` and `moment-theme.json` like every other cue (so a recorded MP3 can replace any of them, and "No TV tonight" routing still works).
