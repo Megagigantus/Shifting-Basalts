@@ -40,6 +40,7 @@ import { standeeLayout, Standees } from './standees'
 import { surfaceHeightAt, TEMPLATES, Templates } from './templates'
 import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
 import { TRICK_SPRINGS, trickResultSpecs, trickSpringPose, trickSpringTimeline } from './trickSprings'
+import { TrickFx } from './trickFx'
 import { TRICK_TILES, TrickTiles, trickTileSpecs, type TrickTileSpec } from './trickTiles'
 import { zoneLayout, Zones, ZONES } from './zones'
 
@@ -270,6 +271,7 @@ interface TrickResultPart {
   part: string
   partIndex: number
   basePos: [number, number, number]
+  pivotOffset: [number, number, number]
   baseScale: [number, number, number]
   rest: [number, number, number]
 }
@@ -470,6 +472,9 @@ export class Stage {
   private trickSpecsKey = ''
   private trickResultsKey = ''
   private readonly trickSpringAnims = new Map<string, TrickSpringAnim>()
+  private trickFx: TrickFx | null = null
+  private trickFxAnimating = false
+  private trickFxSeedCounter = 0
   private templates: Templates | null = null
   private templateList: SpellTemplate[] = []
   private templatesEditable = false
@@ -734,6 +739,7 @@ export class Stage {
       this.dustAnimating = false
       this.cameraShake = null
       this.trickSpringAnims.clear()
+      this.disposeTrickFx()
       this.rebuildField(stone, qualityTier(this.quality).detail)
     }
 
@@ -1645,7 +1651,25 @@ export class Stage {
     this.tokens.setGroundOffsets(this.tokenGroundOffsets)
   }
 
+  private ensureTrickFx(): TrickFx {
+    if (!this.trickFx) {
+      this.trickFx = new TrickFx()
+      this.scene.add(this.trickFx.group)
+    }
+    return this.trickFx
+  }
+
+  private disposeTrickFx(): void {
+    this.trickFxAnimating = false
+    if (this.trickFx) {
+      this.scene.remove(this.trickFx.group)
+      this.trickFx.dispose()
+      this.trickFx = null
+    }
+  }
+
   private disposeTrickResults(): void {
+    this.disposeTrickFx()
     for (const entry of this.trickResults) {
       entry.props.dispose()
     }
@@ -1703,7 +1727,12 @@ export class Stage {
               mesh,
               part: ps.part,
               partIndex: i,
-              basePos: [ps.centre[0], ps.centre[1], ps.centre[2]],
+              basePos: [mesh.position.x, mesh.position.y, mesh.position.z],
+              pivotOffset: [
+                ps.centre[0] - mesh.position.x,
+                ps.centre[1] - mesh.position.y,
+                ps.centre[2] - mesh.position.z,
+              ],
               baseScale: [mesh.scale.x, mesh.scale.y, mesh.scale.z],
               rest: [
                 ps.centre[0] - spec.centre[0],
@@ -2168,14 +2197,73 @@ export class Stage {
           this.startCameraShake(cfg.shake, false, cfg.shake, impactSec)
         },
       })
+    } else if (id === 'static-vent') {
+      const cfg = TRICK_SPRINGS['static-vent']
+      events.push({
+        atSec: startSec,
+        fired: false,
+        fire: () => {
+          this.startCameraShake(cfg.shake, false, cfg.shake, startSec)
+        },
+      })
+      const crackleSec = startSec + cfg.open
+      events.push({
+        atSec: crackleSec,
+        fired: false,
+        fire: () => {
+          if (!this.stone) return
+          const fx = this.ensureTrickFx()
+          for (let i = 0; i < entries.length; i++) {
+            const fxSeed = (this.stone.seed + this.trickFxSeedCounter++ * 1009 + i * 97) >>> 0
+            fx.play('static-vent', entries[i].tile, this.stone.plan, crackleSec, fxSeed)
+          }
+          this.trickFxAnimating = fx.update(this.clockSeconds)
+        },
+      })
+    } else if (id === 'ricochet-monolith') {
+      const cfg = TRICK_SPRINGS['ricochet-monolith']
+      const fireSec = startSec + cfg.flare
+      events.push({
+        atSec: fireSec,
+        fired: false,
+        fire: () => {
+          if (!this.stone) return
+          const fx = this.ensureTrickFx()
+          for (let i = 0; i < entries.length; i++) {
+            const fxSeed = (this.stone.seed + this.trickFxSeedCounter++ * 1009 + i * 97) >>> 0
+            const bounces = fx.play('ricochet-monolith', entries[i].tile, this.stone.plan, fireSec, fxSeed)
+            if (DUST_CONFIG.maxBursts > 0) {
+              for (const b of bounces) {
+                this.dust.burst([b.point], b.atSec)
+              }
+              this.dustAnimating = this.dust.liveCount > 0
+            }
+          }
+          this.trickFxAnimating = fx.update(this.clockSeconds)
+        },
+      })
+    } else if (id === 'magnetic-floor') {
+      events.push({
+        atSec: startSec,
+        fired: false,
+        fire: () => {
+          if (!this.stone) return
+          const fx = this.ensureTrickFx()
+          for (let i = 0; i < entries.length; i++) {
+            const fxSeed = (this.stone.seed + this.trickFxSeedCounter++ * 1009 + i * 97) >>> 0
+            fx.play('magnetic-floor', entries[i].tile, this.stone.plan, startSec, fxSeed)
+          }
+          this.trickFxAnimating = fx.update(this.clockSeconds)
+        },
+      })
     }
 
     return events
   }
 
   private updateTrickSprings(): boolean {
-    if (this.trickSpringAnims.size === 0) return false
     const reduced = prefersReducedMotion()
+    if (this.trickSpringAnims.size === 0 && !this.trickFxAnimating) return false
     for (const [id, anim] of [...this.trickSpringAnims]) {
       const t = reduced ? anim.durationSec : Math.max(0, this.clockSeconds - anim.startSec)
       if (!reduced) {
@@ -2190,7 +2278,12 @@ export class Stage {
         if (entry.id !== id) continue
         for (const p of entry.parts) {
           const pose = trickSpringPose(id, p.part, p.partIndex, t, p.rest)
-          p.mesh.position.set(p.basePos[0], p.basePos[1] + pose.dy, p.basePos[2] + pose.dz)
+          const pivotShift = 1 - pose.scale
+          p.mesh.position.set(
+            p.basePos[0] + p.pivotOffset[0] * pivotShift,
+            p.basePos[1] + p.pivotOffset[1] * pivotShift + pose.dy,
+            p.basePos[2] + p.pivotOffset[2] * pivotShift + pose.dz,
+          )
           if (pose.scale <= 0) {
             p.mesh.visible = false
             p.mesh.scale.set(p.baseScale[0], p.baseScale[1], p.baseScale[2])
@@ -2208,7 +2301,17 @@ export class Stage {
         this.trickSpringAnims.delete(id)
       }
     }
-    return this.trickSpringAnims.size > 0
+    if (this.trickFx) {
+      if (reduced) {
+        this.trickFx.clear()
+        this.trickFxAnimating = false
+      } else {
+        this.trickFxAnimating = this.trickFx.update(this.clockSeconds)
+      }
+    } else {
+      this.trickFxAnimating = false
+    }
+    return this.trickSpringAnims.size > 0 || this.trickFxAnimating
   }
 
   private hasClockAnimation(): boolean {
@@ -2220,7 +2323,8 @@ export class Stage {
         this.dustAnimating ||
         this.zonesFade !== null ||
         this.cameraShake !== null ||
-        this.trickSpringAnims.size > 0)
+        this.trickSpringAnims.size > 0 ||
+        this.trickFxAnimating)
     ) {
       return true
     }
@@ -2452,10 +2556,10 @@ export class Stage {
         animating = true
       }
     }
-    const wasTricksAnimating = this.trickSpringAnims.size > 0
+    const wasTricksAnimating = this.trickSpringAnims.size > 0 || this.trickFxAnimating
     if (this.updateTrickSprings() || wasTricksAnimating) {
       this.needsRender = true
-      if (this.trickSpringAnims.size > 0 && this.clockScale > 0) {
+      if ((this.trickSpringAnims.size > 0 || this.trickFxAnimating) && this.clockScale > 0) {
         animating = true
       }
     }

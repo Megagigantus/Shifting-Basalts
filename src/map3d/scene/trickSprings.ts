@@ -2,7 +2,7 @@
 import map3dData from '../../data/map-3d.json'
 import { seeded } from '../plan/seeded'
 import { backOut, inOut } from './motion'
-import type { PropSpec } from './props'
+import type { PropSpec, RgbColor } from './props'
 import { TRICK_TILES, type TrickTileSpec } from './trickTiles'
 
 export interface SnapPillarConfig {
@@ -38,10 +38,55 @@ export interface CrushingColumnsConfig {
   shake: number
 }
 
+export interface StaticVentConfig {
+  open: number
+  crackle: number
+  length: number
+  width: number
+  glow: number
+  arcs: number
+  arcHeight: number
+  arcSegments: number
+  flicker: number
+  color: RgbColor
+  shake: number
+}
+
+export interface RicochetMonolithConfig {
+  width: number
+  height: number
+  tilt: number
+  flare: number
+  bounces: number
+  reach: number
+  speed: number
+  trail: number
+  color: RgbColor
+  spark: number
+}
+
+export interface MagneticFloorConfig {
+  size: number
+  height: number
+  ringWidth: number
+  pulses: number
+  pulseEvery: number
+  pulseRadius: number
+  pulseLife: number
+  sparks: number
+  sparkRadius: number
+  sparkTime: number
+  spiral: number
+  color: RgbColor
+}
+
 export interface TrickSpringsConfig {
   'snap-pillar': SnapPillarConfig
   'shatter-step': ShatterStepConfig
   'crushing-columns': CrushingColumnsConfig
+  'static-vent': StaticVentConfig
+  'ricochet-monolith': RicochetMonolithConfig
+  'magnetic-floor': MagneticFloorConfig
 }
 
 export interface TrickSpringPose {
@@ -57,6 +102,13 @@ const SHARD_MAX_TILT = 0.5
 const SHARD_SEGMENTS = 5
 const SHARD_DIAM_MIN = 0.28
 const SHARD_DIAM_RANGE = 0.16
+const DARK_BASALT_COLOR: RgbColor = [0.06, 0.075, 0.1]
+const FISSURE_POINTS = 6
+const FISSURE_LIFT = 0.028
+const FISSURE_LIP_HEIGHT = 0.022
+const MONOLITH_PLINTH_HEIGHT = 0.08
+const LODESTONE_RING_LIFT = 0.028
+const LODESTONE_RING_GLOW = 0.25
 
 function trickSeed(roomSeed: number, id: string, salt = 0): number {
   let h = (roomSeed ^ 0x811c9dc5) >>> 0
@@ -166,6 +218,165 @@ function buildCrushingColumns(tile: TrickTileSpec, seed: number, floorY: number)
   return out
 }
 
+/** Deterministic diagonal axis across a static-vent square for both its fissure tube and lightning arcs. */
+export function staticVentAxis(key: string, seed: number): {
+  angle: number
+  dirX: number
+  dirZ: number
+  perpX: number
+  perpZ: number
+  rnd: () => number
+} {
+  const rnd = seeded(trickSeed(seed, key))
+  const angle = (rnd() < 0.5 ? Math.PI * 0.25 : Math.PI * 0.75) + (rnd() - 0.5) * 0.35
+  const dirX = Math.cos(angle)
+  const dirZ = Math.sin(angle)
+  return { angle, dirX, dirZ, perpX: -dirZ, perpZ: dirX, rnd }
+}
+
+function buildStaticVent(tile: TrickTileSpec, seed: number, floorY: number): PropSpec[] {
+  const cfg = TRICK_SPRINGS['static-vent']
+  const { angle, dirX, dirZ, perpX, perpZ, rnd } = staticVentAxis(tile.key, seed)
+  const square: [number, number] = [Math.round(tile.centre[0]), Math.round(tile.centre[2])]
+  const tubeY = floorY + FISSURE_LIFT
+  const zigSign = rnd() < 0.5 ? 1 : -1
+  const points: [number, number, number][] = []
+
+  for (let i = 0; i < FISSURE_POINTS; i++) {
+    const u = i / (FISSURE_POINTS - 1) - 0.5
+    const along = u * cfg.length
+    const zig =
+      i === 0 || i === FISSURE_POINTS - 1
+        ? (rnd() - 0.5) * cfg.width * 0.3
+        : zigSign * (i % 2 === 0 ? 1 : -1) * cfg.width * (0.55 + rnd() * 0.65)
+    points.push([
+      tile.centre[0] + dirX * along + perpX * zig,
+      tubeY,
+      tile.centre[2] + dirZ * along + perpZ * zig,
+    ])
+  }
+
+  return [
+    {
+      id: 'static-vent',
+      part: 'lips',
+      shape: 'box',
+      centre: [tile.centre[0], floorY + FISSURE_LIP_HEIGHT * 0.5, tile.centre[2]],
+      size: [cfg.length + cfg.width * 0.8, FISSURE_LIP_HEIGHT, cfg.width * 1.9],
+      rotation: [0, -angle, 0],
+      material: 'basalt',
+      color: DARK_BASALT_COLOR,
+      square,
+    },
+    {
+      id: 'static-vent',
+      part: 'fissure',
+      shape: 'tube',
+      centre: [tile.centre[0], tubeY, tile.centre[2]],
+      size: [cfg.length, cfg.width, cfg.width],
+      rotation: [0, 0, 0],
+      material: 'stride',
+      points,
+      tubeRadius: cfg.width * 0.45,
+      glow: cfg.glow,
+      color: cfg.color,
+      square,
+    },
+  ]
+}
+
+/** Crystal tip height as a multiple of the monolith width. */
+const MONOLITH_TIP_RATIO = 1.1
+
+function buildRicochetMonolith(tile: TrickTileSpec, seed: number, floorY: number): PropSpec[] {
+  const cfg = TRICK_SPRINGS['ricochet-monolith']
+  const rnd = seeded(trickSeed(seed, tile.key))
+  const square: [number, number] = [Math.round(tile.centre[0]), Math.round(tile.centre[2])]
+  const plinthDiam = cfg.width * 1.4
+  const tipH = Math.min(cfg.height * 0.5, cfg.width * MONOLITH_TIP_RATIO)
+  const bodyH = cfg.height - tipH
+  const rot = tiltedRotation(rnd, cfg.tilt)
+  const up = rotatedUp(rot, bodyH * 0.5 + tipH * 0.5)
+
+  return [
+    {
+      id: 'ricochet-monolith',
+      part: 'plinth',
+      shape: 'hexPrism',
+      centre: [tile.centre[0], floorY + MONOLITH_PLINTH_HEIGHT * 0.5, tile.centre[2]],
+      size: [plinthDiam, MONOLITH_PLINTH_HEIGHT, plinthDiam],
+      rotation: [0, rnd() * Math.PI * 2, 0],
+      material: 'basalt',
+      color: DARK_BASALT_COLOR,
+      square,
+    },
+    {
+      id: 'ricochet-monolith',
+      part: 'crystal',
+      shape: 'octPrism',
+      centre: [tile.centre[0], floorY + bodyH * 0.5, tile.centre[2]],
+      size: [cfg.width, bodyH, cfg.width],
+      rotation: rot,
+      material: 'glass',
+      square,
+    },
+    {
+      // Pointed crystal tip on the body, so the monolith reads as a crystal and not a pipe.
+      id: 'ricochet-monolith',
+      part: 'tip',
+      shape: 'cone',
+      centre: [tile.centre[0] + up[0], floorY + bodyH * 0.5 + up[1], tile.centre[2] + up[2]],
+      size: [cfg.width, tipH, cfg.width],
+      rotation: rot,
+      material: 'glass',
+      square,
+    },
+  ]
+}
+
+/** Rotate (0, d, 0) by Euler XYZ angles (three.js default order: Rx * Ry * Rz). */
+function rotatedUp(rot: readonly [number, number, number], d: number): [number, number, number] {
+  const [rx, ry, rz] = rot
+  const x0 = -d * Math.sin(rz)
+  const y0 = d * Math.cos(rz)
+  const x1 = x0 * Math.cos(ry)
+  const z1 = -x0 * Math.sin(ry)
+  return [x1, y0 * Math.cos(rx) - z1 * Math.sin(rx), y0 * Math.sin(rx) + z1 * Math.cos(rx)]
+}
+
+function buildMagneticFloor(tile: TrickTileSpec, floorY: number): PropSpec[] {
+  const cfg = TRICK_SPRINGS['magnetic-floor']
+  const square: [number, number] = [Math.round(tile.centre[0]), Math.round(tile.centre[2])]
+  const innerR = cfg.size * 0.5 + 0.02
+  const outerR = innerR + cfg.ringWidth
+
+  return [
+    {
+      id: 'magnetic-floor',
+      part: 'lodestone',
+      shape: 'ellipsoid',
+      centre: [tile.centre[0], floorY + cfg.height * 0.45, tile.centre[2]],
+      size: [cfg.size, cfg.height, cfg.size],
+      rotation: [0, 0, 0],
+      material: 'basalt',
+      color: DARK_BASALT_COLOR,
+      square,
+    },
+    {
+      id: 'magnetic-floor',
+      part: 'ring',
+      shape: 'ring',
+      centre: [tile.centre[0], floorY + LODESTONE_RING_LIFT, tile.centre[2]],
+      size: [outerR * 2, 0, outerR * 2],
+      rotation: [0, 0, 0],
+      material: 'rune',
+      innerRadius: innerR,
+      glow: LODESTONE_RING_GLOW,
+      square,
+    },
+  ]
+}
+
 /** Build the deterministic lasting stone result PropSpecs for a sprung trick tile (empty for unknown ids). */
 export function trickResultSpecs(tile: TrickTileSpec, seed: number): PropSpec[] {
   const floorY = tile.centre[1] - TRICK_TILES.lift
@@ -176,6 +387,12 @@ export function trickResultSpecs(tile: TrickTileSpec, seed: number): PropSpec[] 
       return buildShatterStep(tile, seed, floorY)
     case 'crushing-columns':
       return buildCrushingColumns(tile, seed, floorY)
+    case 'static-vent':
+      return buildStaticVent(tile, seed, floorY)
+    case 'ricochet-monolith':
+      return buildRicochetMonolith(tile, seed, floorY)
+    case 'magnetic-floor':
+      return buildMagneticFloor(tile, floorY)
     default:
       return []
   }
@@ -196,6 +413,19 @@ export function trickSpringTimeline(id: string): number {
       const cfg = TRICK_SPRINGS['crushing-columns']
       return cfg.rise + cfg.slam + cfg.hold + cfg.reset
     }
+    case 'static-vent': {
+      const cfg = TRICK_SPRINGS['static-vent']
+      return cfg.open + cfg.crackle
+    }
+    case 'ricochet-monolith': {
+      const cfg = TRICK_SPRINGS['ricochet-monolith']
+      return cfg.flare + (cfg.speed > 0 ? (cfg.bounces * cfg.reach) / cfg.speed : 0)
+    }
+    case 'magnetic-floor': {
+      const cfg = TRICK_SPRINGS['magnetic-floor']
+      const pulseEnd = cfg.pulses > 0 ? (cfg.pulses - 1) * cfg.pulseEvery + cfg.pulseLife : 0
+      return Math.max(pulseEnd, cfg.sparkTime)
+    }
     default:
       return 0
   }
@@ -204,7 +434,7 @@ export function trickSpringTimeline(id: string): number {
 /** Position offset (`dy`, `dz`) and uniform `scale` for one trick result part at `t` seconds after spring start. */
 export function trickSpringPose(
   id: string,
-  _part: string,
+  part: string,
   partIndex: number,
   t: number,
   rest: readonly [number, number, number],
@@ -261,6 +491,35 @@ export function trickSpringPose(
       }
       const k = cfg.reset > 0 ? (t - holdEnd) / cfg.reset : 1
       return { dy: 0, dz: slamDelta * (1 - inOut(k)), scale: 1 }
+    }
+    case 'static-vent': {
+      const cfg = TRICK_SPRINGS['static-vent']
+      if (cfg.open <= 0 || t >= cfg.open) {
+        return { dy: 0, dz: 0, scale: 1 }
+      }
+      return { dy: 0, dz: 0, scale: inOut(Math.max(0, t) / cfg.open) }
+    }
+    case 'ricochet-monolith': {
+      const cfg = TRICK_SPRINGS['ricochet-monolith']
+      if (cfg.flare <= 0 || t <= 0 || t >= cfg.flare) {
+        return { dy: 0, dz: 0, scale: 1 }
+      }
+      const k = t / cfg.flare
+      return { dy: 0, dz: 0, scale: 1 + 0.06 * Math.sin(Math.PI * k) }
+    }
+    case 'magnetic-floor': {
+      const cfg = TRICK_SPRINGS['magnetic-floor']
+      if (part !== 'lodestone' || t <= 0 || cfg.pulses <= 0 || cfg.pulseLife <= 0) {
+        return { dy: 0, dz: 0, scale: 1 }
+      }
+      const pulseDur = cfg.pulseEvery > 0 ? Math.min(cfg.pulseLife, cfg.pulseEvery) : cfg.pulseLife
+      for (let p = 0; p < cfg.pulses; p++) {
+        const age = t - p * cfg.pulseEvery
+        if (age >= 0 && age < pulseDur) {
+          return { dy: 0, dz: 0, scale: 1 + 0.08 * Math.sin(Math.PI * (age / pulseDur)) }
+        }
+      }
+      return { dy: 0, dz: 0, scale: 1 }
     }
     default:
       return { dy: 0, dz: 0, scale: 1 }

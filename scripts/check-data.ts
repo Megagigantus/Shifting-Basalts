@@ -2381,7 +2381,11 @@ if (!extra.trickSprings || typeof extra.trickSprings !== 'object' || Array.isArr
     'snap-pillar': ['shudder', 'rise', 'diameter', 'height', 'tilt', 'shake'],
     'shatter-step': ['count', 'height', 'spread', 'stagger', 'pop', 'glassShare', 'shake'],
     'crushing-columns': ['rowLength', 'perRow', 'diameter', 'height', 'rest', 'meet', 'rise', 'slam', 'hold', 'reset', 'shake'],
+    'static-vent': ['open', 'crackle', 'length', 'width', 'glow', 'arcs', 'arcHeight', 'arcSegments', 'flicker', 'color', 'shake'],
+    'ricochet-monolith': ['width', 'height', 'tilt', 'flare', 'bounces', 'reach', 'speed', 'trail', 'color', 'spark'],
+    'magnetic-floor': ['size', 'height', 'ringWidth', 'pulses', 'pulseEvery', 'pulseRadius', 'pulseLife', 'sparks', 'sparkRadius', 'sparkTime', 'spiral', 'color'],
   }
+  const intKeys = new Set(['count', 'perRow', 'arcs', 'arcSegments', 'bounces', 'pulses', 'sparks'])
   for (const [id, rawCfg] of Object.entries(ts)) {
     if (id === '_note') continue
     const where = `map-3d.json trickSprings "${id}"`
@@ -2407,6 +2411,10 @@ if (!extra.trickSprings || typeof extra.trickSprings !== 'object' || Array.isArr
         }
         continue
       }
+      if (k === 'color') {
+        checkColor(field, v)
+        continue
+      }
       if (!isFiniteNum(v) || v < 0) {
         fail(`${field}: must be a finite number >= 0`)
         continue
@@ -2414,8 +2422,11 @@ if (!extra.trickSprings || typeof extra.trickSprings !== 'object' || Array.isArr
       if (k === 'glassShare' && (v < 0 || v > 1)) {
         fail(`${field}: must be from 0 to 1`)
       }
-      if ((k === 'count' || k === 'perRow') && !Number.isInteger(v)) {
+      if (intKeys.has(k) && !Number.isInteger(v)) {
         fail(`${field}: must be a whole number`)
+      }
+      if (k === 'arcSegments' && v < 2) {
+        fail(`${field}: must be >= 2`)
       }
     }
   }

@@ -11,6 +11,9 @@ import { TRICK_TILES, trickTileSpecs, type TrickTileSpec } from './trickTiles'
 const snapCfg = map3dData.trickSprings['snap-pillar']
 const shatterCfg = map3dData.trickSprings['shatter-step']
 const crushCfg = map3dData.trickSprings['crushing-columns']
+const ventCfg = map3dData.trickSprings['static-vent']
+const monoCfg = map3dData.trickSprings['ricochet-monolith']
+const magCfg = map3dData.trickSprings['magnetic-floor']
 
 function makeTile(id: string, overrides: Partial<TrickTileSpec> = {}): TrickTileSpec {
   return {
@@ -136,17 +139,85 @@ describe('trickResultSpecs', () => {
     }
   })
 
-  it('is deterministic for the same tile and seed, varies shard scatter across seeds, and returns [] for unknown ids', () => {
-    for (const id of ['snap-pillar', 'shatter-step', 'crushing-columns'] as const) {
+  it('builds a dark basalt lip box and 6-point stride fissure tube for static-vent', () => {
+    const floorY = 0.5
+    const tile = makeTile('static-vent', { centre: [1.5, floorY + TRICK_TILES.lift, -2.5] })
+    const specs = trickResultSpecs(tile, 21)
+
+    expect(specs.length).toBeGreaterThanOrEqual(2)
+    const lips = specs.find((s) => s.shape === 'box')
+    const fissure = specs.find((s) => s.shape === 'tube')
+    expect(lips).toBeDefined()
+    expect(lips?.material).toBe('basalt')
+    expect(lips?.size[2]).toBeGreaterThan(ventCfg.width)
+    expect(fissure).toBeDefined()
+    expect(fissure?.material).toBe('stride')
+    expect(fissure?.points).toHaveLength(6)
+    expect(fissure?.glow ?? 0).toBeLessThanOrEqual(0.35)
+    for (const pt of fissure?.points ?? []) {
+      expect(pt[1]).toBeGreaterThan(floorY)
+    }
+  })
+
+  it('builds a basalt plinth and a tilted glass crystal with a pointed tip for ricochet-monolith, tip top at floor + height', () => {
+    const floorY = 0.5
+    const tile = makeTile('ricochet-monolith', { centre: [1.5, floorY + TRICK_TILES.lift, -2.5] })
+    const specs = trickResultSpecs(tile, 33)
+
+    const plinth = specs.find((s) => s.shape === 'hexPrism')
+    const crystal = specs.find((s) => s.shape === 'octPrism')
+    expect(plinth).toBeDefined()
+    expect(plinth?.material).toBe('basalt')
+    expect(crystal).toBeDefined()
+    expect(crystal?.material).toBe('glass')
+    const tip = specs.find((s) => s.shape === 'cone')
+    expect(tip?.material).toBe('glass')
+    expect(crystal!.size[0]).toBe(monoCfg.width)
+    expect(crystal!.size[1] + tip!.size[1]).toBeCloseTo(monoCfg.height, 6)
+    // The tip's top is at floor + height, give or take the small tilt.
+    expect(tip!.centre[1] + tip!.size[1] * 0.5).toBeCloseTo(floorY + monoCfg.height, 2)
+    expect(tip!.rotation).toEqual(crystal!.rotation)
+    expect(Math.hypot(crystal!.rotation[0], crystal!.rotation[2])).toBeLessThanOrEqual(monoCfg.tilt + 1e-6)
+  })
+
+  it('builds a basalt ellipsoid lodestone and faint rune ring for magnetic-floor', () => {
+    const floorY = 0.5
+    const tile = makeTile('magnetic-floor', { centre: [1.5, floorY + TRICK_TILES.lift, -2.5] })
+    const specs = trickResultSpecs(tile, 44)
+
+    const lodestone = specs.find((s) => s.shape === 'ellipsoid')
+    const ring = specs.find((s) => s.shape === 'ring')
+    expect(lodestone).toBeDefined()
+    expect(lodestone?.material).toBe('basalt')
+    expect(lodestone?.size).toEqual([magCfg.size, magCfg.height, magCfg.size])
+    expect(ring).toBeDefined()
+    expect(ring?.material).toBe('rune')
+    expect(ring?.glow ?? 0).toBeLessThanOrEqual(0.35)
+  })
+
+  it('is deterministic for the same tile and seed, varies shard and fissure scatter across seeds, and returns [] for unknown ids', () => {
+    for (const id of [
+      'snap-pillar',
+      'shatter-step',
+      'crushing-columns',
+      'static-vent',
+      'ricochet-monolith',
+      'magnetic-floor',
+    ] as const) {
       const tile = makeTile(id)
-      expect(trickResultSpecs(tile, 123)).toEqual(trickResultSpecs(tile, 123))
+      const specs = trickResultSpecs(tile, 123)
+      expect(specs.length).toBeGreaterThan(0)
+      expect(specs).toEqual(trickResultSpecs(tile, 123))
     }
 
     const shatterA = trickResultSpecs(makeTile('shatter-step'), 123)
     const shatterB = trickResultSpecs(makeTile('shatter-step'), 456)
     expect(shatterA.map((s) => s.centre)).not.toEqual(shatterB.map((s) => s.centre))
 
-    expect(trickResultSpecs(makeTile('static-vent'), 123)).toEqual([])
+    const ventA = trickResultSpecs(makeTile('static-vent'), 123).find((s) => s.shape === 'tube')
+    const ventB = trickResultSpecs(makeTile('static-vent'), 456).find((s) => s.shape === 'tube')
+    expect(ventA?.points).not.toEqual(ventB?.points)
+
     expect(trickResultSpecs(makeTile('unknown-trick'), 123)).toEqual([])
   })
 
@@ -161,6 +232,15 @@ describe('trickSpringTimeline and trickSpringPose', () => {
     expect(trickSpringTimeline('shatter-step')).toBeCloseTo(shatterCfg.stagger + shatterCfg.pop, 6)
     expect(trickSpringTimeline('crushing-columns')).toBeCloseTo(
       crushCfg.rise + crushCfg.slam + crushCfg.hold + crushCfg.reset,
+      6,
+    )
+    expect(trickSpringTimeline('static-vent')).toBeCloseTo(ventCfg.open + ventCfg.crackle, 6)
+    expect(trickSpringTimeline('ricochet-monolith')).toBeCloseTo(
+      monoCfg.flare + (monoCfg.bounces * monoCfg.reach) / monoCfg.speed,
+      6,
+    )
+    expect(trickSpringTimeline('magnetic-floor')).toBeCloseTo(
+      Math.max((magCfg.pulses - 1) * magCfg.pulseEvery + magCfg.pulseLife, magCfg.sparkTime),
       6,
     )
     expect(trickSpringTimeline('unknown-trick')).toBe(0)
@@ -228,6 +308,45 @@ describe('trickSpringTimeline and trickSpringPose', () => {
     })
     expect(trickSpringPose('unknown-trick', 'part', 0, 0.2, [0, 0, 0])).toEqual({ dy: 0, dz: 0, scale: 1 })
   })
+
+  it('scales static-vent up over open and settles at { dy: 0, dz: 0, scale: 1 }', () => {
+    const rest: [number, number, number] = [0, 0.03, 0]
+    expect(trickSpringPose('static-vent', 'fissure', 1, 0, rest).scale).toBe(0)
+    const mid = trickSpringPose('static-vent', 'fissure', 1, ventCfg.open * 0.5, rest)
+    expect(mid.scale).toBeGreaterThan(0)
+    expect(mid.scale).toBeLessThan(1)
+    expect(trickSpringPose('static-vent', 'fissure', 1, ventCfg.open, rest)).toEqual({ dy: 0, dz: 0, scale: 1 })
+
+    const end = trickSpringTimeline('static-vent')
+    expect(trickSpringPose('static-vent', 'fissure', 1, end, rest)).toEqual({ dy: 0, dz: 0, scale: 1 })
+    expect(trickSpringPose('static-vent', 'lips', 0, end + 0.5, rest)).toEqual({ dy: 0, dz: 0, scale: 1 })
+  })
+
+  it('pulses ricochet-monolith during flare and settles after timeline', () => {
+    const rest: [number, number, number] = [0, monoCfg.height * 0.5, 0]
+    expect(trickSpringPose('ricochet-monolith', 'crystal', 1, 0, rest).scale).toBe(1)
+    expect(trickSpringPose('ricochet-monolith', 'crystal', 1, monoCfg.flare * 0.5, rest).scale).toBeCloseTo(1.06, 6)
+    expect(trickSpringPose('ricochet-monolith', 'crystal', 1, monoCfg.flare, rest)).toEqual({ dy: 0, dz: 0, scale: 1 })
+
+    const end = trickSpringTimeline('ricochet-monolith')
+    expect(trickSpringPose('ricochet-monolith', 'crystal', 1, end, rest)).toEqual({ dy: 0, dz: 0, scale: 1 })
+    expect(trickSpringPose('ricochet-monolith', 'crystal', 1, end + 1, rest)).toEqual({ dy: 0, dz: 0, scale: 1 })
+  })
+
+  it('pulses magnetic-floor lodestone on each pulse, keeps ring still, and settles after timeline', () => {
+    const rest: [number, number, number] = [0, magCfg.height * 0.45, 0]
+    const pulseDur = Math.min(magCfg.pulseLife, magCfg.pulseEvery)
+    expect(trickSpringPose('magnetic-floor', 'lodestone', 0, pulseDur * 0.5, rest).scale).toBeCloseTo(1.08, 6)
+    expect(trickSpringPose('magnetic-floor', 'lodestone', 0, magCfg.pulseEvery + pulseDur * 0.5, rest).scale).toBeCloseTo(
+      1.08,
+      6,
+    )
+    expect(trickSpringPose('magnetic-floor', 'ring', 1, pulseDur * 0.5, rest)).toEqual({ dy: 0, dz: 0, scale: 1 })
+
+    const end = trickSpringTimeline('magnetic-floor')
+    expect(trickSpringPose('magnetic-floor', 'lodestone', 0, end, rest)).toEqual({ dy: 0, dz: 0, scale: 1 })
+    expect(trickSpringPose('magnetic-floor', 'lodestone', 0, end + 1, rest)).toEqual({ dy: 0, dz: 0, scale: 1 })
+  })
 })
 
 describe('player visibility and GPU resource disposal', () => {
@@ -264,6 +383,29 @@ describe('player visibility and GPU resource disposal', () => {
     const props = new TerrainProps(specs)
     const meshes = props.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
     expect(meshes).toHaveLength(expectedCount)
+
+    const matSpies = [...new Set(meshes.map((m) => m.material as THREE.Material))].map((m) =>
+      vi.spyOn(m, 'dispose'),
+    )
+    const geomSpies = [...new Set(meshes.map((m) => m.geometry))].map((g) => vi.spyOn(g, 'dispose'))
+
+    props.dispose()
+    expect(props.group.children).toHaveLength(0)
+    for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1)
+    for (const spy of geomSpies) expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('builds TerrainProps meshes for all three energy tricks and disposes cleanly', () => {
+    const specs = [
+      ...trickResultSpecs(makeTile('static-vent'), 11),
+      ...trickResultSpecs(makeTile('ricochet-monolith'), 11),
+      ...trickResultSpecs(makeTile('magnetic-floor'), 11),
+    ]
+    expect(specs).toHaveLength(7)
+
+    const props = new TerrainProps(specs)
+    const meshes = props.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    expect(meshes).toHaveLength(7)
 
     const matSpies = [...new Set(meshes.map((m) => m.material as THREE.Material))].map((m) =>
       vi.spyOn(m, 'dispose'),
