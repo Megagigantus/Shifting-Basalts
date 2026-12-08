@@ -39,6 +39,7 @@ import { recipeFor, shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
 import { standeeLayout, Standees } from './standees'
 import { surfaceHeightAt, TEMPLATES, Templates } from './templates'
 import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
+import { zoneLayout, Zones, ZONES } from './zones'
 
 export type { ExitState } from './doorways'
 
@@ -418,6 +419,10 @@ export class Stage {
   private falseWall: TerrainProps | null = null
   private falseWallSquare: { x: number; y: number } | null = null
   private standees: Standees | null = null
+  private zones: Zones | null = null
+  private zonesFade: { startSec: number; durationSec: number } | null = null
+  /** The areas the current zones were built from, so a shift that leaves them alone does not fade them. */
+  private zonesAreasKey = ''
   private tokens: Tokens | null = null
   private tokenPieces: BoardPiece[] = []
   private tokenSpecsList: TokenSpec[] = []
@@ -623,6 +628,8 @@ export class Stage {
     this.uniforms.uHalfN.value = n / 2
     ;(this.abyss.material as THREE.ShaderMaterial).uniforms.uSpeckExtent.value = n / 2
 
+    const reduced = prefersReducedMotion()
+    let waveDur = 0
     if (canAnimate && oldStone && oldField) {
       const oldTops = new Float32Array(oldStone.cells.length)
       for (let i = 0; i < oldStone.cells.length; i++) {
@@ -637,7 +644,6 @@ export class Stage {
       )
       const changed = changedCells(remapped, stone.tops)
       const origin = waveOrigin(stone.cells, changed, n)
-      const reduced = prefersReducedMotion()
 
       this.rebuildField(stone, qualityTier(this.quality).detail, remapped)
 
@@ -657,7 +663,6 @@ export class Stage {
             this.dustAnimating = this.dust.liveCount > 0
           }
         }
-        let waveDur = 0
         if (opts?.shift) {
           const wavePlan = shiftWavePlan(stone.cells, n, opts.shift, origin)
           if (!reduced && recipeFor(opts.shift.kind).shudderSinking) {
@@ -697,6 +702,20 @@ export class Stage {
     this.rebuildProps(stone, look)
     this.rebuildFalseWall(stone.plan, this.falseWallSquare)
     this.rebuildStandees(stone, look)
+    const zonesAreasKey = JSON.stringify(look.areas ?? [])
+    const zonesChanged = zonesAreasKey !== this.zonesAreasKey
+    this.zonesAreasKey = zonesAreasKey
+    this.rebuildZones(stone, look)
+    if (this.zones && canAnimate && zonesChanged && !reduced && ZONES.fadeSeconds > 0) {
+      this.zonesFade = {
+        startSec: this.clockSeconds + waveDur,
+        durationSec: ZONES.fadeSeconds,
+      }
+      this.zones.setOpacity(0)
+    } else {
+      this.zonesFade = null
+      this.zones?.setOpacity(1)
+    }
     this.applyTokens(true)
     this.applyTemplates()
     this.stairFillPos = stairFillLayout(stone.plan)
@@ -1211,6 +1230,7 @@ export class Stage {
     this.updateFlicker()
     this.updateField()
     this.updateDust()
+    this.updateZonesFade()
     this.updateCameraShake()
     this.updateProps()
     this.updateTokens()
@@ -1253,6 +1273,7 @@ export class Stage {
     this.updateFlicker()
     this.updateField()
     this.updateDust()
+    this.updateZonesFade()
     this.updateCameraShake()
     this.updateProps()
     this.updateTokens()
@@ -1266,6 +1287,7 @@ export class Stage {
     this.flickerEase = null
     this.fieldAnimating = false
     this.dustAnimating = false
+    this.zonesFade = null
     this.cameraShake = null
     this.propsAnimating = false
     this.propsReducedApplied = false
@@ -1301,6 +1323,11 @@ export class Stage {
       this.scene.remove(this.tokens.group)
       this.tokens.dispose()
       this.tokens = null
+    }
+    if (this.zones) {
+      this.scene.remove(this.zones.group)
+      this.zones.dispose()
+      this.zones = null
     }
     if (this.standees) {
       this.scene.remove(this.standees.group)
@@ -1475,6 +1502,20 @@ export class Stage {
     const standees = new Standees(specs, { onLoad: () => this.requestRender() })
     this.standees = standees
     this.scene.add(standees.group)
+  }
+
+  private rebuildZones(stone: Stone, look: RoomLook): void {
+    if (this.zones) {
+      this.scene.remove(this.zones.group)
+      this.zones.dispose()
+      this.zones = null
+    }
+    this.zonesFade = null
+    const specs = zoneLayout(stone.plan, stone.holes, look.areas ?? [])
+    if (specs.length === 0) return
+    const zones = new Zones(specs, stone.plan, { onLoad: () => this.requestRender() })
+    this.zones = zones
+    this.scene.add(zones.group)
   }
 
   private applyTokens(instant: boolean): void {
@@ -1793,6 +1834,31 @@ export class Stage {
     return this.dustAnimating
   }
 
+  private updateZonesFade(): boolean {
+    if (!this.zonesFade || !this.zones) {
+      this.zonesFade = null
+      return false
+    }
+    if (prefersReducedMotion()) {
+      this.zones.setOpacity(1)
+      this.zonesFade = null
+      return false
+    }
+    const { startSec, durationSec } = this.zonesFade
+    if (this.clockSeconds < startSec) {
+      this.zones.setOpacity(0)
+      return true
+    }
+    const raw = durationSec > 0 ? Math.min(1, (this.clockSeconds - startSec) / durationSec) : 1
+    const smooth = raw * raw * (3 - 2 * raw)
+    this.zones.setOpacity(smooth)
+    if (raw >= 1) {
+      this.zonesFade = null
+      return false
+    }
+    return true
+  }
+
   private updateCameraShake(): boolean {
     if (!this.cameraShake) return false
     if (prefersReducedMotion() || this.clockSeconds - this.cameraShake.startSec >= this.cameraShake.durationSec) {
@@ -1821,7 +1887,7 @@ export class Stage {
     if (this.flickerEase !== null || this.fieldAnimating) return true
     if (
       !prefersReducedMotion() &&
-      (this.propsAnimating || this.tokensAnimating || this.dustAnimating || this.cameraShake !== null)
+      (this.propsAnimating || this.tokensAnimating || this.dustAnimating || this.zonesFade !== null || this.cameraShake !== null)
     ) {
       return true
     }
@@ -2064,6 +2130,13 @@ export class Stage {
     if (this.updateDust() || wasDustAnimating) {
       this.needsRender = true
       if (this.dustAnimating && this.clockScale > 0) {
+        animating = true
+      }
+    }
+    const wasZonesFading = this.zonesFade !== null
+    if (this.updateZonesFade() || wasZonesFading) {
+      this.needsRender = true
+      if (this.zonesFade !== null && this.clockScale > 0) {
         animating = true
       }
     }

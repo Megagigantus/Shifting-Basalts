@@ -1358,6 +1358,92 @@
     "pit": { "raise": -2 },
     "chasm": { "hole": true }
   },
+  "zones": {
+    "_note": "Public map area overlays drawn on column tops (proposed; easy to tune). Units: 1 = one 5 ft square; colours are sRGB [r, g, b] 0..1 matching the 2D map.",
+    "lift": 0.03,
+    "outlineWidth": 0.07,
+    "softEdge": 0.35,
+    "fadeSeconds": 0.6,
+    "renderOrder": 3,
+    "default": {
+      "outline": [0.91, 0.894, 0.863],
+      "outlineOpacity": 0.55
+    },
+    "kinds": {
+      "raised": {
+        "outline": [0.788, 0.639, 0.353],
+        "outlineOpacity": 0.85,
+        "fill": [0.788, 0.639, 0.353],
+        "fillOpacity": 0.18
+      },
+      "pit": {
+        "outline": [0.471, 0.431, 0.392],
+        "outlineOpacity": 0.9,
+        "fill": [0.039, 0.035, 0.047],
+        "fillOpacity": 0.55
+      },
+      "chasm": {
+        "outline": [0.549, 0.392, 0.784],
+        "outlineOpacity": 0.7
+      },
+      "meadow": {
+        "outlineOpacity": 0,
+        "fill": [0.902, 0.769, 0.353],
+        "fillOpacity": 0.1,
+        "art": true,
+        "soft": true
+      },
+      "stone": {
+        "outlineOpacity": 0,
+        "fill": [0.235, 0.235, 0.275],
+        "fillOpacity": 0.22,
+        "art": true,
+        "soft": true
+      },
+      "zenith": {
+        "outline": [1, 0.925, 0.667],
+        "outlineOpacity": 0.8,
+        "fill": [1, 0.925, 0.667],
+        "fillOpacity": 0.1
+      },
+      "umbra": {
+        "outline": [0.471, 0.549, 0.863],
+        "outlineOpacity": 0.85,
+        "fill": [0.016, 0.016, 0.039],
+        "fillOpacity": 0.55,
+        "outside": true
+      },
+      "mirror": {
+        "outline": [0.667, 0.863, 1],
+        "outlineOpacity": 0.9,
+        "fill": [0.667, 0.863, 1],
+        "fillOpacity": 0.16
+      },
+      "line": {
+        "outline": [0.788, 0.416, 0.353],
+        "outlineOpacity": 0.8
+      },
+      "ledge": {
+        "outline": [0.416, 0.725, 0.541],
+        "outlineOpacity": 0.8
+      },
+      "track": {
+        "outline": [0.788, 0.639, 0.353],
+        "outlineOpacity": 0.6
+      },
+      "strip": {
+        "outline": [0.788, 0.639, 0.353],
+        "outlineOpacity": 0.6
+      },
+      "portal": {
+        "outline": [0.788, 0.639, 0.353],
+        "outlineOpacity": 1,
+        "fill": [0.788, 0.639, 0.353],
+        "fillOpacity": 0.15,
+        "shape": "ellipse"
+      }
+    }
+  },
   "shifts": {
     "_note": "Per shift kind: how the stone wave sweeps the room (proposed; easy to tune). sweep: edge | linear | centreLine | converge | strips | ring. speedScale multiplies motion.wave.speed. ripple is the heave (squares) of unchanged columns. tilt leans the floor (squares at the room edge) toward the downhill side, then settles.",
     "default": { "sweep": "edge", "speedScale": 1, "ripple": 0.25 },

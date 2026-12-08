@@ -309,6 +309,7 @@ const battleMap = loadObject<{
   entrance: { default: string; shapes: Record<string, string> }
   avoid?: Record<string, { x: number; y: number; w: number; h: number }[]>
   trickTerrain: Record<string, { floor: number; shapes: string[]; features: string[]; avoidShapes?: string[] }>
+  areaArt?: Record<string, { art: string }>
 }>('battle-map.json')
 const mapLayouts = loadObject<{
   shapes: { id: string }[]
@@ -2835,6 +2836,75 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       }
       if (hasHole && entry.hole !== true) {
         fail(`${where}.hole: must be true`)
+      }
+    }
+  }
+}
+
+// 3D map area overlays (map-3d.json zones). Keep in sync with src/map3d/scene/zones.ts.
+{
+  const zones = (map3d as unknown as { zones?: Record<string, unknown> }).zones
+  const ZONE_NUM_KEYS = ['lift', 'outlineWidth', 'softEdge', 'fadeSeconds', 'renderOrder'] as const
+  const ZONE_ALLOWED_KEYS = ['_note', ...ZONE_NUM_KEYS, 'default', 'kinds']
+  const ZONE_STYLE_KEYS = ['outline', 'outlineOpacity', 'fill', 'fillOpacity', 'art', 'soft', 'outside', 'shape']
+  const ZONE_FLAG_KEYS = ['art', 'soft', 'outside'] as const
+
+  const checkZoneStyle = (where: string, raw: unknown, kindName?: string) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      fail(`${where}: must be an object`)
+      return
+    }
+    const style = raw as Record<string, unknown>
+    for (const k of Object.keys(style)) {
+      if (!ZONE_STYLE_KEYS.includes(k)) {
+        fail(`${where}: unknown key "${k}"`)
+      }
+    }
+    if ('outline' in style) checkColor(`${where}.outline`, style.outline)
+    if ('fill' in style) checkColor(`${where}.fill`, style.fill)
+    for (const opKey of ['outlineOpacity', 'fillOpacity'] as const) {
+      if (opKey in style) {
+        const v = style[opKey]
+        if (!isFiniteNum(v) || v < 0 || v > 1) {
+          fail(`${where}.${opKey}: must be a number from 0 to 1`)
+        }
+      }
+    }
+    if ('shape' in style && style.shape !== 'rect' && style.shape !== 'ellipse') {
+      fail(`${where}.shape: must be "rect" or "ellipse"`)
+    }
+    for (const flagKey of ZONE_FLAG_KEYS) {
+      if (flagKey in style && style[flagKey] !== true) {
+        fail(`${where}.${flagKey}: must be true when present`)
+      }
+    }
+    if (style.art === true && kindName !== undefined) {
+      if (!battleMap.areaArt || !Object.hasOwn(battleMap.areaArt, kindName)) {
+        fail(`${where}: art is true but "${kindName}" has no areaArt entry in battle-map.json`)
+      }
+    }
+  }
+
+  if (!zones || typeof zones !== 'object' || Array.isArray(zones)) {
+    fail('map-3d.json: missing zones section')
+  } else {
+    for (const k of Object.keys(zones)) {
+      if (!ZONE_ALLOWED_KEYS.includes(k)) {
+        fail(`map-3d.json zones: unknown key "${k}"`)
+      }
+    }
+    for (const key of ZONE_NUM_KEYS) {
+      const val = zones[key]
+      if (!isFiniteNum(val) || val < 0) {
+        fail(`map-3d.json zones.${key}: must be a finite number >= 0`)
+      }
+    }
+    checkZoneStyle('map-3d.json zones.default', zones.default)
+    if (!zones.kinds || typeof zones.kinds !== 'object' || Array.isArray(zones.kinds)) {
+      fail('map-3d.json zones: missing kinds object')
+    } else {
+      for (const [kind, style] of Object.entries(zones.kinds as Record<string, unknown>)) {
+        checkZoneStyle(`map-3d.json zones.kinds "${kind}"`, style, kind)
       }
     }
   }
