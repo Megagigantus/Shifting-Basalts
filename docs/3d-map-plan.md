@@ -317,7 +317,7 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 8. **Pit depth and rim (Hydrogen; reuses task 7's band).**
    - Files: `src/map3d/plan/heights.ts` (drop case, `dropLedge`, `dropLip`), `heights.test.ts`, `src/map3d/scene/field.ts` (pit haze values only), data, `check-data.ts`.
    - Replace the stepped `dropRim` ledges with the same steep falling band (`void.dropWall`), so the pit reads 20 ft deep, not like a stairwell. The pit floor inside `clearRadius` stays flat and dim but readable (Brian's call: navy haze walls, dim floor).
-   - **Broken hex rim:** the pit-side halves of the hex pavers clipped at the pit edge stay up at rim height in a ragged run, so the edge outline is a broken hex line, not a straight curb. This sits inside the pit square, not on walkable floor (open question 1).
+   - **Broken hex rim:** the pit-side halves of the hex pavers clipped at the pit edge stay up at rim height in a ragged run, so the edge outline is a broken hex line, not a straight curb. This sits inside the pit square, not on walkable floor (decision 1 below).
    - Lighten the haze slightly at the top of the far pit wall, with a dark contact line under the rim (`void.pitWallTopTone`), so the back edge separates from the cluster behind it.
    - Tests: the pit floor centre is flat at pit depth; rim pieces never sit on a walkable square; walkable rim squares still pass the flat test; route tests pass.
    - **Done when:** the R4 reviewer reads a deep pit with a broken hex rim, and the back edge separates from the columns behind it.
@@ -337,12 +337,12 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
     - Fixes go through the normal workflow (spec, worker, review). Stop after 5 rounds or when a round finds nothing major.
 12. **Final Gate**, then the PR. Brian approves the merge.
 
-**Open questions for Brian:**
+**P1g decisions (Brian, Dec 8, 2026):** plan approved as written.
 
-1. **Pit edge band.** The outer quarter-square of each pit square becomes broken rim and steep wall instead of flat pit floor (the old ledges already used 0.3). Tokens that fall in still have the flat centre. OK?
-2. **Tier faces.** The plan fixes them with drums only, so walkable squares are untouched. If R3 still reads as planks after review round 2, may tier edges zigzag along hex lines into the higher square (it would lose small notches at its edge, dropped to the lower tier)? Claude recommends no for now.
-3. **Branches.** P1f is not pushed yet. Recommended: open the P1f PR now, and branch P1g from it so P1g's PR shows only geometry. The alternative is to finish P1g on the same branch as one PR.
-4. **Two reviewers per round.** This doubles reviewer cost per round. Recommended, given P1f's flips.
+1. **Pit edge band:** yes. The outer quarter-square of each pit square becomes broken rim and steep wall; tokens that fall in land on the flat centre.
+2. **Tier faces:** drums only. Tier edges never zigzag into the higher square.
+3. **Branches:** the P1f PR opens now, and P1g builds on top of it with its own PR.
+4. **Review loop:** two independent reviewers per round; fix only what both raise.
 
 ### P2. Tokens, moves and the player view
 
