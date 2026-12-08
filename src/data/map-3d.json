@@ -273,16 +273,13 @@
     }
   },
   "heights": {
-    "_note": "Column height and edge-limit parameters (proposed; easy to tune). Units: 1 = one 5 ft square.",
+    "_note": "Column height and edge-limit parameters (proposed; easy to tune). Units: 1 = one 5 ft square. clusterSteps (proposed) are the level heights of obstacle cluster columns as a share of the block height; clusterGroup (proposed): a column's level rises one step per `ringWidth` squares inward from the cluster edge, shifted by up to `offset` of a ring per seeded group of `groupSize` squares so neighbours share levels in small groups.",
     "voidDepth": -12,
     "holeDepth": -14,
     "wallJitter": 1.2,
     "doorSideRaise": 2.2,
-    "blockEdgeStart": 0.25,
-    "blockEdgeSlope": 0.9,
-    "clusterSteps": [0.7, 0.86, 1],
-    "clusterBase": 0.75,
-    "clusterRoundScale": 0.25,
+    "clusterSteps": [0.62, 0.76, 0.9, 1.0],
+    "clusterGroup": { "ringWidth": 0.42, "groupSize": 0.6, "offset": 0.6 },
     "dropJitter": 0.15,
     "floorJitter": 0.015,
     "stairTread": 0.4,
@@ -407,7 +404,7 @@
     }
   },
   "faces": {
-    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, sideFacetTone, sideMottle, sideEdgeWear, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters. floorRoughness is the walkable floor top roughness (lower = glossier); gridWidth is the 5 ft grid line half-width in squares and gridStrength how strongly it tints the stone. wallCapTone multiplies wall column tops and chamfers (linear RGB, 1 = same as floor tops). drums (proposed): real side breaks per column kind; count is the number of breaks below the top drum, depth the range of break depths below the column top, minLength the shortest drum, inset the range a lower drum is narrower than the footprint, shift the most a lower drum moves sideways, notch the height of the small chamfered notch at each break.",
+    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, sideFacetTone, sideMottle, sideEdgeWear, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters. floorRoughness is the walkable floor top roughness (lower = glossier); gridWidth is the 5 ft grid line half-width in squares and gridStrength how strongly it tints the stone. wallCapTone multiplies wall column tops and chamfers (linear RGB, 1 = same as floor tops). drums (proposed): real side breaks per column kind; count is the number of breaks below the top drum, depth the range of break depths below the column top, minLength the shortest drum, inset the range a lower drum is narrower than the footprint, shift the most a lower drum moves sideways, notch the height of the small chamfered notch at each break. block (proposed): face values for tall plain obstacle columns (kind 'block'), which read as level, clearly chamfered column ends; same meanings as the top-level keys.",
     "chamfer": [0.008, 0.032],
     "chamferDrop": [0.02, 0.045],
     "ringSegments": 2,
@@ -417,6 +414,7 @@
     "brokenTopChance": 0.08,
     "brokenTopTilt": [0.08, 0.2],
     "lean": 0.012,
+    "block": { "topTilt": 0.004, "lean": 0.003, "chamfer": [0.02, 0.04], "chamferDrop": [0.035, 0.06], "brokenTopChance": 0.04, "brokenTopTilt": [0.1, 0.16] },
     "chipChance": 0.1,
     "floorChipChance": 0.2,
     "chipDrop": [0.025, 0.08],

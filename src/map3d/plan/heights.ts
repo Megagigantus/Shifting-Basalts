@@ -43,9 +43,12 @@ const OUTSIDE_NOISE_SALT = 0x517cc1b7
 const WALL_BREAK_SALT = 0x7f4a7c15
 const WALL_BUNDLE_SALT = 0x6c078965
 const WALL_CROWN_SALT = 0x3c6ef372
+const CLUSTER_GROUP_SALT = 0x4b9e2d87
 const STAIR_EDGE_MARGIN = 0.02
 
 const dist = (dx: number, dz: number): number => Math.sqrt(dx * dx + dz * dz)
+
+const isPlainBlock = (s: Sq): boolean => s.kind === 'block' && !s.wallish && !s.feature
 
 const isFloorLike = (s: Sq): boolean =>
   s.kind === 'floor' || s.kind === 'door' || s.kind === 'entry' || s.kind === 'drop'
@@ -104,11 +107,7 @@ export function cellTop(c: Cell, ctx: HeightCtx): number {
         h = wallHeight(c, s, lx, lz, plan)
         break
       }
-      const edge = Math.max(Math.abs(lx), Math.abs(lz))
-      const round = 1 - Math.max(0, edge - HEIGHTS.blockEdgeStart) * HEIGHTS.blockEdgeSlope
-      const steps = HEIGHTS.clusterSteps
-      const step = steps[Math.min(steps.length - 1, Math.floor(c.r2 * steps.length))]
-      h = s.h + (s.top - s.h) * step * (HEIGHTS.clusterBase + HEIGHTS.clusterRoundScale * round)
+      h = blockClusterHeight(c, s, plan)
       break
     }
     case 'void':
@@ -149,8 +148,7 @@ export function heightSeams(plan: Plan): { x0: number; z0: number; x1: number; z
   const seams: { x0: number; z0: number; x1: number; z1: number }[] = []
   const isOpening = (s: Sq): boolean => s.kind === 'door' || s.kind === 'entry'
   // Plain obstacle blocks in one cluster share one hex lattice, so no seams cut between them.
-  const plainBlock = (s: Sq): boolean => s.kind === 'block' && !s.wallish && !s.feature
-  const cut = (a: Sq, b: Sq): boolean => !(a.stair && b.stair) && !(plainBlock(a) && plainBlock(b)) && squaresDiffer(a, b)
+  const cut = (a: Sq, b: Sq): boolean => !(a.stair && b.stair) && !(isPlainBlock(a) && isPlainBlock(b)) && squaresDiffer(a, b)
 
   for (let y = 0; y <= n; y++) {
     const z = y - half
@@ -601,6 +599,41 @@ function dropLip(c: Cell, s: Sq, plan: Plan, holes: Set<string>): number {
   if (d >= DROP_RIM.lipWidth) return 0
   const [lo, hi] = DROP_RIM.lipDrop
   return lo + (hi - lo) * c.r3
+}
+
+/** Distance in squares from (x, z) to the nearest edge of a non-plain-block square (or outside grid) in a 5x5 window, or 2.5 if none. */
+function clusterEdgeDist(plan: Plan, x: number, z: number, sx: number, sy: number): number {
+  const n = plan.n
+  const half = n / 2
+  let best = Infinity
+  for (let dy = -2; dy <= 2; dy++) {
+    const ny = sy + dy
+    for (let dx = -2; dx <= 2; dx++) {
+      if (dx === 0 && dy === 0) continue
+      const nx = sx + dx
+      if (nx >= 0 && ny >= 0 && nx < n && ny < n && isPlainBlock(plan.sq[ny * n + nx])) continue
+      const rx = nx - half
+      const rz = ny - half
+      const cx = x < rx ? rx - x : x > rx + 1 ? x - (rx + 1) : 0
+      const cz = z < rz ? rz - z : z > rz + 1 ? z - (rz + 1) : 0
+      const d = dist(cx, cz)
+      if (d < best) best = d
+    }
+  }
+  return best === Infinity ? 2.5 : best
+}
+
+/** Stepped level height for a plain obstacle block column, grouped across seeded coarse cells. */
+function blockClusterHeight(c: Cell, s: Sq, plan: Plan): number {
+  const d = clusterEdgeDist(plan, c.x, c.z, c.sx, c.sy)
+  const { ringWidth, groupSize, offset } = HEIGHTS.clusterGroup
+  const steps = HEIGHTS.clusterSteps
+  const gx = Math.floor(c.x / groupSize)
+  const gz = Math.floor(c.z / groupSize)
+  const g = hash2(gx, gz, CLUSTER_GROUP_SALT)
+  const raw = Math.floor(d / ringWidth + g * offset)
+  const k = raw < 0 ? 0 : raw >= steps.length ? steps.length - 1 : raw
+  return s.h + (s.top - s.h) * steps[k]
 }
 
 /** Distance from a world point on square (sx, sy) to the nearest edge of a floor-like square within 2 squares. */

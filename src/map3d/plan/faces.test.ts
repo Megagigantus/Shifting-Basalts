@@ -248,6 +248,29 @@ describe('columnFaces', () => {
     expect(rate).toBeGreaterThanOrEqual(chance - 0.08)
     expect(rate).toBeLessThanOrEqual(chance + 0.08)
   })
+
+  it('uses cfg.block face settings only for block columns and leaves other kinds unchanged', () => {
+    const b = FACES.block!
+    expect(b).toBeDefined()
+    const blockFaces = columnFaces(stone.cells, walk, FACES, true, () => 'block')
+    expect(blockFaces.length).toBe(stone.cells.length)
+
+    let levelCount = 0
+    for (const f of blockFaces) {
+      const tiltSlope = Math.sqrt(f.tilt[0] * f.tilt[0] + f.tilt[1] * f.tilt[1])
+      expect(tiltSlope).toBeLessThanOrEqual(b.brokenTopTilt[1] + 1e-9)
+      if (tiltSlope <= b.topTilt + 1e-9) levelCount++
+
+      const leanMag = Math.sqrt(f.lean[0] * f.lean[0] + f.lean[1] * f.lean[1])
+      expect(leanMag).toBeLessThanOrEqual(b.lean + 1e-9)
+      expect(f.chamfer).toBeGreaterThanOrEqual(b.chamfer[0] * 0.5 - 1e-9)
+    }
+    expect(levelCount / blockFaces.length).toBeGreaterThanOrEqual(0.9)
+
+    const wallWithBlock = columnFaces(stone.cells, walk, FACES, true, () => 'wall')
+    const wallWithoutBlock = columnFaces(stone.cells, walk, { ...FACES, block: undefined }, true, () => 'wall')
+    expect(wallWithBlock).toEqual(wallWithoutBlock)
+  })
 })
 
 describe('column drums', () => {

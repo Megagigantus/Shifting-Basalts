@@ -736,10 +736,6 @@ if (!map3d.heights || typeof map3d.heights !== 'object') {
   for (const key of [
     'wallJitter',
     'doorSideRaise',
-    'blockEdgeStart',
-    'blockEdgeSlope',
-    'clusterBase',
-    'clusterRoundScale',
     'dropJitter',
     'floorJitter',
     'stairJitter',
@@ -774,8 +770,27 @@ if (!map3d.heights || typeof map3d.heights !== 'object') {
     if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json heights.${key}: must be a number > 0`)
   }
   const steps = map3d.heights.clusterSteps
-  if (!Array.isArray(steps) || steps.length === 0 || !steps.every(isFiniteNum)) {
-    fail('map-3d.json heights.clusterSteps: must be a non-empty array of numbers')
+  if (
+    !Array.isArray(steps) ||
+    steps.length === 0 ||
+    !steps.every((v): v is number => isFiniteNum(v) && v >= 0 && v <= 1) ||
+    steps.some((v, i) => i > 0 && v <= steps[i - 1])
+  ) {
+    fail('map-3d.json heights.clusterSteps: must be a non-empty ascending array of numbers from 0 to 1')
+  }
+  const cg = map3d.heights.clusterGroup as Record<string, unknown> | undefined
+  if (!cg || typeof cg !== 'object' || Array.isArray(cg)) {
+    fail('map-3d.json heights: missing clusterGroup object')
+  } else {
+    if (!isFiniteNum(cg.ringWidth) || cg.ringWidth < 0.05 || cg.ringWidth > 2) {
+      fail('map-3d.json heights.clusterGroup.ringWidth: must be a number from 0.05 to 2')
+    }
+    if (!isFiniteNum(cg.groupSize) || cg.groupSize < 0.1 || cg.groupSize > 3) {
+      fail('map-3d.json heights.clusterGroup.groupSize: must be a number from 0.1 to 3')
+    }
+    if (!isFiniteNum(cg.offset) || cg.offset < 0 || cg.offset > 1) {
+      fail('map-3d.json heights.clusterGroup.offset: must be a number from 0 to 1')
+    }
   }
 }
 
@@ -862,6 +877,32 @@ if (!faces || typeof faces !== 'object') {
   for (const key of ['rimVariation', 'topTilt', 'floorTilt', 'lean', 'toneRange', 'toneMinStep', 'sideToneRange', 'lowerDarken', 'banding', 'grit', 'fracture', 'edgeWear', 'outsideFade', 'mottle']) {
     const v = faces[key]
     if (!isFiniteNum(v) || v < 0) fail(`map-3d.json faces.${key}: must be a number >= 0`)
+  }
+  const fb = faces.block as Record<string, unknown> | undefined
+  if (!fb || typeof fb !== 'object' || Array.isArray(fb)) {
+    fail('map-3d.json faces: missing block object')
+  } else {
+    for (const key of ['topTilt', 'lean']) {
+      const v = fb[key]
+      if (!isFiniteNum(v) || v < 0 || v > 0.2) {
+        fail(`map-3d.json faces.block.${key}: must be a number from 0 to 0.2`)
+      }
+    }
+    for (const key of ['chamfer', 'chamferDrop']) {
+      checkRange(`map-3d.json faces.block.${key}`, fb[key])
+      const r = fb[key] as number[]
+      if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && isFiniteNum(r[1]) && (r[0] < 0 || r[1] > 0.2)) {
+        fail(`map-3d.json faces.block.${key}: values must be from 0 to 0.2`)
+      }
+    }
+    if (!isFiniteNum(fb.brokenTopChance) || fb.brokenTopChance < 0 || fb.brokenTopChance > 1) {
+      fail('map-3d.json faces.block.brokenTopChance: must be a number from 0 to 1')
+    }
+    checkRange('map-3d.json faces.block.brokenTopTilt', fb.brokenTopTilt)
+    const btt = fb.brokenTopTilt as number[]
+    if (Array.isArray(btt) && btt.length === 2 && isFiniteNum(btt[0]) && isFiniteNum(btt[1]) && (btt[0] < 0 || btt[1] > 1)) {
+      fail('map-3d.json faces.block.brokenTopTilt: values must be from 0 to 1')
+    }
   }
   const sj = faces.sideJoints as Record<string, unknown> | undefined
   if (!sj || typeof sj !== 'object' || Array.isArray(sj)) {

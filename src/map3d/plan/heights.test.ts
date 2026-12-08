@@ -112,6 +112,112 @@ function isPilasterWallSq(plan: Plan, sx: number, sy: number): boolean {
 }
 
 describe('heights', () => {
+  it('levels plain-block cluster tops on clusterSteps and steps them up smoothly toward cluster middles across 10 seeded rooms', () => {
+    const clusterSteps = map3dData.heights.clusterSteps
+    const isPlainBlock = (s: Sq) => s.kind === 'block' && !s.wallish && !s.feature
+
+    const clusterEdgeDist = (plan: Plan, x: number, z: number, sx: number, sy: number): number => {
+      const n = plan.n
+      const half = n / 2
+      let best = Infinity
+      for (let dy = -2; dy <= 2; dy++) {
+        const ny = sy + dy
+        for (let dx = -2; dx <= 2; dx++) {
+          if (dx === 0 && dy === 0) continue
+          const nx = sx + dx
+          if (nx >= 0 && ny >= 0 && nx < n && ny < n && isPlainBlock(plan.sq[ny * n + nx])) continue
+          const rx = nx - half
+          const rz = ny - half
+          const cx = x < rx ? rx - x : x > rx + 1 ? x - (rx + 1) : 0
+          const cz = z < rz ? rz - z : z > rz + 1 ? z - (rz + 1) : 0
+          const d = Math.sqrt(cx * cx + cz * cz)
+          if (d < best) best = d
+        }
+      }
+      return best === Infinity ? 2.5 : best
+    }
+
+    let plainBlockCells = 0
+    let totalPairs = 0
+    let smoothPairs = 0
+    const edgeTops: number[] = []
+    const midTops: number[] = []
+
+    for (let i = 0; i < 10; i++) {
+      const floor = 1 + (i % 4)
+      const room = buildCombatRoom(
+        600 + i,
+        floor,
+        { shape: 'column-forest', size: i % 2 === 0 ? 'medium' : 'large', elevation: 1 },
+        600 + i,
+      )
+      const look = roomLook(playerView(room), 'run-test')!
+      const { plan, cells, tops } = buildStone(look)
+      const n = plan.n
+
+      const wideClusterSquares = new Set<number>()
+      for (let y = 0; y < n - 1; y++) {
+        for (let x = 0; x < n - 1; x++) {
+          const i00 = y * n + x
+          const i10 = y * n + (x + 1)
+          const i01 = (y + 1) * n + x
+          const i11 = (y + 1) * n + (x + 1)
+          if (
+            isPlainBlock(plan.sq[i00]) &&
+            isPlainBlock(plan.sq[i10]) &&
+            isPlainBlock(plan.sq[i01]) &&
+            isPlainBlock(plan.sq[i11])
+          ) {
+            wideClusterSquares.add(i00)
+            wideClusterSquares.add(i10)
+            wideClusterSquares.add(i01)
+            wideClusterSquares.add(i11)
+          }
+        }
+      }
+
+      const stepByCell = new Map<number, number>()
+      for (let idx = 0; idx < cells.length; idx++) {
+        const c = cells[idx]
+        if (c.sx < 0) continue
+        const sqIdx = c.sy * n + c.sx
+        const s = plan.sq[sqIdx]
+        if (!isPlainBlock(s)) continue
+
+        plainBlockCells++
+        const top = tops[idx]
+        const stepIdx = clusterSteps.findIndex((step) => Math.abs(top - (s.h + (s.top - s.h) * step)) < 1e-6)
+        expect(stepIdx, `room=${i} cell=${idx} top=${top} h=${s.h} sqTop=${s.top}`).toBeGreaterThanOrEqual(0)
+        stepByCell.set(idx, stepIdx)
+
+        if (wideClusterSquares.has(sqIdx)) {
+          const d = clusterEdgeDist(plan, c.x, c.z, c.sx, c.sy)
+          if (d <= 0.2) edgeTops.push(top)
+          else if (d >= 0.6) midTops.push(top)
+        }
+      }
+
+      for (const [idx, stepA] of stepByCell) {
+        for (const j of cells[idx].nb) {
+          if (j <= idx) continue
+          const stepB = stepByCell.get(j)
+          if (stepB === undefined) continue
+          totalPairs++
+          if (Math.abs(stepA - stepB) <= 1) smoothPairs++
+        }
+      }
+    }
+
+    expect(plainBlockCells).toBeGreaterThan(0)
+    expect(totalPairs).toBeGreaterThan(0)
+    expect(smoothPairs / totalPairs).toBeGreaterThanOrEqual(0.9)
+    expect(edgeTops.length).toBeGreaterThan(0)
+    expect(midTops.length).toBeGreaterThan(0)
+    const avgEdge = edgeTops.reduce((a, b) => a + b, 0) / edgeTops.length
+    const avgMid = midTops.reduce((a, b) => a + b, 0) / midTops.length
+    expect(avgMid).toBeGreaterThan(avgEdge)
+  })
+
   it('is deterministic across 10 rooms when building cells with sizeLimit and computing cellTop', () => {
     const shapes = layoutsData.shapes.map((s) => s.id)
     for (let i = 0; i < 10; i++) {

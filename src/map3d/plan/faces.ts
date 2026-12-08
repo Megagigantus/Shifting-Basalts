@@ -37,6 +37,14 @@ export interface FacesConfig {
   brokenTopChance?: number
   brokenTopTilt?: [number, number]
   lean: number
+  block?: {
+    topTilt: number
+    lean: number
+    chamfer: [number, number]
+    chamferDrop: [number, number]
+    brokenTopChance: number
+    brokenTopTilt: [number, number]
+  }
   chipChance: number
   floorChipChance: number
   chipDrop: [number, number]
@@ -272,20 +280,28 @@ export function columnFaces(
     const c = cells[idx]
     const salt = cellSalt(c)
     const isWalk = walkable(c)
+    const kind: DrumKind = kindOf ? kindOf(c) : isWalk ? 'walk' : 'wall'
+    const blockCfg = kind === 'block' ? cfg.block : undefined
+    const chamferRange = blockCfg ? blockCfg.chamfer : cfg.chamfer
+    const dropRange = blockCfg ? blockCfg.chamferDrop : cfg.chamferDrop
+    const topTilt = blockCfg ? blockCfg.topTilt : cfg.topTilt
+    const leanMax = blockCfg ? blockCfg.lean : cfg.lean
+    const colBrokenChance = blockCfg ? blockCfg.brokenTopChance : brokenTopChance
+    const colBrokenTilt = blockCfg ? blockCfg.brokenTopTilt : brokenTopTilt
     const sizeScale = clamp(c.across / 0.6, 0.5, 1.3)
 
-    const chamfer = lerp(cfg.chamfer[0], cfg.chamfer[1], hashU(salt, 1)) * sizeScale
-    const drop = lerp(cfg.chamferDrop[0], cfg.chamferDrop[1], hashU(salt, 2)) * sizeScale
+    const chamfer = lerp(chamferRange[0], chamferRange[1], hashU(salt, 1)) * sizeScale
+    const drop = lerp(dropRange[0], dropRange[1], hashU(salt, 2)) * sizeScale
 
     const [tx, tz] = unitDir(salt, 10)
-    const isBroken = !isWalk && hashU(salt, 8) < brokenTopChance
+    const isBroken = (!isWalk || !!blockCfg) && hashU(salt, 8) < colBrokenChance
     const tiltMag = isBroken
-      ? lerp(brokenTopTilt[0], brokenTopTilt[1], hashU(salt, 3))
-      : (isWalk ? cfg.floorTilt : cfg.topTilt) * hashU(salt, 3)
+      ? lerp(colBrokenTilt[0], colBrokenTilt[1], hashU(salt, 3))
+      : (blockCfg ? topTilt : isWalk ? cfg.floorTilt : topTilt) * hashU(salt, 3)
     const tilt: [number, number] = [tx * tiltMag, tz * tiltMag]
 
     const [lx, lz] = unitDir(salt, 50)
-    const leanMag = cfg.lean * hashU(salt, 4)
+    const leanMag = leanMax * hashU(salt, 4)
     const lean: [number, number] = [lx * leanMag, lz * leanMag]
 
     const nbTones: number[] = []
@@ -363,7 +379,6 @@ export function columnFaces(
       }
     }
 
-    const kind: DrumKind = kindOf ? kindOf(c) : isWalk ? 'walk' : 'wall'
     const drums = planDrums(salt, c.across, sizeScale, kind, cfg.drums)
 
     out[idx] = { chamfer, drop, tilt, lean, tone, wear, ring, drums }
