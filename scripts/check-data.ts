@@ -317,7 +317,7 @@ const mapLayouts = loadObject<{
   lighting: { id: string }[]
   floor4GoldenLight: { id: string }
 }>('room-layouts.json')
-const mapTricks = loadObject<{ tricks: { id: string; floor: number }[] }>('room-tricks.json').tricks
+const mapTricks = loadObject<{ tricks: { id: string; floor: number; springLine?: unknown }[] }>('room-tricks.json').tricks
 const SIDES = ['north', 'south', 'east', 'west']
 const shapeIds = new Set(mapLayouts.shapes.map((s) => s.id))
 const terrainIds = new Set(mapLayouts.terrain.map((t) => t.id))
@@ -340,6 +340,9 @@ for (const c of enemies.creatures as { id: string; size?: string }[]) {
   if (!c.size || battleMap.sizeSquares[c.size] === undefined) fail(`enemies.json creature "${c.id}": size "${c.size}" isn't in battle-map.json sizeSquares`)
 }
 for (const t of mapTricks) {
+  if (t.springLine !== undefined && typeof t.springLine !== 'boolean') {
+    fail(`room-tricks.json "${t.id}": springLine must be a boolean`)
+  }
   const pref = battleMap.trickTerrain[t.id]
   if (!pref) continue
   if (pref.floor !== t.floor) fail(`battle-map.json trickTerrain "${t.id}": floor ${pref.floor} but the trick is floor ${t.floor}`)

@@ -19,8 +19,16 @@ import {
   ringPullBack,
   ringReset,
   roomRound,
+  springTrick,
   startFloor,
 } from '../rules/roomFlow'
+import {
+  TRICK_LINE_DIRS,
+  detectTrickLineDir,
+  hasSpringLine,
+  trickLineSquares,
+  type TrickLineDir,
+} from '../rules/trickLines'
 import { ringOf } from '../rules/closingRing'
 import { ClosingRingNote } from './ClosingRing'
 import { PuddleBar } from './PuddleBar'
@@ -68,9 +76,16 @@ interface Props {
 
 const KIND_LABELS = { combat: 'Combat room', elite: 'Elite room', reprieve: 'Reprieve', boss: 'Boss room' }
 const KIND_TONES: Record<keyof typeof KIND_LABELS, Tone> = { combat: 'stone', elite: 'amber', reprieve: 'emerald', boss: 'rose' }
+const LINE_DIR_LABELS: Record<TrickLineDir, string> = {
+  ns: 'N–S',
+  ew: 'E–W',
+  nesw: 'NE–SW',
+  nwse: 'NW–SE',
+}
 
 export function DmRoom({ state, busy, act, part = 'all' }: Props) {
   const [showRoomArt, setShowRoomArt] = useState(false)
+  const [linePicker, setLinePicker] = useState<{ trickId: string; dir: TrickLineDir } | null>(null)
   const { run } = state
   const room = state.dm?.room ?? null
 
@@ -343,6 +358,13 @@ export function DmRoom({ state, busy, act, part = 'all' }: Props) {
             <div className="flex flex-col gap-2">
               {room.tricks.map((t) => {
                 const trick = trickOf(t.id)
+                const map = room.map ?? null
+                const linePiece = map && hasSpringLine(t.id) ? map.pieces.find((p) => p.key === `trick:${t.id}`) : undefined
+                const activeDir = linePicker?.trickId === t.id ? linePicker.dir : null
+                const previewSquares =
+                  activeDir !== null && map && linePiece
+                    ? trickLineSquares(map.squares, linePiece.x, linePiece.y, activeDir)
+                    : []
                 return (
                   <div key={t.id} className="flex flex-col gap-1 rounded-lg border border-rose-500/30 bg-rose-950/20 p-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -350,15 +372,80 @@ export function DmRoom({ state, busy, act, part = 'all' }: Props) {
                         <TriangleExclamationPoint size={13} /> {trick.name}
                         <span className="font-normal text-stone-500">floor {trick.floor} trick</span>
                       </strong>
-                      <RevealControl
-                        shown={t.revealed}
-                        busy={busy}
-                        label="Spring / reveal"
-                        shownLabel="Sprung"
-                        onReveal={() => act((s) => reveal(s, { trick: t.id }))}
-                        onHide={() => act((s) => hide(s, { trick: t.id }))}
-                      />
+                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                        <RevealControl
+                          shown={t.revealed}
+                          busy={busy}
+                          label="Show"
+                          shownLabel="Shown"
+                          onReveal={() => act((s) => reveal(s, { trick: t.id }))}
+                          onHide={() => act((s) => hide(s, { trick: t.id }))}
+                        />
+                        <button
+                          type="button"
+                          className={SMALL_BUTTON}
+                          disabled={busy}
+                          onClick={() => {
+                            if (map && linePiece) {
+                              const initial =
+                                detectTrickLineDir(map.areas) ??
+                                TRICK_LINE_DIRS[Math.floor(Math.random() * TRICK_LINE_DIRS.length)]
+                              setLinePicker({ trickId: t.id, dir: initial })
+                            } else {
+                              setLinePicker(null)
+                              act((s) => springTrick(s, t.id))
+                            }
+                          }}
+                        >
+                          Spring
+                        </button>
+                        {(t.sprung ?? 0) > 0 && (
+                          <span className="text-[0.6875rem] text-stone-400">Sprung ×{t.sprung}</span>
+                        )}
+                      </span>
                     </div>
+                    {activeDir !== null && map && linePiece && (
+                      <div className={cx(WELL, 'my-1 flex flex-wrap items-center gap-1.5')}>
+                        {TRICK_LINE_DIRS.map((dir) => (
+                          <button
+                            key={dir}
+                            type="button"
+                            aria-pressed={activeDir === dir}
+                            disabled={busy}
+                            className={cx(
+                              SMALL_BUTTON,
+                              activeDir === dir && 'border-rose-400/70 bg-rose-500/25 text-rose-100',
+                            )}
+                            onClick={() => setLinePicker({ trickId: t.id, dir })}
+                          >
+                            {LINE_DIR_LABELS[dir]}
+                          </button>
+                        ))}
+                        <span className="mr-auto text-[0.6875rem] text-stone-400">
+                          Chasm: {previewSquares.length} squares
+                        </span>
+                        <button
+                          type="button"
+                          className={cx(SMALL_BUTTON, 'border-rose-400/70 bg-rose-500/25 text-rose-100')}
+                          disabled={busy}
+                          onClick={() => {
+                            const squares = trickLineSquares(map.squares, linePiece.x, linePiece.y, activeDir)
+                            setLinePicker(null)
+                            act((s) => springTrick(s, t.id, squares))
+                          }}
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          className={SMALL_BUTTON}
+                          disabled={busy}
+                          onClick={() => setLinePicker(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
                     <p className="m-0 text-[0.6875rem] text-stone-300">
                       <span className="text-stone-500">Trigger:</span> {trick.trigger}
                     </p>

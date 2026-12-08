@@ -185,4 +185,48 @@ describe('player view', () => {
     expect(view.oddity).toBe(4)
     expect(view.condition).toBe(7)
   })
+
+  it('hides sprung counts and shear lines for unrevealed tricks, and omits sprung when revealed with count 0', () => {
+    const withSprung: Room = {
+      ...room,
+      tricks: [
+        { id: 'static-vent', revealed: false, sprung: 3 },
+        { id: 'magnetic-floor', revealed: true },
+        { id: 'gate-shear', revealed: false, sprung: 2 },
+      ],
+      map: {
+        squares: 8,
+        entrance: 'south',
+        pieces: [],
+        areas: [
+          { key: 'area:0', kind: 'tracks', name: 'Track', x: 0, y: 0, w: 2, h: 2 },
+          { key: 'shear:2:0', kind: 'chasm', name: 'Gate Shear', x: 2, y: 0, w: 1, h: 1 },
+        ],
+      },
+      shiftStamp: { n: 2, bossId: 'tessellated-warden', kind: 'sections', which: 'shift' },
+    }
+    const hiddenView = playerView(withSprung)
+    expect(hiddenView.tricks).toEqual(['magnetic-floor'])
+    expect(hiddenView.sprung).toEqual([])
+    expect(hiddenView.map?.areas?.map((a) => a.key)).toEqual(['area:0'])
+    expect(hiddenView.shiftStamp).toEqual({ n: 2, bossId: 'tessellated-warden', kind: 'sections', which: 'shift' })
+
+    const revealedNeverSprung: Room = {
+      ...room,
+      tricks: [
+        { id: 'static-vent', revealed: true },
+        { id: 'magnetic-floor', revealed: true, sprung: 2 },
+      ],
+    }
+    const shownView = playerView(revealedNeverSprung)
+    expect(shownView.tricks).toEqual(['static-vent', 'magnetic-floor'])
+    expect(shownView.sprung).toEqual([{ id: 'magnetic-floor', count: 2 }])
+
+    const reHidden: Room = {
+      ...revealedNeverSprung,
+      tricks: revealedNeverSprung.tricks.map((t) => ({ ...t, revealed: false })),
+    }
+    expect(playerView(reHidden).tricks).toEqual([])
+    expect(playerView(reHidden).sprung).toEqual([])
+  })
 })

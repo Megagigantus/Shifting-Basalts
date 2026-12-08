@@ -15,6 +15,7 @@ import { encounterView, type Encounter } from './encounters'
 import type { HpShown, HpState } from './hp'
 import { playerMap, type BattleMap, type PlayerMap } from './battleMap'
 import type { RingState } from './closingRing'
+import { hasSpringLine } from './trickLines'
 
 export const SHAPES = layouts.shapes
 export const TERRAIN = layouts.terrain
@@ -25,6 +26,16 @@ export const CONDITIONS = conditionData.conditions
 export interface PlacedTrick {
   id: string
   revealed: boolean
+  /** Times the trick has sprung (missing = 0). */
+  sprung?: number
+}
+
+/** Public stamp written with each applied boss map effect so every device can play its motion. */
+export interface ShiftStamp {
+  n: number
+  bossId: string
+  kind: string
+  which: 'shift' | 'bloodied'
 }
 
 /**
@@ -98,6 +109,8 @@ export interface Room {
   templates?: SpellTemplate[]
   /** DM-only reminder tags per HP tracker key (enemyConditions ids). Never in the player view. */
   marks?: Record<string, string[]>
+  /** Public stamp of the most recent applied boss map effect (Shift Action or Bloodied). */
+  shiftStamp?: ShiftStamp | null
 }
 
 const roll =(sides: number, random: Random) => 1 + Math.floor(random() * sides)
@@ -302,11 +315,21 @@ export interface RoomView {
   puddles?: { id: string; count: number }[]
   /** Spell area templates the DM placed on the battle map. */
   templates?: SpellTemplate[]
+  /** Public stamp of the most recent applied boss map effect, or null. */
+  shiftStamp?: ShiftStamp | null
+  /** Revealed tricks that have sprung at least once (a list, not a map, because Firestore saves with merge). */
+  sprung?: { id: string; count: number }[]
 }
 
 export function playerView(room: Room): RoomView {
   const hiddenTerrain = new Set(TERRAIN.filter((t) => t.hidden).map((t) => t.id))
   const isFight = room.kind === 'combat' || room.kind === 'elite' || room.kind === 'boss'
+  const rawMap = playerMap(room)
+  const shearShown = room.tricks.some((t) => t.revealed && hasSpringLine(t.id))
+  const map =
+    rawMap && rawMap.areas && !shearShown
+      ? { ...rawMap, areas: rawMap.areas.filter((a) => !a.key.startsWith('shear:')) }
+      : rawMap
   return {
     floor: room.floor,
     room: room.room,
@@ -325,7 +348,7 @@ export function playerView(room: Room): RoomView {
     enemies: encounterView(room.encounter, room.hpShown?.enemyBloodied),
     bossId: room.boss?.id ?? null,
     bossBloodied: Boolean(room.boss && room.hpShown?.boss),
-    map: playerMap(room),
+    map,
     shifts: (room.shifts ?? []).filter((s) => s.revealed).map((s) => s.bossId),
     ring: room.ring ?? null,
     round: isFight ? (room.ring?.round ?? room.round ?? 1) : null,
@@ -333,5 +356,9 @@ export function playerView(room: Room): RoomView {
       .filter(([, count]) => count > 0)
       .map(([id, count]) => ({ id, count })),
     templates: (room.templates ?? []).map((t) => ({ ...t })),
+    shiftStamp: room.shiftStamp ? { ...room.shiftStamp } : null,
+    sprung: room.tricks
+      .filter((t) => t.revealed && (t.sprung ?? 0) > 0)
+      .map((t) => ({ id: t.id, count: t.sprung! })),
   }
 }

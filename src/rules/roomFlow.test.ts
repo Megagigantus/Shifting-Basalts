@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { emptyDungeonLayer, emptyProfile, type Character } from '../model/character'
 import type { RunState } from '../model/run'
 import {
+  applyMapEffect,
   changeHp,
   changePuddles,
   clearMarks,
@@ -26,11 +27,15 @@ import {
   ringReset,
   roomRound,
   setBossBloodied,
+  shiftMap,
   spendHiddenSight,
   spendLegendary,
+  springTrick,
   startFloor,
   toggleMark,
 } from './roomFlow'
+import { shiftEffectOf } from './battleMap'
+import { trickLineSquares } from './trickLines'
 import { conditionOf } from './rooms'
 import { clearRoom, defeatBoss, descend, markDead, newRunState } from './runFlow'
 import { bossesOnFloor, buildBoss, signatureHazards } from './bosses'
@@ -927,5 +932,115 @@ describe('boon scaling in boss rooms', () => {
     expect(tracked(room)).toBeGreaterThan(tracked(base))
     const rerolled = rerollBoss(state, seeded(5))
     expect(rerolled.dm!.room!.boss!.boonFactor).toBeCloseTo(1.5)
+  })
+})
+
+describe('shiftStamp and springTrick', () => {
+  it('shiftMap increments shiftStamp with which: shift and clears shear: areas', () => {
+    let state = bossRoom()
+    const bossId = state.dm!.room!.boss!.id
+    const kind = shiftEffectOf(bossId)!.kind
+    expect(state.run.roomView?.shiftStamp).toBeNull()
+
+    state = {
+      ...state,
+      dm: {
+        ...state.dm!,
+        room: {
+          ...state.dm!.room!,
+          map: {
+            ...state.dm!.room!.map!,
+            areas: [
+              ...(state.dm!.room!.map!.areas ?? []),
+              { key: 'shear:2:3', kind: 'chasm', name: 'Gate Shear', x: 2, y: 3, w: 1, h: 1 },
+            ],
+          },
+        },
+      },
+    }
+
+    state = shiftMap(state)
+    expect(state.dm?.room?.shiftStamp).toEqual({ n: 1, bossId, kind, which: 'shift' })
+    expect(state.run.roomView?.shiftStamp).toEqual({ n: 1, bossId, kind, which: 'shift' })
+    expect(state.dm?.room?.map?.areas?.some((a) => a.key.startsWith('shear:'))).toBe(false)
+    expect(state.run.roomView?.map?.areas?.some((a) => a.key.startsWith('shear:'))).toBe(false)
+
+    state = shiftMap(state)
+    expect(state.dm?.room?.shiftStamp).toEqual({ n: 2, bossId, kind, which: 'shift' })
+    expect(state.run.roomView?.shiftStamp).toEqual({ n: 2, bossId, kind, which: 'shift' })
+
+    // Entering the next room starts with no shiftStamp and no shear: areas.
+    const nextFloor = startFloor(descend(enterRoom(defeatBoss(state), seeded(20))), seeded(21))
+    expect(nextFloor.run.roomView?.shiftStamp).toBeNull()
+    expect(nextFloor.dm?.room?.map?.areas?.some((a) => a.key.startsWith('shear:')) ?? false).toBe(false)
+  })
+
+  it('applyMapEffect sets which: bloodied when given a stamp, and leaves shiftStamp unchanged without one', () => {
+    let state = bossRoom()
+    const bossId = state.dm!.room!.boss!.id
+    const map = state.dm!.room!.map!
+
+    state = applyMapEffect(state, map)
+    expect(state.dm?.room?.shiftStamp).toBeUndefined()
+    expect(state.run.roomView?.shiftStamp).toBeNull()
+
+    state = applyMapEffect(state, map, { bossId, kind: 'eclipse' })
+    expect(state.dm?.room?.shiftStamp).toEqual({ n: 1, bossId, kind: 'eclipse', which: 'bloodied' })
+    expect(state.run.roomView?.shiftStamp).toEqual({ n: 1, bossId, kind: 'eclipse', which: 'bloodied' })
+
+    state = applyMapEffect(state, map)
+    expect(state.dm?.room?.shiftStamp).toEqual({ n: 1, bossId, kind: 'eclipse', which: 'bloodied' })
+  })
+
+  it('springTrick reveals, increments sprung, replaces shear: areas, and drops hidden tricks from roomView', () => {
+    const base = start()
+    let state: RunState = {
+      ...base,
+      dm: {
+        ...base.dm!,
+        room: {
+          ...base.dm!.room!,
+          tricks: [{ id: 'gate-shear', revealed: false }, { id: 'snap-pillar', revealed: false }],
+        },
+      },
+    }
+    const n = state.dm!.room!.map!.squares
+    const line1 = trickLineSquares(n, 2, 3, 'ns')
+    state = springTrick(state, 'gate-shear', line1)
+    expect(state.dm?.room?.tricks.find((t) => t.id === 'gate-shear')).toEqual({
+      id: 'gate-shear',
+      revealed: true,
+      sprung: 1,
+    })
+    expect(state.run.roomView?.tricks).toEqual(['gate-shear'])
+    expect(state.run.roomView?.sprung).toEqual([{ id: 'gate-shear', count: 1 }])
+    const viewAreas1 = state.run.roomView?.map?.areas ?? []
+    expect(viewAreas1).toHaveLength(line1.length)
+    expect(viewAreas1.every((a) => a.key.startsWith('shear:') && a.kind === 'chasm')).toBe(true)
+
+    // Springing again increments count and replaces (not adds to) shear: areas.
+    const line2 = trickLineSquares(n, 2, 3, 'ew')
+    state = springTrick(state, 'gate-shear', line2)
+    expect(state.dm?.room?.tricks.find((t) => t.id === 'gate-shear')?.sprung).toBe(2)
+    expect(state.run.roomView?.sprung).toEqual([{ id: 'gate-shear', count: 2 }])
+    const viewAreas2 = state.run.roomView?.map?.areas ?? []
+    expect(viewAreas2).toHaveLength(line2.length)
+    expect(viewAreas2.map((a) => a.key)).toEqual(line2.map((q) => `shear:${q.x}:${q.y}`))
+
+    // Hiding removes trick id, sprung count, and shear: line from player view while keeping sprung in DM room.
+    state = hide(state, { trick: 'gate-shear' })
+    expect(state.dm?.room?.tricks.find((t) => t.id === 'gate-shear')?.sprung).toBe(2)
+    expect(state.run.roomView?.tricks).toEqual([])
+    expect(state.run.roomView?.sprung).toEqual([])
+    expect(state.run.roomView?.map?.areas?.some((a) => a.key.startsWith('shear:')) ?? false).toBe(false)
+
+    // Show (reveal) reveals without incrementing sprung.
+    state = reveal(state, { trick: 'snap-pillar' })
+    expect(state.run.roomView?.tricks).toEqual(['snap-pillar'])
+    expect(state.run.roomView?.sprung).toEqual([])
+
+    expect(() => springTrick(state, 'unknown-trick')).toThrow("That trick isn't in this room.")
+    const noRoom = enterRoom(defeatBoss(bossRoom()), seeded(99))
+    expect(() => springTrick(noRoom, 'gate-shear')).toThrow("There's no room to spring a trick in.")
   })
 })
