@@ -981,6 +981,20 @@ if (!faces || typeof faces !== 'object') {
   }
 }
 
+if (faces && typeof faces === 'object') {
+  const tn = faces.treadNosing as Record<string, unknown> | undefined
+  if (!tn || typeof tn !== 'object' || Array.isArray(tn)) {
+    fail('map-3d.json faces: missing treadNosing object')
+  } else {
+    for (const key of ['width', 'drop', 'spread', 'lighten']) {
+      const v = tn[key]
+      if (!isFiniteNum(v) || v < 0) fail(`map-3d.json faces.treadNosing.${key}: must be a number >= 0`)
+    }
+    if (isFiniteNum(tn.spread) && tn.spread >= 1) fail('map-3d.json faces.treadNosing.spread: must be < 1')
+    if (isFiniteNum(tn.lighten) && tn.lighten > 2) fail('map-3d.json faces.treadNosing.lighten: must be <= 2')
+  }
+}
+
 for (const key of ['topColor', 'sideColor', 'outsideColor']) {
   const c = (map3d as unknown as { faces?: Record<string, unknown> }).faces?.[key]
   if (!Array.isArray(c) || c.length !== 3 || !c.every((v) => isFiniteNum(v) && v >= 0 && v <= 1)) fail(`map-3d.json faces.${key}: must be [r, g, b] with values from 0 to 1`)
@@ -1454,7 +1468,7 @@ if (!extra.atmosphere || typeof extra.atmosphere !== 'object' || Array.isArray(e
 }
 
 // 3D per-room lighting (map-3d.json lighting). Keep in sync with src/map3d/scene/stage.ts.
-const LIGHTING_COLOR_KEYS = ['keyColor', 'hemiSky', 'hemiGround', 'rimColor', 'uplightColor'] as const
+const LIGHTING_COLOR_KEYS = ['keyColor', 'hemiSky', 'hemiGround', 'rimColor', 'uplightColor', 'stairFillColor'] as const
 const LIGHTING_NONNEG_KEYS = [
   'keyIntensity',
   'hemiIntensity',
@@ -1464,7 +1478,7 @@ const LIGHTING_NONNEG_KEYS = [
   'exposure',
   'uplight',
   'uplightHeight',
-  'shaftStrength',
+  'shaftStrength', 'stairFill', 'stairFillElevation',
 ] as const
 const LIGHTING_ALLOWED_KEYS = new Set<string>([
   ...LIGHTING_COLOR_KEYS,

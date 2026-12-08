@@ -82,6 +82,13 @@ export interface FacesConfig {
   gridStrength?: number
   /** Multiplier on wall column tops and chamfers (linear RGB). */
   wallCapTone?: [number, number, number]
+  /** Wider, lighter front nosing chamfer on stair tread downhill edges. */
+  treadNosing?: {
+    width: number
+    drop: number
+    spread: number
+    lighten: number
+  }
   secondCrackChance?: number
   sideGrit?: number
   topColor: [number, number, number]
@@ -96,6 +103,7 @@ export interface RingVertex {
   z: number
   inset: number
   drop: number
+  nose?: number
 }
 
 /** One stacked drum band on a basalt column side. */
@@ -266,6 +274,7 @@ export function columnFaces(
   cfg: FacesConfig = FACES,
   chips = true,
   kindOf?: (c: Cell) => DrumKind,
+  stairDown?: (c: Cell) => [number, number] | null,
 ): ColumnFace[] {
   const segs = Math.max(1, Math.floor(cfg.ringSegments))
   const rimVar = cfg.rimVariation ?? 0.1
@@ -365,6 +374,23 @@ export function columnFaces(
           ring[prev].drop += extraDrop * 0.5
           ring[next].inset += extraInset * 0.5
           ring[next].drop += extraDrop * 0.5
+        }
+      }
+
+      const downDir = stairDown ? stairDown(c) : null
+      const nosing = cfg.treadNosing
+      if (downDir && nosing) {
+        const denom = Math.max(1e-6, 1 - nosing.spread)
+        for (let ri = 0; ri < ringLen; ri++) {
+          const v = ring[ri]
+          const dx = v.x - c.x
+          const dz = v.z - c.z
+          const r = Math.sqrt(dx * dx + dz * dz)
+          const dot = r > 1e-8 ? (dx * downDir[0] + dz * downDir[1]) / r : 0
+          const w = clamp((dot - nosing.spread) / denom, 0, 1)
+          v.inset += nosing.width * w
+          v.drop += nosing.drop * w
+          v.nose = w
         }
       }
 

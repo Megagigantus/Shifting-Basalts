@@ -271,6 +271,66 @@ describe('columnFaces', () => {
     const wallWithoutBlock = columnFaces(stone.cells, walk, { ...FACES, block: undefined }, true, () => 'wall')
     expect(wallWithBlock).toEqual(wallWithoutBlock)
   })
+
+  it('adds deterministic tread nosing only to cells with stairDown while respecting the 22% inset cap', () => {
+    const nosing = FACES.treadNosing!
+    expect(nosing).toBeDefined()
+    const stairDown = (c: Cell): [number, number] | null => (walk(c) && c.i % 2 === 0 ? [0, 1] : null)
+
+    const baseFaces = columnFaces(stone.cells, walk, FACES, true)
+    const noseFacesA = columnFaces(stone.cells, walk, FACES, true, undefined, stairDown)
+    const noseFacesB = columnFaces(stone.cells, walk, FACES, true, undefined, stairDown)
+    expect(noseFacesA).toEqual(noseFacesB)
+
+    let stairCells = 0
+    let nonStairCells = 0
+    let widenedFront = 0
+    let droppedFront = 0
+
+    for (let i = 0; i < stone.cells.length; i++) {
+      const c = stone.cells[i]
+      const down = stairDown(c)
+      const base = baseFaces[i]
+      const faced = noseFacesA[i]
+
+      if (!down) {
+        nonStairCells++
+        expect(faced).toEqual(base)
+        for (const v of faced.ring) {
+          expect(Object.hasOwn(v, 'nose')).toBe(false)
+        }
+        continue
+      }
+
+      stairCells++
+      for (let ri = 0; ri < faced.ring.length; ri++) {
+        const v = faced.ring[ri]
+        const bv = base.ring[ri]
+        const dx = v.x - c.x
+        const dz = v.z - c.z
+        const r = Math.sqrt(dx * dx + dz * dz)
+        expect(v.inset).toBeGreaterThanOrEqual(0)
+        expect(v.inset).toBeLessThanOrEqual(r * 0.22 + 1e-9)
+        expect(v.nose).toBeGreaterThanOrEqual(0)
+        expect(v.nose).toBeLessThanOrEqual(1)
+
+        const dot = r > 1e-8 ? (dx * down[0] + dz * down[1]) / r : 0
+        if (dot > nosing.spread + 1e-6) {
+          expect(v.drop).toBeGreaterThan(bv.drop)
+          droppedFront++
+          if (bv.inset < r * 0.22 - 1e-6) {
+            expect(v.inset).toBeGreaterThan(bv.inset)
+            widenedFront++
+          }
+        }
+      }
+    }
+
+    expect(stairCells).toBeGreaterThan(0)
+    expect(nonStairCells).toBeGreaterThan(0)
+    expect(droppedFront).toBeGreaterThan(0)
+    expect(widenedFront).toBeGreaterThan(0)
+  })
 })
 
 describe('column drums', () => {

@@ -419,9 +419,10 @@
     }
   },
   "faces": {
-    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, sideFacetTone, sideMottle, sideEdgeWear, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters. floorRoughness is the walkable floor top roughness (lower = glossier); gridWidth is the 5 ft grid line half-width in squares and gridStrength how strongly it tints the stone. wallCapTone multiplies wall column tops and chamfers (linear RGB, 1 = same as floor tops). drums (proposed): real side breaks per column kind; count is the number of breaks below the top drum, depth the range of break depths below the column top, minLength the shortest drum, inset the range a lower drum is narrower than the footprint, shift the most a lower drum moves sideways, notch the height of the small chamfered notch at each break. block (proposed): face values for tall plain obstacle columns (kind 'block'), which read as level, clearly chamfered column ends; same meanings as the top-level keys.",
+    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, sideFacetTone, sideMottle, sideEdgeWear, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters. floorRoughness is the walkable floor top roughness (lower = glossier); gridWidth is the 5 ft grid line half-width in squares and gridStrength how strongly it tints the stone. wallCapTone multiplies wall column tops and chamfers (linear RGB, 1 = same as floor tops). drums (proposed): real side breaks per column kind; count is the number of breaks below the top drum, depth the range of break depths below the column top, minLength the shortest drum, inset the range a lower drum is narrower than the footprint, shift the most a lower drum moves sideways, notch the height of the small chamfered notch at each break. block (proposed): face values for tall plain obstacle columns (kind 'block'), which read as level, clearly chamfered column ends; same meanings as the top-level keys. treadNosing (proposed): wider, deeper, lighter front nosing chamfer on stair tread downhill edges (width and drop in squares, spread as dot-product threshold, lighten as brightness boost).",
     "chamfer": [0.008, 0.032],
     "chamferDrop": [0.02, 0.045],
+    "treadNosing": { "width": 0.07, "drop": 0.05, "spread": 0.35, "lighten": 0.35 },
     "ringSegments": 2,
     "rimVariation": 0.25,
     "topTilt": 0.015,
@@ -611,7 +612,10 @@
       "uplightColor": [1, 0.72, 0.3],
       "uplightHeight": 0.9,
       "shaftCount": 2,
-      "shaftStrength": 1
+      "shaftStrength": 1,
+      "stairFill": 0.45,
+      "stairFillColor": [0.72, 0.78, 0.92],
+      "stairFillElevation": 0.6
     },
     "floors": {
       "_note": "Per-floor lighting tone overrides (proposed; easy to tune). Sits between default and the room's lighting roll so room rolls still win.",
@@ -627,16 +631,19 @@
         "hemiIntensity": 0.95,
         "seam": 8,
         "shaftCount": 1,
-        "shaftStrength": 0.6
+        "shaftStrength": 0.6,
+        "stairFill": 0.35
       },
       "bright-rune-light": {
         "keyIntensity": 2.2,
         "hemiIntensity": 3.4,
         "shaftCount": 3,
         "shaftStrength": 1.2,
-        "runeGlow": 2
+        "runeGlow": 2,
+        "stairFill": 0.55
       },
       "flickering": {
+        "stairFill": 0.4,
         "flicker": {
           "dim": 1.0,
           "dark": 0.42,
@@ -645,7 +652,8 @@
       },
       "magical-darkness": {
         "keyIntensity": 1.8,
-        "shaftStrength": 0.7
+        "shaftStrength": 0.7,
+        "stairFill": 0.15
       },
       "golden-light": {
         "keyIntensity": 0.3,
@@ -654,7 +662,8 @@
         "hemiGround": [0.541, 0.353, 0.094],
         "seam": 2.4,
         "uplight": 1.1,
-        "shaftCount": 0
+        "shaftCount": 0,
+        "stairFill": 0.3
       }
     }
   },

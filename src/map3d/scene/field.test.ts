@@ -2,9 +2,11 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { buildStone } from '../plan/build'
 import { columnFaces, FACES } from '../plan/faces'
+import type { Plan, Sq } from '../plan/layout'
 import { GOLD, groutGold } from '../plan/veins'
 import { reviewLook } from '../review/room'
-import { buildGeometry, ColumnField, drumKind } from './field'
+import { shotById } from '../review/shots'
+import { buildGeometry, ColumnField, drumKind, stairDownDir } from './field'
 
 function makeMediumStone() {
   return buildStone(
@@ -180,7 +182,7 @@ describe('basalt column drum geometry', () => {
     expect(outsideCount).toBeGreaterThan(0)
   })
 
-  it('compiles field, depth, and normal materials with v21 cache keys and toggles painted joints with maxDrums', () => {
+  it('compiles field, depth, and normal materials with v22 cache keys and toggles painted joints with maxDrums', () => {
     const fieldWithDrums = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 4 })
     const fieldPlain = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
     try {
@@ -188,7 +190,7 @@ describe('basalt column drum geometry', () => {
       const depthMat = fieldWithDrums.mesh.customDepthMaterial as THREE.MeshDepthMaterial
       const normalMat = fieldWithDrums.normalMaterial
 
-      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v21')
+      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v22')
       expect(depthMat.customProgramCacheKey()).toBe('basalt-field-depth-v7')
       expect(normalMat.customProgramCacheKey()).toBe('basalt-field-normal-v7')
 
@@ -327,6 +329,155 @@ describe('basalt column drum geometry', () => {
       expect(mainShader.uniforms.uGoldGroutWidth).toBeDefined()
       expect(mainShader.uniforms.uGoldGroutColorMix).toBeDefined()
       expect(mainShader.uniforms.uGoldMinPx).toBeDefined()
+    } finally {
+      field.dispose()
+    }
+  })
+
+  it('returns null from stairDownDir for non-stair cells and consistent unit downhill vectors on R3 stair cells', () => {
+    const r3Stone = buildStone(reviewLook(shotById('r3')!.room))
+    const { n, sq } = r3Stone.plan
+    const dirs: [number, number][] = []
+    let nonStairChecked = 0
+
+    for (const c of r3Stone.cells) {
+      const s = c.sx >= 0 && c.sy >= 0 ? sq[c.sy * n + c.sx] : null
+      const d = stairDownDir(c, r3Stone.plan)
+      if (!s?.stair) {
+        expect(d).toBeNull()
+        nonStairChecked++
+      } else if (d) {
+        const len = Math.sqrt(d[0] * d[0] + d[1] * d[1])
+        expect(len).toBeCloseTo(1, 5)
+        dirs.push(d)
+      }
+    }
+
+    expect(nonStairChecked).toBeGreaterThan(0)
+    expect(dirs.length).toBeGreaterThan(0)
+
+    let totalPairs = 0
+    let alignedPairs = 0
+    for (let i = 0; i < dirs.length; i++) {
+      for (let j = i + 1; j < dirs.length; j++) {
+        totalPairs++
+        const dot = dirs[i][0] * dirs[j][0] + dirs[i][1] * dirs[j][1]
+        if (dot > 0.5) alignedPairs++
+      }
+    }
+    expect(totalPairs).toBeGreaterThan(0)
+    expect(alignedPairs / totalPairs).toBeGreaterThanOrEqual(0.9)
+
+    // Neighbor-h fallback when plan.stairRise is absent.
+    const sq3: Sq[] = Array.from({ length: 9 }, () => ({ kind: 'floor', h: 1, top: 1, arch: false }))
+    sq3[1 * 3 + 1].stair = true
+    sq3[0 * 3 + 1].h = 2
+    sq3[2 * 3 + 1].h = 0
+    sq3[1 * 3 + 0].kind = 'wall'
+    sq3[1 * 3 + 0].h = 0
+    const fallbackPlan: Plan = {
+      n: 3,
+      sq: sq3,
+      doors: [],
+      entry: [],
+      entrySide: 'south',
+      routes: {},
+      unreachable: [],
+      carved: 0,
+      hanging: [],
+    }
+    const dir = stairDownDir({ sx: 1, sy: 1, x: 0, z: 0 }, fallbackPlan)
+    expect(dir).toEqual([0, 1])
+    expect(stairDownDir({ sx: 0, sy: 1, x: -1, z: 0 }, fallbackPlan)).toBeNull()
+  })
+
+  it('keeps stair tread top vertices flat (same dy plane as without nosing) and passes aNose and uTreadNoseLighten to shader', () => {
+    const r3Stone = buildStone(reviewLook(shotById('r3')!.room))
+    const r3Kind = (c: (typeof r3Stone.cells)[number]) => drumKind(c, r3Stone.plan)
+    const r3Walk = (c: (typeof r3Stone.cells)[number]) => r3Kind(c) === 'walk'
+    const stairCellIds = new Set<number>()
+    for (const c of r3Stone.cells) {
+      if (c.sx >= 0 && c.sy >= 0 && r3Stone.plan.sq[c.sy * r3Stone.plan.n + c.sx]?.stair) {
+        stairCellIds.add(c.i)
+      }
+    }
+    expect(stairCellIds.size).toBeGreaterThan(0)
+
+    // With floorTilt = 0, k=0 vertices keep the exact same dy as without nosing.
+    const flatCfg = { ...FACES, floorTilt: 0 }
+    const flatBaseFaces = columnFaces(r3Stone.cells, r3Walk, flatCfg, true, r3Kind)
+    const flatNoseFaces = columnFaces(r3Stone.cells, r3Walk, flatCfg, true, r3Kind, (c) => stairDownDir(c, r3Stone.plan))
+    const gFlatBase = buildGeometry(r3Stone.cells, flatBaseFaces, 4)
+    const gFlatNose = buildGeometry(r3Stone.cells, flatNoseFaces, 4)
+    try {
+      const kBase = gFlatBase.getAttribute('aK')
+      const dyBase = gFlatBase.getAttribute('aDy')
+      const kNose = gFlatNose.getAttribute('aK')
+      const dyNose = gFlatNose.getAttribute('aDy')
+      const cNose = gFlatNose.getAttribute('aCell')
+      expect(kNose.count).toBe(kBase.count)
+      for (let i = 0; i < kNose.count; i++) {
+        if (kNose.getX(i) < 0.5 && stairCellIds.has(Math.round(cNose.getX(i)))) {
+          expect(Math.abs(dyNose.getX(i) - dyBase.getX(i))).toBeLessThan(1e-6)
+        }
+      }
+    } finally {
+      gFlatBase.dispose()
+      gFlatNose.dispose()
+    }
+
+    // With default FACES, tread top vertices stay on the un-dropped top plane and aNose marks only stair top/chamfer.
+    const baseFaces = columnFaces(r3Stone.cells, r3Walk, FACES, true, r3Kind)
+    const noseFaces = columnFaces(r3Stone.cells, r3Walk, FACES, true, r3Kind, (c) => stairDownDir(c, r3Stone.plan))
+    const gBase = buildGeometry(r3Stone.cells, baseFaces, 4)
+    const gNose = buildGeometry(r3Stone.cells, noseFaces, 4)
+    const faceById = new Map<number, (typeof noseFaces)[number]>()
+    const cellById = new Map<number, (typeof r3Stone.cells)[number]>()
+    for (let i = 0; i < r3Stone.cells.length; i++) {
+      faceById.set(r3Stone.cells[i].i, noseFaces[i])
+      cellById.set(r3Stone.cells[i].i, r3Stone.cells[i])
+    }
+    try {
+      const pos = gNose.getAttribute('position')
+      const aK = gNose.getAttribute('aK')
+      const aCell = gNose.getAttribute('aCell')
+      const aDy = gNose.getAttribute('aDy')
+      const dyBase = gBase.getAttribute('aDy')
+      const aNose = gNose.getAttribute('aNose')
+      expect(aNose).toBeDefined()
+      let positiveStairNose = 0
+      const maxTiltDelta = FACES.floorTilt * FACES.treadNosing!.width + 1e-6
+      for (let i = 0; i < aK.count; i++) {
+        const ci = Math.round(aCell.getX(i))
+        const k = aK.getX(i)
+        const nose = aNose.getX(i)
+        const isStair = stairCellIds.has(ci)
+        if (!isStair || k >= 1.5) {
+          expect(nose).toBe(0)
+        } else if (nose > 0) {
+          positiveStairNose++
+        }
+        if (isStair && k < 0.5) {
+          const cell = cellById.get(ci)!
+          const face = faceById.get(ci)!
+          const planeDy = face.tilt[0] * (pos.getX(i) - cell.x) + face.tilt[1] * (pos.getZ(i) - cell.z)
+          expect(Math.abs(aDy.getX(i) - planeDy)).toBeLessThan(1e-6)
+          expect(Math.abs(aDy.getX(i) - dyBase.getX(i))).toBeLessThan(maxTiltDelta)
+        }
+      }
+      expect(positiveStairNose).toBeGreaterThan(0)
+    } finally {
+      gBase.dispose()
+      gNose.dispose()
+    }
+
+    const field = new ColumnField(r3Stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 4 })
+    try {
+      const mainShader = compileMaterial(field.mesh.material as THREE.MeshStandardMaterial, true)
+      expect(mainShader.vertexShader).toContain('attribute float aNose;')
+      expect(mainShader.vertexShader).toContain('vNose = aNose;')
+      expect(mainShader.fragmentShader).toContain('uTreadNoseLighten')
+      expect(mainShader.uniforms.uTreadNoseLighten.value).toBe(FACES.treadNosing!.lighten)
     } finally {
       field.dispose()
     }
