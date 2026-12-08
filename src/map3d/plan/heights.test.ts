@@ -197,7 +197,8 @@ describe('heights', () => {
 
         checked++
         const h = cellTop(c, ctx)
-        expect(h).toBeGreaterThanOrEqual(maxFloorH + steps[0] - 0.05)
+        // Broken stepped base: a step column never sinks below half the first step.
+        expect(h).toBeGreaterThanOrEqual(maxFloorH + steps[0] * 0.5 - 1e-9)
         if (wallFaceDepth(plan, c.x, c.z, c.sx, c.sy) >= bodyDepth) {
           bodyChecked++
           expect(h).toBeGreaterThanOrEqual(maxFloorH + 2)
@@ -257,7 +258,15 @@ describe('heights', () => {
 
         if (wallFaceDepth(plan, c.x, c.z, c.sx, c.sy) < stepWidth) {
           checked++
-          expect(Math.abs(cellTop(c, ctx) - (maxFloorH + steps[0]))).toBeLessThanOrEqual(0.05)
+          const { stepJitter, stepSkipChance } = map3dData.walls
+          const h = cellTop(c, ctx)
+          if (c.r3 >= stepSkipChance) {
+            // A first-step column, spread by stepJitter.
+            expect(Math.abs(h - (maxFloorH + steps[0]))).toBeLessThanOrEqual(stepJitter / 2 + 1e-9)
+          } else {
+            // A skipped step rises with the wall body.
+            expect(h).toBeGreaterThan(maxFloorH + steps[0])
+          }
         }
       }
     }

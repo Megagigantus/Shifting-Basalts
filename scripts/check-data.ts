@@ -667,7 +667,10 @@ if (!map3d.walls || typeof map3d.walls !== 'object' || Array.isArray(map3d.walls
   ) {
     fail('map-3d.json walls.steps: must be a non-empty array of numbers > 0 in increasing order')
   }
-  for (const key of ['bodyJitter', 'pilasterRaise', 'brokenJitter']) {
+  if (!isFiniteNum(w.stepSkipChance) || (w.stepSkipChance as number) < 0 || (w.stepSkipChance as number) > 1) {
+    fail('map-3d.json walls.stepSkipChance: must be a number from 0 to 1')
+  }
+  for (const key of ['bodyJitter', 'stepJitter', 'pilasterRaise', 'brokenJitter']) {
     const val = w[key]
     if (!isFiniteNum(val) || val < 0) fail(`map-3d.json walls.${key}: must be a number >= 0`)
   }

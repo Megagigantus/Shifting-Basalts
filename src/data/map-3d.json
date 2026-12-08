@@ -146,10 +146,12 @@
     "blockJitter": 0.12
   },
   "walls": {
-    "_note": "Wall shaping (proposed; easy to tune). Units: 1 = one 5 ft square. Steps are measured from the wall face that meets the floor.",
+    "_note": "Wall shaping (proposed; easy to tune). Units: 1 = one 5 ft square. Steps are measured from the wall face that meets the floor. stepJitter is the height spread of each base step column; stepSkipChance is the chance a base column skips its step and rises with the wall body, so the base reads broken, not as straight ledges.",
     "stepWidth": 0.22,
     "steps": [0.9, 1.6],
-    "bodyJitter": 0.4,
+    "stepJitter": 0.5,
+    "stepSkipChance": 0.3,
+    "bodyJitter": 0.9,
     "pilasterSpacing": 3,
     "pilasterWidth": 0.62,
     "pilasterRaise": 1.6,

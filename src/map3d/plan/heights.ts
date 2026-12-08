@@ -596,8 +596,11 @@ function wallHeight(c: Cell, s: Sq, lx: number, lz: number, plan: Plan): number 
   // A pilaster comes down over the stepped base, so it reads as an engaged column.
   if (d < stepCount * WALLS.stepWidth && !pilasterShaft) {
     const stepIdx = Math.min(stepCount - 1, Math.floor(d / WALLS.stepWidth))
-    const h = base + WALLS.steps[stepIdx] + (c.r1 - 0.5) * 0.06
-    return Math.max(h, base + WALLS.steps[0] - 0.05)
+    // Broken stepped base: some columns skip their step and rise with the wall body, the rest vary in height.
+    if (c.r3 >= WALLS.stepSkipChance) {
+      const h = base + WALLS.steps[stepIdx] + (c.r1 - 0.5) * WALLS.stepJitter
+      return Math.max(h, base + WALLS.steps[0] * 0.5)
+    }
   }
 
   let h = base + s.top + (c.r1 - 0.5) * WALLS.bodyJitter * (pilasterShaft ? 0.3 : 1)
