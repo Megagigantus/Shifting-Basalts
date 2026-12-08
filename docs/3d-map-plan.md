@@ -400,6 +400,7 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
   - Spell template fill looks jagged where it drapes over column sides; smooth it.
   - Spell template fill draws over tokens; tokens should stay on top and readable.
   - Phone framing: frame the room a little tighter in Play view on phones held upright, without cutting off any square.
+  - Zone outlines (task 6a): where two chasm areas cross, each outline runs across the other trench; break outlines over hole squares.
 - **Done when:** every kind and trick plays from a real state change on every connected device, routes stay open after every shift, and the R1 shift frame and R4 trap frame pass review.
 
 #### What exists today (Dec 8, 2026)

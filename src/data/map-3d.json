@@ -1445,7 +1445,7 @@
     }
   },
   "shifts": {
-    "_note": "Per shift kind: how the stone wave sweeps the room (proposed; easy to tune). sweep: edge | linear | centreLine | converge | strips | ring. speedScale multiplies motion.wave.speed. ripple is the heave (squares) of unchanged columns. tilt leans the floor (squares at the room edge) toward the downhill side, then settles.",
+    "_note": "Per shift kind: how the stone wave sweeps the room (proposed; easy to tune). sweep: edge | linear | centreLine | converge | radiate | spots | strips | ring. speedScale multiplies motion.wave.speed. ripple is the heave (squares) of unchanged columns. tilt leans the floor (squares at the room edge) toward the downhill side, then settles. spotRadius is how many squares around each target box heave for spots.",
     "default": { "sweep": "edge", "speedScale": 1, "ripple": 0.25 },
     "conveyor": { "sweep": "strips", "speedScale": 0.8, "ripple": 0.3 },
     "march": { "sweep": "linear", "dir": "S", "speedScale": 1, "ripple": 0.15 },
@@ -1456,6 +1456,11 @@
     "orbit": { "sweep": "ring", "speedScale": 1.2, "ripple": 0.2 },
     "gravity": { "sweep": "linear", "speedScale": 0.6, "ripple": 0, "tilt": 0.5 },
     "tracks": { "sweep": "edge", "speedScale": 0.5, "ripple": 0.2 },
-    "sections": { "sweep": "edge", "speedScale": 1, "ripple": 0.15, "shudderSinking": true }
+    "sections": { "sweep": "edge", "speedScale": 1, "ripple": 0.15, "shudderSinking": true },
+    "chasms": { "sweep": "converge", "speedScale": 0.8, "ripple": 0.2, "shudderSinking": true },
+    "halves": { "sweep": "ring", "speedScale": 1.1, "ripple": 0.2 },
+    "eclipse": { "sweep": "radiate", "speedScale": 0.9, "ripple": 0.25 },
+    "highlight": { "sweep": "spots", "speedScale": 1.4, "ripple": 0.3, "spotRadius": 1 },
+    "place": { "sweep": "spots", "speedScale": 1.2, "ripple": 0.35, "spotRadius": 1.5 }
   }
 }

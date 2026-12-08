@@ -2913,10 +2913,10 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
 // 3D boss shift sweep recipes (map-3d.json shifts). Keep in sync with src/map3d/scene/shiftMotion.ts.
 {
   const shifts = (map3d as unknown as { shifts?: Record<string, unknown> }).shifts
-  const SHIFT_SWEEPS = ['edge', 'linear', 'centreLine', 'converge', 'strips', 'ring']
+  const SHIFT_SWEEPS = ['edge', 'linear', 'centreLine', 'converge', 'radiate', 'spots', 'strips', 'ring']
   const SHIFT_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
   const SHIFT_AXES = ['ew', 'ns']
-  const SHIFT_ALLOWED_KEYS = ['_note', 'sweep', 'speedScale', 'ripple', 'dir', 'axis', 'tilt', 'band', 'shudderSinking']
+  const SHIFT_ALLOWED_KEYS = ['_note', 'sweep', 'speedScale', 'ripple', 'dir', 'axis', 'tilt', 'band', 'spotRadius', 'shudderSinking']
   if (!shifts || typeof shifts !== 'object' || Array.isArray(shifts)) {
     fail('map-3d.json: missing shifts section')
   } else {
@@ -2953,6 +2953,12 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       }
       if ('band' in entry && typeof entry.band !== 'boolean') {
         fail(`${where}.band: must be true or false`)
+      }
+      if ('spotRadius' in entry && (!isFiniteNum(entry.spotRadius) || entry.spotRadius < 0)) {
+        fail(`${where}.spotRadius: must be a finite number >= 0`)
+      }
+      if (entry.sweep === 'spots' && !('spotRadius' in entry)) {
+        fail(`${where}: spots sweep requires spotRadius`)
       }
       if ('shudderSinking' in entry && typeof entry.shudderSinking !== 'boolean') {
         fail(`${where}.shudderSinking: must be true or false`)

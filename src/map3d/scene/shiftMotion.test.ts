@@ -205,4 +205,75 @@ describe('shiftMotion recipes and sweep plans', () => {
       expect(noDir.ripple[i]).toBe(0)
     }
   })
+
+  it('resolves the five new shift kinds to their own recipes', () => {
+    expect(recipeFor('chasms')).toEqual({ sweep: 'converge', speedScale: 0.8, ripple: 0.2, shudderSinking: true })
+    expect(recipeFor('halves')).toEqual({ sweep: 'ring', speedScale: 1.1, ripple: 0.2 })
+    expect(recipeFor('eclipse')).toEqual({ sweep: 'radiate', speedScale: 0.9, ripple: 0.25 })
+    expect(recipeFor('highlight')).toEqual({ sweep: 'spots', speedScale: 1.4, ripple: 0.3, spotRadius: 1 })
+    expect(recipeFor('place')).toEqual({ sweep: 'spots', speedScale: 1.2, ripple: 0.35, spotRadius: 1.5 })
+  })
+
+  it('sweeps radiate (eclipse) outward from the target and falls back to edge without target', () => {
+    const n = 6
+    const cells = makeGridCells(n, 0.5)
+    const target = { x: 2, y: 1 }
+    const { delay, ripple } = shiftWavePlan(cells, n, { kind: 'eclipse', target })
+
+    const jitterOnly = 0.5 * MOTION.wave.jitter
+    const targetIdx = target.y * n + target.x
+    const farIdx = (n - 1) * n + (n - 1)
+
+    expect(delay[targetIdx]).toBeCloseTo(jitterOnly, 5)
+    expect(delay[farIdx]).toBeGreaterThan(delay[targetIdx])
+    for (let i = 0; i < cells.length; i++) {
+      expect(ripple[i]).toBeGreaterThan(0)
+      if (i !== targetIdx) {
+        expect(delay[i]).toBeGreaterThan(delay[targetIdx])
+      }
+    }
+
+    const noTarget = shiftWavePlan(cells, n, { kind: 'eclipse' }, { x: -2.5, z: -2.5 })
+    expect(noTarget.delay[0]).toBeCloseTo(jitterOnly, 5)
+    expect(noTarget.delay[farIdx]).toBeGreaterThan(noTarget.delay[0])
+  })
+
+  it('sweeps spots (highlight/place) from target boxes and zeroes ripple beyond spotRadius', () => {
+    const n = 6
+    const cells = makeGridCells(n, 0.25)
+    const targets = [{ x: 1, y: 1, w: 2, h: 2 }]
+    const { delay, ripple } = shiftWavePlan(cells, n, { kind: 'highlight', targets })
+
+    const jitterOnly = 0.25 * MOTION.wave.jitter
+    const insideIdx = 1 * n + 1
+    const adjacentIdx = 1 * n + 0 // 0.5 squares from box border <= spotRadius (1)
+    const farIdx = 5 * n + 5 // > 1 square from box border
+
+    expect(delay[insideIdx]).toBeCloseTo(jitterOnly, 5)
+    expect(delay[farIdx]).toBeGreaterThan(delay[insideIdx])
+    expect(ripple[insideIdx]).toBeGreaterThan(0)
+    expect(ripple[adjacentIdx]).toBeGreaterThan(0)
+    expect(ripple[farIdx]).toBe(0)
+  })
+
+  it('falls back to edge with non-zero ripples everywhere when spots has no targets', () => {
+    const n = 4
+    const cells = makeGridCells(n, 0.25)
+    const origin = { x: -1.5, z: -1.5 }
+    const jitterOnly = 0.25 * MOTION.wave.jitter
+
+    const missing = shiftWavePlan(cells, n, { kind: 'highlight' }, origin)
+    const empty = shiftWavePlan(cells, n, { kind: 'highlight', targets: [] }, origin)
+    const expectedEdge = shiftWavePlan(cells, n, { kind: 'default' }, origin)
+
+    expect(missing.delay[0]).toBeCloseTo(jitterOnly, 5)
+    expect(missing.delay[cells.length - 1]).toBeGreaterThan(missing.delay[0])
+    expect(empty.delay).toEqual(missing.delay)
+    expect(empty.ripple).toEqual(missing.ripple)
+
+    for (let i = 0; i < cells.length; i++) {
+      expect(missing.ripple[i]).toBeGreaterThan(0)
+      expect(missing.delay[i]).toBeGreaterThanOrEqual(expectedEdge.delay[0])
+    }
+  })
 })
