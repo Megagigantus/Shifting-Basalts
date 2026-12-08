@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import map3dData from '../../data/map-3d.json'
 import type { Stone } from '../plan/build'
-import { columnFaces, FACES, type ColumnFace } from '../plan/faces'
+import { columnFaces, FACES, type ColumnFace, type DrumKind } from '../plan/faces'
 import type { Cell } from '../plan/lattice'
 import { GOLD, veinDistanceField, veinNetwork } from '../plan/veins'
 import { DARKNESS } from './darkness'
@@ -47,6 +47,7 @@ const DEFAULT_DETAIL: QualitySettings['detail'] = {
   chips: true,
   grout: true,
   gold: true,
+  maxDrums: 4,
 }
 
 const NOISE_GLSL = /* glsl */ `
@@ -65,7 +66,7 @@ vec4 m=max(.6-vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)),0.);m=m*m;return
 
 const VERT_HEAD = /* glsl */ `
 uniform sampler2D uCellA; uniform sampler2D uCellB; uniform sampler2D uCellC; uniform float uTime; uniform vec2 uCam; uniform float uCut; uniform float uHalfN;
-attribute float aK; attribute float aCell; attribute vec2 aCtr; attribute float aDy; attribute vec2 aLean; attribute float aTone; attribute vec3 aWear; attribute vec2 aSide; attribute float aFace;
+attribute float aK; attribute float aCell; attribute vec2 aCtr; attribute float aDy; attribute float aRimDy; attribute vec2 aLean; attribute float aTone; attribute vec3 aWear; attribute vec2 aSide; attribute float aFace;
 varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying float vRimDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz; varying vec2 vSide; flat varying float vFace;
 `
 
@@ -75,7 +76,7 @@ const VERT_BODY = /* glsl */ `
   vec4 A = texelFetch(uCellA, tc, 0);
   vec4 B = texelFetch(uCellB, tc, 0);
   vec4 C = texelFetch(uCellC, tc, 0);
-  float off = aK < 0.5 ? aDy : (aK < 1.5 ? aDy : -A.y);
+  float off = aK < 0.5 ? aDy : (aK < 1.5 ? aDy : (aK < 2.5 ? -A.y : max(aDy, -A.y)));
   // Cutaway: walls between the camera and the room drop to knee height.
   float isWall = step(1.5, B.w);
   float along = dot(aCtr, uCam);
@@ -85,7 +86,7 @@ const VERT_BODY = /* glsl */ `
   if (A.z > 0.5) transformed.xz += vec2(sin(uTime * 61.0 + aCell), cos(uTime * 53.0 + aCell * 1.7)) * 0.025;
   vTopXz = transformed.xz;
   transformed.xz += aLean * (topY - transformed.y);
-  vA = A; vB = B; vC = C; vDepth = max(0.0, -off); vRimDepth = max(0.0, topY + aDy - transformed.y); vCtr = aCtr; vCut = cut; vSeed = fract(sin(aCell * 0.1731 + 1.3) * 43758.5453);
+  vA = A; vB = B; vC = C; vDepth = max(0.0, -off); vRimDepth = max(0.0, topY + aRimDy - transformed.y); vCtr = aCtr; vCut = cut; vSeed = fract(sin(aCell * 0.1731 + 1.3) * 43758.5453);
   vTone = aTone; vWear = aWear; vGrout = clamp(aK, 0.0, 1.0); vSide = aSide; vFace = aFace;
   vWp = transformed; vNo = normal;
 `
@@ -97,6 +98,7 @@ interface VertexSpec {
   z: number
   k: number
   dy: number
+  rimDy: number
   rim: number
   chip: number
   sideU: number
@@ -118,18 +120,37 @@ function isPlayableCell(c: Cell, plan: Stone['plan']): boolean {
   )
 }
 
-function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry {
+/** Classify a column cell for drum-break planning. */
+export function drumKind(c: Cell, plan: Stone['plan']): DrumKind {
+  const { n, sq } = plan
+  if (c.sx < 0 || c.sy < 0 || c.sx >= n || c.sy >= n) return 'outside'
+  const s = sq[c.sy * n + c.sx]
+  if (!s || s.kind === 'void') return 'outside'
+  if (s.kind === 'wall' || s.wallish) return 'wall'
+  if (isPlayableCell(c, plan)) return 'walk'
+  if (s.kind === 'block') return 'block'
+  return 'wall'
+}
+
+/** Build the merged basalt column BufferGeometry for all cells. */
+export function buildGeometry(
+  cells: Cell[],
+  faces: ColumnFace[],
+  maxDrums = DEFAULT_DETAIL.maxDrums,
+): THREE.BufferGeometry {
   const pos: number[] = []
   const nor: number[] = []
   const kind: number[] = []
   const cid: number[] = []
   const ctr: number[] = []
   const dyAttr: number[] = []
+  const rimDyAttr: number[] = []
   const leanAttr: number[] = []
   const toneAttr: number[] = []
   const wearAttr: number[] = []
   const sideAttr: number[] = []
   const faceAttr: number[] = []
+  const drumCap = Math.max(0, Math.floor(maxDrums))
 
   // Compute face normal from real local positions and ensure front-facing winding along the hint normal.
   const tri = (
@@ -146,8 +167,10 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
     const lx = face.lean[0]
     const lz = face.lean[1]
     const pts = [v0, v1, v2]
+    const minNonBot = pts.reduce((acc, v) => (v.k !== 2 && v.dy < acc ? v.dy : acc), 0)
+    const botOff = minNonBot < -0.5 ? minNonBot - 1 : -1
     const local = pts.map((v) => {
-      const off = v.k < 2 ? v.dy : -1
+      const off = v.k === 2 ? botOff : v.dy
       return [v.x - lx * off, off, v.z - lz * off] as const
     })
     const [a, b, d] = local
@@ -186,6 +209,7 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
       cid.push(c.i)
       ctr.push(c.x, c.z)
       dyAttr.push(v.dy)
+      rimDyAttr.push(v.rimDy)
       leanAttr.push(lx, lz)
       toneAttr.push(face.tone)
       wearAttr.push(v.rim, v.chip, face.wear)
@@ -222,9 +246,38 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
       const dyCham = tx * dx + tz * dz - rv.drop
       const chip = Math.max(0, Math.min(1, (rv.drop - plainDropLimit) / 0.08))
 
-      inner[i] = { x: ix, z: iz, k: 0, dy: dyTop, rim: 0, chip: chip * 0.65, sideU: 0, sideW: 0 }
-      outerTop[i] = { x: rv.x, z: rv.z, k: 1, dy: dyCham, rim: 0, chip, sideU: 0, sideW: 0 }
-      outerBot[i] = { x: rv.x, z: rv.z, k: 2, dy: dyCham, rim: 0, chip: 0, sideU: 0, sideW: 0 }
+      inner[i] = { x: ix, z: iz, k: 0, dy: dyTop, rimDy: dyTop, rim: 0, chip: chip * 0.65, sideU: 0, sideW: 0 }
+      outerTop[i] = { x: rv.x, z: rv.z, k: 1, dy: dyCham, rimDy: dyCham, rim: 0, chip, sideU: 0, sideW: 0 }
+      outerBot[i] = { x: rv.x, z: rv.z, k: 2, dy: dyCham, rimDy: dyCham, rim: 0, chip: 0, sideU: 0, sideW: 0 }
+    }
+
+    const drums = face.drums.slice(0, 1 + drumCap)
+    const drumCount = drums.length
+    const drumX: Float64Array[] = []
+    const drumZ: Float64Array[] = []
+    if (drumCount > 1) {
+      for (let d = 0; d < drumCount; d++) {
+        const xs = new Float64Array(m)
+        const zs = new Float64Array(m)
+        const dm = drums[d]
+        if (d === 0) {
+          for (let i = 0; i < m; i++) {
+            xs[i] = ring[i].x
+            zs[i] = ring[i].z
+          }
+        } else {
+          for (let i = 0; i < m; i++) {
+            const dx = ring[i].x - c.x
+            const dz = ring[i].z - c.z
+            const r = Math.sqrt(dx * dx + dz * dz) || 1
+            const f = Math.max(0.05, (r - dm.inset) / r)
+            xs[i] = c.x + dx * f + dm.shift[0]
+            zs[i] = c.z + dz * f + dm.shift[1]
+          }
+        }
+        drumX.push(xs)
+        drumZ.push(zs)
+      }
     }
 
     const edgeLen = new Float64Array(m)
@@ -303,6 +356,7 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
       z: c.z,
       k: 0,
       dy: 0,
+      rimDy: 0,
       rim: rAvg / Math.max(face.chamfer, 1e-4),
       chip: 0,
       sideU: 0,
@@ -329,12 +383,152 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
 
       const sideMag = sideOfSeg[i] === chosenSide ? 3 : 2
       const sideFace = ex * -oz + ez * ox >= 0 ? sideMag : -sideMag
-      const sTopI: VertexSpec = { ...outerTop[i], sideU: uStart[i], sideW: sideW[i] }
-      const sBotI: VertexSpec = { ...outerBot[i], sideU: uStart[i], sideW: sideW[i] }
-      const sTopJ: VertexSpec = { ...outerTop[j], sideU: uEnd[i], sideW: sideW[i] }
-      const sBotJ: VertexSpec = { ...outerBot[j], sideU: uEnd[i], sideW: sideW[i] }
-      tri(sTopI, sBotI, sBotJ, ox, 0, oz, c, face, sideFace)
-      tri(sTopI, sBotJ, sTopJ, ox, 0, oz, c, face, sideFace)
+      if (drumCount <= 1) {
+        const sTopI: VertexSpec = { ...outerTop[i], sideU: uStart[i], sideW: sideW[i] }
+        const sBotI: VertexSpec = { ...outerBot[i], sideU: uStart[i], sideW: sideW[i] }
+        const sTopJ: VertexSpec = { ...outerTop[j], sideU: uEnd[i], sideW: sideW[i] }
+        const sBotJ: VertexSpec = { ...outerBot[j], sideU: uEnd[i], sideW: sideW[i] }
+        tri(sTopI, sBotI, sBotJ, ox, 0, oz, c, face, sideFace)
+        tri(sTopI, sBotJ, sTopJ, ox, 0, oz, c, face, sideFace)
+      } else {
+        const dyChamI = outerTop[i].dy
+        const dyChamJ = outerTop[j].dy
+        for (let d = 0; d < drumCount; d++) {
+          const curX = drumX[d]
+          const curZ = drumZ[d]
+          const topI: VertexSpec =
+            d === 0
+              ? { ...outerTop[i], sideU: uStart[i], sideW: sideW[i] }
+              : {
+                  x: curX[i],
+                  z: curZ[i],
+                  k: 3,
+                  dy: dyChamI - drums[d].depth,
+                  rimDy: dyChamI,
+                  rim: 0,
+                  chip: 0,
+                  sideU: uStart[i],
+                  sideW: sideW[i],
+                }
+          const topJ: VertexSpec =
+            d === 0
+              ? { ...outerTop[j], sideU: uEnd[i], sideW: sideW[i] }
+              : {
+                  x: curX[j],
+                  z: curZ[j],
+                  k: 3,
+                  dy: dyChamJ - drums[d].depth,
+                  rimDy: dyChamJ,
+                  rim: 0,
+                  chip: 0,
+                  sideU: uEnd[i],
+                  sideW: sideW[i],
+                }
+
+          if (d < drumCount - 1) {
+            const next = drums[d + 1]
+            const notchTopDepth = Math.max(drums[d].depth, next.depth - next.notch)
+            const botI: VertexSpec = {
+              x: curX[i],
+              z: curZ[i],
+              k: 3,
+              dy: dyChamI - notchTopDepth,
+              rimDy: dyChamI,
+              rim: 0,
+              chip: 0,
+              sideU: uStart[i],
+              sideW: sideW[i],
+            }
+            const botJ: VertexSpec = {
+              x: curX[j],
+              z: curZ[j],
+              k: 3,
+              dy: dyChamJ - notchTopDepth,
+              rimDy: dyChamJ,
+              rim: 0,
+              chip: 0,
+              sideU: uEnd[i],
+              sideW: sideW[i],
+            }
+            tri(topI, botI, botJ, ox, 0, oz, c, face, sideFace)
+            tri(topI, botJ, topJ, ox, 0, oz, c, face, sideFace)
+
+            const nxtX = drumX[d + 1]
+            const nxtZ = drumZ[d + 1]
+            const nTopI: VertexSpec = {
+              x: curX[i],
+              z: curZ[i],
+              k: 3,
+              dy: dyChamI - notchTopDepth,
+              rimDy: dyChamI,
+              rim: 0,
+              chip: 0,
+              sideU: 0,
+              sideW: 0,
+            }
+            const nTopJ: VertexSpec = {
+              x: curX[j],
+              z: curZ[j],
+              k: 3,
+              dy: dyChamJ - notchTopDepth,
+              rimDy: dyChamJ,
+              rim: 0,
+              chip: 0,
+              sideU: 0,
+              sideW: 0,
+            }
+            const nBotI: VertexSpec = {
+              x: nxtX[i],
+              z: nxtZ[i],
+              k: 3,
+              dy: dyChamI - next.depth,
+              rimDy: dyChamI,
+              rim: 0,
+              chip: 0,
+              sideU: 0,
+              sideW: 0,
+            }
+            const nBotJ: VertexSpec = {
+              x: nxtX[j],
+              z: nxtZ[j],
+              k: 3,
+              dy: dyChamJ - next.depth,
+              rimDy: dyChamJ,
+              rim: 0,
+              chip: 0,
+              sideU: 0,
+              sideW: 0,
+            }
+            tri(nTopI, nBotI, nBotJ, ox, 0.1, oz, c, face, 1)
+            tri(nTopI, nBotJ, nTopJ, ox, 0.1, oz, c, face, 1)
+          } else {
+            const botI: VertexSpec = {
+              x: curX[i],
+              z: curZ[i],
+              k: 2,
+              dy: dyChamI,
+              rimDy: dyChamI,
+              rim: 0,
+              chip: 0,
+              sideU: uStart[i],
+              sideW: sideW[i],
+            }
+            const botJ: VertexSpec = {
+              x: curX[j],
+              z: curZ[j],
+              k: 2,
+              dy: dyChamJ,
+              rimDy: dyChamJ,
+              rim: 0,
+              chip: 0,
+              sideU: uEnd[i],
+              sideW: sideW[i],
+            }
+            tri(topI, botI, botJ, ox, 0, oz, c, face, sideFace)
+            tri(topI, botJ, topJ, ox, 0, oz, c, face, sideFace)
+          }
+        }
+      }
     }
   }
 
@@ -345,6 +539,7 @@ function buildGeometry(cells: Cell[], faces: ColumnFace[]): THREE.BufferGeometry
   g.setAttribute('aCell', new THREE.Float32BufferAttribute(cid, 1))
   g.setAttribute('aCtr', new THREE.Float32BufferAttribute(ctr, 2))
   g.setAttribute('aDy', new THREE.Float32BufferAttribute(dyAttr, 1))
+  g.setAttribute('aRimDy', new THREE.Float32BufferAttribute(rimDyAttr, 1))
   g.setAttribute('aLean', new THREE.Float32BufferAttribute(leanAttr, 2))
   g.setAttribute('aTone', new THREE.Float32BufferAttribute(toneAttr, 1))
   g.setAttribute('aWear', new THREE.Float32BufferAttribute(wearAttr, 3))
@@ -382,7 +577,7 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v18-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v19-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.vertexShader =
       'varying vec3 vSideTan;\n' +
@@ -882,13 +1077,13 @@ if (voidFadeF >= 1.0) discard;`,
 
 function makeDepthMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshDepthMaterial {
   const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-  injectFieldVertex(m, 'basalt-field-depth-v5', uniforms)
+  injectFieldVertex(m, 'basalt-field-depth-v6', uniforms)
   return m
 }
 
 function makeNormalMaterial(uniforms: Record<string, THREE.IUniform>): THREE.MeshNormalMaterial {
   const m = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
-  injectFieldVertex(m, 'basalt-field-normal-v5', uniforms)
+  injectFieldVertex(m, 'basalt-field-normal-v6', uniforms)
   return m
 }
 
@@ -913,9 +1108,9 @@ export class ColumnField {
   constructor(
     stone: Stone,
     uniforms: Record<string, THREE.IUniform>,
-    detail: QualitySettings['detail'] = DEFAULT_DETAIL,
+    detail: Partial<QualitySettings['detail']> = DEFAULT_DETAIL,
   ) {
-    this.detail = { ...detail }
+    this.detail = { ...DEFAULT_DETAIL, ...detail }
     this.cells = stone.cells
     let maxIdx = -1
     for (const c of stone.cells) {
@@ -1039,7 +1234,7 @@ export class ColumnField {
       uJointCount: { value: new THREE.Vector2(sideJoints.count[0], sideJoints.count[1]) },
       uJointDepth: { value: new THREE.Vector2(sideJoints.depth[0], sideJoints.depth[1]) },
       uJointWidth: { value: sideJoints.width },
-      uJointDarkness: { value: sideJoints.darkness },
+      uJointDarkness: { value: this.detail.maxDrums > 0 ? 0 : sideJoints.darkness },
       uJointWobble: { value: sideJoints.wobble },
       uTopColor: { value: new THREE.Vector3(FACES.topColor[0], FACES.topColor[1], FACES.topColor[2]) },
       uSideColor: { value: new THREE.Vector3(FACES.sideColor[0], FACES.sideColor[1], FACES.sideColor[2]) },
@@ -1062,8 +1257,14 @@ export class ColumnField {
       uGoldSeamGlow: { value: goldCfg.seamGlow ?? 1.6 },
       uGoldSeamHalo: { value: goldCfg.seamHalo ?? 0.35 },
     }
-    const faces = columnFaces(stone.cells, (c) => isPlayableCell(c, stone.plan), FACES, this.detail.chips)
-    this.geometry = buildGeometry(stone.cells, faces)
+    const faces = columnFaces(
+      stone.cells,
+      (c) => isPlayableCell(c, stone.plan),
+      FACES,
+      this.detail.chips,
+      (c) => drumKind(c, stone.plan),
+    )
+    this.geometry = buildGeometry(stone.cells, faces, this.detail.maxDrums)
     this.material = makeMaterial(fieldUniforms, this.detail)
     this.depthMaterial = makeDepthMaterial(fieldUniforms)
     this.normalMaterial = makeNormalMaterial(fieldUniforms)

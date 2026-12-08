@@ -441,12 +441,12 @@
       "wobble": 0.04
     },
     "drums": {
-      "count": { "walk": [1, 2], "wall": [2, 4], "block": [1, 2], "outside": [0, 0] },
-      "depth": [0.3, 3.2],
-      "minLength": 0.28,
-      "inset": [0.008, 0.035],
-      "shift": 0.015,
-      "notch": 0.03
+      "count": { "walk": [2, 3], "wall": [3, 5], "block": [1, 2], "outside": [0, 0] },
+      "depth": [0.25, 3.2],
+      "minLength": 0.22,
+      "inset": [0.025, 0.075],
+      "shift": 0.035,
+      "notch": 0.05
     },
     "mottle": 0.3,
     "hueMottle": 0.08,
@@ -498,7 +498,7 @@
     "margin": 1
   },
   "quality": {
-    "_note": "Render quality tiers (proposed; easy to tune). pixelRatio caps the device pixel ratio. ao: gtao = screen-space ambient occlusion pass, baked = neighbor contact darkening only. detail switches stone shader features on or off.",
+    "_note": "Render quality tiers (proposed; easy to tune). pixelRatio caps the device pixel ratio. ao: gtao = screen-space ambient occlusion pass, baked = neighbor contact darkening only. detail switches stone shader features on or off. detail.maxDrums caps the real side drums built per column (0 = one plain side).",
     "default": "high",
     "tiers": {
       "high": {
@@ -510,7 +510,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": true, "strength": 0.35, "radius": 0.4, "threshold": 0.9 },
-        "detail": { "surface": true, "chips": true, "grout": true, "gold": true }
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "maxDrums": 4 }
       },
       "medium": {
         "pixelRatio": 1.5,
@@ -521,7 +521,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": true, "strength": 0.3, "radius": 0.35, "threshold": 0.9 },
-        "detail": { "surface": true, "chips": true, "grout": true, "gold": true }
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "maxDrums": 3 }
       },
       "low": {
         "pixelRatio": 1,
@@ -532,7 +532,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": false, "strength": 0, "radius": 0, "threshold": 1 },
-        "detail": { "surface": false, "chips": true, "grout": true, "gold": true }
+        "detail": { "surface": false, "chips": true, "grout": true, "gold": true, "maxDrums": 1 }
       }
     }
   },

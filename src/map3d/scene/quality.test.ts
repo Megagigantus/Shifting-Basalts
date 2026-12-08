@@ -32,6 +32,9 @@ describe('quality', () => {
       expect(typeof s.detail.chips).toBe('boolean')
       expect(typeof s.detail.grout).toBe('boolean')
       expect(typeof s.detail.gold).toBe('boolean')
+      expect(Number.isInteger(s.detail.maxDrums)).toBe(true)
+      expect(s.detail.maxDrums).toBeGreaterThanOrEqual(0)
+      expect(s.detail.maxDrums).toBeLessThanOrEqual(8)
     }
   })
 

@@ -1182,6 +1182,9 @@ if (!quality || typeof quality !== 'object') {
     for (const k of ['surface', 'chips', 'grout', 'gold']) {
       if (typeof detail?.[k] !== 'boolean') fail(`${where}.detail.${k}: must be true or false`)
     }
+    if (!Number.isInteger(detail?.maxDrums) || (detail?.maxDrums as number) < 0 || (detail?.maxDrums as number) > 8) {
+      fail(`${where}.detail.maxDrums: must be a whole number from 0 to 8`)
+    }
   }
 }
 
