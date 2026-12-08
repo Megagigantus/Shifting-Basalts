@@ -396,6 +396,10 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 - All 15 shift effect kinds (`chasms`, `conveyor`, `eclipse`, `gravity`, `halves`, `highlight`, `march`, `mirror`, `orbit`, `place`, `push`, `rotate`, `sections`, `tilt`, `tracks`) and the room shift wave.
 - All 12 room tricks (`snap-pillar`, `static-vent`, `shatter-step`, `crushing-columns`, `ricochet-monolith`, `magnetic-floor`, `gate-shear`, `stride-vent`, `gravity-inversion-tile`, `unseen-aperture`, `looping-corridor`, `memory-drain`) plus the pit, each with its own motion from the bible's trick table.
 - Motion parameters live in a data file (for example `src/data/map-3d.json`), checked by `npm run check-data`.
+- **Carried over from P2 (polish):**
+  - Spell template fill looks jagged where it drapes over column sides; smooth it.
+  - Spell template fill draws over tokens; tokens should stay on top and readable.
+  - Phone framing: frame the room a little tighter in Play view on phones held upright, without cutting off any square.
 - **Done when:** every kind and trick plays from a real state change on every connected device, routes stay open after every shift, and the R1 shift frame and R4 trap frame pass review.
 
 ### P4. Boss arenas
