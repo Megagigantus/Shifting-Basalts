@@ -1454,18 +1454,16 @@ export class ColumnField {
     this.computeAO()
   }
 
-  /** Animate columns to new heights in a wave from `origin`. Returns seconds until the last column lands. */
-  wave(
+  /** Animate columns to new heights using per-cell delays and resting ripples (in `stone.cells` order). */
+  waveWith(
     tops: Float32Array,
     now: number,
-    origin: { x: number; z: number },
-    opts?: { ripple?: boolean; instant?: boolean },
+    plan: { delay: Float32Array; ripple: Float32Array; instant?: boolean },
   ): number {
-    if (opts?.instant) {
+    if (plan.instant) {
       this.snap(tops)
       return 0
     }
-    const allowRipple = (opts?.ripple ?? true) && MOTION.wave.ripple > 0
     let maxEnd = now
     let anyMoving = false
     let clearedActive = false
@@ -1480,9 +1478,10 @@ export class ColumnField {
         this.dataA[ci * 4 + 2] = 0
         clearedActive = true
       }
-      const dist = Math.sqrt((c.x - origin.x) * (c.x - origin.x) + (c.z - origin.z) * (c.z - origin.z))
-      const t0 = waveStart(dist, c.r2, now)
+      const delay = Math.max(0, plan.delay[idx] ?? 0)
+      const t0 = now + delay
       const dur = waveDuration(c.r1)
+      const ripple = plan.ripple[idx] ?? 0
 
       if (Math.abs(newTop - curTop) > 0.01) {
         this.segFrom[ci] = curTop
@@ -1494,12 +1493,12 @@ export class ColumnField {
         this.segActive[ci] = 1
         anyMoving = true
         if (t0 + dur > maxEnd) maxEnd = t0 + dur
-      } else if (allowRipple) {
+      } else if (ripple !== 0) {
         this.segFrom[ci] = newTop
         this.segTo[ci] = newTop
         this.segT0[ci] = t0
         this.segDur[ci] = dur
-        this.segRipple[ci] = MOTION.wave.ripple * (0.4 + 0.6 * c.r3)
+        this.segRipple[ci] = ripple
         this.segFall[ci] = 0
         this.segActive[ci] = 1
         anyMoving = true
@@ -1517,6 +1516,32 @@ export class ColumnField {
     if (!anyMoving) return 0
     this.isBusy = true
     return this.remainingSeconds(now, maxEnd)
+  }
+
+  /** Animate columns to new heights in a wave from `origin`. Returns seconds until the last column lands. */
+  wave(
+    tops: Float32Array,
+    now: number,
+    origin: { x: number; z: number },
+    opts?: { ripple?: boolean; instant?: boolean },
+  ): number {
+    if (opts?.instant) {
+      this.snap(tops)
+      return 0
+    }
+    const count = this.cells.length
+    const delay = new Float32Array(count)
+    const ripple = new Float32Array(count)
+    const allowRipple = (opts?.ripple ?? true) && MOTION.wave.ripple > 0
+    for (let idx = 0; idx < count; idx++) {
+      const c = this.cells[idx]
+      const dist = Math.sqrt((c.x - origin.x) * (c.x - origin.x) + (c.z - origin.z) * (c.z - origin.z))
+      delay[idx] = waveStart(dist, c.r2, 0)
+      if (allowRipple) {
+        ripple[idx] = MOTION.wave.ripple * (0.4 + 0.6 * c.r3)
+      }
+    }
+    return this.waveWith(tops, now, { delay, ripple, instant: opts?.instant })
   }
 
   /** Shudder and then drop the listed columns (indices into `stone.cells`) outward from `centre`. */
@@ -1600,7 +1625,7 @@ export class ColumnField {
         texDirty = true
         if (done) {
           this.segActive[ci] = 0
-          const isRipple = seg.ripple > 0 && seg.from === seg.to
+          const isRipple = seg.ripple !== 0 && seg.from === seg.to
           const wasFalling = seg.falling
           this.segFall[ci] = 0
           this.segRipple[ci] = 0

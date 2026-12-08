@@ -1,7 +1,7 @@
 // Dev-only entry point for map3d-review.html: mounts Stage directly and exposes window.__map3d.
 import type { RoomLook } from '../../rules/map3dLook'
 import { isQualityLevel, type QualityLevel } from '../scene/quality'
-import { Stage, type CameraMode, type ExitState, type StagePose } from '../scene/stage'
+import { Stage, type CameraMode, type ExitState, type ShiftMotionParams, type StagePose } from '../scene/stage'
 import { reviewLook, type ReviewRoomOpts } from './room'
 import { REVIEW_SHOTS, shotById } from './shots'
 
@@ -17,7 +17,9 @@ export interface Map3DReviewHook {
   setRoom(opts: ReviewRoomOpts): ReviewRoomSummary
   look(): RoomLook | null
   /** Apply an edited look; animate plays the shift wave as if the same room changed. */
-  applyLook(look: RoomLook, animate?: boolean): void
+  applyLook(look: RoomLook, animate?: boolean, shift?: ShiftMotionParams): void
+  /** Play a shift sweep across the active room when the stone itself did not change. */
+  playShift(shift: ShiftMotionParams): void
   setCamera(modeOrPose: CameraMode | StagePose): void
   getCameraPose(): StagePose
   setQuality(level: QualityLevel): void
@@ -69,9 +71,13 @@ const hook: Map3DReviewHook = {
     return currentLook
   },
 
-  applyLook(look, animate = false) {
+  applyLook(look, animate = false, shift) {
     currentLook = look
-    stage.setRoom(look, animate ? { animate: true } : undefined)
+    stage.setRoom(look, animate ? { animate: true, shift } : undefined)
+  },
+
+  playShift(shift) {
+    stage.playShift(shift)
   },
 
   setCamera(modeOrPose) {

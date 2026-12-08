@@ -88,7 +88,7 @@ export function columnHeight(seg: ColumnSegment, now: number): number {
   if (now <= seg.t0) return seg.from
   if (seg.dur <= 0 || now >= seg.t0 + seg.dur) return seg.to
   const k = (now - seg.t0) / seg.dur
-  if (seg.from === seg.to && seg.ripple > 0) {
+  if (seg.from === seg.to && seg.ripple !== 0) {
     return seg.to + Math.sin(Math.PI * k) * seg.ripple
   }
   const e = seg.to > seg.from ? backOut(k) : inOut(k)

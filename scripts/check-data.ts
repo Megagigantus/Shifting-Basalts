@@ -2804,6 +2804,66 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   }
 }
 
+// 3D boss shift sweep recipes (map-3d.json shifts). Keep in sync with src/map3d/scene/shiftMotion.ts.
+{
+  const shifts = (map3d as unknown as { shifts?: Record<string, unknown> }).shifts
+  const SHIFT_SWEEPS = ['edge', 'linear', 'centreLine', 'converge', 'strips']
+  const SHIFT_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+  const SHIFT_AXES = ['ew', 'ns']
+  const SHIFT_ALLOWED_KEYS = ['_note', 'sweep', 'speedScale', 'ripple', 'dir', 'axis', 'tilt']
+  if (!shifts || typeof shifts !== 'object' || Array.isArray(shifts)) {
+    fail('map-3d.json: missing shifts section')
+  } else {
+    if (!Object.hasOwn(shifts, 'default') || !shifts.default || typeof shifts.default !== 'object' || Array.isArray(shifts.default)) {
+      fail('map-3d.json shifts: missing default entry')
+    }
+    for (const [kind, rawEntry] of Object.entries(shifts)) {
+      if (kind === '_note') continue
+      const where = `map-3d.json shifts "${kind}"`
+      if (kind !== 'default' && !EFFECT_KINDS.includes(kind)) {
+        fail(`${where}: unknown shift kind`)
+      }
+      if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      const entry = rawEntry as Record<string, unknown>
+      for (const k of Object.keys(entry)) {
+        if (!SHIFT_ALLOWED_KEYS.includes(k)) {
+          fail(`${where}: unknown key "${k}"`)
+        }
+      }
+      if (typeof entry.sweep !== 'string' || !SHIFT_SWEEPS.includes(entry.sweep)) {
+        fail(`${where}.sweep: must be one of ${SHIFT_SWEEPS.join(', ')}`)
+      }
+      if (!isFiniteNum(entry.speedScale) || entry.speedScale <= 0) {
+        fail(`${where}.speedScale: must be a finite number > 0`)
+      }
+      if (!isFiniteNum(entry.ripple) || entry.ripple < 0) {
+        fail(`${where}.ripple: must be a finite number >= 0`)
+      }
+      if ('tilt' in entry && (!isFiniteNum(entry.tilt) || entry.tilt < 0)) {
+        fail(`${where}.tilt: must be a finite number >= 0`)
+      }
+      if ('dir' in entry && (typeof entry.dir !== 'string' || !SHIFT_DIRS.includes(entry.dir))) {
+        fail(`${where}.dir: must be one of ${SHIFT_DIRS.join(', ')}`)
+      }
+      if (entry.sweep === 'linear' && kind !== 'tilt') {
+        if (typeof entry.dir !== 'string' || !SHIFT_DIRS.includes(entry.dir)) {
+          fail(`${where}: linear sweep requires a valid dir (${SHIFT_DIRS.join(', ')})`)
+        }
+      }
+      if (entry.sweep === 'centreLine') {
+        if (typeof entry.axis !== 'string' || !SHIFT_AXES.includes(entry.axis)) {
+          fail(`${where}: centreLine sweep requires axis "ew" or "ns"`)
+        }
+      } else if ('axis' in entry && (typeof entry.axis !== 'string' || !SHIFT_AXES.includes(entry.axis))) {
+        fail(`${where}.axis: must be "ew" or "ns"`)
+      }
+    }
+  }
+}
+
 // 3D lintel inscriptions and rune alphabet (rune-alphabet.json, lintel-inscriptions.json).
 const runeAlphabet = loadObject<{
   cell?: unknown

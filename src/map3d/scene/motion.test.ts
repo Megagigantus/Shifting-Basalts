@@ -94,4 +94,14 @@ describe('column motion math', () => {
     const fall: ColumnSegment = { from: 0, to: MOTION.drop.floor, t0: 1, dur: 1, ripple: 0, falling: true, fallFrom: 0 }
     expect(flareAt(fall, 1.5)).toBe(0)
   })
+
+  it('animates a negative ripple below the resting height and returns to it', () => {
+    const negRipple: ColumnSegment = { from: 1, to: 1, t0: 2, dur: 1, ripple: -0.4, falling: false, fallFrom: 1 }
+    expect(columnHeight(negRipple, 1.5)).toBe(1)
+    expect(columnHeight(negRipple, 2.5)).toBeCloseTo(0.6, 6)
+    expect(columnHeight(negRipple, 2.5)).toBeLessThan(1)
+    expect(columnHeight(negRipple, 3)).toBe(1)
+    expect(columnHeight(negRipple, 3.5)).toBe(1)
+    expect(flareAt(negRipple, 2.5)).toBe(0)
+  })
 })

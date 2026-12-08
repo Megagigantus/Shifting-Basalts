@@ -34,6 +34,7 @@ import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } 
 import { changedCells, changedSquares, keepChangedOnly, nearestCellIndex, remapTops, waveOrigin } from './remap'
 import { RuneBands } from './runeBands'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
+import { shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
 import { standeeLayout, Standees } from './standees'
 import { surfaceHeightAt, TEMPLATES, Templates } from './templates'
 import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
@@ -43,6 +44,8 @@ export type { ExitState } from './doorways'
 export type { CameraMode } from './cameraRig'
 
 export type { DragPreviewSpec } from './picking'
+
+export type { ShiftDir, ShiftMotionParams } from './shiftMotion'
 
 /** Interactive camera view state (90-degree turn steps, zoom factor, and world XZ pan). */
 export interface CameraView {
@@ -600,7 +603,7 @@ export class Stage {
   }
 
   /** Build and display a room's stone field from its public RoomLook, optionally animating from the current room. */
-  setRoom(look: RoomLook, opts?: { animate?: boolean }): void {
+  setRoom(look: RoomLook, opts?: { animate?: boolean; shift?: ShiftMotionParams }): void {
     if (this.disposed) return
 
     const oldStone = this.stone
@@ -653,20 +656,14 @@ export class Stage {
             this.dustAnimating = this.dust.liveCount > 0
           }
         }
-        const waveDur = field.wave(stone.tops, this.clockSeconds, origin, { instant: reduced })
+        const waveDur = opts?.shift
+          ? field.waveWith(stone.tops, this.clockSeconds, {
+              ...shiftWavePlan(stone.cells, n, opts.shift, origin),
+              instant: reduced,
+            })
+          : field.wave(stone.tops, this.clockSeconds, origin, { instant: reduced })
         this.fieldAnimating = field.busy
-        if (!reduced && waveDur > 0 && CAMERA_SHAKE.amplitude > 0 && CAMERA_SHAKE.seconds > 0) {
-          this.cameraShake = {
-            startSec: this.clockSeconds,
-            durationSec: CAMERA_SHAKE.seconds,
-            amplitude: CAMERA_SHAKE.amplitude,
-            phaseX: Math.random() * Math.PI * 2,
-            phaseY: Math.random() * Math.PI * 2,
-            phaseZ: Math.random() * Math.PI * 2,
-          }
-        } else {
-          this.cameraShake = null
-        }
+        this.startCameraShake(waveDur, reduced)
       }
     } else {
       this.fieldAnimating = false
@@ -707,6 +704,57 @@ export class Stage {
     }
     this.updateCameraUniforms()
     this.requestRender()
+  }
+
+  /** Play a non-stone-changing shift wave (such as push or tilt) across the current room. */
+  playShift(shift: ShiftMotionParams): void {
+    if (this.disposed || !this.stone || !this.field) return
+    if (prefersReducedMotion()) return
+
+    const stone = this.stone
+    const field = this.field
+    const plan = shiftWavePlan(stone.cells, stone.plan.n, shift)
+    const waveDur = field.waveWith(stone.tops, this.clockSeconds, plan)
+    this.fieldAnimating = field.busy
+
+    if (DUST_CONFIG.maxBursts > 0) {
+      const rippling: number[] = []
+      for (let i = 0; i < plan.ripple.length; i++) {
+        if (plan.ripple[i] !== 0) rippling.push(i)
+      }
+      if (rippling.length > 0) {
+        rippling.sort((a, b) => plan.delay[a] - plan.delay[b])
+        const burstCap = Math.min(DUST_CONFIG.maxBursts, 24, rippling.length)
+        for (let k = 0; k < burstCap; k++) {
+          const cellIdx = rippling[Math.floor((k * rippling.length) / burstCap)]
+          const cell = stone.cells[cellIdx]
+          if (!cell) continue
+          this.dust.burst([[cell.x, stone.tops[cellIdx] ?? 0, cell.z]], this.clockSeconds + plan.delay[cellIdx])
+        }
+        this.dustAnimating = this.dust.liveCount > 0
+      }
+    }
+
+    this.startCameraShake(waveDur, false)
+    if (field.busy) {
+      this.syncTokenGroundOffsets()
+    }
+    this.requestRender()
+  }
+
+  private startCameraShake(waveDur: number, reduced: boolean): void {
+    if (!reduced && waveDur > 0 && CAMERA_SHAKE.amplitude > 0 && CAMERA_SHAKE.seconds > 0) {
+      this.cameraShake = {
+        startSec: this.clockSeconds,
+        durationSec: CAMERA_SHAKE.seconds,
+        amplitude: CAMERA_SHAKE.amplitude,
+        phaseX: Math.random() * Math.PI * 2,
+        phaseY: Math.random() * Math.PI * 2,
+        phaseZ: Math.random() * Math.PI * 2,
+      }
+    } else {
+      this.cameraShake = null
+    }
   }
 
   /** Frame the room in the play, top, or low reveal view, clearing any manual pose override. */

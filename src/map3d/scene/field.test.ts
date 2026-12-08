@@ -7,7 +7,7 @@ import { GOLD, groutGold } from '../plan/veins'
 import { reviewLook } from '../review/room'
 import { shotById } from '../review/shots'
 import { buildGeometry, ColumnField, drumKind, stairDownDir } from './field'
-import { MOTION, waveStart } from './motion'
+import { MOTION, waveDuration, waveStart } from './motion'
 
 function makeMediumStone() {
   return buildStone(
@@ -604,6 +604,73 @@ describe('ColumnField motion API', () => {
       expect(field.busy).toBe(false)
       expect(field.update(6)).toBe(false)
       expect(field.topAt(0)).toBe(baseTops[0])
+    } finally {
+      field.dispose()
+    }
+  })
+
+  it('lands a changed column with waveWith all-zero delays and fires onLand once', () => {
+    const stone = makeMediumStone()
+    const field = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
+    try {
+      const baseTops = Float32Array.from(stone.tops)
+      field.snap(baseTops)
+
+      const delay = new Float32Array(stone.cells.length)
+      const ripple = new Float32Array(stone.cells.length)
+      const nextTops = Float32Array.from(baseTops)
+      const oldTop = baseTops[0]
+      const newTop = oldTop + 2
+      nextTops[0] = newTop
+
+      const landed: { cellIdx: number; drop: number }[] = []
+      field.onLand = (cellIdx, drop) => landed.push({ cellIdx, drop })
+
+      const total = field.waveWith(nextTops, 1, { delay, ripple })
+      const expectedDur = waveDuration(stone.cells[0].r1)
+      expect(total).toBeCloseTo(expectedDur, 5)
+      expect(field.busy).toBe(true)
+
+      expect(field.update(1 + expectedDur * 0.5)).toBe(true)
+      expect(field.topAt(0)).toBeGreaterThan(oldTop)
+      expect(landed).toEqual([])
+
+      expect(field.update(1 + total)).toBe(false)
+      expect(field.busy).toBe(false)
+      expect(field.topAt(0)).toBe(newTop)
+      expect(landed).toEqual([{ cellIdx: 0, drop: 2 }])
+    } finally {
+      field.dispose()
+    }
+  })
+
+  it('dips and restores an unchanged column with a negative ripple without firing onLand', () => {
+    const stone = makeMediumStone()
+    const field = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
+    try {
+      const baseTops = Float32Array.from(stone.tops)
+      field.snap(baseTops)
+
+      const delay = new Float32Array(stone.cells.length)
+      const ripple = new Float32Array(stone.cells.length)
+      ripple[0] = -0.5
+
+      const landed: { cellIdx: number; drop: number }[] = []
+      field.onLand = (cellIdx, drop) => landed.push({ cellIdx, drop })
+
+      const total = field.waveWith(baseTops, 1, { delay, ripple })
+      expect(total).toBeGreaterThan(0)
+      expect(field.busy).toBe(true)
+
+      const dur = waveDuration(stone.cells[0].r1)
+      expect(field.update(1 + dur * 0.5)).toBe(true)
+      expect(field.topAt(0)).toBeCloseTo(baseTops[0] - 0.5, 5)
+      expect(field.topAt(0)).toBeLessThan(baseTops[0])
+
+      expect(field.update(1 + total)).toBe(false)
+      expect(field.busy).toBe(false)
+      expect(field.topAt(0)).toBeCloseTo(baseTops[0], 5)
+      expect(landed).toEqual([])
     } finally {
       field.dispose()
     }
