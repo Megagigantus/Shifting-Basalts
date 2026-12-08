@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import map3dData from '../../data/map-3d.json'
 import type { Side } from '../../rules/battleMap'
-import { cameraPose, panLimit, type CameraMode } from './cameraRig'
+import { cameraPose, panLimit, projectToNdc, type CameraMode, type Vec3 } from './cameraRig'
 
 function oldEntryDir(side: Side): [number, number] {
   switch (side) {
@@ -68,7 +68,6 @@ describe('cameraPose', () => {
     const cases: { mode: CameraMode; n: number; aspect: number; entrySide: Side; isBoss: boolean }[] = [
       { mode: 'play', n: 6, aspect: 1, entrySide: 'south', isBoss: false },
       { mode: 'play', n: 10, aspect: 1, entrySide: 'east', isBoss: false },
-      { mode: 'play', n: 14, aspect: 0.5, entrySide: 'north', isBoss: true },
       { mode: 'play', n: 10, aspect: 1.75, entrySide: 'west', isBoss: false },
       { mode: 'top', n: 10, aspect: 1, entrySide: 'south', isBoss: false },
       { mode: 'top', n: 14, aspect: 0.5, entrySide: 'east', isBoss: true },
@@ -328,5 +327,137 @@ describe('cameraPose', () => {
       pan: [3, -3],
     })
     expect(modified).toEqual(base)
+  })
+
+  it('frames portrait play tightly around the margin-expanded room corners', () => {
+    const m = map3dData.camera.portraitMarginSquares
+    for (const n of [6, 10, 14]) {
+      const span = n / 2 + m
+      const corners: readonly Vec3[] = [
+        [-span, 0, -span],
+        [span, 0, -span],
+        [-span, 0, span],
+        [span, 0, span],
+      ]
+      for (const aspect of [0.46, 0.56, 0.75]) {
+        for (const entrySide of ['south', 'east'] as const) {
+          for (const turn of [0, 1, 2, 3]) {
+            for (const isBoss of [false, true]) {
+              const pose = cameraPose({
+                mode: 'play',
+                n,
+                aspect,
+                entrySide,
+                isBoss,
+                turn,
+                zoom: 1,
+                pan: [0, 0],
+              })
+              let maxEdge = 0
+              for (const corner of corners) {
+                const ndc = projectToNdc(pose, aspect, corner)
+                expect(ndc).not.toBeNull()
+                expect(Math.abs(ndc![0])).toBeLessThanOrEqual(1 + 1e-6)
+                expect(Math.abs(ndc![1])).toBeLessThanOrEqual(1 + 1e-6)
+                maxEdge = Math.max(maxEdge, Math.abs(ndc![0]), Math.abs(ndc![1]))
+              }
+              expect(maxEdge).toBeGreaterThanOrEqual(0.95)
+
+              const old = oldComputePose('play', n, aspect, entrySide, isBoss)
+              expect(dist3(pose.pos, pose.target)).toBeLessThanOrEqual(dist3(old.pos, old.target))
+            }
+          }
+        }
+      }
+    }
+  })
+
+  it('places portrait play closer to the target than before for n = 10 at aspect 0.56', () => {
+    for (const isBoss of [false, true]) {
+      const old = oldComputePose('play', 10, 0.56, 'south', isBoss)
+      const actual = cameraPose({
+        mode: 'play',
+        n: 10,
+        aspect: 0.56,
+        entrySide: 'south',
+        isBoss,
+        turn: 0,
+        zoom: 1,
+        pan: [0, 0],
+      })
+      expect(dist3(actual.pos, actual.target)).toBeLessThan(dist3(old.pos, old.target))
+    }
+  })
+
+  it('centres portrait play vertically around NDC y = 0 while keeping the corners framed', () => {
+    const m = map3dData.camera.portraitMarginSquares
+    for (const n of [6, 10, 14]) {
+      const span = n / 2 + m
+      const corners: readonly Vec3[] = [
+        [-span, 0, -span],
+        [span, 0, -span],
+        [-span, 0, span],
+        [span, 0, span],
+      ]
+      for (const aspect of [0.46, 0.56, 0.75]) {
+        for (const entrySide of ['south', 'east'] as const) {
+          for (const turn of [0, 1, 2, 3]) {
+            for (const isBoss of [false, true]) {
+              const pose = cameraPose({
+                mode: 'play',
+                n,
+                aspect,
+                entrySide,
+                isBoss,
+                turn,
+                zoom: 1,
+                pan: [0, 0],
+              })
+              let minNdcY = Infinity
+              let maxNdcY = -Infinity
+              let maxEdge = 0
+              for (const corner of corners) {
+                const ndc = projectToNdc(pose, aspect, corner)
+                expect(ndc).not.toBeNull()
+                expect(Math.abs(ndc![0])).toBeLessThanOrEqual(1 + 1e-6)
+                expect(Math.abs(ndc![1])).toBeLessThanOrEqual(1 + 1e-6)
+                minNdcY = Math.min(minNdcY, ndc![1])
+                maxNdcY = Math.max(maxNdcY, ndc![1])
+                maxEdge = Math.max(maxEdge, Math.abs(ndc![0]), Math.abs(ndc![1]))
+              }
+              expect(Math.abs(maxNdcY + minNdcY) / 2).toBeLessThanOrEqual(0.02)
+              expect(maxEdge).toBeGreaterThanOrEqual(0.95)
+            }
+          }
+        }
+      }
+    }
+  })
+})
+
+describe('projectToNdc', () => {
+  it('projects the camera target to (0, 0) and returns null behind the camera', () => {
+    const pose = cameraPose({
+      mode: 'play',
+      n: 10,
+      aspect: 0.56,
+      entrySide: 'south',
+      isBoss: false,
+      turn: 0,
+      zoom: 1,
+      pan: [0, 0],
+    })
+    const targetNdc = projectToNdc(pose, 0.56, pose.target)
+    expect(targetNdc).not.toBeNull()
+    expect(targetNdc![0]).toBeCloseTo(0, 10)
+    expect(targetNdc![1]).toBeCloseTo(0, 10)
+
+    const behind: Vec3 = [
+      2 * pose.pos[0] - pose.target[0],
+      2 * pose.pos[1] - pose.target[1],
+      2 * pose.pos[2] - pose.target[2],
+    ]
+    expect(projectToNdc(pose, 0.56, behind)).toBeNull()
+    expect(projectToNdc(pose, 0.56, pose.pos)).toBeNull()
   })
 })

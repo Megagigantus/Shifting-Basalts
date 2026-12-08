@@ -597,7 +597,7 @@
     "islandColor": [0.016, 0.024, 0.05]
   },
   "camera": {
-    "_note": "Play, top, turn, zoom and pan camera parameters (proposed; easy to tune). Angles in degrees; turnMs in ms; dragThresholdPx in screen pixels; panMarginSquares in 5 ft squares.",
+    "_note": "Play, top, turn, zoom and pan camera parameters (proposed; easy to tune). Angles in degrees; turnMs in ms; dragThresholdPx in screen pixels; panMarginSquares and portraitMarginSquares in 5 ft squares.",
     "playTiltDeg": 55,
     "playFov": 38,
     "topFov": 24,
@@ -607,7 +607,8 @@
     "buttonZoomStep": 1.25,
     "turnMs": 500,
     "dragThresholdPx": 6,
-    "panMarginSquares": 0.5
+    "panMarginSquares": 0.5,
+    "portraitMarginSquares": 0.3
   },
   "lighting": {
     "_note": "Per-room lighting (proposed; easy to tune). Colours are [r, g, b] sRGB values from 0 to 1. Rooms override only the fields that differ from default.",
@@ -1060,10 +1061,11 @@
     "outlineWidth": 0.06
   },
   "templates": {
-    "_note": "Spell area template overlays and DM drag handles (proposed; easy to tune). Units: 1 = one 5 ft square; colours are [r, g, b] sRGB in [0, 1] matching 2D orange.",
+    "_note": "Spell area template overlays and DM drag handles (proposed; easy to tune). Units: 1 = one 5 ft square; colours are [r, g, b] sRGB in [0, 1] matching 2D orange. fillInset shrinks each column fill polygon toward its centre so grout seams stay crisp.",
     "lift": 0.035,
     "sampleStep": 0.25,
     "fillCell": 0.25,
+    "fillInset": 0.03,
     "circleSegments": 48,
     "strokeColor": [0.984, 0.573, 0.235],
     "strokeOpacity": 0.9,
@@ -1072,6 +1074,33 @@
     "ribbonWidth": 0.08,
     "handleRadius": 0.225,
     "handleColor": [0.984, 0.749, 0.141]
+  },
+  "trickTiles": {
+    "_note": "Room trick pieces drawn as their icon tiles on the stone (proposed; easy to tune). Units: 1 = one 5 ft square; colours are sRGB [r, g, b] in [0, 1].",
+    "size": 0.92,
+    "lift": 0.025,
+    "rimColor": [0.788, 0.639, 0.353],
+    "rimOpacity": 0.4,
+    "rimWidth": 0.03,
+    "ghostOpacity": 0.3,
+    "sprungTint": [0.55, 0.55, 0.62],
+    "sprungRimColor": [0.549, 0.392, 0.784],
+    "sprungRimOpacity": 0.25
+  },
+  "trickSprings": {
+    "_note": "Room trick spring motions and lasting stone results (proposed; easy to tune). Units: 1 = one 5 ft square, times in seconds, tilts in radians. snap-pillar: square columns shudder then one basalt column shoots up and stays tilted up to tilt. shatter-step: basalt and glass cones pop up across stagger then remain as a shard field within spread. crushing-columns: two rows of basalt columns rise, slam to +-meet across the east-west lane, hold on impact with dust and shake, then reset to stand apart at +-rest. static-vent: a jagged glowing stride-energy fissure tube and wider dark basalt lip box open over open seconds with camera shake, then arcs forked lightning polylines up to arcHeight flicker every flicker seconds for crackle seconds. ricochet-monolith: a tilted glass octPrism crystal on a dark basalt hexPrism plinth pulses over flare seconds, then fires a bolt of colour at speed squares/sec (fading trail) bouncing off wall/block faces within reach with dust sparks. magnetic-floor: a dark basalt ellipsoid lodestone ringed by a faint rune ring pulses on each of pulses rings expanding to pulseRadius every pulseEvery over pulseLife while sparks spiral inward over sparkTime. gate-shear: flat stride boxes sit energyDepth below each trench hole square with energyGlow while arcs crackle along the trench for crackle seconds with shake. stride-vent: a dark ventSize disc ringed by lipStones basalt stones with a faint stride disc inside erupts in a column to burstHeight over burst and a white flash of flashIntensity over flash with shake. gravity-inversion-tile: a flat runeSize hex rune ring flares over flare while motes and pebbles accelerate upward to rise over riseTime, fading as they go. unseen-aperture: a thin dark riftWidth x riftHeight vertical tear edged by stride slivers at riftGlow sits toward the nearest wall, widening over open into a dark mouth whose teeth pale cones (toothLength) snap shut over bite with a colour pulse and shake, hold, then close over close. looping-corridor: two faint rune bands (bandWidth x bandHeight) sit against the nearest wall face and its opposite wall, while rings vertical ripple rings expand to ringRadius every ringEvery and nearby wall columns shake for ripple seconds. memory-drain: a pale grey basalt weeping statue of total height on a basalt hexPrism pedestal with rune tear tubes at tearGlow weeps drops bright drops falling over dropFall across weep seconds while tear tracks brighten and a ring pulse expands over pulse.",
+    "snap-pillar": { "shudder": 0.25, "rise": 0.35, "diameter": 0.42, "height": 1.6, "tilt": 0.05, "shake": 0.25 },
+    "shatter-step": { "count": 14, "height": [0.14, 0.32], "spread": 0.42, "stagger": 0.4, "pop": 0.18, "glassShare": 0.3, "shake": 0.2 },
+    "crushing-columns": { "rowLength": 3, "perRow": 4, "diameter": 0.62, "height": 1.4, "drums": 3, "drumGap": 0.035, "drumTaper": 0.06, "color": [0.47, 0.52, 0.58], "tintJitter": 0.08, "heightJitter": 0.08, "rest": 1.0, "meet": 0.3, "rise": 0.3, "slam": 0.18, "hold": 0.3, "reset": 0.8, "shake": 0.35 },
+    "static-vent": { "open": 0.3, "crackle": 1.2, "length": 1.3, "width": 0.12, "glow": 0.32, "arcs": 5, "arcHeight": 0.8, "arcSegments": 8, "flicker": 0.06, "color": [0.62, 0.55, 1], "shake": 0.15 },
+    "ricochet-monolith": { "width": 0.45, "height": 1.8, "tilt": 0.04, "flare": 0.3, "bounces": 3, "reach": 6, "speed": 14, "trail": 0.25, "color": [0.7, 0.9, 1], "spark": 0.15 },
+    "magnetic-floor": { "size": 0.5, "height": 0.32, "ringWidth": 0.06, "pulses": 3, "pulseEvery": 0.45, "pulseRadius": 2, "pulseLife": 0.7, "sparks": 16, "sparkRadius": 2, "sparkTime": 1.0, "spiral": 0.6, "color": [0.95, 0.75, 0.4] },
+    "gate-shear": { "energyDepth": 0.55, "energyGlow": 0.35, "arcs": 4, "crackle": 1.0, "color": [0.62, 0.55, 1], "shake": 0.35 },
+    "stride-vent": { "ventSize": 0.42, "lipStones": 7, "lipHeight": [0.05, 0.12], "glow": 0.25, "burstHeight": 2.2, "burst": 0.45, "flash": 0.25, "flashIntensity": 6, "color": [0.7, 0.6, 1], "shake": 0.2 },
+    "gravity-inversion-tile": { "runeSize": 0.7, "glow": 0.3, "flare": 0.35, "motes": 24, "rise": 3, "riseTime": 1.1, "pebbles": 5, "color": [0.75, 0.85, 1] },
+    "unseen-aperture": { "riftWidth": 0.5, "riftHeight": 0.9, "riftGlow": 0.2, "open": 0.2, "bite": 0.16, "hold": 0.2, "close": 0.3, "teeth": 7, "toothLength": 0.22, "color": [0.55, 0.45, 0.85], "shake": 0.25 },
+    "looping-corridor": { "bandWidth": 0.35, "bandHeight": 1.2, "glow": 0.2, "ripple": 0.9, "rings": 3, "ringEvery": 0.18, "ringRadius": 0.9, "color": [0.6, 0.8, 1], "shake": 0 },
+    "memory-drain": { "pedestal": 0.55, "height": 1.3, "tearGlow": 0.3, "weep": 1.6, "drops": 10, "dropFall": 0.5, "pulse": 0.5, "color": [0.7, 0.8, 0.95] }
   },
   "falseWall": {
     "_note": "Revealed false wall overlay (proposed). Sizes in squares.",
@@ -1343,5 +1372,125 @@
       "animPeriod": 7.0,
       "curl": 0.25
     }
+  },
+  "motion": {
+    "_note": "Column animation for shifts and tricks (proposed; easy to tune). Times in seconds, distances in squares.",
+    "wave": { "speed": 0.085, "jitter": 0.3, "duration": 0.7, "durationJitter": 0.5, "overshoot": 1.7, "ripple": 0.25, "flare": 0.35 },
+    "drop": { "shudder": 0.5, "spread": 0.22, "jitter": 0.08, "gravity": 9, "floor": -14 },
+    "shake": { "seconds": 0.6 },
+    "dust": { "perColumn": 8, "maxBursts": 160, "maxParticles": 1400, "life": 1.6, "rise": 0.35, "spread": 0.55, "size": 0.34, "color": [0.8, 0.82, 0.86], "opacity": 0.18 },
+    "cameraShake": { "amplitude": 0.06, "seconds": 0.8 }
+  },
+  "areaHeights": {
+    "_note": "Map area kinds that change floor height in 3D (proposed; easy to tune). raise is in squares (1 = 5 ft) added to the floor; hole makes the squares an open drop. drop makes them a sunken pit with the broken rim and column walls of a pit edge (with raise below 0). Warden Piston Floor: raised 15 ft up, pit 10 ft down (arenas.json).",
+    "raised": { "raise": 3 },
+    "pit": { "raise": -2, "drop": true },
+    "chasm": { "hole": true }
+  },
+  "zones": {
+    "_note": "Public map area overlays drawn on column tops (proposed; easy to tune). Units: 1 = one 5 ft square; colours are sRGB [r, g, b] 0..1 matching the 2D map.",
+    "lift": 0.03,
+    "outlineWidth": 0.07,
+    "softEdge": 0.35,
+    "fadeSeconds": 0.6,
+    "renderOrder": 3,
+    "default": {
+      "outline": [0.91, 0.894, 0.863],
+      "outlineOpacity": 0.55
+    },
+    "kinds": {
+      "raised": {
+        "outline": [0.788, 0.639, 0.353],
+        "outlineOpacity": 0.85,
+        "fill": [0.788, 0.639, 0.353],
+        "fillOpacity": 0.18
+      },
+      "pit": {
+        "outline": [0.471, 0.431, 0.392],
+        "outlineOpacity": 0.9,
+        "fill": [0.039, 0.035, 0.047],
+        "fillOpacity": 0.55
+      },
+      "chasm": {
+        "outline": [0.549, 0.392, 0.784],
+        "outlineOpacity": 0.7
+      },
+      "meadow": {
+        "outlineOpacity": 0,
+        "fill": [0.902, 0.769, 0.353],
+        "fillOpacity": 0.1,
+        "art": true,
+        "soft": true
+      },
+      "stone": {
+        "outlineOpacity": 0,
+        "fill": [0.235, 0.235, 0.275],
+        "fillOpacity": 0.22,
+        "art": true,
+        "soft": true
+      },
+      "zenith": {
+        "outline": [1, 0.925, 0.667],
+        "outlineOpacity": 0.8,
+        "fill": [1, 0.925, 0.667],
+        "fillOpacity": 0.1
+      },
+      "umbra": {
+        "outline": [0.471, 0.549, 0.863],
+        "outlineOpacity": 0.85,
+        "fill": [0.016, 0.016, 0.039],
+        "fillOpacity": 0.55,
+        "outside": true
+      },
+      "mirror": {
+        "outline": [0.667, 0.863, 1],
+        "outlineOpacity": 0.9,
+        "fill": [0.667, 0.863, 1],
+        "fillOpacity": 0.16
+      },
+      "line": {
+        "outline": [0.788, 0.416, 0.353],
+        "outlineOpacity": 0.8
+      },
+      "ledge": {
+        "outline": [0.416, 0.725, 0.541],
+        "outlineOpacity": 0.8
+      },
+      "track": {
+        "outline": [0.788, 0.639, 0.353],
+        "outlineOpacity": 0.6
+      },
+      "strip": {
+        "outline": [0.788, 0.639, 0.353],
+        "outlineOpacity": 0.6
+      },
+      "portal": {
+        "outline": [0.788, 0.639, 0.353],
+        "outlineOpacity": 1,
+        "fill": [0.788, 0.639, 0.353],
+        "fillOpacity": 0.15,
+        "shape": "ellipse"
+      }
+    }
+  },
+  "shifts": {
+    "_note": "Per shift kind: how the stone wave sweeps the room (proposed; easy to tune). sweep: edge | linear | centreLine | converge | radiate | spots | strips | ring. speedScale multiplies motion.wave.speed. ripple is the heave (squares) of unchanged columns. tilt leans the floor (squares at the room edge) toward the downhill side, then settles. spotRadius is how many squares around each target box heave for spots.",
+    "default": { "sweep": "edge", "speedScale": 1, "ripple": 0.25 },
+    "conveyor": { "sweep": "strips", "speedScale": 0.8, "ripple": 0.3 },
+    "march": { "sweep": "linear", "dir": "S", "speedScale": 1, "ripple": 0.15 },
+    "mirror": { "sweep": "centreLine", "axis": "ew", "speedScale": 1.2, "ripple": 0.35 },
+    "push": { "sweep": "converge", "speedScale": 1, "ripple": 0.35 },
+    "tilt": { "sweep": "linear", "speedScale": 0.6, "ripple": 0, "tilt": 0.6 },
+    "rotate": { "sweep": "ring", "speedScale": 1, "ripple": 0.3, "band": true },
+    "orbit": { "sweep": "ring", "speedScale": 1.2, "ripple": 0.2 },
+    "gravity": { "sweep": "linear", "speedScale": 0.6, "ripple": 0, "tilt": 0.5 },
+    "tracks": { "sweep": "edge", "speedScale": 0.5, "ripple": 0.2 },
+    "sections": { "sweep": "edge", "speedScale": 1, "ripple": 0.15, "shudderSinking": true },
+    "chasms": { "sweep": "converge", "speedScale": 0.8, "ripple": 0.2, "shudderSinking": true },
+    "halves": { "sweep": "ring", "speedScale": 1.1, "ripple": 0.2 },
+    "eclipse": { "sweep": "radiate", "speedScale": 0.9, "ripple": 0.25 },
+    "highlight": { "sweep": "spots", "speedScale": 1.4, "ripple": 0.3, "spotRadius": 1 },
+    "place": { "sweep": "spots", "speedScale": 1.2, "ripple": 0.35, "spotRadius": 1.5 },
+    "gate-shear": { "sweep": "radiate", "speedScale": 0.7, "ripple": 0.1, "shudderSinking": true }
   }
 }

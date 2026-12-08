@@ -135,17 +135,19 @@ function roomCues(
     emit('bossPhase2', null, bossPhase2Fx(nextRoom.bossId))
   }
 
-  if ((nextRoom.shifts ?? []).length > (prevRoom.shifts ?? []).length) {
+  const stampGrew = (nextRoom.shiftStamp?.n ?? 0) > (prevRoom.shiftStamp?.n ?? 0)
+  const shiftsGrew = (nextRoom.shifts ?? []).length > (prevRoom.shifts ?? []).length
+  if (stampGrew || shiftsGrew) {
     emit('shift', null, { name: 'shift' })
   }
 
-  const prevTricks = new Set(prevRoom.tricks ?? [])
-  const newTrick = (nextRoom.tricks ?? []).some((id) => !prevTricks.has(id))
+  const prevSprung = new Map((prevRoom.sprung ?? []).map((s) => [s.id, s.count]))
+  const trickSprung = (nextRoom.sprung ?? []).some((s) => s.count > (prevSprung.get(s.id) ?? 0))
   const nextCondition = nextRoom.condition
   if (prevRoom.condition == null && typeof nextCondition === 'number') {
     const cond: ReturnType<typeof conditionOf> | undefined = conditionOf(nextCondition)
     emit('trap', null, cond ? { name: 'condition', text: cond.condition } : { name: 'condition' })
-  } else if (newTrick) {
+  } else if (trickSprung) {
     emit('trap', null, { name: 'trap' })
   }
 }

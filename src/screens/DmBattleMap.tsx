@@ -197,6 +197,8 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
           exitState={{ trueExit: room.trueExit, revealed: room.revealed.trueExit, dm: true }}
           falseWall={falseWallSquare(playerView(room))}
           round={room.ring?.round ?? room.round ?? null}
+          shiftStamp={room.shiftStamp ?? null}
+          sprung={room.tricks.filter((t) => (t.sprung ?? 0) > 0).map((t) => ({ id: t.id, count: t.sprung ?? 0 }))}
           dm
         />
       ) : (

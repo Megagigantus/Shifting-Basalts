@@ -9,15 +9,21 @@ import type { Plan, Sq } from '../plan/layout'
 import { makePlan } from '../plan/layout'
 import { reviewLook } from '../review/room'
 import {
+  TEMPLATE_FILL_RENDER_ORDER,
+  TEMPLATE_STROKE_RENDER_ORDER,
+} from './templates'
+import {
   drawBloodiedBadge,
   drawDownBadge,
   drawOutlinePortrait,
   drawPortraitDisc,
+  GHOST_RENDER_ORDER,
   outlinePathToCanvas,
   parseHonorClass,
   type RgbColor,
   TOKEN_FAMILY_EFFECTS,
   TOKEN_KINDS,
+  TOKEN_RENDER_ORDER,
   tokenSpecs,
   Tokens,
 } from './tokens'
@@ -624,7 +630,7 @@ describe('Tokens family effects', () => {
     )!
     expect(solidBase.castShadow).toBe(true)
     expect((solidBase.material as THREE.MeshStandardMaterial).depthWrite).toBe(true)
-    expect(solidBase.renderOrder).toBe(0)
+    expect(solidBase.renderOrder).toBe(TOKEN_RENDER_ORDER)
     expect(solidGroup.children.some((c) => c.name === 'ghost-ring')).toBe(false)
 
     ghostGroup.traverse((o) => {
@@ -756,7 +762,44 @@ describe('Tokens family effects', () => {
       (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry,
     )!
     expect(base.castShadow).toBe(true)
-    expect(base.renderOrder).toBe(0)
+    expect(base.renderOrder).toBe(TOKEN_RENDER_ORDER)
+
+    tokens.dispose()
+  })
+
+  it('draws visible and ghost tokens after template fill and stroke render orders', () => {
+    expect(TOKEN_RENDER_ORDER).toBeGreaterThan(TEMPLATE_FILL_RENDER_ORDER)
+    expect(TOKEN_RENDER_ORDER).toBeGreaterThan(TEMPLATE_STROKE_RENDER_ORDER)
+    expect(GHOST_RENDER_ORDER).toBeGreaterThan(TEMPLATE_FILL_RENDER_ORDER)
+    expect(GHOST_RENDER_ORDER).toBeGreaterThan(TEMPLATE_STROKE_RENDER_ORDER)
+    expect(GHOST_RENDER_ORDER).toBeGreaterThan(TOKEN_RENDER_ORDER)
+
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    const specs = tokenSpecs(
+      [
+        makePiece({ key: 'enemy:ghost', kind: 'enemy', x: 1, y: 1, hidden: true, hpPct: 0.5, state: 'bloodied' }),
+        makePiece({ key: 'enemy:solid', kind: 'enemy', x: 2, y: 2, hidden: false, hpPct: 0.8, state: 'bloodied' }),
+      ],
+      plan,
+      { dm: true },
+    )
+    tokens.setSpecs(specs, 0)
+
+    const ghostGroup = tokens.group.children[0]
+    const solidGroup = tokens.group.children[1]
+    ghostGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        expect(o.renderOrder).toBeGreaterThan(TEMPLATE_STROKE_RENDER_ORDER)
+        expect(o.renderOrder).toBeGreaterThan(TEMPLATE_FILL_RENDER_ORDER)
+      }
+    })
+    solidGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        expect(o.renderOrder).toBeGreaterThan(TEMPLATE_STROKE_RENDER_ORDER)
+        expect(o.renderOrder).toBeGreaterThan(TEMPLATE_FILL_RENDER_ORDER)
+      }
+    })
 
     tokens.dispose()
   })
@@ -1281,5 +1324,51 @@ describe('Tokens family effects', () => {
     // Dark inner separator line + thick rim color drawn.
     expect(strokes).toContain('#0a0c10')
     expect(strokes).toContain('rgb(200, 100, 50)')
+  })
+
+  it('applies and clears setGroundOffsets without breaking resting height or lift', () => {
+    const plan = makeFlatPlan(10, new Map([['2,2', 1.25]]))
+    const tokens = new Tokens()
+    const specs = tokenSpecs(
+      [
+        makePiece({ key: 'pc:1', kind: 'player', x: 2, y: 2 }),
+        makePiece({ key: 'pc:2', kind: 'player', x: 4, y: 4 }),
+      ],
+      plan,
+      { dm: false },
+    )
+    tokens.setSpecs(specs, 0)
+
+    // Sorted keys: pc:1 (0), pc:2 (1).
+    const g1 = tokens.group.children[0]
+    const g2 = tokens.group.children[1]
+    expect(g1.position.y).toBeCloseTo(1.25, 6)
+    expect(g2.position.y).toBeCloseTo(0, 6)
+
+    // Without lift: offset raises only the targeted token, and does not double-add on repeat calls.
+    tokens.setGroundOffsets(new Map([['pc:1', 0.75]]))
+    expect(g1.position.y).toBeCloseTo(2.0, 6)
+    expect(g2.position.y).toBeCloseTo(0, 6)
+    tokens.setGroundOffsets(new Map([['pc:1', 0.75]]))
+    expect(g1.position.y).toBeCloseTo(2.0, 6)
+
+    // Clearing offsets returns to resting y.
+    tokens.setGroundOffsets(new Map())
+    expect(g1.position.y).toBeCloseTo(1.25, 6)
+
+    // With lift set: offset composes cleanly on top of lift, and clearing offset preserves lift.
+    tokens.setLift('pc:1', 0.4)
+    expect(g1.position.y).toBeCloseTo(1.65, 6)
+
+    tokens.setGroundOffsets(new Map([['pc:1', -0.5]]))
+    expect(g1.position.y).toBeCloseTo(1.15, 6)
+
+    tokens.setGroundOffsets(new Map())
+    expect(g1.position.y).toBeCloseTo(1.65, 6)
+
+    tokens.setLift(null, 0)
+    expect(g1.position.y).toBeCloseTo(1.25, 6)
+
+    tokens.dispose()
   })
 })

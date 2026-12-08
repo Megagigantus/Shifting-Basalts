@@ -5,7 +5,7 @@
 import type { RunState } from '../model/run'
 import markersData from '../data/room-markers.json'
 import type { Random } from './draft'
-import { conditionOf, generateRoom, planFloor, playerView, type Room } from './rooms'
+import { conditionOf, generateRoom, planFloor, playerView, trickOf, type Room, type ShiftStamp } from './rooms'
 import { floorInfo } from './run'
 import { isBossRoom } from './runFlow'
 import { generateEncounter } from './encounters'
@@ -13,7 +13,8 @@ import { averageBoonLevel, bossBoonFactor, roomBoonFactor } from './boonLevel'
 import { bossOf, bossPressures, buildBoss, pickBoss, restlessShiftActions, veteranCrownApplies } from './bosses'
 import { applyHp, bossBloodied, emptyHp, hpShown, hpTrackers } from './hp'
 import { addObject, mapPhase, movePiece, placeArena, placeMap, removeObject, shiftEffectOf, swapForm, type BattleMap } from './battleMap'
-import { planShift } from './shiftEffects'
+import { planShift, type Direction } from './shiftEffects'
+import { trickLineAreas } from './trickLines'
 import { advanceRing, hasRing, nextRound, pullBackRing, ringOf, ringSettings, squaresAcross, startRing, type RingState } from './closingRing'
 
 function withRoom(state: RunState, room: Room | null, floorPlan = state.dm?.floorPlan ?? []): RunState {
@@ -38,9 +39,10 @@ function restlessCount(pressures: string[]): number {
 function populate(state: RunState, room: Room, random: Random): Room {
   const { run } = state
   const living = state.players.filter((p) => p.alive)
-  // A new fight starts unhurt and unmarked.
+  // A new fight starts unhurt and unmarked, with no prior shift stamp.
   const nextRoom = { ...room, hp: emptyHp() }
   delete nextRoom.marks
+  delete nextRoom.shiftStamp
   room = nextRoom
   if (room.kind === 'reprieve') return { ...room, encounter: null, boss: null, shifts: [], map: null, ring: null }
   if (room.kind === 'boss') {
@@ -118,6 +120,7 @@ export function rerollBoss(state: RunState, random: Random): RunState {
       ...(room.legendary ? { legendary: { actionsUsed: 0, resistancesUsed: 0 } } : {}),
     }
     delete bossRoom.marks
+    delete bossRoom.shiftStamp
     return withRoom(next, { ...bossRoom, map: placeArena(bossRoom) })
   }
   return next
@@ -232,8 +235,13 @@ export const removeMapObject = (state: RunState, key: string) => withMap(state, 
 /** Kaelen and Vyr: swap the boss token to the other form. */
 export const swapBossForm = (state: RunState) => withMap(state, swapForm)
 
+function clearShearAreas(map: BattleMap): BattleMap {
+  if (!map.areas) return map
+  return { ...map, areas: map.areas.filter((a) => !a.key.startsWith('shear:')) }
+}
+
 /** Apply the current boss room's map shift effect and reveal the boss's Shift Action. */
-export function shiftMap(state: RunState, map?: BattleMap): RunState {
+export function shiftMap(state: RunState, map?: BattleMap, extra?: { dir?: Direction }): RunState {
   const room = state.dm?.room
   if (!room?.boss) throw new Error('There\'s no boss in this room.')
   if (!room.map) throw new Error('This room has no battle map.')
@@ -241,16 +249,58 @@ export function shiftMap(state: RunState, map?: BattleMap): RunState {
   const effect = shiftEffectOf(bossId)
   if (!effect) throw new Error('This boss has no map shift effect.')
   const phase = mapPhase(room.map, bossBloodied(room, { partyLevel: state.run.partyLevel, pressures: state.run.pressures }))
-  const nextMap = map ?? planShift(room.map, effect, [], { phase, random: Math.random }).map
+  const rawMap = map ?? planShift(room.map, effect, [], { phase, random: Math.random }).map
+  const nextMap = clearShearAreas(rawMap)
   const shifts = (room.shifts ?? []).map((s) => (s.bossId === bossId ? { ...s, revealed: true } : s))
-  return withRoom(state, { ...room, map: nextMap, shifts })
+  const shiftStamp: ShiftStamp = {
+    n: (room.shiftStamp?.n ?? 0) + 1,
+    bossId,
+    kind: effect.kind,
+    which: 'shift',
+    ...(extra?.dir !== undefined ? { dir: extra.dir } : {}),
+  }
+  return withRoom(state, { ...room, map: nextMap, shifts, shiftStamp })
 }
 
 /** Store the battle map after a non-shift map effect (such as a Bloodied phase effect) without revealing the Shift Action. */
-export function applyMapEffect(state: RunState, map: BattleMap): RunState {
+export function applyMapEffect(
+  state: RunState,
+  map: BattleMap,
+  stamp?: { bossId: string; kind: string; dir?: Direction },
+): RunState {
   const room = state.dm?.room
   if (!room?.map) throw new Error('This room has no battle map.')
-  return withRoom(state, { ...room, map })
+  const next: Room = stamp
+    ? {
+        ...room,
+        map,
+        shiftStamp: {
+          n: (room.shiftStamp?.n ?? 0) + 1,
+          bossId: stamp.bossId,
+          kind: stamp.kind,
+          which: 'bloodied',
+          ...(stamp.dir !== undefined ? { dir: stamp.dir } : {}),
+        },
+      }
+    : { ...room, map }
+  return withRoom(state, next)
+}
+
+/** Spring a trick in the current room, revealing it, incrementing its sprung count, and optionally placing a shear line. */
+export function springTrick(state: RunState, trickId: string, line?: { x: number; y: number }[]): RunState {
+  const room = state.dm?.room
+  if (!room) throw new Error("There's no room to spring a trick in.")
+  if (!room.tricks.some((t) => t.id === trickId)) throw new Error("That trick isn't in this room.")
+  const tricks = room.tricks.map((t) =>
+    t.id === trickId ? { ...t, revealed: true, sprung: (t.sprung ?? 0) + 1 } : t,
+  )
+  let map = room.map
+  if (line && map) {
+    const kept = (map.areas ?? []).filter((a) => !a.key.startsWith('shear:'))
+    const added = trickLineAreas(line, trickOf(trickId).name)
+    map = { ...map, areas: [...kept, ...added] }
+  }
+  return withRoom(state, map !== room.map ? { ...room, tricks, map } : { ...room, tricks })
 }
 
 /** Advance or step back the current boss's Grand Reconstruction cycle (DM only). */

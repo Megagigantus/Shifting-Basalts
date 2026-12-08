@@ -309,6 +309,7 @@ const battleMap = loadObject<{
   entrance: { default: string; shapes: Record<string, string> }
   avoid?: Record<string, { x: number; y: number; w: number; h: number }[]>
   trickTerrain: Record<string, { floor: number; shapes: string[]; features: string[]; avoidShapes?: string[] }>
+  areaArt?: Record<string, { art: string }>
 }>('battle-map.json')
 const mapLayouts = loadObject<{
   shapes: { id: string }[]
@@ -317,7 +318,7 @@ const mapLayouts = loadObject<{
   lighting: { id: string }[]
   floor4GoldenLight: { id: string }
 }>('room-layouts.json')
-const mapTricks = loadObject<{ tricks: { id: string; floor: number }[] }>('room-tricks.json').tricks
+const mapTricks = loadObject<{ tricks: { id: string; floor: number; springLine?: unknown }[] }>('room-tricks.json').tricks
 const SIDES = ['north', 'south', 'east', 'west']
 const shapeIds = new Set(mapLayouts.shapes.map((s) => s.id))
 const terrainIds = new Set(mapLayouts.terrain.map((t) => t.id))
@@ -340,6 +341,9 @@ for (const c of enemies.creatures as { id: string; size?: string }[]) {
   if (!c.size || battleMap.sizeSquares[c.size] === undefined) fail(`enemies.json creature "${c.id}": size "${c.size}" isn't in battle-map.json sizeSquares`)
 }
 for (const t of mapTricks) {
+  if (t.springLine !== undefined && typeof t.springLine !== 'boolean') {
+    fail(`room-tricks.json "${t.id}": springLine must be a boolean`)
+  }
   const pref = battleMap.trickTerrain[t.id]
   if (!pref) continue
   if (pref.floor !== t.floor) fail(`battle-map.json trickTerrain "${t.id}": floor ${pref.floor} but the trick is floor ${t.floor}`)
@@ -1036,6 +1040,8 @@ const extra = map3d as unknown as {
   tokens?: Record<string, unknown>
   picking?: Record<string, unknown>
   templates?: Record<string, unknown>
+  trickTiles?: Record<string, unknown>
+  trickSprings?: Record<string, unknown>
   falseWall?: Record<string, unknown>
   flavor?: Record<string, unknown>
   flavorProps?: Record<string, unknown>
@@ -1529,6 +1535,9 @@ if (!extra.camera || typeof extra.camera !== 'object' || Array.isArray(extra.cam
     if (!isFiniteNum(val) || val < 0) {
       fail(`map-3d.json camera.${key}: must be a number >= 0`)
     }
+  }
+  if (!isFiniteNum(c.portraitMarginSquares) || c.portraitMarginSquares < 0 || c.portraitMarginSquares > 2) {
+    fail('map-3d.json camera.portraitMarginSquares: must be a number from 0 to 2')
   }
 }
 
@@ -2276,6 +2285,7 @@ if (!extra.templates || typeof extra.templates !== 'object' || Array.isArray(ext
     'lift',
     'sampleStep',
     'fillCell',
+    'fillInset',
     'circleSegments',
     'strokeColor',
     'strokeOpacity',
@@ -2304,6 +2314,9 @@ if (!extra.templates || typeof extra.templates !== 'object' || Array.isArray(ext
   if ('fillCell' in tpl && (!isFiniteNum(tpl.fillCell) || tpl.fillCell <= 0 || tpl.fillCell > 1)) {
     fail('map-3d.json templates.fillCell: must be a number > 0 and <= 1')
   }
+  if ('fillInset' in tpl && (!isFiniteNum(tpl.fillInset) || tpl.fillInset < 0 || tpl.fillInset > 0.2)) {
+    fail('map-3d.json templates.fillInset: must be a number from 0 to 0.2')
+  }
   if (
     'circleSegments' in tpl &&
     (!Number.isInteger(tpl.circleSegments) || (tpl.circleSegments as number) < 12 || (tpl.circleSegments as number) > 128)
@@ -2320,6 +2333,115 @@ if (!extra.templates || typeof extra.templates !== 'object' || Array.isArray(ext
   }
   if ('handleRadius' in tpl && (!isFiniteNum(tpl.handleRadius) || tpl.handleRadius <= 0 || tpl.handleRadius > 1)) {
     fail('map-3d.json templates.handleRadius: must be a number > 0 and <= 1')
+  }
+}
+
+// 3D room trick icon tiles (map-3d.json trickTiles). Keep in sync with src/map3d/scene/trickTiles.ts.
+if (!extra.trickTiles || typeof extra.trickTiles !== 'object' || Array.isArray(extra.trickTiles)) {
+  fail('map-3d.json: missing trickTiles section')
+} else {
+  const tt = extra.trickTiles
+  const requiredKeys = [
+    'size',
+    'lift',
+    'rimColor',
+    'rimOpacity',
+    'rimWidth',
+    'ghostOpacity',
+    'sprungTint',
+    'sprungRimColor',
+    'sprungRimOpacity',
+  ]
+  for (const reqKey of requiredKeys) {
+    if (!(reqKey in tt)) fail(`map-3d.json trickTiles: missing ${reqKey}`)
+  }
+  const allowedKeys = new Set(['_note', ...requiredKeys])
+  for (const key of Object.keys(tt)) {
+    if (!allowedKeys.has(key)) fail(`map-3d.json trickTiles: unknown key "${key}"`)
+  }
+  for (const colorKey of ['rimColor', 'sprungTint', 'sprungRimColor']) {
+    if (colorKey in tt) checkColor(`map-3d.json trickTiles.${colorKey}`, tt[colorKey])
+  }
+  if ('size' in tt && (!isFiniteNum(tt.size) || tt.size <= 0 || tt.size > 1)) {
+    fail('map-3d.json trickTiles.size: must be a number > 0 and <= 1')
+  }
+  if ('lift' in tt && (!isFiniteNum(tt.lift) || tt.lift <= 0 || tt.lift > 1)) {
+    fail('map-3d.json trickTiles.lift: must be a number > 0 and <= 1')
+  }
+  if ('rimWidth' in tt && (!isFiniteNum(tt.rimWidth) || tt.rimWidth <= 0 || tt.rimWidth > 0.5)) {
+    fail('map-3d.json trickTiles.rimWidth: must be a number > 0 and <= 0.5')
+  }
+  for (const opKey of ['rimOpacity', 'ghostOpacity', 'sprungRimOpacity']) {
+    if (opKey in tt && (!isFiniteNum(tt[opKey]) || (tt[opKey] as number) <= 0 || (tt[opKey] as number) > 1)) {
+      fail(`map-3d.json trickTiles.${opKey}: must be a number > 0 and <= 1`)
+    }
+  }
+}
+
+// 3D room trick spring motions and lasting results (map-3d.json trickSprings). Keep in sync with src/map3d/scene/trickSprings.ts.
+if (!extra.trickSprings || typeof extra.trickSprings !== 'object' || Array.isArray(extra.trickSprings)) {
+  fail('map-3d.json: missing trickSprings section')
+} else {
+  const ts = extra.trickSprings
+  const trickIds = new Set(mapTricks.map((t) => t.id))
+  const requiredByTrick: Record<string, readonly string[]> = {
+    'snap-pillar': ['shudder', 'rise', 'diameter', 'height', 'tilt', 'shake'],
+    'shatter-step': ['count', 'height', 'spread', 'stagger', 'pop', 'glassShare', 'shake'],
+    'crushing-columns': ['rowLength', 'perRow', 'diameter', 'height', 'rest', 'meet', 'rise', 'slam', 'hold', 'reset', 'shake'],
+    'static-vent': ['open', 'crackle', 'length', 'width', 'glow', 'arcs', 'arcHeight', 'arcSegments', 'flicker', 'color', 'shake'],
+    'ricochet-monolith': ['width', 'height', 'tilt', 'flare', 'bounces', 'reach', 'speed', 'trail', 'color', 'spark'],
+    'magnetic-floor': ['size', 'height', 'ringWidth', 'pulses', 'pulseEvery', 'pulseRadius', 'pulseLife', 'sparks', 'sparkRadius', 'sparkTime', 'spiral', 'color'],
+    'gate-shear': ['energyDepth', 'energyGlow', 'arcs', 'crackle', 'color', 'shake'],
+    'stride-vent': ['ventSize', 'lipStones', 'lipHeight', 'glow', 'burstHeight', 'burst', 'flash', 'flashIntensity', 'color', 'shake'],
+    'gravity-inversion-tile': ['runeSize', 'glow', 'flare', 'motes', 'rise', 'riseTime', 'pebbles', 'color'],
+    'unseen-aperture': ['riftWidth', 'riftHeight', 'riftGlow', 'open', 'bite', 'hold', 'close', 'teeth', 'toothLength', 'color', 'shake'],
+    'looping-corridor': ['bandWidth', 'bandHeight', 'glow', 'ripple', 'rings', 'ringEvery', 'ringRadius', 'color', 'shake'],
+    'memory-drain': ['pedestal', 'height', 'tearGlow', 'weep', 'drops', 'dropFall', 'pulse', 'color'],
+  }
+  const intKeys = new Set(['count', 'perRow', 'arcs', 'arcSegments', 'bounces', 'pulses', 'sparks', 'lipStones', 'motes', 'pebbles', 'teeth', 'rings', 'drops'])
+  for (const [id, rawCfg] of Object.entries(ts)) {
+    if (id === '_note') continue
+    const where = `map-3d.json trickSprings "${id}"`
+    if (!trickIds.has(id)) {
+      fail(`${where}: unknown trick id (must be in room-tricks.json)`)
+    }
+    if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) {
+      fail(`${where}: must be an object`)
+      continue
+    }
+    const cfg = rawCfg as Record<string, unknown>
+    for (const reqKey of requiredByTrick[id] ?? []) {
+      if (!(reqKey in cfg)) fail(`${where}: missing ${reqKey}`)
+    }
+    for (const [k, v] of Object.entries(cfg)) {
+      if (k === '_note') continue
+      const field = `${where}.${k}`
+      if ((id === 'shatter-step' && k === 'height') || (id === 'stride-vent' && k === 'lipHeight')) {
+        checkRange(field, v)
+        const r = v as number[]
+        if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && r[0] < 0) {
+          fail(`${field}: values must be >= 0`)
+        }
+        continue
+      }
+      if (k === 'color') {
+        checkColor(field, v)
+        continue
+      }
+      if (!isFiniteNum(v) || v < 0) {
+        fail(`${field}: must be a finite number >= 0`)
+        continue
+      }
+      if (k === 'glassShare' && (v < 0 || v > 1)) {
+        fail(`${field}: must be from 0 to 1`)
+      }
+      if (intKeys.has(k) && !Number.isInteger(v)) {
+        fail(`${field}: must be a whole number`)
+      }
+      if (k === 'arcSegments' && v < 2) {
+        fail(`${field}: must be >= 2`)
+      }
+    }
   }
 }
 
@@ -2681,6 +2803,303 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       if (!Number.isInteger(rb[key]) || (rb[key] as number) < 0) fail(`map-3d.json runeBands.${key}: must be a whole number >= 0`)
     }
     for (const key of ['color', 'lightColor']) checkColor(`map-3d.json runeBands.${key}`, rb[key])
+  }
+}
+
+// 3D column animation parameters (map-3d.json motion). Keep in sync with src/map3d/scene/motion.ts.
+{
+  const motion = (map3d as unknown as { motion?: Record<string, unknown> }).motion
+  if (!motion || typeof motion !== 'object' || Array.isArray(motion)) {
+    fail('map-3d.json: missing motion section')
+  } else {
+    const checkSection = (
+      section: string,
+      required: readonly string[],
+      checkField: (key: string, val: number) => void,
+    ) => {
+      const obj = motion[section]
+      const where = `map-3d.json motion.${section}`
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        fail(`${where}: missing object`)
+        return
+      }
+      const rec = obj as Record<string, unknown>
+      for (const reqKey of required) {
+        if (!(reqKey in rec)) fail(`${where}: missing ${reqKey}`)
+      }
+      for (const [k, v] of Object.entries(rec)) {
+        if (k === '_note') continue
+        if (!required.includes(k)) {
+          fail(`${where}: unknown key "${k}"`)
+          continue
+        }
+        if (!isFiniteNum(v)) {
+          fail(`${where}.${k}: must be a finite number`)
+          continue
+        }
+        checkField(k, v)
+      }
+    }
+
+    checkSection(
+      'wave',
+      ['speed', 'jitter', 'duration', 'durationJitter', 'overshoot', 'ripple', 'flare'],
+      (k, v) => {
+        if (k === 'speed' || k === 'duration') {
+          if (v <= 0) fail(`map-3d.json motion.wave.${k}: must be > 0`)
+        } else if (v < 0) {
+          fail(`map-3d.json motion.wave.${k}: must be >= 0`)
+        }
+      },
+    )
+
+    checkSection('drop', ['shudder', 'spread', 'jitter', 'gravity', 'floor'], (k, v) => {
+      if (k === 'shudder' || k === 'gravity') {
+        if (v <= 0) fail(`map-3d.json motion.drop.${k}: must be > 0`)
+      } else if (k === 'floor') {
+        if (v >= 0) fail('map-3d.json motion.drop.floor: must be < 0')
+      } else if (v < 0) {
+        fail(`map-3d.json motion.drop.${k}: must be >= 0`)
+      }
+    })
+
+    checkSection('shake', ['seconds'], (_k, v) => {
+      if (v <= 0) fail('map-3d.json motion.shake.seconds: must be > 0')
+    })
+
+    checkSection('cameraShake', ['amplitude', 'seconds'], (k, v) => {
+      if (k === 'seconds') {
+        if (v <= 0) fail('map-3d.json motion.cameraShake.seconds: must be > 0')
+      } else if (v < 0) {
+        fail('map-3d.json motion.cameraShake.amplitude: must be >= 0')
+      }
+    })
+
+    const dustObj = motion.dust
+    const dustWhere = 'map-3d.json motion.dust'
+    if (!dustObj || typeof dustObj !== 'object' || Array.isArray(dustObj)) {
+      fail(`${dustWhere}: missing object`)
+    } else {
+      const dustRec = dustObj as Record<string, unknown>
+      const dustRequired = [
+        'perColumn',
+        'maxBursts',
+        'maxParticles',
+        'life',
+        'rise',
+        'spread',
+        'size',
+        'color',
+        'opacity',
+      ]
+      for (const reqKey of dustRequired) {
+        if (!(reqKey in dustRec)) fail(`${dustWhere}: missing ${reqKey}`)
+      }
+      for (const [k, v] of Object.entries(dustRec)) {
+        if (k === '_note') continue
+        if (!dustRequired.includes(k)) {
+          fail(`${dustWhere}: unknown key "${k}"`)
+          continue
+        }
+        if (k === 'color') {
+          checkColor(`${dustWhere}.color`, v)
+          continue
+        }
+        if (!isFiniteNum(v)) {
+          fail(`${dustWhere}.${k}: must be a finite number`)
+          continue
+        }
+        if (k === 'perColumn' || k === 'maxBursts' || k === 'maxParticles') {
+          if (!Number.isInteger(v) || v <= 0) fail(`${dustWhere}.${k}: must be a positive integer`)
+        } else if (k === 'life' || k === 'size') {
+          if (v <= 0) fail(`${dustWhere}.${k}: must be > 0`)
+        } else if (k === 'opacity') {
+          if (v < 0 || v > 1) fail(`${dustWhere}.opacity: must be from 0 to 1`)
+        } else if (v < 0) {
+          fail(`${dustWhere}.${k}: must be >= 0`)
+        }
+      }
+    }
+  }
+}
+
+// 3D map area height overrides (map-3d.json areaHeights). Keep in sync with src/map3d/plan/areaHeights.ts.
+{
+  const areaHeights = (map3d as unknown as { areaHeights?: Record<string, unknown> }).areaHeights
+  if (!areaHeights || typeof areaHeights !== 'object' || Array.isArray(areaHeights)) {
+    fail('map-3d.json: missing areaHeights section')
+  } else {
+    for (const [kind, rawEntry] of Object.entries(areaHeights)) {
+      if (kind === '_note') continue
+      const where = `map-3d.json areaHeights "${kind}"`
+      if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      const entry = rawEntry as Record<string, unknown>
+      for (const k of Object.keys(entry)) {
+        if (k !== 'raise' && k !== 'hole' && k !== 'drop') {
+          fail(`${where}: unknown key "${k}"`)
+        }
+      }
+      const hasRaise = 'raise' in entry
+      const hasHole = 'hole' in entry
+      if (hasRaise && hasHole) {
+        fail(`${where}: cannot set both raise and hole`)
+      } else if (!hasRaise && !hasHole) {
+        fail(`${where}: must set raise or hole`)
+      }
+      if (hasRaise && !isFiniteNum(entry.raise)) {
+        fail(`${where}.raise: must be a finite number`)
+      }
+      if (hasHole && entry.hole !== true) {
+        fail(`${where}.hole: must be true`)
+      }
+      if ('drop' in entry && (entry.drop !== true || !hasRaise || !isFiniteNum(entry.raise) || entry.raise >= 0)) {
+        fail(`${where}.drop: must be true, with a raise below 0`)
+      }
+    }
+  }
+}
+
+// 3D map area overlays (map-3d.json zones). Keep in sync with src/map3d/scene/zones.ts.
+{
+  const zones = (map3d as unknown as { zones?: Record<string, unknown> }).zones
+  const ZONE_NUM_KEYS = ['lift', 'outlineWidth', 'softEdge', 'fadeSeconds', 'renderOrder'] as const
+  const ZONE_ALLOWED_KEYS = ['_note', ...ZONE_NUM_KEYS, 'default', 'kinds']
+  const ZONE_STYLE_KEYS = ['outline', 'outlineOpacity', 'fill', 'fillOpacity', 'art', 'soft', 'outside', 'shape']
+  const ZONE_FLAG_KEYS = ['art', 'soft', 'outside'] as const
+
+  const checkZoneStyle = (where: string, raw: unknown, kindName?: string) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      fail(`${where}: must be an object`)
+      return
+    }
+    const style = raw as Record<string, unknown>
+    for (const k of Object.keys(style)) {
+      if (!ZONE_STYLE_KEYS.includes(k)) {
+        fail(`${where}: unknown key "${k}"`)
+      }
+    }
+    if ('outline' in style) checkColor(`${where}.outline`, style.outline)
+    if ('fill' in style) checkColor(`${where}.fill`, style.fill)
+    for (const opKey of ['outlineOpacity', 'fillOpacity'] as const) {
+      if (opKey in style) {
+        const v = style[opKey]
+        if (!isFiniteNum(v) || v < 0 || v > 1) {
+          fail(`${where}.${opKey}: must be a number from 0 to 1`)
+        }
+      }
+    }
+    if ('shape' in style && style.shape !== 'rect' && style.shape !== 'ellipse') {
+      fail(`${where}.shape: must be "rect" or "ellipse"`)
+    }
+    for (const flagKey of ZONE_FLAG_KEYS) {
+      if (flagKey in style && style[flagKey] !== true) {
+        fail(`${where}.${flagKey}: must be true when present`)
+      }
+    }
+    if (style.art === true && kindName !== undefined) {
+      if (!battleMap.areaArt || !Object.hasOwn(battleMap.areaArt, kindName)) {
+        fail(`${where}: art is true but "${kindName}" has no areaArt entry in battle-map.json`)
+      }
+    }
+  }
+
+  if (!zones || typeof zones !== 'object' || Array.isArray(zones)) {
+    fail('map-3d.json: missing zones section')
+  } else {
+    for (const k of Object.keys(zones)) {
+      if (!ZONE_ALLOWED_KEYS.includes(k)) {
+        fail(`map-3d.json zones: unknown key "${k}"`)
+      }
+    }
+    for (const key of ZONE_NUM_KEYS) {
+      const val = zones[key]
+      if (!isFiniteNum(val) || val < 0) {
+        fail(`map-3d.json zones.${key}: must be a finite number >= 0`)
+      }
+    }
+    checkZoneStyle('map-3d.json zones.default', zones.default)
+    if (!zones.kinds || typeof zones.kinds !== 'object' || Array.isArray(zones.kinds)) {
+      fail('map-3d.json zones: missing kinds object')
+    } else {
+      for (const [kind, style] of Object.entries(zones.kinds as Record<string, unknown>)) {
+        checkZoneStyle(`map-3d.json zones.kinds "${kind}"`, style, kind)
+      }
+    }
+  }
+}
+
+// 3D boss shift sweep recipes (map-3d.json shifts). Keep in sync with src/map3d/scene/shiftMotion.ts.
+{
+  const shifts = (map3d as unknown as { shifts?: Record<string, unknown> }).shifts
+  const SHIFT_SWEEPS = ['edge', 'linear', 'centreLine', 'converge', 'radiate', 'spots', 'strips', 'ring']
+  const SHIFT_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+  const SHIFT_AXES = ['ew', 'ns']
+  const SHIFT_ALLOWED_KEYS = ['_note', 'sweep', 'speedScale', 'ripple', 'dir', 'axis', 'tilt', 'band', 'spotRadius', 'shudderSinking']
+  if (!shifts || typeof shifts !== 'object' || Array.isArray(shifts)) {
+    fail('map-3d.json: missing shifts section')
+  } else {
+    if (!Object.hasOwn(shifts, 'default') || !shifts.default || typeof shifts.default !== 'object' || Array.isArray(shifts.default)) {
+      fail('map-3d.json shifts: missing default entry')
+    }
+    for (const [kind, rawEntry] of Object.entries(shifts)) {
+      if (kind === '_note') continue
+      const where = `map-3d.json shifts "${kind}"`
+      if (kind !== 'default' && kind !== 'gate-shear' && !EFFECT_KINDS.includes(kind)) {
+        fail(`${where}: unknown shift kind`)
+      }
+      if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      const entry = rawEntry as Record<string, unknown>
+      for (const k of Object.keys(entry)) {
+        if (!SHIFT_ALLOWED_KEYS.includes(k)) {
+          fail(`${where}: unknown key "${k}"`)
+        }
+      }
+      if (typeof entry.sweep !== 'string' || !SHIFT_SWEEPS.includes(entry.sweep)) {
+        fail(`${where}.sweep: must be one of ${SHIFT_SWEEPS.join(', ')}`)
+      }
+      if (!isFiniteNum(entry.speedScale) || entry.speedScale <= 0) {
+        fail(`${where}.speedScale: must be a finite number > 0`)
+      }
+      if (!isFiniteNum(entry.ripple) || entry.ripple < 0) {
+        fail(`${where}.ripple: must be a finite number >= 0`)
+      }
+      if ('tilt' in entry && (!isFiniteNum(entry.tilt) || entry.tilt < 0)) {
+        fail(`${where}.tilt: must be a finite number >= 0`)
+      }
+      if ('band' in entry && typeof entry.band !== 'boolean') {
+        fail(`${where}.band: must be true or false`)
+      }
+      if ('spotRadius' in entry && (!isFiniteNum(entry.spotRadius) || entry.spotRadius < 0)) {
+        fail(`${where}.spotRadius: must be a finite number >= 0`)
+      }
+      if (entry.sweep === 'spots' && !('spotRadius' in entry)) {
+        fail(`${where}: spots sweep requires spotRadius`)
+      }
+      if ('shudderSinking' in entry && typeof entry.shudderSinking !== 'boolean') {
+        fail(`${where}.shudderSinking: must be true or false`)
+      }
+      if ('dir' in entry && (typeof entry.dir !== 'string' || !SHIFT_DIRS.includes(entry.dir))) {
+        fail(`${where}.dir: must be one of ${SHIFT_DIRS.join(', ')}`)
+      }
+      if (entry.sweep === 'linear' && entry.tilt === undefined) {
+        if (typeof entry.dir !== 'string' || !SHIFT_DIRS.includes(entry.dir)) {
+          fail(`${where}: linear sweep requires a valid dir (${SHIFT_DIRS.join(', ')})`)
+        }
+      }
+      if (entry.sweep === 'centreLine') {
+        if (typeof entry.axis !== 'string' || !SHIFT_AXES.includes(entry.axis)) {
+          fail(`${where}: centreLine sweep requires axis "ew" or "ns"`)
+        }
+      } else if ('axis' in entry && (typeof entry.axis !== 'string' || !SHIFT_AXES.includes(entry.axis))) {
+        fail(`${where}.axis: must be "ew" or "ns"`)
+      }
+    }
   }
 }
 

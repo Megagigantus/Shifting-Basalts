@@ -400,7 +400,42 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
   - Spell template fill looks jagged where it drapes over column sides; smooth it.
   - Spell template fill draws over tokens; tokens should stay on top and readable.
   - Phone framing: frame the room a little tighter in Play view on phones held upright, without cutting off any square.
+  - Zone outlines (task 6a): where two chasm areas cross, each outline runs across the other trench; break outlines over hole squares.
+  - Gate Shear trench (task 9a): its 1x1 chasm areas each draw their own outline, so the trench shows a row of boxes; merge touching areas of the same kind into one outline.
+  - Flat pieces on the stone (trick tiles, rune rings, floor decals, zones) are briefly covered while unchanged columns heave during a shift; make them ride their columns like tokens.
 - **Done when:** every kind and trick plays from a real state change on every connected device, routes stay open after every shift, and the R1 shift frame and R4 trap frame pass review.
+
+#### What exists today (Dec 8, 2026)
+
+- Shift effects are boss-only: `ShiftEffect` in `src/rules/battleMap.ts`, data in `src/data/arenas.json`, applied by `planShift` (`src/rules/shiftEffects.ts`) through `useShiftMap`. Applying one only replaces the map; nothing tells other devices which kind ran, and a repeat of the same shift leaves no trace.
+- Tricks are `{id, revealed}` in `room.tricks` with a 1x1 `trick:<id>` piece. The DM's single "Spring / reveal" button only toggles `revealed`. There is no `sprung` flag and nowhere to keep a trap result. The pit is not a trick: it is an arena area (the Warden's sections outcome).
+- The 3D map rebuilds the whole room on any look change (`stage.setRoom`), draws no tricks, and `ColumnField` can only `snap` heights. Concept 2's `field.ts` has the wave, drop and shake to port.
+- The 3D planner (`src/map3d/plan/layout.ts`) raises stone only from terrain and objects in `look.structure`; it ignores `look.areas`. Arena areas such as the Warden's raised sections and pits, Reliquary chasms and the Gate Shear line change no column today. Tasks 4 to 6 and 9 must turn the area kinds that change height (`raised`, `pit`, `chasm`) into plan heights before their motions can show.
+
+#### P3 decisions (Brian, Dec 8, 2026)
+
+| Question | Decision |
+| --- | --- |
+| How devices know a shift happened | The DM's device writes a small public **shift stamp** with each applied shift (a counter, the boss and the shift kind) into the room view. Every device plays that kind's motion, repeats included. No Firestore rules change |
+| Spring and Show | **Spring** adds to a per-trick counter every device watches, so the motion replays each time the trick fires. **Show** reveals with no motion. Both reveal the trick to players |
+| Gate Shear's chasm | A straight 5 ft line through the trick's square, wall to wall, in a direction the app rolls (N-S, E-W or a diagonal); the DM can change it before confirming. It stays on the synced map until the room ends or a shift closes it |
+| Restless Stone in ordinary rooms | Unchanged: no map moves. P3 animates only shifts that change the map (boss arenas) |
+
+**Defaults (not asked):** unsprung tricks stay DM-only exactly as now; the player and Table scenes get a trick only once it is revealed, and the leak test grows to cover the stamp and spring counters. Motion recipes (wave speed, overshoot, dust, flare, per-kind and per-trick styles) live in `map-3d.json` under `shifts` and `tricks` and are checked by `check-data`. Reduced motion plays each change as a short settle with no shake. The existing `shift` and `trap` cues fire from the stamp and the spring counter; the designed per-trick cues stay in P5.
+
+#### P3 tasks (`feature/3d-map-p3-shifts`)
+
+1. **State: shift stamp, Spring and Show (Hydrogen):** add the stamp to the room view when `useShiftMap` applies a shift; split the DM's trick button into Spring (counter) and Show; Gate Shear's rolled line with a DM picker, kept as synced squares. Rules tests prove players still never see an unrevealed trick. Sound cues fire from the stamp and counter.
+2. **Column motion API (Hydrogen):** port Concept 2's per-column animation into `ColumnField`: `wave` from an origin with delay by distance, rising overshoot and sinking ease, `drop` for pits, `shake`, an on-land hook, and a snap path for reduced motion. Unit tests on the timing math.
+3. **Animate instead of rebuild (neon):** when only heights, areas or objects change, the Stage animates from the old room to the new one with the column API instead of `setRoom`; tokens ride their columns; dust from the seams, gold veins flare, a small shake. This is the generic shift wave every kind builds on.
+4. **Shift kinds, part 1 (Hydrogen):** data-keyed motions for `conveyor`, `march`, `mirror`, `push`, `tilt`.
+5. **Shift kinds, part 2 (Hydrogen):** `rotate`, `gravity`, `sections` (the Warden's Piston Floor, including the pit drop), `tracks`, `orbit`.
+6. **Rule zones, then shift kinds part 3 (Hydrogen, two tasks):** 6a draws the public map areas (meadow, stone, zenith, umbra, mirror, tracks, portals and the rest) on the column tops with the 2D colours and pictures, fading in after a shift (Brian, Dec 8: zones first, since halves, eclipse and highlight change only zones). 6b adds the motions for `chasms`, `halves`, `eclipse`, `highlight`, `place`.
+7. **Trick pieces in 3D (Hydrogen):** each trick lies on its square as its octagon icon tile (`src/art/tricks/`) with a thin gold rim; the DM sees unrevealed ones as faint ghosts; a sprung trick dims with a violet rim. Each trick's lasting result (column shot up, glowing fissure and so on) comes with its spring motion in tasks 8 and 9. Also done here (Brian, Dec 8): pit areas get the chasm's broken rim and column walls.
+8. **Trick springs, part 1 (Hydrogen, two tasks):** 8a builds the spring framework (each new spring count plays once on every device; the trick's lasting result stays standing while sprung) with Snap-Pillar, Shatter-Step and Crushing Columns; 8b adds Static Vent, Ricochet Monolith and Magnetic Floor.
+9. **Trick springs, part 2 (Hydrogen, two tasks):** 9a: Gate Shear (the chasm line shudders and drops outward from the trick, a trench of violet-blue stride energy), Stride Vent, Gravity Inversion Tile. 9b: Unseen Aperture, Looping Corridor, Memory Drain.
+10. **P2 polish (Hydrogen, split into five):** 10a smooth template fill on column tops with tokens drawn above it; 10b tighter phone framing in Play view (fit by projection, centred vertically); 10c zone outlines merge touching areas of the same kind and break across chasm holes; 10d-1 props, trick tiles and trick results ride their columns during shifts; 10d-2 zone and template overlays ride columns in the shader, and outlines stay off walls, blocks and door jambs.
+11. **Review and ship:** reviewer round 1 fixes (Dec 8): dust now spills from seams as columns start moving (rising and sinking), the gold flare stays on column rims instead of washing whole tops, softer violet rims on sprung tricks, a bigger violet Static Vent, and Crushing Columns built from stacked drums. Rounds 2 to 4: stone-grey soft dust with ordinary alpha blending, flush four-column crushing rows with foot dust and per-column tint and height, and the R1 frame taken at 1.6 s (the pit shudders for 0.5 s before it drops, so 0.75 s showed nothing falling). Round 4 had no shared major finding. Carried to P7 polish: crushing columns could use the floor columns' own material and chamfer highlight; Static Vent could light the nearby stone and draw its rim on the square's edges; the pit's broken-rim cells read as loose cubes mid-drop from the top camera; the risen 2x2 could use ragged edges. Then review-tool shots of the R1 shift frame and the R4 trap frame with the virtual clock, reviewer rounds, a live check with the DM and a player in two browsers on the `local` emulator (every kind and trick plays on both), the **Final Gate** and the PR.
 
 ### P4. Boss arenas
 

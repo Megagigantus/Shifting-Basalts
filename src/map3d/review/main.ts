@@ -1,7 +1,9 @@
 // Dev-only entry point for map3d-review.html: mounts Stage directly and exposes window.__map3d.
 import type { RoomLook } from '../../rules/map3dLook'
+import type { SpellTemplate } from '../../rules/rooms'
+import type { BoardPiece } from '../../screens/BattleBoard'
 import { isQualityLevel, type QualityLevel } from '../scene/quality'
-import { Stage, type CameraMode, type ExitState, type StagePose } from '../scene/stage'
+import { Stage, type CameraMode, type ExitState, type ShiftMotionParams, type StagePose } from '../scene/stage'
 import { reviewLook, type ReviewRoomOpts } from './room'
 import { REVIEW_SHOTS, shotById } from './shots'
 
@@ -16,6 +18,14 @@ export interface Map3DReviewHook {
   shots: string[]
   setRoom(opts: ReviewRoomOpts): ReviewRoomSummary
   look(): RoomLook | null
+  /** Apply an edited look; animate plays the shift wave as if the same room changed. */
+  applyLook(look: RoomLook, animate?: boolean, shift?: ShiftMotionParams): void
+  /** Play a shift sweep across the active room when the stone itself did not change. */
+  playShift(shift: ShiftMotionParams): void
+  setTricks(pieces: BoardPiece[], dm: boolean, sprung: { id: string; count: number }[]): void
+  playTrickSpring(id: string): void
+  setTokens(pieces: BoardPiece[], dm: boolean): void
+  setTemplates(list: SpellTemplate[], editable: boolean): void
   setCamera(modeOrPose: CameraMode | StagePose): void
   getCameraPose(): StagePose
   setQuality(level: QualityLevel): void
@@ -65,6 +75,31 @@ const hook: Map3DReviewHook = {
 
   look() {
     return currentLook
+  },
+
+  applyLook(look, animate = false, shift) {
+    currentLook = look
+    stage.setRoom(look, animate ? { animate: true, shift } : undefined)
+  },
+
+  playShift(shift) {
+    stage.playShift(shift)
+  },
+
+  setTricks(pieces, dm, sprung) {
+    stage.setTricks(pieces, dm, sprung)
+  },
+
+  playTrickSpring(id) {
+    stage.playTrickSpring(id)
+  },
+
+  setTokens(pieces, dm) {
+    stage.setTokens(pieces, dm)
+  },
+
+  setTemplates(list, editable) {
+    stage.setTemplates(list, editable)
   },
 
   setCamera(modeOrPose) {

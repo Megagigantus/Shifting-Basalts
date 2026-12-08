@@ -53,6 +53,8 @@ function makeRoomView(overrides: Partial<RoomView> = {}): RoomView {
     tricks: [],
     condition: null,
     shifts: [],
+    shiftStamp: null,
+    sprung: [],
     ...overrides,
   }
 }
@@ -226,7 +228,14 @@ describe('cuesFromChange', () => {
 
     const withNewTrick: RunState = {
       ...prev,
-      run: { ...prev.run, roomView: makeRoomView({ tricks: ['pit', 'darts'], condition: null }) },
+      run: {
+        ...prev.run,
+        roomView: makeRoomView({
+          tricks: ['pit', 'darts'],
+          sprung: [{ id: 'darts', count: 1 }],
+          condition: null,
+        }),
+      },
     }
     expect(cuesFromChange(prev, withNewTrick)).toEqual([
       { key: 'trap', characterId: null, fx: { name: 'trap' } },
@@ -399,7 +408,7 @@ describe('cuesFromChange', () => {
       ...withPlayerSlots(makeState(), 'a', [{ kind: 'evolution', evolutionId: 'ball-of-yarn' }]),
       run: {
         ...makeState().run,
-        roomView: makeRoomView({ shifts: ['boss-1'], tricks: ['pit'] }),
+        roomView: makeRoomView({ shifts: ['boss-1'], tricks: ['pit'], sprung: [{ id: 'pit', count: 1 }] }),
         loot: { items: [makeItem('L1')], credits: 0, nextUid: 2, log: [], searched: [] },
       },
     })
@@ -628,10 +637,111 @@ describe('cuesFromChange', () => {
 
     const trickAdded: RunState = {
       ...prev,
-      run: { ...prev.run, roomView: makeRoomView({ tricks: ['pit', 'darts'], condition: null }) },
+      run: {
+        ...prev.run,
+        roomView: makeRoomView({
+          tricks: ['pit', 'darts'],
+          sprung: [{ id: 'darts', count: 1 }],
+          condition: null,
+        }),
+      },
     }
     expect(cuesFromChange(prev, trickAdded)).toEqual([
       { key: 'trap', characterId: null, fx: { name: 'trap' } },
+    ])
+  })
+
+  it('emits shift once for shiftStamp growth (even with shifts growth), and trap on sprung count growth only', () => {
+    const base = makeState()
+    const prev: RunState = {
+      ...base,
+      run: {
+        ...base.run,
+        roomView: makeRoomView({
+          shifts: [],
+          shiftStamp: undefined as unknown as null,
+          sprung: undefined as unknown as [],
+        }),
+      },
+    }
+
+    // shiftStamp n increase emits one shift even when shifts also grows in the same update.
+    const stampedAndRevealed: RunState = {
+      ...prev,
+      run: {
+        ...prev.run,
+        roomView: makeRoomView({
+          shifts: ['tessellated-warden'],
+          shiftStamp: { n: 1, bossId: 'tessellated-warden', kind: 'sections', which: 'shift' },
+        }),
+      },
+    }
+    expect(cuesFromChange(prev, stampedAndRevealed)).toEqual([
+      { key: 'shift', characterId: null, fx: { name: 'shift' } },
+    ])
+
+    // Repeat shift (same shifts list, shiftStamp.n increases to 2) emits one shift.
+    const repeatStamp: RunState = {
+      ...stampedAndRevealed,
+      run: {
+        ...stampedAndRevealed.run,
+        roomView: makeRoomView({
+          shifts: ['tessellated-warden'],
+          shiftStamp: { n: 2, bossId: 'tessellated-warden', kind: 'sections', which: 'shift' },
+        }),
+      },
+    }
+    expect(cuesFromChange(stampedAndRevealed, repeatStamp)).toEqual([
+      { key: 'shift', characterId: null, fx: { name: 'shift' } },
+    ])
+
+    // Show (new id in tricks, no sprung change) emits no trap.
+    const shownOnly: RunState = {
+      ...prev,
+      run: {
+        ...prev.run,
+        roomView: makeRoomView({ tricks: ['snap-pillar'], sprung: [] }),
+      },
+    }
+    expect(cuesFromChange(prev, shownOnly)).toEqual([])
+
+    // Sprung count 0 -> 1 and 1 -> 2 each emit trap.
+    const sprung1: RunState = {
+      ...shownOnly,
+      run: {
+        ...shownOnly.run,
+        roomView: makeRoomView({ tricks: ['snap-pillar'], sprung: [{ id: 'snap-pillar', count: 1 }] }),
+      },
+    }
+    expect(cuesFromChange(shownOnly, sprung1)).toEqual([
+      { key: 'trap', characterId: null, fx: { name: 'trap' } },
+    ])
+
+    const sprung2: RunState = {
+      ...sprung1,
+      run: {
+        ...sprung1.run,
+        roomView: makeRoomView({ tricks: ['snap-pillar'], sprung: [{ id: 'snap-pillar', count: 2 }] }),
+      },
+    }
+    expect(cuesFromChange(sprung1, sprung2)).toEqual([
+      { key: 'trap', characterId: null, fx: { name: 'trap' } },
+    ])
+
+    // Newly met condition wins over sprung count increase.
+    const conditionAndSprung: RunState = {
+      ...sprung2,
+      run: {
+        ...sprung2.run,
+        roomView: makeRoomView({
+          tricks: ['snap-pillar'],
+          sprung: [{ id: 'snap-pillar', count: 3 }],
+          condition: 7,
+        }),
+      },
+    }
+    expect(cuesFromChange(sprung2, conditionAndSprung)).toEqual([
+      { key: 'trap', characterId: null, fx: { name: 'condition', text: conditionOf(7).condition } },
     ])
   })
 

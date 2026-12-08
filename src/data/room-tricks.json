@@ -53,6 +53,7 @@
       "id": "gate-shear",
       "floor": 3,
       "name": "Gate Shear",
+      "springLine": true,
       "trigger": "Any creature in the room becomes Bloodied",
       "effect": "The floor splits along a 5 ft chasm of raw stride energy. Creatures on the line make a Dex save or take PB d8 force damage and fall into the trench.",
       "counterplay": "Knock down a column to bridge the chasm and splash energy onto adjacent enemies."

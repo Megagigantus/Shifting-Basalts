@@ -5,7 +5,19 @@ import type { SpellTemplate } from '../../rules/rooms'
 import { LINE_WIDTH_FEET } from '../../rules/templates'
 import type { Plan, Sq } from '../plan/layout'
 import { pointUnderRay } from './picking'
-import { drapeOutline, surfaceHeightAt, TEMPLATES, templateOutline, Templates } from './templates'
+import {
+  buildColumnFillGeometry,
+  columnIndexAt,
+  columnTopAt,
+  type ColumnSurface,
+  drapeOutline,
+  FILL_LIFT_FACTOR,
+  surfaceHeightAt,
+  TEMPLATE_STROKE_RENDER_ORDER,
+  TEMPLATES,
+  templateOutline,
+  Templates,
+} from './templates'
 
 function makePlanGrid(n = 10, overrides?: Map<string, Partial<Sq>>): Plan {
   const sq: Sq[] = Array.from({ length: n * n }, (_, idx) => {
@@ -145,6 +157,20 @@ describe('drapeOutline', () => {
     for (const [, wy] of blockPts) expect(wy).toBeCloseTo(2.5 + lift, 6)
     for (const [, wy] of wallPts) expect(wy).toBeCloseTo(1 + lift, 6)
     for (const [, wy] of draped) expect(wy).toBeLessThanOrEqual(2.5 + lift + 1e-6)
+  })
+
+  it('uses custom heightAt callback when provided', () => {
+    const plan = makePlanGrid(10)
+    const outline = templateOutline({ id: 'c1', shape: 'cube', size: 10, x: 5, y: 5, angle: 0 }, 0.5, 32)
+    const lift = 0.04
+    const heightAt = (sx: number, sy: number) => sx * 0.5 + sy * 0.25
+    const draped = drapeOutline(outline, plan, 0.5, lift, heightAt)
+
+    expect(draped.length).toBeGreaterThan(4)
+    const half = plan.n * 0.5
+    for (const [wx, wy, wz] of draped) {
+      expect(wy).toBeCloseTo(heightAt(wx + half, wz + half) + lift, 6)
+    }
   })
 })
 
@@ -355,5 +381,360 @@ describe('pointUnderRay', () => {
 
     // Upward ray returns null.
     expect(pointUnderRay([0, 5, 0], [0, 1, 0], plan)).toBeNull()
+  })
+})
+
+function shrinkTowardCenter(poly: readonly [number, number][], cx: number, cz: number, inset: number): [number, number][] {
+  return poly.map(([px, pz]) => {
+    const dx = cx - px
+    const dz = cz - pz
+    const dist = Math.hypot(dx, dz)
+    if (dist <= 1e-12) return [px, pz]
+    const scale = Math.min(inset, dist) / dist
+    return [px + dx * scale, pz + dz * scale]
+  })
+}
+
+function pointInsideConvexPoly(px: number, pz: number, poly: readonly [number, number][], tol = 1e-6): boolean {
+  let area2 = 0
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    area2 += a[0] * b[1] - b[0] * a[1]
+  }
+  const winding = area2 >= 0 ? 1 : -1
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    const ex = b[0] - a[0]
+    const ez = b[1] - a[1]
+    const len = Math.hypot(ex, ez)
+    if (len < 1e-12) continue
+    const nx = (-ez * winding) / len
+    const nz = (ex * winding) / len
+    if ((px - a[0]) * nx + (pz - a[1]) * nz < -tol) return false
+  }
+  return true
+}
+
+describe('columnTopAt', () => {
+  it('returns the top of the nearest valid cell including near shared edges and ignores sx < 0', () => {
+    const surface: ColumnSurface = {
+      cells: [
+        { x: -1, z: -1, sx: 0, poly: [[-2, -2], [0, -2], [0, 0], [-2, 0]] },
+        { x: 1, z: -1, sx: 1, poly: [[0, -2], [2, -2], [2, 0], [0, 0]] },
+        { x: -1, z: 1, sx: 0, poly: [[-2, 0], [0, 0], [0, 2], [-2, 2]] },
+        { x: 1, z: 1, sx: 1, poly: [[0, 0], [2, 0], [2, 2], [0, 2]] },
+        { x: 0, z: 0, sx: -1, poly: [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] },
+      ],
+      tops: [0.5, 2.0, -1.0, 3.5, 99],
+    }
+
+    expect(columnTopAt(surface, -1, -1)).toBeCloseTo(0.5, 6)
+    expect(columnTopAt(surface, 1, -1)).toBeCloseTo(2.0, 6)
+    expect(columnTopAt(surface, -1, 1)).toBeCloseTo(-1.0, 6)
+    expect(columnTopAt(surface, 1, 1)).toBeCloseTo(3.5, 6)
+
+    // Near shared vertical edge x = 0 between (-1, -1) and (1, -1)
+    expect(columnTopAt(surface, -0.02, -1)).toBeCloseTo(0.5, 6)
+    expect(columnTopAt(surface, 0.02, -1)).toBeCloseTo(2.0, 6)
+
+    // Near shared horizontal edge z = 0 between (1, -1) and (1, 1)
+    expect(columnTopAt(surface, 1, -0.02)).toBeCloseTo(2.0, 6)
+    expect(columnTopAt(surface, 1, 0.02)).toBeCloseTo(3.5, 6)
+
+    // Empty and outside-only surfaces return 0
+    expect(columnTopAt({ cells: [], tops: [] }, 0, 0)).toBe(0)
+    expect(
+      columnTopAt({ cells: [{ x: 0, z: 0, sx: -1, poly: [] }], tops: [4] }, 0, 0),
+    ).toBe(0)
+  })
+})
+
+describe('buildColumnFillGeometry', () => {
+  it('places vertices at exact cell tops + lift inside both outline and inset cell polygons, ignoring outside cells', () => {
+    const n = 10
+    const radius = 2
+    const outline = templateOutline({ id: 'c', shape: 'circle', size: radius * 5, x: 5, y: 5, angle: 0 }, 1, 48)
+    const poly0: [number, number][] = [[-2, -1.5], [0, -1.5], [0, 1.5], [-2, 1.5]]
+    const poly1: [number, number][] = [[0, -1.5], [2, -1.5], [2, 1.5], [0, 1.5]]
+    const outsidePoly: [number, number][] = [[3.5, 3.5], [4.5, 3.5], [4.5, 4.5], [3.5, 4.5]]
+    const ignoredPoly: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+
+    const surface: ColumnSurface = {
+      cells: [
+        { x: -1, z: 0, sx: 4, poly: poly0 },
+        { x: 1, z: 0, sx: 5, poly: poly1 },
+        { x: 4, z: 4, sx: 9, poly: outsidePoly },
+        { x: 0, z: 0, sx: -1, poly: ignoredPoly },
+      ],
+      tops: [0, 2, 5, 9],
+    }
+
+    const lift = 0.05
+    const inset = 0.03
+    const geom = buildColumnFillGeometry(outline, n, surface, lift, inset)
+    expect(geom).not.toBeNull()
+
+    const expectedY0 = 0 + lift * FILL_LIFT_FACTOR
+    const expectedY1 = 2 + lift * FILL_LIFT_FACTOR
+    const inset0 = shrinkTowardCenter(poly0, -1, 0, inset)
+    const inset1 = shrinkTowardCenter(poly1, 1, 0, inset)
+
+    const pos = geom!.getAttribute('position')
+    expect(pos.count).toBeGreaterThan(0)
+    let saw0 = false
+    let saw1 = false
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i)
+      const wy = pos.getY(i)
+      const wz = pos.getZ(i)
+      expect(Math.hypot(wx, wz)).toBeLessThanOrEqual(radius + 1e-6)
+      if (Math.abs(wy - expectedY0) < 1e-6) {
+        saw0 = true
+        expect(pointInsideConvexPoly(wx, wz, inset0, 1e-6)).toBe(true)
+      } else if (Math.abs(wy - expectedY1) < 1e-6) {
+        saw1 = true
+        expect(pointInsideConvexPoly(wx, wz, inset1, 1e-6)).toBe(true)
+      } else {
+        throw new Error(`Unexpected fill vertex height y=${wy}`)
+      }
+    }
+    expect(saw0).toBe(true)
+    expect(saw1).toBe(true)
+    geom!.dispose()
+
+    const outsideOnly: ColumnSurface = {
+      cells: [{ x: 4, z: 4, sx: 9, poly: outsidePoly }],
+      tops: [5],
+    }
+    expect(buildColumnFillGeometry(outline, n, outsideOnly, lift, inset)).toBeNull()
+  })
+})
+
+describe('Templates with ColumnSurface', () => {
+  it('rebuilds when surface identity changes and skips rebuilding when the same surface is passed', () => {
+    const plan = makePlanGrid(10)
+    const templates = new Templates()
+    const tpl: SpellTemplate = { id: 'tpl-surf', shape: 'circle', size: 15, x: 5, y: 5, angle: 0 }
+    const cells: ColumnSurface['cells'] = [
+      { x: -0.5, z: 0, sx: 4, poly: [[-1.5, -1.5], [0, -1.5], [0, 1.5], [-1.5, 1.5]] },
+      { x: 0.5, z: 0, sx: 5, poly: [[0, -1.5], [1.5, -1.5], [1.5, 1.5], [0, 1.5]] },
+    ]
+    const surfaceA: ColumnSurface = { cells, tops: [0, 1.5] }
+    const surfaceB: ColumnSurface = { cells, tops: [0, 2.5] }
+
+    templates.setTemplates([tpl], 10, plan, false, surfaceA)
+    const initialGroup = templates.group.getObjectByName('template:tpl-surf')
+    expect(initialGroup).toBeDefined()
+
+    // Same surface identity does not rebuild.
+    templates.setTemplates([{ ...tpl }], 10, plan, false, surfaceA)
+    expect(templates.group.getObjectByName('template:tpl-surf')).toBe(initialGroup)
+
+    // New surface identity triggers a rebuild.
+    templates.setTemplates([{ ...tpl }], 10, plan, false, surfaceB)
+    expect(templates.group.getObjectByName('template:tpl-surf')).not.toBe(initialGroup)
+
+    templates.dispose()
+  })
+
+  it('attaches ride attributes on surface-built fill and stroke meshes and omits them without a surface', () => {
+    const plan = makePlanGrid(10)
+    const templates = new Templates()
+    const tpl: SpellTemplate = { id: 'tpl-ride', shape: 'circle', size: 15, x: 5, y: 5, angle: 0 }
+    const surface: ColumnSurface = {
+      cells: [
+        { i: 5, x: -0.5, z: 0, sx: 4, poly: [[-1.5, -1.5], [0, -1.5], [0, 1.5], [-1.5, 1.5]] },
+        { i: 9, x: 0.5, z: 0, sx: 5, poly: [[0, -1.5], [1.5, -1.5], [1.5, 1.5], [0, 1.5]] },
+      ],
+      tops: [0.25, 1.75],
+    }
+
+    templates.setTemplates([tpl], 10, plan, false, surface)
+    const rideGroup = templates.group.getObjectByName('template:tpl-ride')!
+    const rideMeshes = rideGroup.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    expect(rideMeshes).toHaveLength(2)
+    for (const mesh of rideMeshes) {
+      const pos = mesh.geometry.getAttribute('position')
+      const rideCell = mesh.geometry.getAttribute('aRideCell')
+      const rideBase = mesh.geometry.getAttribute('aRideBase')
+      expect(rideCell).toBeDefined()
+      expect(rideBase).toBeDefined()
+      expect(rideCell.count).toBe(pos.count)
+      expect(rideBase.count).toBe(pos.count)
+      for (let i = 0; i < rideCell.count; i++) {
+        const cellId = rideCell.getX(i)
+        expect(cellId === 6 || cellId === 10).toBe(true)
+        expect(rideBase.getX(i)).toBeCloseTo(cellId === 6 ? 0.25 : 1.75, 5)
+      }
+      expect((mesh.material as THREE.MeshBasicMaterial).customProgramCacheKey()).toContain('column-ride')
+    }
+
+    // Switching to square-based (no surface) leaves no ride attributes on the geometries.
+    templates.setTemplates([tpl], 10, plan, false)
+    const squareGroup = templates.group.getObjectByName('template:tpl-ride')!
+    const squareMeshes = squareGroup.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    expect(squareMeshes).toHaveLength(2)
+    for (const mesh of squareMeshes) {
+      expect(mesh.geometry.getAttribute('aRideCell')).toBeUndefined()
+      expect(mesh.geometry.getAttribute('aRideBase')).toBeUndefined()
+    }
+
+    templates.dispose()
+  })
+})
+
+describe('columnIndexAt', () => {
+  it('returns the nearest valid cell index, ignores sx < 0, and returns -1 for empty surfaces', () => {
+    const surface: ColumnSurface = {
+      cells: [
+        { i: 0, x: -1, z: -1, sx: 0, poly: [[-2, -2], [0, -2], [0, 0], [-2, 0]] },
+        { i: 1, x: 1, z: -1, sx: 1, poly: [[0, -2], [2, -2], [2, 0], [0, 0]] },
+        { i: 2, x: -1, z: 1, sx: 0, poly: [[-2, 0], [0, 0], [0, 2], [-2, 2]] },
+        { i: 3, x: 1, z: 1, sx: 1, poly: [[0, 0], [2, 0], [2, 2], [0, 2]] },
+        { i: 4, x: 0, z: 0, sx: -1, poly: [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] },
+      ],
+      tops: [0.5, 2.0, -1.0, 3.5, 99],
+    }
+
+    expect(columnIndexAt(surface, -1, -1)).toBe(0)
+    expect(columnIndexAt(surface, 1, -1)).toBe(1)
+    expect(columnIndexAt(surface, -1, 1)).toBe(2)
+    expect(columnIndexAt(surface, 1, 1)).toBe(3)
+    expect(columnIndexAt(surface, 0.02, -1)).toBe(1)
+    expect(columnIndexAt(surface, 1, 0.02)).toBe(3)
+
+    expect(columnIndexAt({ cells: [], tops: [] }, 0, 0)).toBe(-1)
+    expect(columnIndexAt({ cells: [{ i: 0, x: 0, z: 0, sx: -1, poly: [] }], tops: [4] }, 0, 0)).toBe(-1)
+    expect(columnIndexAt(surface, Number.NaN, 0)).toBe(-1)
+  })
+})
+
+describe('buildColumnFillGeometry ride attributes', () => {
+  it('sets aRideCell = cell.i + 1 and aRideBase = top for every vertex of each cell', () => {
+    const n = 10
+    const outline = templateOutline({ id: 'c', shape: 'circle', size: 10, x: 5, y: 5, angle: 0 }, 1, 48)
+    const surface: ColumnSurface = {
+      cells: [
+        { i: 12, x: -1, z: 0, sx: 4, poly: [[-2, -1.5], [0, -1.5], [0, 1.5], [-2, 1.5]] },
+        { i: 27, x: 1, z: 0, sx: 5, poly: [[0, -1.5], [2, -1.5], [2, 1.5], [0, 1.5]] },
+      ],
+      tops: [0.4, 2.2],
+    }
+
+    const lift = 0.05
+    const geom = buildColumnFillGeometry(outline, n, surface, lift, 0.02)
+    expect(geom).not.toBeNull()
+
+    const pos = geom!.getAttribute('position')
+    const rideCell = geom!.getAttribute('aRideCell')
+    const rideBase = geom!.getAttribute('aRideBase')
+    expect(rideCell).toBeDefined()
+    expect(rideBase).toBeDefined()
+    expect(rideCell.count).toBe(pos.count)
+    expect(rideBase.count).toBe(pos.count)
+
+    const y0 = 0.4 + lift * FILL_LIFT_FACTOR
+    const y1 = 2.2 + lift * FILL_LIFT_FACTOR
+    let sawCell12 = false
+    let sawCell27 = false
+    for (let v = 0; v < pos.count; v++) {
+      if (Math.abs(pos.getY(v) - y0) < 1e-5) {
+        sawCell12 = true
+        expect(rideCell.getX(v)).toBe(13)
+        expect(rideBase.getX(v)).toBeCloseTo(0.4, 5)
+      } else if (Math.abs(pos.getY(v) - y1) < 1e-5) {
+        sawCell27 = true
+        expect(rideCell.getX(v)).toBe(28)
+        expect(rideBase.getX(v)).toBeCloseTo(2.2, 5)
+      } else {
+        throw new Error(`Unexpected vertex y=${pos.getY(v)}`)
+      }
+    }
+    expect(sawCell12).toBe(true)
+    expect(sawCell27).toBe(true)
+    geom!.dispose()
+  })
+})
+
+describe('skipWall outline draping', () => {
+  it('ignores encroaching wall cells with skipWall and keeps template strokes near walls at floor height', () => {
+    const plan = makePlanGrid(
+      10,
+      new Map(Array.from({ length: 10 }, (_, x) => [`${x},0`, { kind: 'wall', h: 0, top: 5.0 }])),
+    )
+    const wallTop = 5.0
+    const floorTop = 0.1
+    // Wall cell (0) sits in row 0 just north of the wall/floor boundary z = -4,
+    // closer to floor point (0, -3.9) (dist 0.15) than floor cell (1) at (0, -3.4) (dist 0.5).
+    const surface: ColumnSurface = {
+      cells: [
+        { i: 0, x: 0, z: -4.05, sx: 5, poly: [[-5, -5], [5, -5], [5, -3.9], [-5, -3.9]] },
+        { i: 1, x: 0, z: -3.4, sx: 5, poly: [[-5, -3.9], [5, -3.9], [5, 5], [-5, 5]] },
+      ],
+      tops: [wallTop, floorTop],
+      wall: [1, 0],
+    }
+
+    expect(columnTopAt(surface, 0, -3.9)).toBeCloseTo(wallTop, 6)
+    expect(columnTopAt(surface, 0, -3.9, { skipWall: true })).toBeCloseTo(floorTop, 6)
+    expect(columnIndexAt(surface, 0, -3.9)).toBe(0)
+    expect(columnIndexAt(surface, 0, -3.9, { skipWall: true })).toBe(1)
+
+    const wallOnly: ColumnSurface = {
+      cells: [{ i: 0, x: 0, z: -4.05, sx: 5, poly: [[-1, -5], [1, -5], [1, -4], [-1, -4]] }],
+      tops: [wallTop],
+      wall: [1],
+    }
+    expect(columnIndexAt(wallOnly, 0, -3.9, { skipWall: true })).toBe(-1)
+    expect(columnTopAt(wallOnly, 0, -3.9, { skipWall: true })).toBe(0)
+
+    const templates = new Templates()
+    // Circle radius 2 centered at (5, 3.1): north edge reaches (5, 1.1) -> world (0, -3.9) beside the north wall.
+    const circleTpl: SpellTemplate = { id: 'near-wall', shape: 'circle', size: 10, x: 5, y: 3.1, angle: 0 }
+    templates.setTemplates([circleTpl], 10, plan, false, surface)
+
+    const group = templates.group.getObjectByName('template:near-wall')!
+    const strokeMesh = group.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.renderOrder === TEMPLATE_STROKE_RENDER_ORDER,
+    )!
+    expect(strokeMesh).toBeDefined()
+
+    const pos = strokeMesh.geometry.getAttribute('position')
+    const rideCell = strokeMesh.geometry.getAttribute('aRideCell')
+    const rideBase = strokeMesh.geometry.getAttribute('aRideBase')
+    expect(pos.count).toBeGreaterThan(0)
+    for (let i = 0; i < pos.count; i++) {
+      expect(pos.getY(i)).toBeLessThanOrEqual(floorTop + TEMPLATES.lift + 0.01)
+      expect(rideCell.getX(i)).toBe(2)
+      expect(rideBase.getX(i)).toBeCloseTo(floorTop, 6)
+    }
+
+    // Outline crossing directly onto wall row 0 uses surfaceHeightAt (0) and sets aRideCell = 0 on wall squares.
+    const crossTpl: SpellTemplate = { id: 'on-wall', shape: 'cube', size: 10, x: 5, y: 1.5, angle: 0 }
+    templates.setTemplates([crossTpl], 10, plan, false, surface)
+    const crossGroup = templates.group.getObjectByName('template:on-wall')!
+    const crossStroke = crossGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.renderOrder === TEMPLATE_STROKE_RENDER_ORDER,
+    )!
+    const crossPos = crossStroke.geometry.getAttribute('position')
+    const crossRideCell = crossStroke.geometry.getAttribute('aRideCell')
+    let sawWallRideZero = false
+    let sawFloorRide = false
+    for (let i = 0; i < crossPos.count; i++) {
+      expect(crossPos.getY(i)).toBeLessThanOrEqual(floorTop + TEMPLATES.lift + 0.01)
+      if (crossPos.getZ(i) < -4.2) {
+        sawWallRideZero = true
+        expect(crossRideCell.getX(i)).toBe(0)
+      } else if (crossPos.getZ(i) > -3.8) {
+        sawFloorRide = true
+        expect(crossRideCell.getX(i)).toBe(2)
+      }
+    }
+    expect(sawWallRideZero).toBe(true)
+    expect(sawFloorRide).toBe(true)
+
+    templates.dispose()
   })
 })

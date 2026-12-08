@@ -77,7 +77,14 @@ export function useMapEffect(
   const roomKey = roomKeyOf(room)
 
   function apply(plan: ShiftPlan, pieces: BoardPiece[], failedKeys?: Set<string>, picks: SuppressPick[] = []) {
-    act((s) => applyBoonSuppression(which === 'shift' ? shiftMap(s, plan.map) : applyMapEffect(s, plan.map), picks))
+    const dir = plan.direction
+    const stamp = bossId ? { bossId, kind: effect!.kind, ...(dir !== undefined ? { dir } : {}) } : undefined
+    act((s) =>
+      applyBoonSuppression(
+        which === 'shift' ? shiftMap(s, plan.map, dir !== undefined ? { dir } : undefined) : applyMapEffect(s, plan.map, stamp),
+        picks,
+      ),
+    )
     const moves = failedKeys ? plan.moves.filter((m) => failedKeys.has(m.key)) : plan.moves
     if (!moves.length) return
     const moveByKey = new Map(moves.map((m) => [m.key, m]))
