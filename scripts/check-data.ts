@@ -2235,6 +2235,7 @@ if (!extra.templates || typeof extra.templates !== 'object' || Array.isArray(ext
   const requiredKeys = [
     'lift',
     'sampleStep',
+    'fillCell',
     'circleSegments',
     'strokeColor',
     'strokeOpacity',
@@ -2259,6 +2260,9 @@ if (!extra.templates || typeof extra.templates !== 'object' || Array.isArray(ext
   }
   if ('sampleStep' in tpl && (!isFiniteNum(tpl.sampleStep) || tpl.sampleStep <= 0 || tpl.sampleStep > 1)) {
     fail('map-3d.json templates.sampleStep: must be a number > 0 and <= 1')
+  }
+  if ('fillCell' in tpl && (!isFiniteNum(tpl.fillCell) || tpl.fillCell <= 0 || tpl.fillCell > 1)) {
+    fail('map-3d.json templates.fillCell: must be a number > 0 and <= 1')
   }
   if (
     'circleSegments' in tpl &&

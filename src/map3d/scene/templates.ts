@@ -5,13 +5,13 @@ import map3dData from '../../data/map-3d.json'
 import type { SpellTemplate } from '../../rules/rooms'
 import { LINE_WIDTH_FEET } from '../../rules/templates'
 import type { Plan } from '../plan/layout'
-import { squareStandingTop } from './picking'
 
 export type RgbColor = [number, number, number]
 
 export interface TemplatesConfig {
   lift: number
   sampleStep: number
+  fillCell: number
   circleSegments: number
   strokeColor: RgbColor
   strokeOpacity: number
@@ -25,7 +25,7 @@ export interface TemplatesConfig {
 export const TEMPLATES = map3dData.templates as unknown as TemplatesConfig
 
 const LINE_WIDTH_SQUARES = LINE_WIDTH_FEET / 5
-const FILL_CELL_STEP = 0.5
+const DEFAULT_FILL_CELL = 0.25
 const FILL_LIFT_FACTOR = 0.6
 const HANDLE_LIFT_EXTRA = 0.005
 const HANDLE_SEGMENTS = 24
@@ -98,7 +98,11 @@ export function templateOutline(
   }
 }
 
-/** Standing height of the plan square under fractional square coordinates (sx, sy). */
+/**
+ * Draping surface height under fractional square coordinates (sx, sy).
+ * Walls count at base height `h`, blocks keep `max(h, top)`, void/drop use `h`,
+ * and stairs use `stairRise` when non-null.
+ */
 export function surfaceHeightAt(plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>, sx: number, sy: number): number {
   const { n, sq } = plan
   if (n <= 0 || sq.length === 0) return 0
@@ -111,7 +115,7 @@ export function surfaceHeightAt(plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>, sx: 
     const stairY = plan.stairRise(sx - half, sy - half)
     if (stairY !== null) return stairY
   }
-  return squareStandingTop(cell)
+  return cell.kind === 'block' ? Math.max(cell.h, cell.top) : cell.h
 }
 
 /**
@@ -280,6 +284,7 @@ function buildFillGeometry(
   outline: readonly [number, number][],
   plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
   lift: number,
+  fillCell = TEMPLATES.fillCell,
 ): THREE.BufferGeometry | null {
   if (outline.length < 3 || plan.n <= 0) return null
   const poly = [...outline]
@@ -328,8 +333,9 @@ function buildFillGeometry(
 
   const spanX = maxX - minX
   const spanY = maxY - minY
-  const stepX = Math.max(FILL_CELL_STEP, spanX / MAX_FILL_CELLS_PER_AXIS)
-  const stepY = Math.max(FILL_CELL_STEP, spanY / MAX_FILL_CELLS_PER_AXIS)
+  const cellSize = Number.isFinite(fillCell) && fillCell > 0 ? fillCell : DEFAULT_FILL_CELL
+  const stepX = Math.max(cellSize, spanX / MAX_FILL_CELLS_PER_AXIS)
+  const stepY = Math.max(cellSize, spanY / MAX_FILL_CELLS_PER_AXIS)
   const startX = Math.floor(minX / stepX) * stepX
   const startY = Math.floor(minY / stepY) * stepY
   const cols = Math.ceil((maxX - startX) / stepX)
@@ -344,7 +350,6 @@ function buildFillGeometry(
   for (let r = 0; r < rows; r++) {
     const cy0 = startY + r * stepY
     const cy1 = cy0 + stepY
-    const gy = Math.min(n - 1, Math.max(0, Math.floor((cy0 + cy1) * 0.5)))
     for (let c = 0; c < cols; c++) {
       const cx0 = startX + c * stepX
       const cx1 = cx0 + stepX
@@ -360,16 +365,34 @@ function buildFillGeometry(
       }
       if (clipped.length < 3) continue
 
-      const gx = Math.min(n - 1, Math.max(0, Math.floor((cx0 + cx1) * 0.5)))
+      let clipArea2 = 0
+      let sumX = 0
+      let sumY = 0
+      for (let i = 0; i < clipped.length; i++) {
+        const a = clipped[i]
+        const b = clipped[(i + 1) % clipped.length]
+        clipArea2 += a[0] * b[1] - b[0] * a[1]
+        sumX += a[0]
+        sumY += a[1]
+      }
+      if (Math.abs(clipArea2) < 1e-10) continue
+
+      const centerX = sumX / clipped.length
+      const centerY = sumY / clipped.length
+      const gx = Math.min(n - 1, Math.max(0, Math.floor(centerX)))
+      const gy = Math.min(n - 1, Math.max(0, Math.floor(centerY)))
       const sq = plan.sq[gy * n + gx]
       const isStair = Boolean(sq?.stair && plan.stairRise)
-      const flatY = (sq ? squareStandingTop(sq) : 0) + fillLift
+      const flatH = surfaceHeightAt(plan, centerX, centerY)
 
       const base = verts.length / 3
       for (const p of clipped) {
         const wx = p[0] - half
         const wz = p[1] - half
-        const wy = isStair ? (plan.stairRise!(wx, wz) ?? sq!.h) + fillLift : flatY
+        const wy =
+          (isStair
+            ? surfaceHeightAt(plan, p[0] + (centerX - p[0]) * 1e-5, p[1] + (centerY - p[1]) * 1e-5)
+            : flatH) + fillLift
         verts.push(wx, wy, wz)
       }
       for (let k = 1; k < clipped.length - 1; k++) {
@@ -562,7 +585,7 @@ export class Templates {
 
     const outline = templateOutline(t, LINE_WIDTH_SQUARES, TEMPLATES.circleSegments)
     if (outline.length >= 3) {
-      const fillGeom = buildFillGeometry(outline, plan, TEMPLATES.lift)
+      const fillGeom = buildFillGeometry(outline, plan, TEMPLATES.lift, TEMPLATES.fillCell)
       if (fillGeom) {
         geometries.push(fillGeom)
         const fillMesh = new THREE.Mesh(fillGeom, this.fillMat)

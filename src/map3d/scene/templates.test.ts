@@ -5,7 +5,7 @@ import type { SpellTemplate } from '../../rules/rooms'
 import { LINE_WIDTH_FEET } from '../../rules/templates'
 import type { Plan, Sq } from '../plan/layout'
 import { pointUnderRay } from './picking'
-import { drapeOutline, TEMPLATES, templateOutline, Templates } from './templates'
+import { drapeOutline, surfaceHeightAt, TEMPLATES, templateOutline, Templates } from './templates'
 
 function makePlanGrid(n = 10, overrides?: Map<string, Partial<Sq>>): Plan {
   const sq: Sq[] = Array.from({ length: n * n }, (_, idx) => {
@@ -114,7 +114,7 @@ describe('templateOutline', () => {
 })
 
 describe('drapeOutline', () => {
-  it('resamples along segments and steps up onto raised blocks and walls', () => {
+  it('resamples along segments, steps onto raised blocks, and keeps walls at base h', () => {
     const plan = makePlanGrid(
       10,
       new Map([
@@ -143,7 +143,32 @@ describe('drapeOutline', () => {
     const lift = map3dData.templates.lift
     for (const [, wy] of floorPts) expect(wy).toBeCloseTo(lift, 6)
     for (const [, wy] of blockPts) expect(wy).toBeCloseTo(2.5 + lift, 6)
-    for (const [, wy] of wallPts) expect(wy).toBeCloseTo(4.2 + lift, 6)
+    for (const [, wy] of wallPts) expect(wy).toBeCloseTo(1 + lift, 6)
+    for (const [, wy] of draped) expect(wy).toBeLessThanOrEqual(2.5 + lift + 1e-6)
+  })
+})
+
+describe('surfaceHeightAt', () => {
+  it('uses base h for walls and void/drop, max(h, top) for blocks, and stairRise on stairs', () => {
+    const plan: Plan = {
+      ...makePlanGrid(
+        10,
+        new Map([
+          ['1,1', { kind: 'wall', h: 0.5, top: 5.2 }],
+          ['2,1', { kind: 'block', h: 0, top: 2.5 }],
+          ['3,1', { kind: 'void', h: -12, top: -12 }],
+          ['4,1', { kind: 'drop', h: -4, top: -4 }],
+          ['5,1', { kind: 'floor', h: 1, top: 1, stair: true }],
+        ]),
+      ),
+      stairRise: (wx) => (wx >= 0 && wx < 1 ? 1.4 : null),
+    }
+
+    expect(surfaceHeightAt(plan, 1.5, 1.5)).toBeCloseTo(0.5, 6)
+    expect(surfaceHeightAt(plan, 2.5, 1.5)).toBeCloseTo(2.5, 6)
+    expect(surfaceHeightAt(plan, 3.5, 1.5)).toBeCloseTo(-12, 6)
+    expect(surfaceHeightAt(plan, 4.5, 1.5)).toBeCloseTo(-4, 6)
+    expect(surfaceHeightAt(plan, 5.5, 1.5)).toBeCloseTo(1.4, 6)
   })
 })
 
@@ -208,6 +233,103 @@ describe('Templates Three.js builder', () => {
     templates.setTemplates([t1], 10, plan, false)
     expect(groupReadOnly.getObjectByName('template-handle:tpl-1')).toBeUndefined()
     expect(templates.pickHandle(rayDown)).toBeNull()
+
+    templates.dispose()
+  })
+
+  it('keeps wall crossings at base h in both fill and outline without spiking onto wall tops', () => {
+    const plan = makePlanGrid(
+      10,
+      new Map([
+        ['4,4', { kind: 'block', h: 0, top: 2.0 }],
+        ['5,4', { kind: 'wall', h: 0, top: 5.5 }],
+      ]),
+    )
+    const templates = new Templates()
+    // Line spans sx in [2.5, 6.5] and sy in [3.75, 4.75], so its sy=4.75 edge and fill cross wall (5,4).
+    const tpl: SpellTemplate = { id: 'wall-cross', shape: 'line', size: 20, x: 2.5, y: 4.25, angle: 0 }
+    templates.setTemplates([tpl], 10, plan, false)
+
+    const group = templates.group.getObjectByName('template:wall-cross')!
+    const meshes = group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    expect(meshes).toHaveLength(2)
+
+    const maxAllowedY = 2.0 + TEMPLATES.lift + 1e-6
+    for (const mesh of meshes) {
+      const pos = mesh.geometry.getAttribute('position')
+      expect(pos.count).toBeGreaterThan(0)
+      let sawWallSample = false
+      for (let i = 0; i < pos.count; i++) {
+        const wx = pos.getX(i)
+        const wy = pos.getY(i)
+        const wz = pos.getZ(i)
+        expect(wy).toBeLessThanOrEqual(maxAllowedY)
+        // Wall square (5,4) spans world x in [0, 1), z in [-1, 0).
+        if (wx > 0.05 && wx < 0.95 && wz > -0.95 && wz < -0.05) {
+          sawWallSample = true
+          expect(wy).toBeLessThanOrEqual(TEMPLATES.lift + 1e-6)
+        }
+      }
+      expect(sawWallSample).toBe(true)
+    }
+
+    templates.dispose()
+  })
+
+  it('follows a raised block in fill cells and keeps all fill cells inside the shape', () => {
+    const plan = makePlanGrid(
+      10,
+      new Map([['5,5', { kind: 'block', h: 0, top: 2.5 }]]),
+    )
+    const templates = new Templates()
+    const circleTpl: SpellTemplate = { id: 'fill-circle', shape: 'circle', size: 20, x: 5, y: 5, angle: 0 }
+    const cubeTpl: SpellTemplate = { id: 'fill-cube', shape: 'cube', size: 15, x: 5, y: 5, angle: 35 }
+    templates.setTemplates([circleTpl, cubeTpl], 10, plan, false)
+
+    const circleGroup = templates.group.getObjectByName('template:fill-circle')!
+    const circleFill = circleGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.renderOrder === 9,
+    )!
+    expect(circleFill).toBeDefined()
+    const circlePos = circleFill.geometry.getAttribute('position')
+
+    const blockYs: number[] = []
+    const floorYs: number[] = []
+    for (let i = 0; i < circlePos.count; i++) {
+      const wx = circlePos.getX(i)
+      const wy = circlePos.getY(i)
+      const wz = circlePos.getZ(i)
+      // Circle radius is 20 / 5 = 4 squares around world (0, 0).
+      expect(Math.hypot(wx, wz)).toBeLessThanOrEqual(4 + 1e-5)
+      if (wx > 0.05 && wx < 0.95 && wz > 0.05 && wz < 0.95) {
+        blockYs.push(wy)
+      } else if (wx < -0.05 || wx > 1.05 || wz < -0.05 || wz > 1.05) {
+        floorYs.push(wy)
+      }
+    }
+    expect(blockYs.length).toBeGreaterThan(0)
+    expect(floorYs.length).toBeGreaterThan(0)
+    const minBlockY = Math.min(...blockYs)
+    const maxFloorY = Math.max(...floorYs)
+    expect(minBlockY).toBeGreaterThan(maxFloorY + 2.0)
+
+    const cubeGroup = templates.group.getObjectByName('template:fill-cube')!
+    const cubeFill = cubeGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.renderOrder === 9,
+    )!
+    const cubePos = cubeFill.geometry.getAttribute('position')
+    const rad = (-35 * Math.PI) / 180
+    const cos = Math.cos(rad)
+    const sin = Math.sin(rad)
+    const cubeHalf = 15 / 5 / 2
+    for (let i = 0; i < cubePos.count; i++) {
+      const wx = cubePos.getX(i)
+      const wz = cubePos.getZ(i)
+      const lx = wx * cos - wz * sin
+      const lz = wx * sin + wz * cos
+      expect(Math.abs(lx)).toBeLessThanOrEqual(cubeHalf + 1e-5)
+      expect(Math.abs(lz)).toBeLessThanOrEqual(cubeHalf + 1e-5)
+    }
 
     templates.dispose()
   })

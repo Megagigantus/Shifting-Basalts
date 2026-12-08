@@ -1025,6 +1025,7 @@
     "_note": "Spell area template overlays and DM drag handles (proposed; easy to tune). Units: 1 = one 5 ft square; colours are [r, g, b] sRGB in [0, 1] matching 2D orange.",
     "lift": 0.035,
     "sampleStep": 0.25,
+    "fillCell": 0.25,
     "circleSegments": 48,
     "strokeColor": [0.984, 0.573, 0.235],
     "strokeOpacity": 0.9,
