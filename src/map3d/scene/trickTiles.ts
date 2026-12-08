@@ -123,14 +123,20 @@ export class TrickTiles {
       return tex
     }
 
-    let tileGeom: THREE.PlaneGeometry | null = null
+    let tileGeom: THREE.BufferGeometry | null = null
     let rimGeom: THREE.RingGeometry | null = null
     const tileMats = new Map<string, THREE.MeshBasicMaterial>()
     const rimMats = new Map<TrickTileState, THREE.MeshBasicMaterial>()
 
-    const getTileGeom = (): THREE.PlaneGeometry => {
+    const getTileGeom = (): THREE.BufferGeometry => {
       if (!tileGeom) {
-        tileGeom = new THREE.PlaneGeometry(1, 1)
+        // The trick icons have solid dark corners, so cut the tile to the icon's octagon
+        // (flat sides on the axes, flat-to-flat = 1) and map the square image onto it.
+        tileGeom = new THREE.CircleGeometry(0.5 / Math.cos(Math.PI / OCTAGON_SEGMENTS), OCTAGON_SEGMENTS, Math.PI / OCTAGON_SEGMENTS)
+        const pos = tileGeom.getAttribute('position')
+        const uv = tileGeom.getAttribute('uv')
+        for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) + 0.5, pos.getY(i) + 0.5)
+        uv.needsUpdate = true
         tileGeom.rotateX(-Math.PI * 0.5)
         this.geometries.push(tileGeom)
       }

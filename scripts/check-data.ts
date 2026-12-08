@@ -1041,6 +1041,7 @@ const extra = map3d as unknown as {
   picking?: Record<string, unknown>
   templates?: Record<string, unknown>
   trickTiles?: Record<string, unknown>
+  trickSprings?: Record<string, unknown>
   falseWall?: Record<string, unknown>
   flavor?: Record<string, unknown>
   flavorProps?: Record<string, unknown>
@@ -2366,6 +2367,56 @@ if (!extra.trickTiles || typeof extra.trickTiles !== 'object' || Array.isArray(e
   for (const opKey of ['rimOpacity', 'ghostOpacity', 'sprungRimOpacity']) {
     if (opKey in tt && (!isFiniteNum(tt[opKey]) || (tt[opKey] as number) <= 0 || (tt[opKey] as number) > 1)) {
       fail(`map-3d.json trickTiles.${opKey}: must be a number > 0 and <= 1`)
+    }
+  }
+}
+
+// 3D room trick spring motions and lasting results (map-3d.json trickSprings). Keep in sync with src/map3d/scene/trickSprings.ts.
+if (!extra.trickSprings || typeof extra.trickSprings !== 'object' || Array.isArray(extra.trickSprings)) {
+  fail('map-3d.json: missing trickSprings section')
+} else {
+  const ts = extra.trickSprings
+  const trickIds = new Set(mapTricks.map((t) => t.id))
+  const requiredByTrick: Record<string, readonly string[]> = {
+    'snap-pillar': ['shudder', 'rise', 'diameter', 'height', 'tilt', 'shake'],
+    'shatter-step': ['count', 'height', 'spread', 'stagger', 'pop', 'glassShare', 'shake'],
+    'crushing-columns': ['rowLength', 'perRow', 'diameter', 'height', 'rest', 'meet', 'rise', 'slam', 'hold', 'reset', 'shake'],
+  }
+  for (const [id, rawCfg] of Object.entries(ts)) {
+    if (id === '_note') continue
+    const where = `map-3d.json trickSprings "${id}"`
+    if (!trickIds.has(id)) {
+      fail(`${where}: unknown trick id (must be in room-tricks.json)`)
+    }
+    if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) {
+      fail(`${where}: must be an object`)
+      continue
+    }
+    const cfg = rawCfg as Record<string, unknown>
+    for (const reqKey of requiredByTrick[id] ?? []) {
+      if (!(reqKey in cfg)) fail(`${where}: missing ${reqKey}`)
+    }
+    for (const [k, v] of Object.entries(cfg)) {
+      if (k === '_note') continue
+      const field = `${where}.${k}`
+      if (id === 'shatter-step' && k === 'height') {
+        checkRange(field, v)
+        const r = v as number[]
+        if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && r[0] < 0) {
+          fail(`${field}: values must be >= 0`)
+        }
+        continue
+      }
+      if (!isFiniteNum(v) || v < 0) {
+        fail(`${field}: must be a finite number >= 0`)
+        continue
+      }
+      if (k === 'glassShare' && (v < 0 || v > 1)) {
+        fail(`${field}: must be from 0 to 1`)
+      }
+      if ((k === 'count' || k === 'perRow') && !Number.isInteger(v)) {
+        fail(`${field}: must be a whole number`)
+      }
     }
   }
 }

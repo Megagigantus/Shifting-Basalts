@@ -22,6 +22,7 @@ export interface Map3DReviewHook {
   /** Play a shift sweep across the active room when the stone itself did not change. */
   playShift(shift: ShiftMotionParams): void
   setTricks(pieces: BoardPiece[], dm: boolean, sprung: { id: string; count: number }[]): void
+  playTrickSpring(id: string): void
   setCamera(modeOrPose: CameraMode | StagePose): void
   getCameraPose(): StagePose
   setQuality(level: QualityLevel): void
@@ -84,6 +85,10 @@ const hook: Map3DReviewHook = {
 
   setTricks(pieces, dm, sprung) {
     stage.setTricks(pieces, dm, sprung)
+  },
+
+  playTrickSpring(id) {
+    stage.playTrickSpring(id)
   },
 
   setCamera(modeOrPose) {

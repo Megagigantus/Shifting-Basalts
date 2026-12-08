@@ -102,6 +102,8 @@ export default function Map3D({
   const appliedLookRef = useRef<RoomLook | null>(null)
   const appliedCameraRef = useRef<CameraMode | null>(null)
   const handledStampNRef = useRef<number>(0)
+  const handledSprungRef = useRef(new Map<string, number>())
+  const sprungRoomKeyRef = useRef<string | null>(null)
   const dragRef = useRef<ActiveDrag | null>(null)
   const templateDragRef = useRef<TemplateDrag | null>(null)
   const tapRef = useRef<PendingTap | null>(null)
@@ -130,6 +132,7 @@ export default function Map3D({
   const sprungKey = JSON.stringify(sprung)
   const stableSprung = useMemo(() => JSON.parse(sprungKey) as { id: string; count: number }[], [sprungKey])
   const hasLook = stableLook !== null
+  const roomKey = stableLook ? `${stableLook.seed}:${stableLook.squares}:${stableLook.floor}` : null
   const canMoveTemplates = Boolean(onTemplateMove)
   const gridSquares = stableLook?.squares ?? squares
   const exitTrue = exitState?.trueExit ?? null
@@ -594,6 +597,8 @@ export default function Map3D({
     appliedLookRef.current = null
     appliedCameraRef.current = null
     handledStampNRef.current = 0
+    handledSprungRef.current.clear()
+    sprungRoomKeyRef.current = null
 
     return () => {
       el.removeEventListener('pointermove', onPointerMove)
@@ -613,6 +618,8 @@ export default function Map3D({
       appliedLookRef.current = null
       appliedCameraRef.current = null
       handledStampNRef.current = 0
+      handledSprungRef.current.clear()
+      sprungRoomKeyRef.current = null
     }
   }, [hasLook])
 
@@ -623,6 +630,26 @@ export default function Map3D({
   useEffect(() => {
     stageRef.current?.setTricks(stablePieces, dm, stableSprung)
   }, [hasLook, stablePieces, dm, stableSprung])
+
+  useEffect(() => {
+    if (!hasLook || roomKey === null) return
+    const handled = handledSprungRef.current
+    if (sprungRoomKeyRef.current !== roomKey) {
+      sprungRoomKeyRef.current = roomKey
+      handled.clear()
+      for (const entry of stableSprung) {
+        handled.set(entry.id, entry.count)
+      }
+      return
+    }
+    for (const entry of stableSprung) {
+      const prev = handled.get(entry.id) ?? 0
+      if (entry.count > prev) {
+        handled.set(entry.id, entry.count)
+        stageRef.current?.playTrickSpring(entry.id)
+      }
+    }
+  }, [hasLook, stablePieces, dm, stableSprung, roomKey])
 
   useEffect(() => {
     applyTemplatesRef.current()

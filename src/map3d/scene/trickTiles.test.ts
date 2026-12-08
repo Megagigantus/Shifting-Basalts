@@ -167,7 +167,7 @@ describe('TrickTiles', () => {
     }
 
     // Two specs sharing the same art URL share one Texture instance.
-    const tileMeshes = meshes.filter((m) => m.geometry instanceof THREE.PlaneGeometry)
+    const tileMeshes = meshes.filter((m) => m.name === 'trick-tile')
     expect(tileMeshes).toHaveLength(3)
     const revealedStaticTex = (tileMeshes[0].material as THREE.MeshBasicMaterial).map
     const sprungSharedTex = (tileMeshes[2].material as THREE.MeshBasicMaterial).map

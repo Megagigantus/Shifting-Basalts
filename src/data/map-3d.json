@@ -1085,6 +1085,12 @@
     "sprungRimColor": [0.549, 0.392, 0.784],
     "sprungRimOpacity": 0.4
   },
+  "trickSprings": {
+    "_note": "Room trick spring motions and lasting stone results (proposed; easy to tune). Units: 1 = one 5 ft square, times in seconds, tilts in radians. snap-pillar: square columns shudder then one basalt column shoots up and stays tilted up to tilt. shatter-step: basalt and glassShard cones pop up across stagger then remain as a shard field within spread. crushing-columns: two rows of basalt columns rise, slam to +-meet across the east-west lane, hold on impact with dust and shake, then reset to stand apart at +-rest.",
+    "snap-pillar": { "shudder": 0.25, "rise": 0.35, "diameter": 0.42, "height": 1.6, "tilt": 0.05, "shake": 0.25 },
+    "shatter-step": { "count": 14, "height": [0.14, 0.32], "spread": 0.42, "stagger": 0.4, "pop": 0.18, "glassShare": 0.3, "shake": 0.2 },
+    "crushing-columns": { "rowLength": 3, "perRow": 3, "diameter": 0.5, "height": 1.4, "rest": 1.0, "meet": 0.27, "rise": 0.3, "slam": 0.18, "hold": 0.3, "reset": 0.8, "shake": 0.35 }
+  },
   "falseWall": {
     "_note": "Revealed false wall overlay (proposed). Sizes in squares.",
     "openingWidth": 0.62,

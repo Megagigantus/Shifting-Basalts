@@ -39,7 +39,8 @@ import { recipeFor, shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
 import { standeeLayout, Standees } from './standees'
 import { surfaceHeightAt, TEMPLATES, Templates } from './templates'
 import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
-import { TrickTiles, trickTileSpecs } from './trickTiles'
+import { TRICK_SPRINGS, trickResultSpecs, trickSpringPose, trickSpringTimeline } from './trickSprings'
+import { TRICK_TILES, TrickTiles, trickTileSpecs, type TrickTileSpec } from './trickTiles'
 import { zoneLayout, Zones, ZONES } from './zones'
 
 export type { ExitState } from './doorways'
@@ -264,6 +265,35 @@ interface FlickerEase {
   durationSec: number
 }
 
+interface TrickResultPart {
+  mesh: THREE.Object3D
+  part: string
+  partIndex: number
+  basePos: [number, number, number]
+  baseScale: [number, number, number]
+  rest: [number, number, number]
+}
+
+interface TrickResultEntry {
+  id: string
+  tile: TrickTileSpec
+  props: TerrainProps
+  parts: TrickResultPart[]
+}
+
+interface TrickSpringEvent {
+  atSec: number
+  fired: boolean
+  fire: () => void
+}
+
+interface TrickSpringAnim {
+  id: string
+  startSec: number
+  durationSec: number
+  events: TrickSpringEvent[]
+}
+
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
 }
@@ -432,10 +462,14 @@ export class Stage {
   private tokenDm = false
   private tokensAnimating = false
   private trickTiles: TrickTiles | null = null
+  private trickResultsGroup: THREE.Group | null = null
+  private trickResults: TrickResultEntry[] = []
   private trickPieces: BoardPiece[] = []
   private trickDm = false
   private trickSprung: { id: string; count: number }[] = []
   private trickSpecsKey = ''
+  private trickResultsKey = ''
+  private readonly trickSpringAnims = new Map<string, TrickSpringAnim>()
   private templates: Templates | null = null
   private templateList: SpellTemplate[] = []
   private templatesEditable = false
@@ -699,6 +733,7 @@ export class Stage {
       this.dust.clear()
       this.dustAnimating = false
       this.cameraShake = null
+      this.trickSpringAnims.clear()
       this.rebuildField(stone, qualityTier(this.quality).detail)
     }
 
@@ -786,11 +821,16 @@ export class Stage {
     this.requestRender()
   }
 
-  private startCameraShake(waveDur: number, reduced: boolean): void {
-    if (!reduced && waveDur > 0 && CAMERA_SHAKE.amplitude > 0 && CAMERA_SHAKE.seconds > 0) {
+  private startCameraShake(
+    waveDur: number,
+    reduced: boolean,
+    durationSec = CAMERA_SHAKE.seconds,
+    startSec = this.clockSeconds,
+  ): void {
+    if (!reduced && waveDur > 0 && CAMERA_SHAKE.amplitude > 0 && durationSec > 0) {
       this.cameraShake = {
-        startSec: this.clockSeconds,
-        durationSec: CAMERA_SHAKE.seconds,
+        startSec,
+        durationSec,
         amplitude: CAMERA_SHAKE.amplitude,
         phaseX: Math.random() * Math.PI * 2,
         phaseY: Math.random() * Math.PI * 2,
@@ -1026,6 +1066,22 @@ export class Stage {
     }
   }
 
+  /** Play the spring motion for a sprung trick id (restarts if already playing). */
+  playTrickSpring(id: string): void {
+    if (this.disposed || !this.stone) return
+    const entries = this.trickResults.filter((r) => r.id === id)
+    if (entries.length === 0) return
+    const durationSec = trickSpringTimeline(id)
+    if (durationSec <= 0) return
+    if (prefersReducedMotion()) return
+
+    const startSec = this.clockSeconds
+    const events = this.buildTrickSpringEvents(id, entries, startSec)
+    this.trickSpringAnims.set(id, { id, startSec, durationSec, events })
+    this.updateTrickSprings()
+    this.requestRender()
+  }
+
   /** Set the spell area templates and whether DM origin handles are shown and pickable. */
   setTemplates(list: readonly SpellTemplate[], editable: boolean): void {
     if (this.disposed) return
@@ -1247,6 +1303,7 @@ export class Stage {
     this.uniforms.uTime.value = this.clockSeconds
     this.lastFrameMs = null
     this.updateFlicker()
+    this.updateTrickSprings()
     this.updateField()
     this.updateDust()
     this.updateZonesFade()
@@ -1290,6 +1347,7 @@ export class Stage {
       this.updateFogForDistance()
     }
     this.updateFlicker()
+    this.updateTrickSprings()
     this.updateField()
     this.updateDust()
     this.updateZonesFade()
@@ -1348,9 +1406,12 @@ export class Stage {
       this.trickTiles.dispose()
       this.trickTiles = null
     }
+    this.trickSpringAnims.clear()
+    this.disposeTrickResults()
     this.trickPieces = []
     this.trickSprung = []
     this.trickSpecsKey = ''
+    this.trickResultsKey = ''
     if (this.zones) {
       this.scene.remove(this.zones.group)
       this.zones.dispose()
@@ -1584,6 +1645,18 @@ export class Stage {
     this.tokens.setGroundOffsets(this.tokenGroundOffsets)
   }
 
+  private disposeTrickResults(): void {
+    for (const entry of this.trickResults) {
+      entry.props.dispose()
+    }
+    this.trickResults = []
+    if (this.trickResultsGroup) {
+      this.trickResultsGroup.clear()
+      this.scene.remove(this.trickResultsGroup)
+      this.trickResultsGroup = null
+    }
+  }
+
   private applyTrickTiles(): boolean {
     if (!this.stone) return false
     const specs = trickTileSpecs(this.trickPieces, this.stone.plan, {
@@ -1591,18 +1664,72 @@ export class Stage {
       sprung: this.trickSprung,
     })
     const key = JSON.stringify(specs)
-    if (key === this.trickSpecsKey) return false
-    this.trickSpecsKey = key
-    if (this.trickTiles) {
-      this.scene.remove(this.trickTiles.group)
-      this.trickTiles.dispose()
-      this.trickTiles = null
+    const resultsKey = `${this.stone.seed}\0${key}`
+    const tilesChanged = key !== this.trickSpecsKey
+    const resultsChanged = resultsKey !== this.trickResultsKey
+    if (!tilesChanged && !resultsChanged) return false
+
+    if (tilesChanged) {
+      this.trickSpecsKey = key
+      if (this.trickTiles) {
+        this.scene.remove(this.trickTiles.group)
+        this.trickTiles.dispose()
+        this.trickTiles = null
+      }
+      if (specs.length > 0) {
+        const trickTiles = new TrickTiles(specs, { onLoad: () => this.requestRender() })
+        this.trickTiles = trickTiles
+        this.scene.add(trickTiles.group)
+      }
     }
-    if (specs.length > 0) {
-      const trickTiles = new TrickTiles(specs, { onLoad: () => this.requestRender() })
-      this.trickTiles = trickTiles
-      this.scene.add(trickTiles.group)
+
+    if (resultsChanged) {
+      this.trickResultsKey = resultsKey
+      this.disposeTrickResults()
+      const sprungSpecs = specs.filter((s) => s.state === 'sprung')
+      if (sprungSpecs.length > 0) {
+        const group = new THREE.Group()
+        group.name = 'trick-results'
+        for (const spec of sprungSpecs) {
+          const propSpecs = trickResultSpecs(spec, this.stone.seed)
+          if (propSpecs.length === 0) continue
+          const props = new TerrainProps(propSpecs)
+          const parts: TrickResultPart[] = []
+          const count = Math.min(propSpecs.length, props.group.children.length)
+          for (let i = 0; i < count; i++) {
+            const mesh = props.group.children[i]
+            const ps = propSpecs[i]
+            parts.push({
+              mesh,
+              part: ps.part,
+              partIndex: i,
+              basePos: [ps.centre[0], ps.centre[1], ps.centre[2]],
+              baseScale: [mesh.scale.x, mesh.scale.y, mesh.scale.z],
+              rest: [
+                ps.centre[0] - spec.centre[0],
+                ps.centre[1] - spec.centre[1],
+                ps.centre[2] - spec.centre[2],
+              ],
+            })
+          }
+          group.add(props.group)
+          this.trickResults.push({ id: spec.id, tile: spec, props, parts })
+        }
+        if (this.trickResults.length > 0) {
+          this.trickResultsGroup = group
+          this.scene.add(group)
+        }
+      }
+      for (const animId of [...this.trickSpringAnims.keys()]) {
+        if (!this.trickResults.some((r) => r.id === animId)) {
+          this.trickSpringAnims.delete(animId)
+        }
+      }
+      if (this.trickSpringAnims.size > 0) {
+        this.updateTrickSprings()
+      }
     }
+
     return true
   }
 
@@ -1932,11 +2059,168 @@ export class Stage {
     ]
   }
 
+  private cellsInTrickFootprint(tile: TrickTileSpec, padSquares = 0): number[] {
+    if (!this.stone) return []
+    const half = this.stone.plan.n * 0.5
+    const xMin = Math.floor(tile.centre[0] + half - tile.footprint[0] * 0.5 + 1e-6) - padSquares
+    const xMax = Math.ceil(tile.centre[0] + half + tile.footprint[0] * 0.5 - 1e-6) + padSquares
+    const zMin = Math.floor(tile.centre[2] + half - tile.footprint[1] * 0.5 + 1e-6) - padSquares
+    const zMax = Math.ceil(tile.centre[2] + half + tile.footprint[1] * 0.5 - 1e-6) + padSquares
+    const out: number[] = []
+    for (let i = 0; i < this.stone.cells.length; i++) {
+      const c = this.stone.cells[i]
+      if (c.sx >= xMin && c.sx < xMax && c.sy >= zMin && c.sy < zMax) {
+        out.push(i)
+      }
+    }
+    return out
+  }
+
+  private buildTrickSpringEvents(
+    id: string,
+    entries: readonly TrickResultEntry[],
+    startSec: number,
+  ): TrickSpringEvent[] {
+    const events: TrickSpringEvent[] = []
+    const shakeCells = (tile: TrickTileSpec, atSec: number, dur: number, padSquares = 0) => {
+      if (!this.field || dur <= 0) return
+      const cells = this.cellsInTrickFootprint(tile, padSquares)
+      if (cells.length > 0) {
+        this.field.shake(cells, atSec, dur)
+        this.fieldAnimating = this.field.busy
+      }
+    }
+    const burstDust = (pts: [number, number, number][], atSec: number) => {
+      if (pts.length === 0 || DUST_CONFIG.maxBursts <= 0) return
+      this.dust.burst(pts, atSec)
+      this.dustAnimating = this.dust.liveCount > 0
+    }
+
+    if (id === 'snap-pillar') {
+      const cfg = TRICK_SPRINGS['snap-pillar']
+      events.push({
+        atSec: startSec,
+        fired: false,
+        fire: () => {
+          for (const entry of entries) {
+            shakeCells(entry.tile, startSec, cfg.shudder)
+          }
+        },
+      })
+      const landSec = startSec + cfg.shudder + cfg.rise
+      events.push({
+        atSec: landSec,
+        fired: false,
+        fire: () => {
+          const pts: [number, number, number][] = entries.map((e) => [
+            e.tile.centre[0],
+            e.tile.centre[1] - TRICK_TILES.lift,
+            e.tile.centre[2],
+          ])
+          burstDust(pts, landSec)
+          this.startCameraShake(cfg.shake, false, cfg.shake, landSec)
+        },
+      })
+    } else if (id === 'shatter-step') {
+      const cfg = TRICK_SPRINGS['shatter-step']
+      events.push({
+        atSec: startSec,
+        fired: false,
+        fire: () => {
+          const pts: [number, number, number][] = []
+          for (const entry of entries) {
+            shakeCells(entry.tile, startSec, cfg.shake)
+            const floorY = entry.tile.centre[1] - TRICK_TILES.lift
+            const cols = Math.max(1, Math.round(entry.tile.footprint[0]))
+            const rows = Math.max(1, Math.round(entry.tile.footprint[1]))
+            for (let fy = 0; fy < rows; fy++) {
+              for (let fx = 0; fx < cols; fx++) {
+                pts.push([
+                  entry.tile.centre[0] + (fx + 0.5 - cols * 0.5),
+                  floorY,
+                  entry.tile.centre[2] + (fy + 0.5 - rows * 0.5),
+                ])
+              }
+            }
+          }
+          burstDust(pts, startSec)
+          this.startCameraShake(cfg.shake, false, cfg.shake, startSec)
+        },
+      })
+    } else if (id === 'crushing-columns') {
+      const cfg = TRICK_SPRINGS['crushing-columns']
+      const impactSec = startSec + cfg.rise + cfg.slam
+      events.push({
+        atSec: impactSec,
+        fired: false,
+        fire: () => {
+          const pts: [number, number, number][] = []
+          const spots = Math.max(1, Math.round(cfg.rowLength))
+          for (const entry of entries) {
+            shakeCells(entry.tile, impactSec, cfg.shake, 1)
+            const floorY = entry.tile.centre[1] - TRICK_TILES.lift
+            for (let i = 0; i < spots; i++) {
+              const ox = ((i + 0.5) / spots - 0.5) * cfg.rowLength
+              pts.push([entry.tile.centre[0] + ox, floorY, entry.tile.centre[2]])
+            }
+          }
+          burstDust(pts, impactSec)
+          this.startCameraShake(cfg.shake, false, cfg.shake, impactSec)
+        },
+      })
+    }
+
+    return events
+  }
+
+  private updateTrickSprings(): boolean {
+    if (this.trickSpringAnims.size === 0) return false
+    const reduced = prefersReducedMotion()
+    for (const [id, anim] of [...this.trickSpringAnims]) {
+      const t = reduced ? anim.durationSec : Math.max(0, this.clockSeconds - anim.startSec)
+      if (!reduced) {
+        for (const ev of anim.events) {
+          if (!ev.fired && this.clockSeconds >= ev.atSec) {
+            ev.fired = true
+            ev.fire()
+          }
+        }
+      }
+      for (const entry of this.trickResults) {
+        if (entry.id !== id) continue
+        for (const p of entry.parts) {
+          const pose = trickSpringPose(id, p.part, p.partIndex, t, p.rest)
+          p.mesh.position.set(p.basePos[0], p.basePos[1] + pose.dy, p.basePos[2] + pose.dz)
+          if (pose.scale <= 0) {
+            p.mesh.visible = false
+            p.mesh.scale.set(p.baseScale[0], p.baseScale[1], p.baseScale[2])
+          } else {
+            p.mesh.visible = true
+            p.mesh.scale.set(
+              p.baseScale[0] * pose.scale,
+              p.baseScale[1] * pose.scale,
+              p.baseScale[2] * pose.scale,
+            )
+          }
+        }
+      }
+      if (reduced || t >= anim.durationSec) {
+        this.trickSpringAnims.delete(id)
+      }
+    }
+    return this.trickSpringAnims.size > 0
+  }
+
   private hasClockAnimation(): boolean {
     if (this.flickerEase !== null || this.fieldAnimating) return true
     if (
       !prefersReducedMotion() &&
-      (this.propsAnimating || this.tokensAnimating || this.dustAnimating || this.zonesFade !== null || this.cameraShake !== null)
+      (this.propsAnimating ||
+        this.tokensAnimating ||
+        this.dustAnimating ||
+        this.zonesFade !== null ||
+        this.cameraShake !== null ||
+        this.trickSpringAnims.size > 0)
     ) {
       return true
     }
@@ -2165,6 +2449,13 @@ export class Stage {
       this.updateFlicker()
       this.needsRender = true
       if (this.flickerEase !== null && this.clockScale > 0) {
+        animating = true
+      }
+    }
+    const wasTricksAnimating = this.trickSpringAnims.size > 0
+    if (this.updateTrickSprings() || wasTricksAnimating) {
+      this.needsRender = true
+      if (this.trickSpringAnims.size > 0 && this.clockScale > 0) {
         animating = true
       }
     }
