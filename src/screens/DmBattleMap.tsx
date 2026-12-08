@@ -197,6 +197,7 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
           exitState={{ trueExit: room.trueExit, revealed: room.revealed.trueExit, dm: true }}
           falseWall={falseWallSquare(playerView(room))}
           round={room.ring?.round ?? room.round ?? null}
+          shiftStamp={room.shiftStamp ?? null}
           dm
         />
       ) : (

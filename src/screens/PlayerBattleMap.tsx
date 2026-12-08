@@ -95,6 +95,7 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
           exitState={{ trueExit: view.trueExit, revealed: view.trueExit !== null, dm: false }}
           falseWall={falseWallSquare(view)}
           round={view.round ?? null}
+          shiftStamp={view.shiftStamp ?? null}
         />
       ) : (
         <BattleBoard {...boardProps} />

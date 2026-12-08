@@ -13,7 +13,7 @@ import { averageBoonLevel, bossBoonFactor, roomBoonFactor } from './boonLevel'
 import { bossOf, bossPressures, buildBoss, pickBoss, restlessShiftActions, veteranCrownApplies } from './bosses'
 import { applyHp, bossBloodied, emptyHp, hpShown, hpTrackers } from './hp'
 import { addObject, mapPhase, movePiece, placeArena, placeMap, removeObject, shiftEffectOf, swapForm, type BattleMap } from './battleMap'
-import { planShift } from './shiftEffects'
+import { planShift, type Direction } from './shiftEffects'
 import { trickLineAreas } from './trickLines'
 import { advanceRing, hasRing, nextRound, pullBackRing, ringOf, ringSettings, squaresAcross, startRing, type RingState } from './closingRing'
 
@@ -241,7 +241,7 @@ function clearShearAreas(map: BattleMap): BattleMap {
 }
 
 /** Apply the current boss room's map shift effect and reveal the boss's Shift Action. */
-export function shiftMap(state: RunState, map?: BattleMap): RunState {
+export function shiftMap(state: RunState, map?: BattleMap, extra?: { dir?: Direction }): RunState {
   const room = state.dm?.room
   if (!room?.boss) throw new Error('There\'s no boss in this room.')
   if (!room.map) throw new Error('This room has no battle map.')
@@ -257,6 +257,7 @@ export function shiftMap(state: RunState, map?: BattleMap): RunState {
     bossId,
     kind: effect.kind,
     which: 'shift',
+    ...(extra?.dir !== undefined ? { dir: extra.dir } : {}),
   }
   return withRoom(state, { ...room, map: nextMap, shifts, shiftStamp })
 }
@@ -265,7 +266,7 @@ export function shiftMap(state: RunState, map?: BattleMap): RunState {
 export function applyMapEffect(
   state: RunState,
   map: BattleMap,
-  stamp?: { bossId: string; kind: string },
+  stamp?: { bossId: string; kind: string; dir?: Direction },
 ): RunState {
   const room = state.dm?.room
   if (!room?.map) throw new Error('This room has no battle map.')
@@ -278,6 +279,7 @@ export function applyMapEffect(
           bossId: stamp.bossId,
           kind: stamp.kind,
           which: 'bloodied',
+          ...(stamp.dir !== undefined ? { dir: stamp.dir } : {}),
         },
       }
     : { ...room, map }

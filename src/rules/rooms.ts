@@ -15,6 +15,7 @@ import { encounterView, type Encounter } from './encounters'
 import type { HpShown, HpState } from './hp'
 import { playerMap, type BattleMap, type PlayerMap } from './battleMap'
 import type { RingState } from './closingRing'
+import type { Direction } from './shiftEffects'
 import { hasSpringLine } from './trickLines'
 
 export const SHAPES = layouts.shapes
@@ -36,6 +37,7 @@ export interface ShiftStamp {
   bossId: string
   kind: string
   which: 'shift' | 'bloodied'
+  dir?: Direction
 }
 
 /**

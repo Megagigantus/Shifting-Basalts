@@ -3,7 +3,7 @@ import { RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { dims, moveDistanceFeet } from '../rules/battleMap'
 import type { RoomLook } from '../rules/map3dLook'
-import type { SpellTemplate } from '../rules/rooms'
+import type { ShiftStamp, SpellTemplate } from '../rules/rooms'
 import { TEMPLATE_SHAPES } from '../rules/templates'
 import type { BattleBoardProps, BoardPiece } from '../screens/BattleBoard'
 import { cx } from '../ui/tone'
@@ -12,6 +12,7 @@ import { CAMERA_CONFIG } from './scene/cameraRig'
 import { arrowStep, snapTarget } from './scene/picking'
 import { Stage, type CameraMode, type ExitState } from './scene/stage'
 import { TOKEN_KINDS } from './scene/tokens'
+import { shiftParamsFor } from './shiftParams'
 
 export type Map3DProps = BattleBoardProps & {
   look: RoomLook | null
@@ -22,6 +23,8 @@ export type Map3DProps = BattleBoardProps & {
   falseWall?: { x: number; y: number } | null
   /** The fight round (flickering rooms swell dim and dark each round); kept apart from the look. */
   round?: number | null
+  /** Public stamp of the most recent applied boss map effect; kept apart from the look. */
+  shiftStamp?: ShiftStamp | null
   /** DM view enables DM-only overlays (hidden tokens, HP markers). */
   dm?: boolean
 }
@@ -80,6 +83,7 @@ export default function Map3D({
   exitState,
   falseWall,
   round,
+  shiftStamp,
   squares,
   pieces,
   templates = [],
@@ -94,6 +98,7 @@ export default function Map3D({
   const controlsRef = useRef<MapControls | null>(null)
   const appliedLookRef = useRef<RoomLook | null>(null)
   const appliedCameraRef = useRef<CameraMode | null>(null)
+  const handledStampNRef = useRef<number>(0)
   const dragRef = useRef<ActiveDrag | null>(null)
   const templateDragRef = useRef<TemplateDrag | null>(null)
   const tapRef = useRef<PendingTap | null>(null)
@@ -117,6 +122,8 @@ export default function Map3D({
   const stablePieces = useMemo(() => JSON.parse(piecesKey) as BoardPiece[], [piecesKey])
   const templatesKey = JSON.stringify(templates)
   const stableTemplates = useMemo(() => JSON.parse(templatesKey) as SpellTemplate[], [templatesKey])
+  const stampKey = shiftStamp ? JSON.stringify(shiftStamp) : null
+  const stableStamp = useMemo(() => (stampKey ? (JSON.parse(stampKey) as ShiftStamp) : null), [stampKey])
   const hasLook = stableLook !== null
   const canMoveTemplates = Boolean(onTemplateMove)
   const gridSquares = stableLook?.squares ?? squares
@@ -140,6 +147,8 @@ export default function Map3D({
 
   const pieceByKeyRef = useRef(pieceByKey)
   pieceByKeyRef.current = pieceByKey
+  const piecesRef = useRef(stablePieces)
+  piecesRef.current = stablePieces
   const templatesRef = useRef(stableTemplates)
   templatesRef.current = stableTemplates
   const selectedRef = useRef(selected)
@@ -579,6 +588,7 @@ export default function Map3D({
     controlsRef.current = controls
     appliedLookRef.current = null
     appliedCameraRef.current = null
+    handledStampNRef.current = 0
 
     return () => {
       el.removeEventListener('pointermove', onPointerMove)
@@ -597,6 +607,7 @@ export default function Map3D({
       stageRef.current = null
       appliedLookRef.current = null
       appliedCameraRef.current = null
+      handledStampNRef.current = 0
     }
   }, [hasLook])
 
@@ -649,6 +660,9 @@ export default function Map3D({
       stage.setCamera(activeCamera, true)
     }
 
+    const nextStampN = stableStamp?.n ?? 0
+    const hasNewStamp = stableStamp !== null && nextStampN > handledStampNRef.current
+
     if (appliedLookRef.current !== stableLook) {
       const prevLook = appliedLookRef.current
       appliedLookRef.current = stableLook
@@ -657,14 +671,30 @@ export default function Map3D({
         prevLook.seed === stableLook.seed &&
         prevLook.squares === stableLook.squares &&
         prevLook.floor === stableLook.floor
-      stage.setRoom(stableLook, sameRoom ? { animate: true } : undefined)
+
+      if (!sameRoom) {
+        // First look applied for this room (mount or room change): record stamp without playing.
+        handledStampNRef.current = nextStampN
+        stage.setRoom(stableLook)
+      } else if (hasNewStamp) {
+        handledStampNRef.current = nextStampN
+        stage.setRoom(stableLook, {
+          animate: true,
+          shift: shiftParamsFor(stableStamp, piecesRef.current),
+        })
+      } else {
+        stage.setRoom(stableLook, { animate: true })
+      }
+    } else if (hasNewStamp) {
+      handledStampNRef.current = nextStampN
+      stage.playShift(shiftParamsFor(stableStamp, piecesRef.current))
     }
 
     if (!initialCamera && appliedCameraRef.current !== activeCamera) {
       appliedCameraRef.current = activeCamera
       stage.setCamera(activeCamera)
     }
-  }, [stableLook, activeCamera])
+  }, [stableLook, activeCamera, stableStamp])
 
   useEffect(() => {
     stageRef.current?.setExitState(

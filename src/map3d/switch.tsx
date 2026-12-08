@@ -1,6 +1,7 @@
 // 2D/3D battle map switch: the segmented toggle and the lazy-loaded Map3D wrapper.
 import { lazy, Suspense } from 'react'
 import type { RoomLook } from '../rules/map3dLook'
+import type { ShiftStamp } from '../rules/rooms'
 import type { ExitState } from './scene/doorways'
 import type { BattleBoardProps } from '../screens/BattleBoard'
 import { SMALL_BUTTON } from '../ui/styles'
@@ -45,6 +46,7 @@ export type LazyMap3DProps = BattleBoardProps & {
   exitState?: ExitState | null
   falseWall?: { x: number; y: number } | null
   round?: number | null
+  shiftStamp?: ShiftStamp | null
   dm?: boolean
 }
 

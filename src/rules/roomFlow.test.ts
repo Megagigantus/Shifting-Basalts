@@ -992,6 +992,29 @@ describe('shiftStamp and springTrick', () => {
     expect(state.dm?.room?.shiftStamp).toEqual({ n: 1, bossId, kind: 'eclipse', which: 'bloodied' })
   })
 
+  it('shiftMap and applyMapEffect store dir when given and omit the dir key when absent', () => {
+    let state = bossRoom()
+    const bossId = state.dm!.room!.boss!.id
+    const kind = shiftEffectOf(bossId)!.kind
+    const map = state.dm!.room!.map!
+
+    state = shiftMap(state, map)
+    expect('dir' in state.dm!.room!.shiftStamp!).toBe(false)
+    expect('dir' in state.run.roomView!.shiftStamp!).toBe(false)
+
+    state = shiftMap(state, map, { dir: 'E' })
+    expect(state.dm?.room?.shiftStamp).toEqual({ n: 2, bossId, kind, which: 'shift', dir: 'E' })
+    expect(state.run.roomView?.shiftStamp).toEqual({ n: 2, bossId, kind, which: 'shift', dir: 'E' })
+
+    state = applyMapEffect(state, map, { bossId, kind: 'gravity', dir: 'NW' })
+    expect(state.dm?.room?.shiftStamp).toEqual({ n: 3, bossId, kind: 'gravity', which: 'bloodied', dir: 'NW' })
+    expect(state.run.roomView?.shiftStamp).toEqual({ n: 3, bossId, kind: 'gravity', which: 'bloodied', dir: 'NW' })
+
+    state = applyMapEffect(state, map, { bossId, kind: 'eclipse' })
+    expect('dir' in state.dm!.room!.shiftStamp!).toBe(false)
+    expect('dir' in state.run.roomView!.shiftStamp!).toBe(false)
+  })
+
   it('springTrick reveals, increments sprung, replaces shear: areas, and drops hidden tricks from roomView', () => {
     const base = start()
     let state: RunState = {
