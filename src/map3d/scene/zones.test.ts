@@ -158,6 +158,196 @@ describe('zoneLayout', () => {
   it('never uses Math.random', () => {
     expect(zonesText).not.toMatch(/\bMath\.random\b/)
   })
+
+  it('merges five 1x1 chasm areas in a row into one closed 5x1 outline path', () => {
+    const plan = makePlan(makeFlatLook(1, 'medium'))
+    const areas: RoomLook['areas'] = [
+      { kind: 'chasm', x: 2, y: 4, w: 1, h: 1 },
+      { kind: 'chasm', x: 3, y: 4, w: 1, h: 1 },
+      { kind: 'chasm', x: 4, y: 4, w: 1, h: 1 },
+      { kind: 'chasm', x: 5, y: 4, w: 1, h: 1 },
+      { kind: 'chasm', x: 6, y: 4, w: 1, h: 1 },
+    ]
+    const specs = zoneLayout(plan, new Set(), areas)
+
+    expect(specs).toHaveLength(5)
+    expect(specs[0].outlinePaths).toEqual([
+      {
+        points: [
+          [2, 4],
+          [7, 4],
+          [7, 5],
+          [2, 5],
+        ],
+        closed: true,
+      },
+    ])
+    for (let i = 1; i < 5; i++) {
+      expect(specs[i].outlinePaths).toEqual([])
+    }
+  })
+
+  it('merges two crossing chasm areas into a plus-shaped outline with no edges between hole squares', () => {
+    const plan = makePlan(makeFlatLook(1, 'medium'))
+    const areas: RoomLook['areas'] = [
+      { kind: 'chasm', x: 4, y: 2, w: 1, h: 4 },
+      { kind: 'chasm', x: 2, y: 3, w: 4, h: 1 },
+    ]
+    const holes = new Set([
+      '4,2',
+      '4,3',
+      '4,4',
+      '4,5',
+      '2,3',
+      '3,3',
+      '5,3',
+    ])
+    const specs = zoneLayout(plan, holes, areas)
+
+    expect(specs).toHaveLength(2)
+    expect(specs[1].outlinePaths).toEqual([])
+    expect(specs[0].outlinePaths).toHaveLength(1)
+    const path = specs[0].outlinePaths[0]
+    expect(path.closed).toBe(true)
+    expect(path.points).toEqual([
+      [4, 2],
+      [5, 2],
+      [5, 3],
+      [6, 3],
+      [6, 4],
+      [5, 4],
+      [5, 6],
+      [4, 6],
+      [4, 4],
+      [2, 4],
+      [2, 3],
+      [4, 3],
+    ])
+
+    // Verify no unit sub-segment lies between two hole squares.
+    for (let i = 0; i < path.points.length; i++) {
+      const [ax, ay] = path.points[i]
+      const [bx, by] = path.points[(i + 1) % path.points.length]
+      const dx = Math.sign(bx - ax)
+      const dy = Math.sign(by - ay)
+      const steps = Math.max(Math.abs(bx - ax), Math.abs(by - ay))
+      for (let s = 0; s < steps; s++) {
+        const ux = ax + dx * s
+        const uy = ay + dy * s
+        // Unit square to the right of directed edge (dx, dy) and to the left.
+        const rightX = dx === 1 ? ux : dx === -1 ? ux - 1 : dy === 1 ? ux - 1 : ux
+        const rightY = dx === 1 ? uy : dx === -1 ? uy - 1 : dy === 1 ? uy : uy - 1
+        const leftX = dx === 1 ? ux : dx === -1 ? ux - 1 : dy === 1 ? ux : ux - 1
+        const leftY = dx === 1 ? uy - 1 : dx === -1 ? uy : dy === 1 ? uy : uy - 1
+        expect(holes.has(`${rightX},${rightY}`) && holes.has(`${leftX},${leftY}`)).toBe(false)
+      }
+    }
+  })
+
+  it('breaks a zone outline into open paths where it crosses a chasm trench of hole squares', () => {
+    const plan = makePlan(makeFlatLook(1, 'medium'))
+    const areas: RoomLook['areas'] = [
+      { kind: 'mirror', x: 2, y: 3, w: 3, h: 1 },
+    ]
+    const holes = new Set(['3,2', '3,3', '3,4'])
+    const specs = zoneLayout(plan, holes, areas)
+
+    expect(specs).toHaveLength(1)
+    expect(specs[0].outlinePaths).toEqual([
+      {
+        points: [
+          [4, 3],
+          [5, 3],
+          [5, 4],
+          [4, 4],
+        ],
+        closed: false,
+      },
+      {
+        points: [
+          [3, 4],
+          [2, 4],
+          [2, 3],
+          [3, 3],
+        ],
+        closed: false,
+      },
+    ])
+  })
+
+  it('keeps an overlapping non-hole area of a different kind as its own full rectangle', () => {
+    const plan = makePlan(makeFlatLook(1, 'medium'))
+    const areas: RoomLook['areas'] = [
+      { kind: 'chasm', x: 3, y: 3, w: 1, h: 1 },
+      { kind: 'mirror', x: 2, y: 3, w: 3, h: 1 },
+    ]
+    const specs = zoneLayout(plan, new Set(['3,3']), areas)
+
+    expect(specs).toHaveLength(2)
+    expect(specs[0].outlinePaths).toEqual([
+      {
+        points: [
+          [3, 3],
+          [4, 3],
+          [4, 4],
+          [3, 4],
+        ],
+        closed: true,
+      },
+    ])
+    expect(specs[1].outlinePaths).toEqual([
+      {
+        points: [
+          [2, 3],
+          [5, 3],
+          [5, 4],
+          [2, 4],
+        ],
+        closed: true,
+      },
+    ])
+  })
+
+  it('keeps a 32-point closed path for an ellipse and a 4-point closed path for a fractional rectangle', () => {
+    const plan = makePlan(makeFlatLook(1, 'medium'))
+    const specs = zoneLayout(plan, new Set(), [
+      { kind: 'portal', x: 1, y: 1, w: 2, h: 2 },
+      { kind: 'mirror', x: 3.5, y: 2.5, w: 2, h: 2 },
+    ])
+
+    expect(specs).toHaveLength(2)
+    expect(specs[0].outlinePaths).toHaveLength(1)
+    expect(specs[0].outlinePaths[0].closed).toBe(true)
+    expect(specs[0].outlinePaths[0].points).toHaveLength(32)
+    expect(specs[0].outlinePaths[0].points).toEqual(specs[0].outline)
+
+    expect(specs[1].outlinePaths).toEqual([
+      {
+        points: [
+          [3.5, 2.5],
+          [5.5, 2.5],
+          [5.5, 4.5],
+          [3.5, 4.5],
+        ],
+        closed: true,
+      },
+    ])
+  })
+
+  it('produces identical outlinePaths for repeated calls with the same input', () => {
+    const plan = makePlan(makeFlatLook(1, 'medium'))
+    const areas: RoomLook['areas'] = [
+      { kind: 'chasm', x: 2, y: 4, w: 1, h: 1 },
+      { kind: 'chasm', x: 3, y: 4, w: 1, h: 1 },
+      { kind: 'chasm', x: 3, y: 3, w: 1, h: 3 },
+      { kind: 'mirror', x: 1, y: 4, w: 4, h: 1 },
+    ]
+    const holes = new Set(['2,4', '3,4', '3,3', '3,5'])
+    const first = zoneLayout(plan, holes, areas)
+    const second = zoneLayout(plan, holes, areas)
+
+    expect(first.map((s) => s.outlinePaths)).toEqual(second.map((s) => s.outlinePaths))
+  })
 })
 
 describe('Zones', () => {
@@ -223,6 +413,40 @@ describe('Zones', () => {
     expect(zones.group.visible).toBe(false)
 
     expect(() => zones.dispose()).not.toThrow()
+    expect(zones.group.children).toHaveLength(0)
+  })
+
+  it('builds one outline mesh per outlinePath on merged and split zones', () => {
+    const plan = makePlan(makeFlatLook())
+    const areas: RoomLook['areas'] = [
+      { kind: 'chasm', x: 2, y: 1, w: 1, h: 1 },
+      { kind: 'chasm', x: 2, y: 2, w: 1, h: 1 },
+      { kind: 'chasm', x: 2, y: 3, w: 1, h: 1 },
+      { kind: 'mirror', x: 1, y: 2, w: 3, h: 1 },
+    ]
+    const holes = new Set(['2,1', '2,2', '2,3'])
+    const specs = zoneLayout(plan, holes, areas)
+    const zones = new Zones(specs, plan, {})
+
+    const meshes = zones.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    const fillMeshes = meshes.filter((m) => m.renderOrder === ZONES.renderOrder)
+    const outlineMeshes = meshes.filter((m) => m.renderOrder === ZONES.renderOrder + 1)
+
+    // 1 mirror fill mesh + 1 merged chasm outline mesh + 2 open mirror outline meshes.
+    expect(fillMeshes).toHaveLength(1)
+    expect(outlineMeshes).toHaveLength(3)
+    expect(meshes).toHaveLength(4)
+
+    // Open mirror outline segments do not wrap last-to-first: each 3-unit U-bend has 12 sampled
+    // segments -> 13 vertex pairs (26 vertices) and 12 quads (72 indices).
+    for (const openMesh of outlineMeshes.slice(1)) {
+      const pos = openMesh.geometry.getAttribute('position')
+      const idx = openMesh.geometry.getIndex()
+      expect(pos.count).toBe(26)
+      expect(idx?.count).toBe(72)
+    }
+
+    zones.dispose()
     expect(zones.group.children).toHaveLength(0)
   })
 })

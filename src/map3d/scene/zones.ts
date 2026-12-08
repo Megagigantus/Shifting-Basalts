@@ -46,12 +46,18 @@ export interface ZoneSquare {
   y: number
 }
 
+export interface ZoneOutlinePath {
+  points: [number, number][]
+  closed: boolean
+}
+
 export interface ZoneSpec {
   kind: string
   style: ZoneStyle
   box: ZoneBox
   fillSquares: ZoneSquare[]
   outline: [number, number][]
+  outlinePaths: ZoneOutlinePath[]
 }
 
 export interface ZonesOptions {
@@ -102,6 +108,198 @@ function ellipsePoints(box: ZoneBox): [number, number][] {
   return pts
 }
 
+// Unit edge directions in square space (+x right, +y down) with the covered square on the right:
+// 0 = +x (top edge), 1 = +y (right edge), 2 = -x (bottom edge), 3 = -y (left edge).
+type EdgeDir = 0 | 1 | 2 | 3
+
+interface UnitEdge {
+  ax: number
+  ay: number
+  bx: number
+  by: number
+  dir: EdgeDir
+}
+
+function isCollinearForward(
+  a: readonly [number, number],
+  b: readonly [number, number],
+  c: readonly [number, number],
+): boolean {
+  const dx1 = b[0] - a[0]
+  const dy1 = b[1] - a[1]
+  const dx2 = c[0] - b[0]
+  const dy2 = c[1] - b[1]
+  return dx1 * dy2 - dy1 * dx2 === 0 && dx1 * dx2 + dy1 * dy2 > 0
+}
+
+function mergeCollinearPoints(raw: readonly [number, number][], closed: boolean): [number, number][] {
+  if (closed) {
+    const pts = raw.slice(0, -1)
+    if (pts.length < 3) return pts.map((p) => [p[0], p[1]])
+    const out: [number, number][] = []
+    const m = pts.length
+    for (let i = 0; i < m; i++) {
+      const prev = pts[(i - 1 + m) % m]
+      const curr = pts[i]
+      const next = pts[(i + 1) % m]
+      if (!isCollinearForward(prev, curr, next)) {
+        out.push([curr[0], curr[1]])
+      }
+    }
+    return out
+  }
+
+  if (raw.length < 2) return raw.map((p) => [p[0], p[1]])
+  const out: [number, number][] = [[raw[0][0], raw[0][1]]]
+  for (let i = 1; i < raw.length - 1; i++) {
+    if (!isCollinearForward(out[out.length - 1], raw[i], raw[i + 1])) {
+      out.push([raw[i][0], raw[i][1]])
+    }
+  }
+  const last = raw[raw.length - 1]
+  out.push([last[0], last[1]])
+  return out
+}
+
+function collectBoundaryEdges(
+  covered: ReadonlySet<number>,
+  n: number,
+  holes: ReadonlySet<string>,
+): UnitEdge[] {
+  const edges: UnitEdge[] = []
+  for (const sqKey of covered) {
+    const ax = sqKey % n
+    const ay = (sqKey - ax) / n
+    const aHole = holes.has(`${ax},${ay}`)
+
+    const checkNeighbour = (
+      bx: number,
+      by: number,
+      x0: number,
+      y0: number,
+      x1: number,
+      y1: number,
+      dir: EdgeDir,
+    ) => {
+      const inBounds = bx >= 0 && bx < n && by >= 0 && by < n
+      if (inBounds && covered.has(by * n + bx)) return
+      if (inBounds && aHole && holes.has(`${bx},${by}`)) return
+      edges.push({ ax: x0, ay: y0, bx: x1, by: y1, dir })
+    }
+
+    checkNeighbour(ax, ay - 1, ax, ay, ax + 1, ay, 0)
+    checkNeighbour(ax + 1, ay, ax + 1, ay, ax + 1, ay + 1, 1)
+    checkNeighbour(ax, ay + 1, ax + 1, ay + 1, ax, ay + 1, 2)
+    checkNeighbour(ax - 1, ay, ax, ay + 1, ax, ay, 3)
+  }
+  return edges
+}
+
+function chainBoundaryEdges(edges: readonly UnitEdge[], n: number): ZoneOutlinePath[] {
+  if (edges.length === 0) return []
+  const stride = n + 1
+  const outEdges = new Map<number, UnitEdge[]>()
+  const outCount = new Map<number, number>()
+  const inCount = new Map<number, number>()
+
+  for (const edge of edges) {
+    const aKey = edge.ay * stride + edge.ax
+    const bKey = edge.by * stride + edge.bx
+    let list = outEdges.get(aKey)
+    if (!list) {
+      list = []
+      outEdges.set(aKey, list)
+    }
+    list.push(edge)
+    outCount.set(aKey, (outCount.get(aKey) ?? 0) + 1)
+    inCount.set(bKey, (inCount.get(bKey) ?? 0) + 1)
+  }
+
+  for (const list of outEdges.values()) {
+    list.sort((a, b) => a.dir - b.dir)
+  }
+
+  // Vertex keys y * (n + 1) + x sort naturally by lowest y, then lowest x.
+  const startKeys = Array.from(outEdges.keys()).sort((a, b) => a - b)
+
+  const takeNextEdge = (vKey: number, prevDir: EdgeDir | null): UnitEdge | null => {
+    const list = outEdges.get(vKey)
+    if (!list || list.length === 0) return null
+    let idx = 0
+    if (prevDir !== null) {
+      // Prefer straight, then turning right (keeps covered side on the inside of the turn), then left.
+      const order: EdgeDir[] = [
+        prevDir,
+        ((prevDir + 1) % 4) as EdgeDir,
+        ((prevDir + 3) % 4) as EdgeDir,
+        ((prevDir + 2) % 4) as EdgeDir,
+      ]
+      idx = -1
+      for (const d of order) {
+        const found = list.findIndex((e) => e.dir === d)
+        if (found >= 0) {
+          idx = found
+          break
+        }
+      }
+      if (idx < 0) idx = 0
+    }
+    const [edge] = list.splice(idx, 1)
+    const aKey = edge.ay * stride + edge.ax
+    const bKey = edge.by * stride + edge.bx
+    outCount.set(aKey, (outCount.get(aKey) ?? 1) - 1)
+    inCount.set(bKey, (inCount.get(bKey) ?? 1) - 1)
+    return edge
+  }
+
+  const traceFrom = (startKey: number): ZoneOutlinePath => {
+    const sx = startKey % stride
+    const sy = (startKey - sx) / stride
+    const raw: [number, number][] = [[sx, sy]]
+    let currKey = startKey
+    let prevDir: EdgeDir | null = null
+    let closed = false
+
+    while (true) {
+      const edge = takeNextEdge(currKey, prevDir)
+      if (!edge) break
+      raw.push([edge.bx, edge.by])
+      prevDir = edge.dir
+      currKey = edge.by * stride + edge.bx
+      if (currKey === startKey) {
+        closed = true
+        break
+      }
+    }
+
+    return { points: mergeCollinearPoints(raw, closed), closed }
+  }
+
+  const paths: ZoneOutlinePath[] = []
+
+  // Open chains first (vertices with more outgoing than incoming edges).
+  while (true) {
+    const openStart = startKeys.find((k) => (outCount.get(k) ?? 0) > (inCount.get(k) ?? 0))
+    if (openStart === undefined) break
+    const path = traceFrom(openStart)
+    if (path.points.length >= (path.closed ? 3 : 2)) {
+      paths.push(path)
+    }
+  }
+
+  // Remaining edges all have balanced in/out degree and form closed loops.
+  for (const k of startKeys) {
+    while ((outCount.get(k) ?? 0) > 0) {
+      const path = traceFrom(k)
+      if (path.points.length >= (path.closed ? 3 : 2)) {
+        paths.push(path)
+      }
+    }
+  }
+
+  return paths
+}
+
 /**
  * Compute pure layout specs for public unphased map areas, clamping boxes to the map,
  * skipping wall and hole squares, and resolving styles, fill squares, and outlines.
@@ -115,6 +313,8 @@ export function zoneLayout(
   if (n <= 0 || sq.length === 0 || areas.length === 0) return []
 
   const specs: ZoneSpec[] = []
+  const wholeGroups = new Map<string, { firstIdx: number; covered: Set<number> }>()
+
   for (const area of areas) {
     if (area.phase !== undefined) continue
     if (
@@ -179,13 +379,44 @@ export function zoneLayout(
             [x0, y1],
           ]
 
+    const isWholeRect =
+      hasOutline &&
+      style.shape !== 'ellipse' &&
+      Number.isInteger(x0) &&
+      Number.isInteger(y0) &&
+      Number.isInteger(x1) &&
+      Number.isInteger(y1)
+
+    const outlinePaths: ZoneOutlinePath[] =
+      !isWholeRect && outline.length >= 3 ? [{ points: outline, closed: true }] : []
+
+    const specIdx = specs.length
     specs.push({
       kind: area.kind,
       style,
       box,
       fillSquares,
       outline,
+      outlinePaths,
     })
+
+    if (isWholeRect) {
+      let group = wholeGroups.get(area.kind)
+      if (!group) {
+        group = { firstIdx: specIdx, covered: new Set<number>() }
+        wholeGroups.set(area.kind, group)
+      }
+      for (let gy = y0; gy < y1; gy++) {
+        for (let gx = x0; gx < x1; gx++) {
+          group.covered.add(gy * n + gx)
+        }
+      }
+    }
+  }
+
+  for (const group of wholeGroups.values()) {
+    const edges = collectBoundaryEdges(group.covered, n, holes)
+    specs[group.firstIdx].outlinePaths = chainBoundaryEdges(edges, n)
   }
 
   return specs
@@ -363,31 +594,41 @@ function buildFillGeometry(
 
 function drapeClosedOutline(
   outline: readonly [number, number][],
-  box: ZoneBox,
+  closed: boolean,
   plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
 ): [number, number, number][] {
-  if (outline.length < 3) return []
+  if (outline.length < (closed ? 3 : 2)) return []
   const half = plan.n * 0.5
-  const cx = box.x + box.w * 0.5
-  const cy = box.y + box.h * 0.5
   const lift = ZONES.lift * OUTLINE_LIFT_FACTOR
   const out: [number, number, number][] = []
+  const segCount = closed ? outline.length : outline.length - 1
 
-  for (let i = 0; i < outline.length; i++) {
+  for (let i = 0; i < segCount; i++) {
     const a = outline[i]
     const b = outline[(i + 1) % outline.length]
     const dx = b[0] - a[0]
     const dy = b[1] - a[1]
     const dist = Math.hypot(dx, dy)
     const steps = Math.max(1, Math.ceil(dist / OUTLINE_SAMPLE_STEP))
-    for (let s = 0; s < steps; s++) {
+    const endS = !closed && i === segCount - 1 ? steps : steps - 1
+    const tx = dist > 1e-8 ? dx / dist : 0
+    const ty = dist > 1e-8 ? dy / dist : 0
+    // Right-hand normal (-ty, tx) points to the covered side for clockwise/merged outlines.
+    const nx = -ty
+    const ny = tx
+    const endNudgeT = dist > 1e-8 ? Math.min(0.25, INWARD_NUDGE / dist) : 0
+
+    for (let s = 0; s <= endS; s++) {
       const t = s / steps
       const sx = a[0] + dx * t
       const sy = a[1] + dy * t
       // Sit on the higher side of the edge, so a pit or chasm rim keeps its outline at floor level
       // and a raised section keeps it on its top.
-      const inside = surfaceHeightAt(plan, sx + (cx - sx) * INWARD_NUDGE, sy + (cy - sy) * INWARD_NUDGE)
-      const outside = surfaceHeightAt(plan, sx - (cx - sx) * INWARD_NUDGE, sy - (cy - sy) * INWARD_NUDGE)
+      const tProbe = s === 0 ? endNudgeT : s === steps ? 1 - endNudgeT : t
+      const px = a[0] + dx * tProbe
+      const py = a[1] + dy * tProbe
+      const inside = surfaceHeightAt(plan, px + nx * INWARD_NUDGE, py + ny * INWARD_NUDGE)
+      const outside = surfaceHeightAt(plan, px - nx * INWARD_NUDGE, py - ny * INWARD_NUDGE)
       const wy = Math.max(inside, outside) + lift
       out.push([sx - half, wy, sy - half])
     }
@@ -395,8 +636,12 @@ function drapeClosedOutline(
   return out
 }
 
-function buildRibbonGeometry(draped: readonly [number, number, number][], width: number): THREE.BufferGeometry | null {
-  if (draped.length < 3 || width <= 0) return null
+function buildRibbonGeometry(
+  draped: readonly [number, number, number][],
+  width: number,
+  closed: boolean,
+): THREE.BufferGeometry | null {
+  if (draped.length < (closed ? 3 : 2) || width <= 0) return null
   const pts: [number, number, number][] = []
   for (const p of draped) {
     const prev = pts[pts.length - 1]
@@ -404,7 +649,7 @@ function buildRibbonGeometry(draped: readonly [number, number, number][], width:
       pts.push(p)
     }
   }
-  if (pts.length > 1) {
+  if (closed && pts.length > 1) {
     const first = pts[0]
     const last = pts[pts.length - 1]
     if (Math.hypot(last[0] - first[0], last[2] - first[2]) <= 1e-6) {
@@ -412,48 +657,68 @@ function buildRibbonGeometry(draped: readonly [number, number, number][], width:
     }
   }
   const m = pts.length
-  if (m < 3) return null
+  if (m < (closed ? 3 : 2)) return null
 
   const positions = new Float32Array(m * 2 * 3)
   const indices: number[] = []
   const halfW = width * 0.5
 
   for (let i = 0; i < m; i++) {
-    const prev = pts[(i - 1 + m) % m]
     const curr = pts[i]
-    const next = pts[(i + 1) % m]
+    let mx: number
+    let mz: number
+    let off = halfW
 
-    let tx1 = curr[0] - prev[0]
-    let tz1 = curr[2] - prev[2]
-    const l1 = Math.hypot(tx1, tz1) || 1
-    tx1 /= l1
-    tz1 /= l1
-
-    let tx2 = next[0] - curr[0]
-    let tz2 = next[2] - curr[2]
-    const l2 = Math.hypot(tx2, tz2) || 1
-    tx2 /= l2
-    tz2 /= l2
-
-    const nx1 = -tz1
-    const nz1 = tx1
-    const nx2 = -tz2
-    const nz2 = tx2
-
-    let mx = nx1 + nx2
-    let mz = nz1 + nz2
-    const ml = Math.hypot(mx, mz)
-    if (ml < 1e-6) {
-      mx = nx2
-      mz = nz2
+    if (!closed && i === 0) {
+      const next = pts[1]
+      const tx = next[0] - curr[0]
+      const tz = next[2] - curr[2]
+      const l = Math.hypot(tx, tz) || 1
+      mx = -tz / l
+      mz = tx / l
+    } else if (!closed && i === m - 1) {
+      const prev = pts[m - 2]
+      const tx = curr[0] - prev[0]
+      const tz = curr[2] - prev[2]
+      const l = Math.hypot(tx, tz) || 1
+      mx = -tz / l
+      mz = tx / l
     } else {
-      mx /= ml
-      mz /= ml
-    }
+      const prev = pts[(i - 1 + m) % m]
+      const next = pts[(i + 1) % m]
 
-    const dot = mx * nx2 + mz * nz2
-    const miter = Math.min(MAX_MITER_SCALE, 1 / Math.max(MIN_MITER_DOT, dot))
-    const off = halfW * miter
+      let tx1 = curr[0] - prev[0]
+      let tz1 = curr[2] - prev[2]
+      const l1 = Math.hypot(tx1, tz1) || 1
+      tx1 /= l1
+      tz1 /= l1
+
+      let tx2 = next[0] - curr[0]
+      let tz2 = next[2] - curr[2]
+      const l2 = Math.hypot(tx2, tz2) || 1
+      tx2 /= l2
+      tz2 /= l2
+
+      const nx1 = -tz1
+      const nz1 = tx1
+      const nx2 = -tz2
+      const nz2 = tx2
+
+      mx = nx1 + nx2
+      mz = nz1 + nz2
+      const ml = Math.hypot(mx, mz)
+      if (ml < 1e-6) {
+        mx = nx2
+        mz = nz2
+      } else {
+        mx /= ml
+        mz /= ml
+      }
+
+      const dot = mx * nx2 + mz * nz2
+      const miter = Math.min(MAX_MITER_SCALE, 1 / Math.max(MIN_MITER_DOT, dot))
+      off = halfW * miter
+    }
 
     const v0 = i * 6
     positions[v0] = curr[0] - mx * off
@@ -463,12 +728,14 @@ function buildRibbonGeometry(draped: readonly [number, number, number][], width:
     positions[v0 + 4] = curr[1]
     positions[v0 + 5] = curr[2] + mz * off
 
-    const j = (i + 1) % m
-    const a = 2 * i
-    const b = 2 * i + 1
-    const c = 2 * j
-    const d = 2 * j + 1
-    indices.push(a, b, c, b, d, c)
+    if (closed || i < m - 1) {
+      const j = (i + 1) % m
+      const a = 2 * i
+      const b = 2 * i + 1
+      const c = 2 * j
+      const d = 2 * j + 1
+      indices.push(a, b, c, b, d, c)
+    }
   }
 
   const geom = new THREE.BufferGeometry()
@@ -555,10 +822,13 @@ export class Zones {
         }
       }
 
-      if (spec.outline.length >= 3 && spec.style.outline && (spec.style.outlineOpacity ?? 0) > 0) {
-        const draped = drapeClosedOutline(spec.outline, spec.box, plan)
-        const ribbonGeom = buildRibbonGeometry(draped, ZONES.outlineWidth)
-        if (ribbonGeom) {
+      if (spec.outlinePaths.length > 0 && spec.style.outline && (spec.style.outlineOpacity ?? 0) > 0) {
+        for (const path of spec.outlinePaths) {
+          const minPoints = path.closed ? 3 : 2
+          if (path.points.length < minPoints) continue
+          const draped = drapeClosedOutline(path.points, path.closed, plan)
+          const ribbonGeom = buildRibbonGeometry(draped, ZONES.outlineWidth, path.closed)
+          if (!ribbonGeom) continue
           this.geometries.push(ribbonGeom)
           const outlineOpacity = spec.style.outlineOpacity!
           const mat = new THREE.MeshBasicMaterial({
