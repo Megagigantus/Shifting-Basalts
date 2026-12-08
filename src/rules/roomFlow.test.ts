@@ -14,6 +14,7 @@ import {
   hide,
   legendaryLimits,
   nextRoomRound,
+  playBossMove,
   previousRoomRound,
   PUDDLES,
   PUDDLE_SUMMARY,
@@ -1136,5 +1137,45 @@ describe('shiftStamp and springTrick', () => {
     const otherBoss = enterBoss('choir-hollow-column')
     expect(() => raiseSquareAction(otherBoss, 'columnar-slam', 5, 5)).toThrow()
     expect(() => raiseSquareAction(otherBoss, 'raise-pillar', 5, 5)).toThrow()
+  })
+
+  it('playBossMove keeps the map identical, bumps shiftStamp with which: action and no x/y, keeps shifts hidden, and throws for other bosses', () => {
+    const enterBoss = (bossId: string) => {
+      const base = start()
+      return enterRoom(
+        {
+          ...base,
+          run: { ...base.run, floor: 1, room: 5 },
+          dm: { floorPlan: [], room: null, bossId },
+        },
+        seeded(1),
+      )
+    }
+
+    let state = enterBoss('tessellated-warden')
+    const mapBefore = state.dm!.room!.map!
+    state = playBossMove(state, 'magnetic-pull')
+
+    expect(state.dm?.room?.map).toEqual(mapBefore)
+    expect(state.dm?.room?.shiftStamp).toEqual({
+      n: 1,
+      bossId: 'tessellated-warden',
+      kind: 'magnetic-pull',
+      which: 'action',
+    })
+    expect('x' in state.dm!.room!.shiftStamp!).toBe(false)
+    expect('y' in state.dm!.room!.shiftStamp!).toBe(false)
+    expect(state.run.roomView?.shiftStamp).toEqual({
+      n: 1,
+      bossId: 'tessellated-warden',
+      kind: 'magnetic-pull',
+      which: 'action',
+    })
+    expect(state.dm?.room?.shifts).toEqual([{ bossId: 'tessellated-warden', revealed: false }])
+    expect(state.run.roomView?.shifts).toEqual([])
+
+    const otherBoss = enterBoss('choir-hollow-column')
+    expect(() => playBossMove(otherBoss, 'magnetic-pull')).toThrow()
+    expect(() => playBossMove(start(), 'magnetic-pull')).toThrow()
   })
 })

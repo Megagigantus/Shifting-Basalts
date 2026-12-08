@@ -396,12 +396,19 @@ export interface SquareAction {
   note?: string
 }
 
+export interface BossMove {
+  id: string
+  label: string
+  note?: string
+}
+
 export interface ArenaData {
   entrance: { x: number; y: number; w: number; h: number }
   tokens: { name: string; size: number; art: string; hp: string; x: number; y: number; note?: string; forms?: Record<string, string> }[]
   objects: { art: string; name: string; x: number; y: number; w: number; h: number; phase?: number; note?: string }[]
   areas: { kind: string; name: string; x: number; y: number; w: number; h: number; phase?: number; secret?: boolean }[]
   squareActions?: SquareAction[]
+  bossMoves?: BossMove[]
   shiftEffect?: ShiftEffect
   bloodiedEffect?: ShiftEffect
   phase2?: boolean
@@ -413,6 +420,8 @@ export const isFloorObject = (art: string): boolean => Boolean(PALETTE.find((p) 
 export const arenaOf = (bossId: string): ArenaData | undefined => ARENAS[bossId]
 export const squareActionsOf = (bossId: string | undefined | null): SquareAction[] =>
   (bossId ? ARENAS[bossId]?.squareActions : undefined) ?? []
+export const bossMovesOf = (bossId: string | undefined | null): BossMove[] =>
+  (bossId ? ARENAS[bossId]?.bossMoves : undefined) ?? []
 export const shiftEffectOf = (bossId: string | undefined | null): ShiftEffect | undefined =>
   bossId ? ARENAS[bossId]?.shiftEffect : undefined
 export const bloodiedEffectOf = (bossId: string | undefined | null): ShiftEffect | undefined =>

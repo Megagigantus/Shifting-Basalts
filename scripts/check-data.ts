@@ -367,6 +367,7 @@ const arenaData = loadObject<{
       objects: (Box & { art: string; name: string; phase?: number })[]
       areas: (Box & { kind: string; name: string; phase?: number })[]
       squareActions?: { id: string; label: string; art: string; note?: string }[]
+      bossMoves?: { id: string; label: string; note?: string }[]
       shiftEffect?: Record<string, unknown>
       bloodiedEffect?: Record<string, unknown>
       phase2?: boolean
@@ -384,6 +385,7 @@ const inGrid = (b: Box) => b.x >= 0 && b.y >= 0 && b.w >= 1 && b.h >= 1 && b.x +
 const paletteArts = new Set(arenaData.palette.map((p) => p.art))
 const EFFECT_KINDS = ['chasms', 'conveyor', 'eclipse', 'gravity', 'halves', 'highlight', 'march', 'mirror', 'orbit', 'place', 'push', 'rotate', 'sections', 'tilt', 'tracks']
 const squareActionIds = new Set<string>()
+const bossMoveIds = new Set<string>()
 const bossParts = bossData.bosses as unknown as { id: string; parts?: { name: string; count: number }[] }[]
 for (const b of bossParts) if (!arenaData.arenas[b.id]) fail(`arenas.json: no arena for boss "${b.id}"`)
 for (const [id, arena] of Object.entries(arenaData.arenas)) {
@@ -432,6 +434,29 @@ for (const [id, arena] of Object.entries(arenaData.arenas)) {
         }
         if (typeof sa.art !== 'string' || !paletteArts.has(sa.art)) {
           fail(`${where} squareActions "${String(sa.id)}": art "${String(sa.art)}" isn't in palette`)
+        }
+      }
+    }
+  }
+  if (arena.bossMoves !== undefined) {
+    if (!Array.isArray(arena.bossMoves)) {
+      fail(`${where}: bossMoves must be an array`)
+    } else {
+      const seenMoveIds = new Set<string>()
+      for (const bm of arena.bossMoves) {
+        if (!bm || typeof bm !== 'object' || Array.isArray(bm)) {
+          fail(`${where} bossMoves: each entry must be an object`)
+          continue
+        }
+        if (typeof bm.id !== 'string' || !bm.id.trim()) {
+          fail(`${where} bossMoves: entry needs a non-empty id`)
+        } else {
+          if (seenMoveIds.has(bm.id)) fail(`${where} bossMoves: duplicate id "${bm.id}"`)
+          seenMoveIds.add(bm.id)
+          bossMoveIds.add(bm.id)
+        }
+        if (typeof bm.label !== 'string' || !bm.label.trim()) {
+          fail(`${where} bossMoves "${String(bm.id)}": needs a non-empty label`)
         }
       }
     }
@@ -3210,9 +3235,13 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       'lensBulge',
       'lensFlareGlow',
       'lensGlowScale',
+      'bloodiedCrackWidth',
+      'bloodiedFlareSeconds',
+      'bloodiedFlarePeak',
+      'reducedMoveGlowBoost',
     ]
     const nonNegKeys = ['bandPulseStagger', 'lensRestGlow', 'lensCrackGlow', 'lensCrackFlareGlow']
-    const unitKeys = ['bandMetalness', 'bandRoughness', 'lensRadiusScale', 'lensSheenStrength', 'lensGlowOpacity']
+    const unitKeys = ['bandMetalness', 'bandRoughness', 'lensRadiusScale', 'lensSheenStrength', 'lensGlowOpacity', 'bloodiedFlareRiseShare']
     const colorKeys = [
       'bandMetalColor',
       'bandRuneColor',
@@ -3222,7 +3251,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       'lensCrackColor',
       'lensGlowColor',
     ]
-    const extraKeys = ['bandTexture', 'bandGlow', 'lensCrop', 'lensDepthOffset', 'lensCrackTextureSize']
+    const extraKeys = ['bandTexture', 'bandGlow', 'lensCrop', 'lensDepthOffset', 'lensCrackTextureSize', 'moves', 'motions']
     const allRequired = [...intKeys, ...rangeKeys, ...scalarKeys, ...nonNegKeys, ...unitKeys, ...colorKeys, ...extraKeys]
     const allowed = new Set(['_note', ...allRequired])
     for (const reqKey of allRequired) {
@@ -3297,6 +3326,164 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     }
     if (isFiniteNum(warden.toneJitter) && warden.toneJitter >= 1) {
       fail('map-3d.json warden.toneJitter: must be < 1')
+    }
+    if (isFiniteNum(warden.bloodiedFlareRiseShare) && (warden.bloodiedFlareRiseShare <= 0 || warden.bloodiedFlareRiseShare >= 1)) {
+      fail('map-3d.json warden.bloodiedFlareRiseShare: must be > 0 and < 1')
+    }
+
+    const MOTION_SPEC: Record<string, { keys: readonly string[]; shares: readonly string[] }> = {
+      slam: {
+        keys: [
+          'duration',
+          'windupShare',
+          'strikeShare',
+          'holdShare',
+          'windupTorsoLeanDeg',
+          'windupTorsoTwistDeg',
+          'windupArmPitchDeg',
+          'windupFistPitchDeg',
+          'strikeTorsoLeanDeg',
+          'strikeTorsoTwistDeg',
+          'strikeArmPitchDeg',
+          'strikeArmInwardDeg',
+          'strikeFistPitchDeg',
+          'offArmCounterPitchDeg',
+          'headPitchDeg',
+          'bandGlowBoost',
+        ],
+        shares: ['windupShare', 'strikeShare', 'holdShare'],
+      },
+      stamp: {
+        keys: [
+          'duration',
+          'liftShare',
+          'slamShare',
+          'holdShare',
+          'legLiftPitchDeg',
+          'legLiftOutDeg',
+          'torsoLeanBackDeg',
+          'torsoTiltDeg',
+          'impactDrop',
+          'armClenchPitchDeg',
+          'armClenchInwardDeg',
+          'fistClenchDeg',
+          'bandGlowBoost',
+        ],
+        shares: ['liftShare', 'slamShare', 'holdShare'],
+      },
+      pull: {
+        keys: [
+          'duration',
+          'reachShare',
+          'drawShare',
+          'holdShare',
+          'reachTorsoLeanDeg',
+          'reachArmPitchDeg',
+          'reachArmInwardDeg',
+          'reachFistPitchDeg',
+          'drawTorsoLeanDeg',
+          'drawArmPitchDeg',
+          'drawArmInwardDeg',
+          'drawFistPitchDeg',
+          'bandGlowBoost',
+        ],
+        shares: ['reachShare', 'drawShare', 'holdShare'],
+      },
+      brace: {
+        keys: [
+          'duration',
+          'downShare',
+          'holdShare',
+          'legPitchDeg',
+          'legOutDeg',
+          'torsoSink',
+          'torsoLeanDeg',
+          'headPitchDeg',
+          'armSpreadDeg',
+          'armPitchDeg',
+          'fistPitchDeg',
+          'bandGlowBoost',
+        ],
+        shares: ['downShare', 'holdShare'],
+      },
+    }
+
+    const motions = warden.motions as Record<string, unknown> | undefined
+    const validMotionNames = new Set<string>()
+    if (!motions || typeof motions !== 'object' || Array.isArray(motions)) {
+      fail('map-3d.json warden: missing motions object')
+    } else {
+      for (const motionName of Object.keys(MOTION_SPEC)) {
+        if (!(motionName in motions)) fail(`map-3d.json warden.motions: missing "${motionName}"`)
+      }
+      for (const [motionName, rawMotion] of Object.entries(motions)) {
+        if (motionName === '_note') continue
+        const where = `map-3d.json warden.motions "${motionName}"`
+        const spec = MOTION_SPEC[motionName]
+        if (!spec) {
+          fail(`${where}: unknown motion "${motionName}"`)
+          continue
+        }
+        if (!rawMotion || typeof rawMotion !== 'object' || Array.isArray(rawMotion)) {
+          fail(`${where}: must be an object`)
+          continue
+        }
+        validMotionNames.add(motionName)
+        const m = rawMotion as Record<string, unknown>
+        for (const reqKey of spec.keys) {
+          if (!(reqKey in m)) fail(`${where}: missing ${reqKey}`)
+        }
+        for (const [k, v] of Object.entries(m)) {
+          if (k === '_note') continue
+          if (!spec.keys.includes(k)) {
+            fail(`${where}: unknown key "${k}"`)
+            continue
+          }
+          if (!isFiniteNum(v)) {
+            fail(`${where}.${k}: must be a finite number`)
+          }
+        }
+        if (isFiniteNum(m.duration) && m.duration <= 0) {
+          fail(`${where}.duration: must be > 0`)
+        }
+        if (isFiniteNum(m.bandGlowBoost) && m.bandGlowBoost < 0) {
+          fail(`${where}.bandGlowBoost: must be >= 0`)
+        }
+        for (const posNonNeg of ['impactDrop', 'torsoSink']) {
+          if (posNonNeg in m && isFiniteNum(m[posNonNeg]) && (m[posNonNeg] as number) < 0) {
+            fail(`${where}.${posNonNeg}: must be >= 0`)
+          }
+        }
+        let prevShare = 0
+        for (const sk of spec.shares) {
+          const val = m[sk]
+          if (isFiniteNum(val)) {
+            if (val <= prevShare || val >= 1) {
+              fail(`${where}.${sk}: must increase strictly inside (0, 1)`)
+            }
+            prevShare = val
+          }
+        }
+      }
+    }
+
+    const moves = warden.moves as Record<string, unknown> | undefined
+    if (!moves || typeof moves !== 'object' || Array.isArray(moves)) {
+      fail('map-3d.json warden: missing moves object')
+    } else {
+      const moveEntries = Object.entries(moves).filter(([k]) => k !== '_note')
+      if (moveEntries.length === 0) {
+        fail('map-3d.json warden.moves: must map at least one stamp kind')
+      }
+      for (const [stampKind, targetMotion] of moveEntries) {
+        const where = `map-3d.json warden.moves "${stampKind}"`
+        if (!EFFECT_KINDS.includes(stampKind) && !squareActionIds.has(stampKind) && !bossMoveIds.has(stampKind)) {
+          fail(`${where}: unknown stamp kind "${stampKind}"`)
+        }
+        if (typeof targetMotion !== 'string' || !validMotionNames.has(targetMotion)) {
+          fail(`${where}: unknown motion "${String(targetMotion)}"`)
+        }
+      }
     }
   }
 }

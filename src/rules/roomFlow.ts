@@ -12,7 +12,7 @@ import { generateEncounter } from './encounters'
 import { averageBoonLevel, bossBoonFactor, roomBoonFactor } from './boonLevel'
 import { bossOf, bossPressures, buildBoss, pickBoss, restlessShiftActions, veteranCrownApplies } from './bosses'
 import { applyHp, bossBloodied, emptyHp, hpShown, hpTrackers } from './hp'
-import { addObject, mapPhase, movePiece, placeArena, placeMap, raisePillar, removeObject, shiftEffectOf, squareActionsOf, swapForm, type BattleMap } from './battleMap'
+import { addObject, bossMovesOf, mapPhase, movePiece, placeArena, placeMap, raisePillar, removeObject, shiftEffectOf, squareActionsOf, swapForm, type BattleMap } from './battleMap'
 import { planShift, type Direction } from './shiftEffects'
 import { trickLineAreas } from './trickLines'
 import { advanceRing, hasRing, nextRound, pullBackRing, ringOf, ringSettings, squaresAcross, startRing, type RingState } from './closingRing'
@@ -250,6 +250,22 @@ export function raiseSquareAction(state: RunState, actionId: string, x: number, 
     y,
   }
   return withRoom(state, { ...room, map: nextMap, shiftStamp })
+}
+
+/** Play a boss move cue (e.g. Magnetic Pull) without changing the map or revealing its Shift Action. */
+export function playBossMove(state: RunState, moveId: string): RunState {
+  const room = state.dm?.room
+  if (!room?.boss) throw new Error("There's no boss in this room.")
+  const bossId = room.boss.id
+  const move = bossMovesOf(bossId).find((m) => m.id === moveId)
+  if (!move) throw new Error('This boss has no such move.')
+  const shiftStamp: ShiftStamp = {
+    n: (room.shiftStamp?.n ?? 0) + 1,
+    bossId,
+    kind: moveId,
+    which: 'action',
+  }
+  return withRoom(state, { ...room, shiftStamp })
 }
 
 /** Kaelen and Vyr: swap the boss token to the other form. */

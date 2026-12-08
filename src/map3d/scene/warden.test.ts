@@ -399,4 +399,175 @@ describe('buildWarden', () => {
       expect(spy).toHaveBeenCalledTimes(1)
     }
   })
+
+  it('moves expected parts for slam, stamp, pull, and brace mid-motion and returns them to rest after duration', () => {
+    const poseOf = (parts: WardenParts) => ({
+      rootY: parts.root.position.y,
+      torsoY: parts.torso.position.y,
+      torsoRot: [parts.torso.rotation.x, parts.torso.rotation.y, parts.torso.rotation.z],
+      headRot: [parts.head.rotation.x, parts.head.rotation.y, parts.head.rotation.z],
+      armLRot: [parts.armL.rotation.x, parts.armL.rotation.y, parts.armL.rotation.z],
+      armRRot: [parts.armR.rotation.x, parts.armR.rotation.y, parts.armR.rotation.z],
+      fistLRot: [parts.fistL.rotation.x, parts.fistL.rotation.y, parts.fistL.rotation.z],
+      fistRRot: [parts.fistR.rotation.x, parts.fistR.rotation.y, parts.fistR.rotation.z],
+      legLRot: [parts.legL.rotation.x, parts.legL.rotation.y, parts.legL.rotation.z],
+      legRRot: [parts.legR.rotation.x, parts.legR.rotation.y, parts.legR.rotation.z],
+    })
+
+    const cases: {
+      motion: 'slam' | 'stamp' | 'pull' | 'brace'
+      sampleFrac: number
+      checkMid: (body: ReturnType<typeof buildWarden>, idle: ReturnType<typeof buildWarden>) => void
+    }[] = [
+      {
+        motion: 'slam',
+        sampleFrac: 0.58,
+        checkMid: (b, idle) => {
+          expect(Math.abs(b.parts.armR.rotation.x - idle.parts.armR.rotation.x)).toBeGreaterThan(0.2)
+          expect(Math.abs(b.parts.fistR.rotation.x)).toBeGreaterThan(0.1)
+          expect(Math.abs(b.parts.torso.rotation.x)).toBeGreaterThan(0.1)
+          expect(Math.abs(b.parts.torso.rotation.y - idle.parts.torso.rotation.y)).toBeGreaterThan(0.1)
+        },
+      },
+      {
+        motion: 'stamp',
+        sampleFrac: 0.35,
+        checkMid: (b) => {
+          expect(Math.abs(b.parts.legR.rotation.x)).toBeGreaterThan(0.15)
+          expect(Math.abs(b.parts.fistL.rotation.x)).toBeGreaterThan(0.1)
+          expect(Math.abs(b.parts.fistR.rotation.x)).toBeGreaterThan(0.1)
+        },
+      },
+      {
+        motion: 'pull',
+        sampleFrac: 0.78,
+        checkMid: (b, idle) => {
+          expect(Math.abs(b.parts.armL.rotation.x - idle.parts.armL.rotation.x)).toBeGreaterThan(0.15)
+          expect(Math.abs(b.parts.armR.rotation.x - idle.parts.armR.rotation.x)).toBeGreaterThan(0.15)
+          expect(Math.abs(b.parts.torso.rotation.x)).toBeGreaterThan(0.08)
+          const bandMesh = collectMeshes(b.group).find((m) => m.name === 'rune-bands')!
+          const uGlowMid = ((bandMesh.material as THREE.MeshStandardMaterial).userData.uniforms as { uGlowMid: { value: number } }).uGlowMid.value
+          const restMid = (WARDEN.bandGlow[0] + WARDEN.bandGlow[1]) * 0.5
+          expect(uGlowMid).toBeGreaterThan(restMid + 0.5)
+        },
+      },
+      {
+        motion: 'brace',
+        sampleFrac: 0.5,
+        checkMid: (b) => {
+          expect(b.parts.root.position.y).toBeLessThan(-0.02)
+          expect(b.parts.torso.rotation.x).toBeGreaterThan(0.1)
+          expect(Math.abs(b.parts.legL.rotation.x)).toBeGreaterThan(0.15)
+          expect(Math.abs(b.parts.legR.rotation.x)).toBeGreaterThan(0.15)
+          expect(b.parts.armL.rotation.z).toBeGreaterThan(0.15)
+          expect(b.parts.armR.rotation.z).toBeLessThan(-0.15)
+        },
+      },
+    ]
+
+    for (const c of cases) {
+      const body = buildWarden(42)
+      const idle = buildWarden(42)
+      const dur = WARDEN.motions[c.motion].duration
+      const start = 2.0
+      const mid = start + dur * c.sampleFrac
+      const end = start + dur + 0.05
+
+      body.playMove(c.motion, null, start)
+      body.update(mid, false)
+      idle.update(mid, false)
+      c.checkMid(body, idle)
+
+      // Remains within the 2x2 footprint plus overhang during the move.
+      body.group.updateMatrixWorld(true)
+      const box = new THREE.Box3().setFromObject(body.group)
+      expect(box.min.x).toBeGreaterThanOrEqual(-1.25)
+      expect(box.max.x).toBeLessThanOrEqual(1.25)
+      expect(box.min.z).toBeGreaterThanOrEqual(-1.25)
+      expect(box.max.z).toBeLessThanOrEqual(1.25)
+
+      body.update(end, false)
+      idle.update(end, false)
+      const endPose = poseOf(body.parts)
+      const idlePose = poseOf(idle.parts)
+      expect(endPose.rootY).toBeCloseTo(0, 6)
+      expect(endPose.legLRot).toEqual([0, 0, 0])
+      expect(endPose.legRRot).toEqual([0, 0, 0])
+      expect(endPose.fistLRot).toEqual([0, 0, 0])
+      expect(endPose.fistRRot).toEqual([0, 0, 0])
+      expect(endPose.torsoY).toBeCloseTo(idlePose.torsoY, 6)
+      for (let i = 0; i < 3; i++) {
+        expect(endPose.torsoRot[i]).toBeCloseTo(idlePose.torsoRot[i], 6)
+        expect(endPose.armLRot[i]).toBeCloseTo(idlePose.armLRot[i], 6)
+        expect(endPose.armRRot[i]).toBeCloseTo(idlePose.armRRot[i], 6)
+        expect(endPose.headRot[i]).toBeCloseTo(idlePose.headRot[i], 6)
+      }
+
+      body.dispose()
+      idle.dispose()
+    }
+  })
+
+  it('picks the arm on the target side for slam and defaults to the right arm when target is null', () => {
+    const dur = WARDEN.motions.slam.duration
+    const mid = 1.0 + dur * 0.58
+
+    const leftBody = buildWarden(11)
+    leftBody.playMove('slam', new THREE.Vector3(-2, 0, 2), 1.0)
+    leftBody.update(mid, false)
+    expect(Math.abs(leftBody.parts.fistL.rotation.x)).toBeGreaterThan(0.15)
+    expect(leftBody.parts.fistR.rotation.x).toBe(0)
+    leftBody.dispose()
+
+    const rightBody = buildWarden(11)
+    rightBody.playMove('slam', new THREE.Vector3(2, 0, 2), 1.0)
+    rightBody.update(mid, false)
+    expect(Math.abs(rightBody.parts.fistR.rotation.x)).toBeGreaterThan(0.15)
+    expect(rightBody.parts.fistL.rotation.x).toBe(0)
+    rightBody.dispose()
+
+    const defaultBody = buildWarden(11)
+    defaultBody.playMove('slam', null, 1.0)
+    defaultBody.update(mid, false)
+    expect(Math.abs(defaultBody.parts.fistR.rotation.x)).toBeGreaterThan(0.15)
+    expect(defaultBody.parts.fistL.rotation.x).toBe(0)
+    defaultBody.dispose()
+  })
+
+  it('leaves joints untouched under reduced motion and reports update animating only while a move plays', () => {
+    const body = buildWarden(77)
+    const bandMesh = collectMeshes(body.group).find((m) => m.name === 'rune-bands')!
+    const uGlowMid = ((bandMesh.material as THREE.MeshStandardMaterial).userData.uniforms as { uGlowMid: { value: number } }).uGlowMid
+    const restMid = (WARDEN.bandGlow[0] + WARDEN.bandGlow[1]) * 0.5
+
+    const snapshot = () => ({
+      rootPos: body.parts.root.position.toArray(),
+      torsoPos: body.parts.torso.position.toArray(),
+      torsoRot: [body.parts.torso.rotation.x, body.parts.torso.rotation.y, body.parts.torso.rotation.z],
+      armLRot: [body.parts.armL.rotation.x, body.parts.armL.rotation.y, body.parts.armL.rotation.z],
+      armRRot: [body.parts.armR.rotation.x, body.parts.armR.rotation.y, body.parts.armR.rotation.z],
+      fistLRot: [body.parts.fistL.rotation.x, body.parts.fistL.rotation.y, body.parts.fistL.rotation.z],
+      fistRRot: [body.parts.fistR.rotation.x, body.parts.fistR.rotation.y, body.parts.fistR.rotation.z],
+      legLRot: [body.parts.legL.rotation.x, body.parts.legL.rotation.y, body.parts.legL.rotation.z],
+      legRRot: [body.parts.legR.rotation.x, body.parts.legR.rotation.y, body.parts.legR.rotation.z],
+    })
+    const rest = snapshot()
+
+    // Idle sway is ignored when reduced motion is on.
+    expect(body.update(0.5, true)).toBe(false)
+    expect(snapshot()).toEqual(rest)
+
+    // Playing a move animates only the rune band glow for its duration, leaving joints at rest.
+    const dur = WARDEN.motions.slam.duration
+    body.playMove('slam', new THREE.Vector3(2, 0, 2), 1.0)
+    expect(body.update(1.0 + dur * 0.5, true)).toBe(true)
+    expect(snapshot()).toEqual(rest)
+    expect(uGlowMid.value).toBeGreaterThan(restMid + 0.5)
+
+    expect(body.update(1.0 + dur + 0.05, true)).toBe(false)
+    expect(snapshot()).toEqual(rest)
+    expect(uGlowMid.value).toBeCloseTo(restMid, 5)
+
+    body.dispose()
+  })
 })

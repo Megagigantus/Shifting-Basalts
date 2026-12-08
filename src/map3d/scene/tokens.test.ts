@@ -1513,4 +1513,150 @@ describe('Tokens built creature bodies (Warden)', () => {
 
     tokens.dispose()
   })
+
+  it('starts a move on the Warden body for columnar-slam, ignores unmapped kinds and non-Warden bosses', () => {
+    const plan = makeFlatPlan(14)
+    const tokens = new Tokens()
+    tokens.setQualityLevel('high')
+    tokens.setSpecs(
+      tokenSpecs(
+        [
+          makePiece({ key: 'boss:warden', kind: 'boss', x: 6, y: 3, size: 2, art: wardenArt }),
+          makePiece({ key: 'boss:other', kind: 'boss', x: 1, y: 1, size: 2, art: otherBossArt }),
+        ],
+        plan,
+        { dm: false },
+      ),
+      0,
+    )
+
+    const wardenGroup = tokens.group.children.find((g) => g.userData.tokenKey === 'boss:warden')!
+    const wardenRoot = wardenGroup.children.find((c) => c.name === 'warden')!
+    const fistR = wardenRoot.getObjectByName('fistR')!
+    const fistL = wardenRoot.getObjectByName('fistL')!
+
+    // Unmapped kind does nothing.
+    tokens.playCreatureMove({ bossId: 'tessellated-warden', kind: 'no-such-move' }, [0, 0, 2], 1.0)
+    tokens.update(1.0 + map3dData.warden.motions.slam.duration * 0.58)
+    expect(fistR.rotation.x).toBe(0)
+    expect(fistL.rotation.x).toBe(0)
+
+    // Non-Warden boss id does nothing to the Warden body.
+    tokens.playCreatureMove({ bossId: otherBossId, kind: 'columnar-slam' }, [0, 0, 2], 2.0)
+    tokens.update(2.0 + map3dData.warden.motions.slam.duration * 0.58)
+    expect(fistR.rotation.x).toBe(0)
+    expect(fistL.rotation.x).toBe(0)
+
+    // Mapped kind for tessellated-warden starts the slam motion.
+    tokens.playCreatureMove({ bossId: 'tessellated-warden', kind: 'columnar-slam' }, [2, 0, 2], 3.0)
+    tokens.update(3.0 + map3dData.warden.motions.slam.duration * 0.58)
+    expect(Math.abs(fistR.rotation.x)).toBeGreaterThan(0.15)
+
+    // Finishes cleanly after duration.
+    tokens.update(3.0 + map3dData.warden.motions.slam.duration + 0.05)
+    expect(fistR.rotation.x).toBe(0)
+
+    tokens.dispose()
+  })
+
+  it('flares once and widens cracks on Bloodied transition, resets on heal, and skips flare when created already Bloodied or under reduced motion', () => {
+    const plan = makeFlatPlan(14)
+    const wCfg = map3dData.warden
+
+    const inspectLens = (tokens: Tokens) => {
+      const wardenRoot = tokens.group.children[0].children.find((c) => c.name === 'warden')!
+      const lensMesh = wardenRoot.getObjectByName('chest-lens') as THREE.Mesh
+      const crackMesh = wardenRoot.getObjectByName('chest-lens-cracks') as THREE.Mesh
+      const glowSprite = wardenRoot.getObjectByName('chest-lens-glow') as THREE.Sprite
+      const lensMat = lensMesh.material as THREE.MeshStandardMaterial
+      const crackUniforms = (crackMesh.material as THREE.MeshStandardMaterial).userData.uniforms as {
+        uCrackWidth: { value: number }
+      }
+      return { wardenRoot, lensMat, crackUniforms, glowSprite }
+    }
+
+    // 1) Transition from healthy -> bloodied -> down -> healthy.
+    const tokens = new Tokens()
+    tokens.setQualityLevel('high')
+    const healthy = tokenSpecs(
+      [makePiece({ key: 'boss:warden', kind: 'boss', x: 6, y: 3, size: 2, art: wardenArt, state: null })],
+      plan,
+      { dm: false },
+    )
+    tokens.setSpecs(healthy, 0)
+    const before = inspectLens(tokens)
+    expect(before.crackUniforms.uCrackWidth.value).toBeCloseTo(1, 5)
+    expect(before.lensMat.emissiveIntensity).toBeCloseTo(wCfg.lensRestGlow, 5)
+    expect(before.glowSprite.visible).toBe(false)
+
+    const bloodied = tokenSpecs(
+      [makePiece({ key: 'boss:warden', kind: 'boss', x: 6, y: 3, size: 2, art: wardenArt, state: 'bloodied' })],
+      plan,
+      { dm: false },
+    )
+    tokens.setSpecs(bloodied, 5.0)
+    const atBloodied = inspectLens(tokens)
+    // Same Warden body is kept across the state change, cracks widen immediately.
+    expect(atBloodied.wardenRoot).toBe(before.wardenRoot)
+    expect(atBloodied.crackUniforms.uCrackWidth.value).toBeCloseTo(wCfg.bloodiedCrackWidth, 5)
+
+    const peakTime = 5.0 + wCfg.bloodiedFlareSeconds * wCfg.bloodiedFlareRiseShare
+    expect(tokens.update(peakTime)).toBe(true)
+    expect(atBloodied.lensMat.emissiveIntensity).toBeGreaterThanOrEqual(0.9)
+    expect(atBloodied.glowSprite.visible).toBe(true)
+
+    // Fades back to rest after bloodiedFlareSeconds while keeping wide cracks.
+    tokens.update(5.0 + wCfg.bloodiedFlareSeconds + 0.05)
+    expect(atBloodied.lensMat.emissiveIntensity).toBeCloseTo(wCfg.lensRestGlow, 5)
+    expect(atBloodied.glowSprite.visible).toBe(false)
+    expect(atBloodied.crackUniforms.uCrackWidth.value).toBeCloseTo(wCfg.bloodiedCrackWidth, 5)
+
+    // Repeat bloodied spec or transition to down does not flare again, keeps wide cracks.
+    tokens.setSpecs(bloodied, 8.0)
+    tokens.update(8.0 + wCfg.bloodiedFlareSeconds * wCfg.bloodiedFlareRiseShare)
+    expect(atBloodied.lensMat.emissiveIntensity).toBeCloseTo(wCfg.lensRestGlow, 5)
+    expect(atBloodied.glowSprite.visible).toBe(false)
+
+    const down = tokenSpecs(
+      [makePiece({ key: 'boss:warden', kind: 'boss', x: 6, y: 3, size: 2, art: wardenArt, state: 'down' })],
+      plan,
+      { dm: false },
+    )
+    tokens.setSpecs(down, 9.0)
+    expect(atBloodied.crackUniforms.uCrackWidth.value).toBeCloseTo(wCfg.bloodiedCrackWidth, 5)
+    expect(atBloodied.glowSprite.visible).toBe(false)
+
+    // Healing back to not Bloodied resets crack width.
+    tokens.setSpecs(healthy, 10.0)
+    expect(atBloodied.crackUniforms.uCrackWidth.value).toBeCloseTo(1, 5)
+    tokens.dispose()
+
+    // 2) Body created already Bloodied widens cracks without flaring.
+    const already = new Tokens()
+    already.setQualityLevel('high')
+    already.setSpecs(bloodied, 0)
+    const alreadyLens = inspectLens(already)
+    expect(alreadyLens.crackUniforms.uCrackWidth.value).toBeCloseTo(wCfg.bloodiedCrackWidth, 5)
+    already.update(wCfg.bloodiedFlareSeconds * wCfg.bloodiedFlareRiseShare)
+    expect(alreadyLens.lensMat.emissiveIntensity).toBeCloseTo(wCfg.lensRestGlow, 5)
+    expect(alreadyLens.glowSprite.visible).toBe(false)
+    already.dispose()
+
+    // 3) Reduced motion: widens cracks without flare animation.
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) })
+    try {
+      const reducedTokens = new Tokens()
+      reducedTokens.setQualityLevel('high')
+      reducedTokens.setSpecs(healthy, 0)
+      reducedTokens.setSpecs(bloodied, 1.0)
+      const rLens = inspectLens(reducedTokens)
+      expect(rLens.crackUniforms.uCrackWidth.value).toBeCloseTo(wCfg.bloodiedCrackWidth, 5)
+      expect(reducedTokens.update(1.0 + wCfg.bloodiedFlareSeconds * wCfg.bloodiedFlareRiseShare)).toBe(false)
+      expect(rLens.lensMat.emissiveIntensity).toBeCloseTo(wCfg.lensRestGlow, 5)
+      expect(rLens.glowSprite.visible).toBe(false)
+      reducedTokens.dispose()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

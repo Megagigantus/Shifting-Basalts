@@ -11,6 +11,81 @@ import { makeBasaltMaterial } from './doorways'
 
 export type Vec3Tuple = [number, number, number]
 
+export type WardenMoveKind = 'slam' | 'stamp' | 'pull' | 'brace'
+
+export interface WardenSlamMotion {
+  duration: number
+  windupShare: number
+  strikeShare: number
+  holdShare: number
+  windupTorsoLeanDeg: number
+  windupTorsoTwistDeg: number
+  windupArmPitchDeg: number
+  windupFistPitchDeg: number
+  strikeTorsoLeanDeg: number
+  strikeTorsoTwistDeg: number
+  strikeArmPitchDeg: number
+  strikeArmInwardDeg: number
+  strikeFistPitchDeg: number
+  offArmCounterPitchDeg: number
+  headPitchDeg: number
+  bandGlowBoost: number
+}
+
+export interface WardenStampMotion {
+  duration: number
+  liftShare: number
+  slamShare: number
+  holdShare: number
+  legLiftPitchDeg: number
+  legLiftOutDeg: number
+  torsoLeanBackDeg: number
+  torsoTiltDeg: number
+  impactDrop: number
+  armClenchPitchDeg: number
+  armClenchInwardDeg: number
+  fistClenchDeg: number
+  bandGlowBoost: number
+}
+
+export interface WardenPullMotion {
+  duration: number
+  reachShare: number
+  drawShare: number
+  holdShare: number
+  reachTorsoLeanDeg: number
+  reachArmPitchDeg: number
+  reachArmInwardDeg: number
+  reachFistPitchDeg: number
+  drawTorsoLeanDeg: number
+  drawArmPitchDeg: number
+  drawArmInwardDeg: number
+  drawFistPitchDeg: number
+  bandGlowBoost: number
+}
+
+export interface WardenBraceMotion {
+  duration: number
+  downShare: number
+  holdShare: number
+  legPitchDeg: number
+  legOutDeg: number
+  torsoSink: number
+  torsoLeanDeg: number
+  headPitchDeg: number
+  armSpreadDeg: number
+  armPitchDeg: number
+  fistPitchDeg: number
+  bandGlowBoost: number
+}
+
+export interface WardenMotionsConfig {
+  slam: WardenSlamMotion
+  stamp: WardenStampMotion
+  pull: WardenPullMotion
+  brace: WardenBraceMotion
+}
+
 export interface WardenConfig {
   height: number
   shoulderWidth: number
@@ -74,6 +149,13 @@ export interface WardenConfig {
   lensGlowColor: Vec3Tuple
   lensGlowOpacity: number
   lensGlowScale: number
+  bloodiedCrackWidth: number
+  bloodiedFlareSeconds: number
+  bloodiedFlarePeak: number
+  bloodiedFlareRiseShare: number
+  reducedMoveGlowBoost: number
+  moves: Record<string, WardenMoveKind>
+  motions: WardenMotionsConfig
 }
 
 export const WARDEN = map3dData.warden as unknown as WardenConfig
@@ -120,6 +202,11 @@ export interface WardenBody {
     bands: WardenBandAnchor[]
   }
   lens: WardenLensHandle
+  playMove(
+    motion: WardenMoveKind | string,
+    targetWorld: THREE.Vector3 | readonly [number, number, number] | null,
+    nowSec: number,
+  ): void
   update(nowSec: number, reducedMotion: boolean): boolean
   dispose(): void
 }
@@ -1620,24 +1707,229 @@ export function buildWarden(seed: number, cfg: WardenConfig = WARDEN, opts?: War
   const baseTorsoY = torso.position.y
   const swayAmpRad = THREE.MathUtils.degToRad(cfg.swayAmpDeg)
   const omega = (Math.PI * 2) / Math.max(0.1, cfg.swayPeriod)
+  const bandGlowMid = (cfg.bandGlow[0] + cfg.bandGlow[1]) * 0.5
   const bandGlowAmp = (cfg.bandGlow[1] - cfg.bandGlow[0]) * 0.5
   const bandOmega = (Math.PI * 2) / Math.max(0.1, cfg.bandPulsePeriod)
+  const deg = THREE.MathUtils.degToRad
+
+  interface ActiveMove {
+    kind: WardenMoveKind
+    startSec: number
+    duration: number
+    slamSide: -1 | 1
+    aimYaw: number
+  }
+  let activeMove: ActiveMove | null = null
+  const tmpTarget = new THREE.Vector3()
+
+  const smooth01 = (u: number): number => {
+    const c = Math.max(0, Math.min(1, u))
+    return c * c * (3 - 2 * c)
+  }
+
+  const key4 = (u: number, t1: number, t2: number, t3: number, v1: number, v2: number, v3: number): number => {
+    if (u <= t1) return v1 * smooth01(u / Math.max(1e-4, t1))
+    if (u <= t2) return v1 + (v2 - v1) * smooth01((u - t1) / Math.max(1e-4, t2 - t1))
+    if (u <= t3) return v2 + (v3 - v2) * smooth01((u - t2) / Math.max(1e-4, t3 - t2))
+    return v3 * (1 - smooth01((u - t3) / Math.max(1e-4, 1 - t3)))
+  }
+
+  const key3 = (u: number, t1: number, t2: number, v1: number, v2: number): number => {
+    if (u <= t1) return v1 * smooth01(u / Math.max(1e-4, t1))
+    if (u <= t2) return v1 + (v2 - v1) * smooth01((u - t1) / Math.max(1e-4, t2 - t1))
+    return v2 * (1 - smooth01((u - t2) / Math.max(1e-4, 1 - t2)))
+  }
+
+  const playMove = (
+    motion: WardenMoveKind | string,
+    targetWorld: THREE.Vector3 | readonly [number, number, number] | null,
+    nowSec: number,
+  ): void => {
+    if (disposed || !Object.hasOwn(cfg.motions, motion)) return
+    const kind = motion as WardenMoveKind
+    const mCfg = cfg.motions[kind]
+    let slamSide: -1 | 1 = 1
+    let aimYaw = 0
+    if (kind === 'slam' && targetWorld !== null) {
+      if (targetWorld instanceof THREE.Vector3) {
+        tmpTarget.copy(targetWorld)
+      } else {
+        tmpTarget.set(targetWorld[0], targetWorld[1], targetWorld[2])
+      }
+      group.updateMatrixWorld(true)
+      group.worldToLocal(tmpTarget)
+      slamSide = tmpTarget.x < 0 ? -1 : 1
+      aimYaw = Math.max(-0.5, Math.min(0.5, Math.atan2(tmpTarget.x, Math.max(0.5, tmpTarget.z))))
+    }
+    activeMove = {
+      kind,
+      startSec: Number.isFinite(nowSec) ? nowSec : 0,
+      duration: Math.max(0.05, mCfg.duration),
+      slamSide,
+      aimYaw,
+    }
+  }
+
+  const resetJoints = (): void => {
+    root.position.set(0, 0, 0)
+    root.rotation.set(0, 0, 0)
+    torso.position.y = baseTorsoY
+    torso.rotation.set(0, 0, 0)
+    head.rotation.set(0, 0, 0)
+    armL.rotation.set(0, 0, 0)
+    armR.rotation.set(0, 0, 0)
+    fistL.rotation.set(0, 0, 0)
+    fistR.rotation.set(0, 0, 0)
+    legL.rotation.set(0, 0, 0)
+    legR.rotation.set(0, 0, 0)
+  }
 
   const update = (nowSec: number, reducedMotion: boolean): boolean => {
     if (disposed) return false
+
+    if (activeMove && nowSec - activeMove.startSec >= activeMove.duration) {
+      activeMove = null
+    }
+
     if (reducedMotion) {
+      resetJoints()
       bandUniforms.uGlowAmp.value = 0
+      if (activeMove) {
+        const u = Math.max(0, Math.min(1, (nowSec - activeMove.startSec) / activeMove.duration))
+        const boost = Math.max(cfg.motions[activeMove.kind].bandGlowBoost, cfg.reducedMoveGlowBoost)
+        bandUniforms.uGlowMid.value = bandGlowMid + boost * Math.pow(Math.sin(Math.PI * u), 0.65)
+        return true
+      }
+      bandUniforms.uGlowMid.value = bandGlowMid
       return false
     }
+
     const phase = nowSec * omega
-    torso.rotation.z = Math.sin(phase) * swayAmpRad
-    torso.rotation.y = Math.sin(phase * 0.5) * swayAmpRad * 0.55
-    torso.position.y = baseTorsoY + Math.sin(phase * 2) * cfg.bobAmp
-    armL.rotation.z = Math.sin(phase + 0.4) * swayAmpRad * 1.1
-    armR.rotation.z = -Math.sin(phase + 0.9) * swayAmpRad * 1.1
-    armL.rotation.x = Math.sin(phase * 0.7) * swayAmpRad * 0.45
-    armR.rotation.x = Math.sin(phase * 0.7 + 0.5) * swayAmpRad * 0.45
-    head.rotation.y = -Math.sin(phase * 0.5) * swayAmpRad * 0.4
+    let rootY = 0
+    let torsoX = 0
+    let torsoY = Math.sin(phase * 0.5) * swayAmpRad * 0.55
+    let torsoZ = Math.sin(phase) * swayAmpRad
+    let torsoPosY = baseTorsoY + Math.sin(phase * 2) * cfg.bobAmp
+    let headX = 0
+    const headY = -Math.sin(phase * 0.5) * swayAmpRad * 0.4
+    let armLX = Math.sin(phase * 0.7) * swayAmpRad * 0.45
+    let armLZ = Math.sin(phase + 0.4) * swayAmpRad * 1.1
+    let armRX = Math.sin(phase * 0.7 + 0.5) * swayAmpRad * 0.45
+    let armRZ = -Math.sin(phase + 0.9) * swayAmpRad * 1.1
+    let fistLX = 0
+    let fistRX = 0
+    let legLX = 0
+    let legLZ = 0
+    let legRX = 0
+    let legRZ = 0
+    let glowBoost = 0
+
+    if (activeMove) {
+      const u = Math.max(0, Math.min(1, (nowSec - activeMove.startSec) / activeMove.duration))
+      const kind = activeMove.kind
+      if (kind === 'slam') {
+        const m = cfg.motions.slam
+        const side = activeMove.slamSide
+        const t1 = m.windupShare
+        const t2 = m.strikeShare
+        const t3 = m.holdShare
+        torsoX += key4(u, t1, t2, t3, deg(m.windupTorsoLeanDeg), deg(m.strikeTorsoLeanDeg), deg(m.strikeTorsoLeanDeg))
+        const strikeTwist = -side * deg(m.strikeTorsoTwistDeg) + activeMove.aimYaw * 0.35
+        torsoY += key4(u, t1, t2, t3, side * deg(m.windupTorsoTwistDeg), strikeTwist, strikeTwist)
+        headX += key4(u, t1, t2, t3, -deg(m.headPitchDeg) * 0.4, deg(m.headPitchDeg), deg(m.headPitchDeg))
+
+        const activePitch = key4(u, t1, t2, t3, deg(m.windupArmPitchDeg), deg(m.strikeArmPitchDeg), deg(m.strikeArmPitchDeg))
+        const activeZ = key4(u, t1, t2, t3, -side * deg(m.strikeArmInwardDeg) * 0.4, side * deg(m.strikeArmInwardDeg), side * deg(m.strikeArmInwardDeg))
+        const activeFist = key4(u, t1, t2, t3, deg(m.windupFistPitchDeg), deg(m.strikeFistPitchDeg), deg(m.strikeFistPitchDeg))
+        const offPitch = key4(u, t1, t2, t3, -deg(m.offArmCounterPitchDeg) * 0.5, deg(m.offArmCounterPitchDeg), deg(m.offArmCounterPitchDeg))
+
+        if (side < 0) {
+          armLX += activePitch
+          armLZ += activeZ
+          fistLX += activeFist
+          armRX += offPitch
+        } else {
+          armRX += activePitch
+          armRZ += activeZ
+          fistRX += activeFist
+          armLX += offPitch
+        }
+        glowBoost = m.bandGlowBoost * Math.pow(Math.sin(Math.PI * u), 0.65)
+      } else if (kind === 'stamp') {
+        const m = cfg.motions.stamp
+        const t1 = m.liftShare
+        const t2 = m.slamShare
+        const t3 = m.holdShare
+        legRX += key4(u, t1, t2, t3, deg(m.legLiftPitchDeg), 0, 0)
+        legRZ += key4(u, t1, t2, t3, deg(m.legLiftOutDeg), 0, 0)
+        torsoX += key4(u, t1, t2, t3, deg(m.torsoLeanBackDeg), -deg(m.torsoLeanBackDeg) * 0.4, -deg(m.torsoLeanBackDeg) * 0.4)
+        torsoZ += key4(u, t1, t2, t3, -deg(m.torsoTiltDeg), 0, 0)
+        const drop = key4(u, t1, t2, t3, 0.02, -m.impactDrop, -m.impactDrop)
+        torsoPosY += drop
+        rootY += drop * 0.4
+
+        const armClench = key4(u, t1, t2, t3, deg(m.armClenchPitchDeg), deg(m.armClenchPitchDeg) * 1.15, deg(m.armClenchPitchDeg) * 1.15)
+        const armIn = key4(u, t1, t2, t3, deg(m.armClenchInwardDeg), deg(m.armClenchInwardDeg), deg(m.armClenchInwardDeg))
+        const fistClench = key4(u, t1, t2, t3, deg(m.fistClenchDeg), deg(m.fistClenchDeg) * 1.2, deg(m.fistClenchDeg) * 1.2)
+        armLX += armClench
+        armRX += armClench
+        armLZ -= armIn
+        armRZ += armIn
+        fistLX += fistClench
+        fistRX += fistClench
+        glowBoost = m.bandGlowBoost * Math.pow(Math.sin(Math.PI * u), 0.65)
+      } else if (kind === 'pull') {
+        const m = cfg.motions.pull
+        const t1 = m.reachShare
+        const t2 = m.drawShare
+        const t3 = m.holdShare
+        torsoX += key4(u, t1, t2, t3, deg(m.reachTorsoLeanDeg), deg(m.drawTorsoLeanDeg), deg(m.drawTorsoLeanDeg))
+        const armPitch = key4(u, t1, t2, t3, deg(m.reachArmPitchDeg), deg(m.drawArmPitchDeg), deg(m.drawArmPitchDeg))
+        const armIn = key4(u, t1, t2, t3, deg(m.reachArmInwardDeg), deg(m.drawArmInwardDeg), deg(m.drawArmInwardDeg))
+        const fistPitch = key4(u, t1, t2, t3, deg(m.reachFistPitchDeg), deg(m.drawFistPitchDeg), deg(m.drawFistPitchDeg))
+        armLX += armPitch
+        armRX += armPitch
+        armLZ -= armIn
+        armRZ += armIn
+        fistLX += fistPitch
+        fistRX += fistPitch
+        glowBoost = m.bandGlowBoost * Math.pow(Math.sin(Math.PI * u), 0.65)
+      } else if (kind === 'brace') {
+        const m = cfg.motions.brace
+        const k = key3(u, m.downShare, m.holdShare, 1, 1)
+        const legX = deg(m.legPitchDeg) * k
+        const legZ = deg(m.legOutDeg) * k
+        legLX += legX
+        legRX += legX
+        legLZ -= legZ
+        legRZ += legZ
+        // Drop hips to match the angled leg projection so feet stay on y = 0.
+        const legAngle = Math.hypot(legX, legZ)
+        rootY -= hipY * (1 - Math.cos(legAngle))
+        torsoPosY -= m.torsoSink * k
+        torsoX += deg(m.torsoLeanDeg) * k
+        headX += deg(m.headPitchDeg) * k
+        armLX += deg(m.armPitchDeg) * k
+        armRX += deg(m.armPitchDeg) * k
+        armLZ += deg(m.armSpreadDeg) * k
+        armRZ -= deg(m.armSpreadDeg) * k
+        fistLX += deg(m.fistPitchDeg) * k
+        fistRX += deg(m.fistPitchDeg) * k
+        glowBoost = m.bandGlowBoost * Math.pow(Math.sin(Math.PI * u), 0.65)
+      }
+    }
+
+    root.position.y = rootY
+    torso.rotation.set(torsoX, torsoY, torsoZ)
+    torso.position.y = torsoPosY
+    head.rotation.set(headX, headY, 0)
+    armL.rotation.set(armLX, 0, armLZ)
+    armR.rotation.set(armRX, 0, armRZ)
+    fistL.rotation.set(fistLX, 0, 0)
+    fistR.rotation.set(fistRX, 0, 0)
+    legL.rotation.set(legLX, 0, legLZ)
+    legR.rotation.set(legRX, 0, legRZ)
+    bandUniforms.uGlowMid.value = bandGlowMid + glowBoost
     bandUniforms.uGlowAmp.value = bandGlowAmp
     bandUniforms.uPulsePhase.value = nowSec * bandOmega
     return true
@@ -1656,5 +1948,5 @@ export function buildWarden(seed: number, cfg: WardenConfig = WARDEN, opts?: War
     disposePortrait()
   }
 
-  return { group, parts, anchors, lens, update, dispose }
+  return { group, parts, anchors, lens, playMove, update, dispose }
 }

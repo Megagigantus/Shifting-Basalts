@@ -4,7 +4,7 @@ import type { RunState } from '../model/run'
 import { mapPhase, type MapPiece } from '../rules/battleMap'
 import { bossBloodied, hpTrackers } from '../rules/hp'
 import { roomLook } from '../rules/map3dLook'
-import { changeHp, enterRoom, layOutMap, raiseSquareAction, reveal, startFloor } from '../rules/roomFlow'
+import { changeHp, enterRoom, layOutMap, playBossMove, raiseSquareAction, reveal, startFloor } from '../rules/roomFlow'
 import { newRunState } from '../rules/runFlow'
 import { roomKeyOf } from '../runStore'
 import type { BoardPiece } from '../screens/BattleBoard'
@@ -295,6 +295,48 @@ describe('3D map player & Table leak protection', () => {
       expect(typeof (p as { hp?: unknown }).hp === 'number').toBe(false)
     }
     const serialized = JSON.stringify({ look, shiftStamp: view.shiftStamp, playerPiecesList, playerSpecs, playerTricks, tablePiecesList, tableSpecs })
+    expect(serialized).not.toMatch(/"hp"|"damage"|"marks"|"actionsUsed"|"resistancesUsed"|"secret"|hpPct/)
+    expect(serialized).not.toContain('"hidden":true')
+  })
+
+  it('carries nothing hidden in player room view or scene inputs for Magnetic Pull stamp', () => {
+    let state = startFloor(newRunState('r', 'X', [char('a'), char('b')], []), seeded(41))
+    state = enterRoom(
+      {
+        ...state,
+        run: { ...state.run, floor: 1, room: 5 },
+        dm: { floorPlan: [], room: null, bossId: 'tessellated-warden' },
+      },
+      seeded(42),
+    )
+    const lookBefore = roomLook(state.run.roomView!, state.run.id)!
+    state = playBossMove(state, 'magnetic-pull')
+
+    const view = state.run.roomView!
+    const look = roomLook(view, state.run.id)!
+    expect(look).toEqual(lookBefore)
+    expect(view.shifts).toEqual([])
+    expect(state.dm!.room!.shifts).toEqual([{ bossId: 'tessellated-warden', revealed: false }])
+    expect(view.shiftStamp).toEqual({
+      n: 1,
+      bossId: 'tessellated-warden',
+      kind: 'magnetic-pull',
+      which: 'action',
+    })
+    expect('x' in view.shiftStamp!).toBe(false)
+    expect('y' in view.shiftStamp!).toBe(false)
+
+    const plan = makeFlatPlan(look.squares)
+    const playerPiecesList = playerBoardPieces({ state, myIds: ['a'], readOnly: false, tokens: {}, looks: {} })
+    const playerSpecs = tokenSpecs(playerPiecesList, plan, { dm: false })
+    const tablePiecesList = playerBoardPieces({ state, myIds: [], readOnly: true, tokens: {}, looks: {} })
+    const tableSpecs = tokenSpecs(tablePiecesList, plan, { dm: false })
+
+    // The room view's boss pieces name their HP tracker (hp: "boss"), never a number.
+    for (const p of view.map?.pieces ?? []) {
+      expect(typeof (p as { hp?: unknown }).hp === 'number').toBe(false)
+    }
+    const serialized = JSON.stringify({ look, shiftStamp: view.shiftStamp, playerPiecesList, playerSpecs, tablePiecesList, tableSpecs })
     expect(serialized).not.toMatch(/"hp"|"damage"|"marks"|"actionsUsed"|"resistancesUsed"|"secret"|hpPct/)
     expect(serialized).not.toContain('"hidden":true')
   })

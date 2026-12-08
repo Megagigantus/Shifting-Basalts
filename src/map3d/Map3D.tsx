@@ -700,6 +700,7 @@ export default function Map3D({
           animate: true,
           shift: shiftParamsFor(stableStamp, piecesRef.current),
         })
+        stage.playCreatureMove(stableStamp)
       } else {
         const shearCount = sprungRef.current.find((s) => s.id === 'gate-shear')?.count ?? 0
         const handledShear = handledSprungRef.current.get('gate-shear') ?? 0
@@ -716,7 +717,10 @@ export default function Map3D({
       }
     } else if (hasNewStamp) {
       handledStampNRef.current = nextStampN
-      stage.playShift(shiftParamsFor(stableStamp, piecesRef.current))
+      if (stableStamp.which !== 'action') {
+        stage.playShift(shiftParamsFor(stableStamp, piecesRef.current))
+      }
+      stage.playCreatureMove(stableStamp)
     }
 
     if (!initialCamera && appliedCameraRef.current !== activeCamera) {

@@ -9,8 +9,8 @@ import { playerView, type Room } from '../rules/rooms'
 import { falseWallSquare, roomLook } from '../rules/map3dLook'
 import { bossBloodied, hpTrackers } from '../rules/hp'
 import { ringOf } from '../rules/closingRing'
-import { arenaOf, currentForm, inPhase, mapPhase, PALETTE, squareActionsOf, type MapPiece, type SquareAction } from '../rules/battleMap'
-import { dropMapObject, layOutMap, moveMapPiece, raiseSquareAction, removeMapObject, swapBossForm } from '../rules/roomFlow'
+import { arenaOf, bossMovesOf, currentForm, inPhase, mapPhase, PALETTE, squareActionsOf, type MapPiece, type SquareAction } from '../rules/battleMap'
+import { dropMapObject, layOutMap, moveMapPiece, playBossMove, raiseSquareAction, removeMapObject, swapBossForm } from '../rules/roomFlow'
 import { addTemplate, clearTemplates, moveTemplate, removeTemplate, rotateTemplate } from '../rules/templates'
 import { moveToken, roomKeyOf, useTokens } from '../runStore'
 import { artUrl } from '../art'
@@ -74,6 +74,7 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
   const roomKey = roomKeyOf(room)
   const arena = map.arena ? arenaOf(map.arena) : undefined
   const squareActions = squareActionsOf(room.boss?.id ?? map.arena)
+  const bossMoves = bossMovesOf(room.boss?.id ?? map.arena)
   const form = currentForm(map)
   const ring = ringOf(room, state.run.pressures)
   const mapArt = map.arena ? (phase === 2 ? artUrl('arenas', `${map.arena}-phase-2`) : null) ?? artUrl('arenas', map.arena) : artUrl('maps', room.shape)
@@ -191,6 +192,18 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
               onClick={() => setPickingAction(action)}
             >
               {action.label}
+            </button>
+          ))}
+          {bossMoves.map((move) => (
+            <button
+              key={move.id}
+              type="button"
+              className={SMALL_BUTTON}
+              disabled={busy}
+              title={move.note}
+              onClick={() => act((s) => playBossMove(s, move.id))}
+            >
+              {move.label}
             </button>
           ))}
           <ConfirmButton

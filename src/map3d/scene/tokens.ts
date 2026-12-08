@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { artUrl, type ArtKind } from '../../art'
 import map3dData from '../../data/map-3d.json'
 import { dims } from '../../rules/battleMap'
+import type { ShiftStamp } from '../../rules/rooms'
 import type { BoardPiece } from '../../screens/BattleBoard'
 import type { Plan } from '../plan/layout'
 import { seeded } from '../plan/seeded'
@@ -165,6 +166,7 @@ const STANDEES_LEAN = map3dData.standees as unknown as {
 interface BuiltCreatureConfig {
   builder: 'warden'
   minQuality: QualityLevel
+  bossId: string | null
 }
 
 const QUALITY_RANK: Record<QualityLevel, number> = { low: 0, medium: 1, high: 2 }
@@ -181,7 +183,12 @@ const BUILT_CREATURES_BY_URL = (() => {
     const file = artKey.slice(sep + 1)
     const url = artUrl(folder, file)
     if (!url) continue
-    map.set(url, val as BuiltCreatureConfig)
+    const cfg = val as { builder: 'warden'; minQuality: QualityLevel }
+    map.set(url, {
+      builder: cfg.builder,
+      minQuality: cfg.minQuality,
+      bossId: folder === 'bosses' ? file : null,
+    })
   }
   return map
 })()
@@ -714,7 +721,11 @@ function sameOutlinePath(a: readonly [number, number][] | null, b: readonly [num
   return true
 }
 
-function sameNonHpVisuals(a: TokenSpec, b: TokenSpec): boolean {
+function isBloodiedOrDown(state: TokenSpec['state']): boolean {
+  return state === 'bloodied' || state === 'down'
+}
+
+function sameNonStateVisuals(a: TokenSpec, b: TokenSpec): boolean {
   return (
     a.kind === b.kind &&
     a.baseRadius === b.baseRadius &&
@@ -727,9 +738,12 @@ function sameNonHpVisuals(a: TokenSpec, b: TokenSpec): boolean {
     a.honor.gold === b.honor.gold &&
     a.honor.green === b.honor.green &&
     a.honor.blue === b.honor.blue &&
-    a.state === b.state &&
     a.hidden === b.hidden
   )
+}
+
+function sameNonHpVisuals(a: TokenSpec, b: TokenSpec): boolean {
+  return sameNonStateVisuals(a, b) && a.state === b.state
 }
 
 interface HopState {
@@ -769,8 +783,16 @@ interface CardShaderUniforms {
 
 interface BadgeInfo {
   mesh: THREE.Mesh
+  mat: THREE.MeshBasicMaterial
   cardSize: number
   baseSize: number
+}
+
+interface LensFlareAnim {
+  startSec: number
+  durationSec: number
+  riseShare: number
+  peak: number
 }
 
 interface ShimmerAnim {
@@ -798,6 +820,8 @@ interface TokenEntry {
   group: THREE.Group
   card: THREE.Mesh | null
   body: WardenBody | null
+  builtBossId: string | null
+  lensFlare: LensFlareAnim | null
   bodyScale: number
   bodyYaw: number
   bodyTargetYaw: number
@@ -950,7 +974,15 @@ export class Tokens {
         prevSpec.centre[2] !== spec.centre[2]
 
       if (!sameNonHpVisuals(prevSpec, spec)) {
-        this.rebuildEntryVisuals(existing, spec)
+        const keepBuiltBody =
+          existing.body !== null &&
+          builtCreatureFor(spec.art, this.qualityLevel) !== null &&
+          sameNonStateVisuals(prevSpec, spec)
+        if (keepBuiltBody) {
+          this.updateBuiltBodyState(existing, prevSpec, spec, nowSec)
+        } else {
+          this.rebuildEntryVisuals(existing, spec)
+        }
       } else if (prevSpec.hpPct !== spec.hpPct) {
         this.rebuildHpRing(existing, spec)
       }
@@ -993,6 +1025,21 @@ export class Tokens {
     }
 
     this.reconcileLights(specs)
+  }
+
+  /** Trigger a mapped body motion on each built body matching `stamp.bossId`. */
+  playCreatureMove(
+    stamp: Pick<ShiftStamp, 'bossId' | 'kind'>,
+    targetWorld: THREE.Vector3 | readonly [number, number, number] | null,
+    nowSec: number,
+  ): void {
+    if (this.disposed) return
+    const motion = Object.hasOwn(WARDEN.moves, stamp.kind) ? WARDEN.moves[stamp.kind] : undefined
+    if (!motion) return
+    for (const entry of this.entries.values()) {
+      if (!entry.body || entry.builtBossId !== stamp.bossId) continue
+      entry.body.playMove(motion, targetWorld, nowSec)
+    }
   }
 
   /** Advance active move hops, built-body idle motion, and family animations at virtual time `nowSec`. Returns true while animating. */
@@ -1050,8 +1097,33 @@ export class Tokens {
             }
           }
         }
-        entry.body.update(nowSec, reduced)
-        if (!reduced) animating = true
+        if (entry.lensFlare) {
+          if (reduced || entry.lensFlare.durationSec <= 0) {
+            entry.body.lens.flare(0)
+            entry.lensFlare = null
+          } else {
+            const raw = (nowSec - entry.lensFlare.startSec) / entry.lensFlare.durationSec
+            if (raw >= 1) {
+              entry.body.lens.flare(0)
+              entry.lensFlare = null
+            } else {
+              const k = Math.max(0, raw)
+              const { riseShare, peak } = entry.lensFlare
+              const factor =
+                k < riseShare
+                  ? (() => {
+                      const u = k / Math.max(1e-4, riseShare)
+                      return u * u * (3 - 2 * u)
+                    })()
+                  : Math.pow(1 - (k - riseShare) / Math.max(1e-4, 1 - riseShare), 1.8)
+              entry.body.lens.flare(peak * factor)
+              animating = true
+            }
+          }
+        }
+        if (entry.body.update(nowSec, reduced)) {
+          animating = true
+        }
       }
 
       const hiddenMult = entry.spec.hidden ? TOKENS.ghostOpacity : 1
@@ -1231,6 +1303,8 @@ export class Tokens {
       group,
       card: null,
       body: null,
+      builtBossId: null,
+      lensFlare: null,
       bodyScale: 1,
       bodyYaw: 0,
       bodyTargetYaw: 0,
@@ -1251,6 +1325,46 @@ export class Tokens {
     }
     this.buildEntryContents(entry, spec)
     return entry
+  }
+
+  private updateBuiltBodyState(entry: TokenEntry, prevSpec: TokenSpec, spec: TokenSpec, nowSec: number): void {
+    const body = entry.body
+    if (!body) return
+
+    if (prevSpec.state !== spec.state) {
+      if (entry.badge) {
+        entry.group.remove(entry.badge.mesh)
+        entry.badge.mat.dispose()
+        const idx = entry.materials.indexOf(entry.badge.mat)
+        if (idx >= 0) entry.materials.splice(idx, 1)
+        entry.badge = null
+      }
+      if (spec.state === 'bloodied' || spec.state === 'down') {
+        const scaleFactor = spec.baseRadius / TOKENS.baseRadius
+        const cardSize = TOKENS.cardHeight * scaleFactor
+        const marker = this.buildStateMarker(entry, spec, cardSize, scaleFactor)
+        entry.group.add(marker)
+      }
+
+      body.lens.setCrackWidth(isBloodiedOrDown(spec.state) ? WARDEN.bloodiedCrackWidth : 1)
+      if (prevSpec.state === null && spec.state === 'bloodied') {
+        if (!prefersReducedMotion()) {
+          entry.lensFlare = {
+            startSec: nowSec,
+            durationSec: WARDEN.bloodiedFlareSeconds,
+            riseShare: WARDEN.bloodiedFlareRiseShare,
+            peak: WARDEN.bloodiedFlarePeak,
+          }
+        }
+      } else if (spec.state === null) {
+        entry.lensFlare = null
+        body.lens.flare(0)
+      }
+    }
+
+    if (prevSpec.hpPct !== spec.hpPct || (prevSpec.state === 'down') !== (spec.state === 'down')) {
+      this.rebuildHpRing(entry, spec)
+    }
   }
 
   private rebuildEntryVisuals(entry: TokenEntry, spec: TokenSpec): void {
@@ -1348,10 +1462,15 @@ export class Tokens {
 
       entry.card = null
       entry.body = body
+      entry.builtBossId = builtCfg.bossId
+      entry.lensFlare = null
       entry.bodyScale = bodyScale
+      body.lens.setCrackWidth(isBloodiedOrDown(spec.state) ? WARDEN.bloodiedCrackWidth : 1)
       entry.group.add(body.group)
     } else {
       entry.body = null
+      entry.builtBossId = null
+      entry.lensFlare = null
       if (TOKENS.cardLift > 0) {
         const stemRadius = STEM_RADIUS * Math.max(0.75, Math.min(2.0, scaleFactor))
         const stem = new THREE.Mesh(this.getStemGeom(), this.getStemMat(spec.hidden))
@@ -1795,6 +1914,7 @@ export class Tokens {
 
     entry.badge = {
       mesh: badge,
+      mat,
       cardSize,
       baseSize,
     }
@@ -2185,6 +2305,8 @@ uniform float uGhost;`,
       entry.body.dispose()
       entry.body = null
     }
+    entry.builtBossId = null
+    entry.lensFlare = null
     entry.card = null
     for (const mat of entry.materials) mat.dispose()
     entry.materials.length = 0

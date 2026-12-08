@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { emptyDungeonLayer, emptyProfile, type Character } from '../model/character'
 import { newRunState } from './runFlow'
 import { changeHp, layOutMap, moveMapPiece, rerollEncounter, reveal, startFloor } from './roomFlow'
-import { areaArtOf, avoidSquares, entranceSquares, placeArena, footprint, mirrorMap, moveDistanceFeet, movePiece, placeMap, playerMap, raisePillar, squareActionsOf, startSquares, type BattleMap } from './battleMap'
+import { areaArtOf, avoidSquares, bossMovesOf, entranceSquares, placeArena, footprint, mirrorMap, moveDistanceFeet, movePiece, placeMap, playerMap, raisePillar, squareActionsOf, startSquares, type BattleMap } from './battleMap'
 import { mirroredTokenSpots } from '../screens/mapPieces'
 import type { BoardPiece } from '../screens/BattleBoard'
 import { hpTrackers } from './hp'
@@ -355,6 +355,12 @@ describe('raisePillar', () => {
     expect(squareActionsOf('tessellated-warden').map((a) => a.id)).toEqual(['columnar-slam', 'raise-pillar'])
     expect(squareActionsOf('choir-hollow-column')).toEqual([])
     expect(squareActionsOf(null)).toEqual([])
+  })
+
+  it('returns bossMoves only for arenas that define them', () => {
+    expect(bossMovesOf('tessellated-warden').map((m) => m.id)).toEqual(['magnetic-pull'])
+    expect(bossMovesOf('choir-hollow-column')).toEqual([])
+    expect(bossMovesOf(null)).toEqual([])
   })
 
   it('adds pillar:1 then pillar:2 with 1x1 dimensions and palette name', () => {

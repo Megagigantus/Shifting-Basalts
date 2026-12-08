@@ -9,7 +9,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
-import type { SpellTemplate } from '../../rules/rooms'
+import type { ShiftStamp, SpellTemplate } from '../../rules/rooms'
 import type { BoardPiece } from '../../screens/BattleBoard'
 import { buildStone, type Stone } from '../plan/build'
 import type { Plan } from '../plan/layout'
@@ -858,6 +858,17 @@ export class Stage {
       this.syncTokenGroundOffsets()
       this.syncColumnRide()
     }
+    this.requestRender()
+  }
+
+  /** Play a boss creature body motion for a public ShiftStamp on any matching built body. */
+  playCreatureMove(stamp: ShiftStamp): void {
+    if (this.disposed || !this.stone || !this.tokens) return
+    this.tokens.faceCamera(this.camera)
+    const target =
+      stamp.x !== undefined && stamp.y !== undefined ? this.squareCenterWorld(stamp.x, stamp.y, 1, 1) : null
+    this.tokens.playCreatureMove(stamp, target, this.clockSeconds)
+    this.tokensAnimating = this.tokens.update(this.clockSeconds)
     this.requestRender()
   }
 
@@ -2648,11 +2659,10 @@ export class Stage {
   }
 
   private hasClockAnimation(): boolean {
-    if (this.flickerEase !== null || this.fieldAnimating) return true
+    if (this.flickerEase !== null || this.fieldAnimating || this.tokensAnimating) return true
     if (
       !prefersReducedMotion() &&
       (this.propsAnimating ||
-        this.tokensAnimating ||
         this.dustAnimating ||
         this.zonesFade !== null ||
         this.cameraShake !== null ||

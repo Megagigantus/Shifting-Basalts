@@ -93,6 +93,13 @@
           "note": "Legendary action: a 5 ft pillar rises in an empty space within 30 ft."
         }
       ],
+      "bossMoves": [
+        {
+          "id": "magnetic-pull",
+          "label": "Magnetic Pull",
+          "note": "30 ft line: Str save or pulled adjacent, speed 0 until its next turn. Move tokens by hand."
+        }
+      ],
       "notes": "Open hex floor so Columnar Slam pillars and Piston Floor sections have room. Slam pillars are added during the fight."
     },
     "choir-hollow-column": {

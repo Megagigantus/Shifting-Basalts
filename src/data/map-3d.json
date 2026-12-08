@@ -1516,7 +1516,7 @@
     }
   },
   "warden": {
-    "_note": "Tessellated Warden 3D column-built body proportions, counts, jitter, idle motion, rune bands, and chest lens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; times in seconds; band and lens colours are linear RGB [r, g, b]; lensCrop is normalized image [x0, y0, x1, y1] from top-left.",
+    "_note": "Tessellated Warden 3D column-built body proportions, counts, jitter, idle motion, rune bands, chest lens, Bloodied flare/cracks, and move motions (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; times in seconds; band and lens colours are linear RGB [r, g, b]; lensCrop is normalized image [x0, y0, x1, y1] from top-left.",
     "height": 2.6,
     "shoulderWidth": 1.08,
     "hipWidth": 0.62,
@@ -1578,6 +1578,81 @@
     "lensCrackTextureSize": 256,
     "lensGlowColor": [1.0, 0.85, 0.45],
     "lensGlowOpacity": 0.85,
-    "lensGlowScale": 2.6
+    "lensGlowScale": 2.6,
+    "bloodiedCrackWidth": 2.2,
+    "bloodiedFlareSeconds": 1.5,
+    "bloodiedFlarePeak": 1.4,
+    "bloodiedFlareRiseShare": 0.2,
+    "reducedMoveGlowBoost": 1.1,
+    "moves": {
+      "columnar-slam": "slam",
+      "raise-pillar": "stamp",
+      "magnetic-pull": "pull",
+      "sections": "brace"
+    },
+    "motions": {
+      "slam": {
+        "duration": 1.15,
+        "windupShare": 0.32,
+        "strikeShare": 0.52,
+        "holdShare": 0.68,
+        "windupTorsoLeanDeg": -14,
+        "windupTorsoTwistDeg": 10,
+        "windupArmPitchDeg": -34,
+        "windupFistPitchDeg": -18,
+        "strikeTorsoLeanDeg": 18,
+        "strikeTorsoTwistDeg": 8,
+        "strikeArmPitchDeg": 58,
+        "strikeArmInwardDeg": 14,
+        "strikeFistPitchDeg": 24,
+        "offArmCounterPitchDeg": -14,
+        "headPitchDeg": 10,
+        "bandGlowBoost": 0
+      },
+      "stamp": {
+        "duration": 0.95,
+        "liftShare": 0.38,
+        "slamShare": 0.58,
+        "holdShare": 0.72,
+        "legLiftPitchDeg": -28,
+        "legLiftOutDeg": 8,
+        "torsoLeanBackDeg": -8,
+        "torsoTiltDeg": 6,
+        "impactDrop": 0.06,
+        "armClenchPitchDeg": -14,
+        "armClenchInwardDeg": 10,
+        "fistClenchDeg": -16,
+        "bandGlowBoost": 0
+      },
+      "pull": {
+        "duration": 1.2,
+        "reachShare": 0.38,
+        "drawShare": 0.74,
+        "holdShare": 0.82,
+        "reachTorsoLeanDeg": 12,
+        "reachArmPitchDeg": 44,
+        "reachArmInwardDeg": 8,
+        "reachFistPitchDeg": 18,
+        "drawTorsoLeanDeg": -12,
+        "drawArmPitchDeg": -24,
+        "drawArmInwardDeg": 18,
+        "drawFistPitchDeg": -14,
+        "bandGlowBoost": 1.6
+      },
+      "brace": {
+        "duration": 1.35,
+        "downShare": 0.22,
+        "holdShare": 0.74,
+        "legPitchDeg": -22,
+        "legOutDeg": 14,
+        "torsoSink": 0.06,
+        "torsoLeanDeg": 16,
+        "headPitchDeg": -10,
+        "armSpreadDeg": 12,
+        "armPitchDeg": 14,
+        "fistPitchDeg": 12,
+        "bandGlowBoost": 0
+      }
+    }
   }
 }
