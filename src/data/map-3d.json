@@ -1507,5 +1507,48 @@
     "gate-shear": { "sweep": "radiate", "speedScale": 0.7, "ripple": 0.1, "shudderSinking": true },
     "columnar-slam": { "sweep": "radiate", "speedScale": 0.7, "ripple": 0.2 },
     "raise-pillar": { "sweep": "radiate", "speedScale": 0.7, "ripple": 0.2 }
+  },
+  "builtCreatures": {
+    "_note": "Creatures drawn as code-built 3D bodies instead of portrait cards when render quality meets minQuality (proposed; easy to tune). Keys are <art folder>:<file>.",
+    "bosses:tessellated-warden": {
+      "builder": "warden",
+      "minQuality": "medium"
+    }
+  },
+  "warden": {
+    "_note": "Tessellated Warden 3D column-built body proportions, counts, jitter, and idle motion (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; times in seconds.",
+    "height": 2.6,
+    "shoulderWidth": 1.08,
+    "hipWidth": 0.62,
+    "waistHeight": 1.0,
+    "torsoRadius": 0.48,
+    "torsoDepth": 0.38,
+    "torsoHeight": 1.18,
+    "legColumns": 19,
+    "footStubs": 5,
+    "legRadius": [0.048, 0.068],
+    "waistColumns": 25,
+    "torsoColumns": 240,
+    "torsoRadiusRange": [0.06, 0.072],
+    "headColumns": 11,
+    "headRadius": [0.044, 0.058],
+    "headHeight": 0.36,
+    "shoulderColumns": 15,
+    "upperArmColumns": 19,
+    "forearmColumns": 19,
+    "armRadius": [0.05, 0.066],
+    "fistColumns": 6,
+    "fistRadius": [0.062, 0.082],
+    "chamferRatio": 0.14,
+    "tiltJitterDeg": 4.5,
+    "lengthJitter": 0.12,
+    "toneJitter": 0.18,
+    "socketRadius": 0.21,
+    "socketHeight": 1.72,
+    "socketDepth": 0.14,
+    "swayAmpDeg": 2.6,
+    "swayPeriod": 4.4,
+    "bobAmp": 0.025,
+    "turnSpeed": 5.0
   }
 }

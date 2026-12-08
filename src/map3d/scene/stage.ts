@@ -655,6 +655,11 @@ export class Stage {
 
     this.rebuildComposer(tier, dpr)
 
+    if (this.tokens) {
+      this.tokens.setQualityLevel(level)
+      this.tokensAnimating = this.tokens.update(this.clockSeconds)
+    }
+
     if (this.stone) {
       this.rebuildField(this.stone, tier.detail)
       this.fieldAnimating = false
@@ -1652,6 +1657,7 @@ export class Stage {
     if (!this.tokens) {
       this.tokens = new Tokens({ onLoad: () => this.requestRender() })
       this.tokens.setViewportHeight(this.height)
+      this.tokens.setQualityLevel(this.quality)
       this.scene.add(this.tokens.group)
     }
     const specs = tokenSpecs(this.tokenPieces, this.stone.plan, { dm: this.tokenDm })

@@ -3131,6 +3131,117 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   }
 }
 
+// 3D code-built creatures (map-3d.json builtCreatures & warden). Keep in sync with src/map3d/scene/warden.ts and tokens.ts.
+{
+  const BUILT_CREATURE_BUILDERS = ['warden']
+  const QUALITY_LEVELS_CHECK = ['high', 'medium', 'low']
+  const builtCreatures = (map3d as unknown as { builtCreatures?: Record<string, unknown> }).builtCreatures
+  if (!builtCreatures || typeof builtCreatures !== 'object' || Array.isArray(builtCreatures)) {
+    fail('map-3d.json: missing builtCreatures section')
+  } else {
+    for (const [artKey, rawEntry] of Object.entries(builtCreatures)) {
+      if (artKey === '_note') continue
+      const where = `map-3d.json builtCreatures "${artKey}"`
+      if (!/^[a-z0-9-]+:[a-z0-9-]+$/.test(artKey)) {
+        fail(`${where}: key must be "<art folder>:<file>"`)
+      } else if (!artFiles.has(artKey)) {
+        fail(`${where}: no art file "${artKey}"`)
+      }
+      if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      const entry = rawEntry as Record<string, unknown>
+      for (const k of Object.keys(entry)) {
+        if (k !== 'builder' && k !== 'minQuality') {
+          fail(`${where}: unknown key "${k}"`)
+        }
+      }
+      if (typeof entry.builder !== 'string' || !BUILT_CREATURE_BUILDERS.includes(entry.builder)) {
+        fail(`${where}.builder: must be one of ${BUILT_CREATURE_BUILDERS.join(', ')}`)
+      }
+      if (typeof entry.minQuality !== 'string' || !QUALITY_LEVELS_CHECK.includes(entry.minQuality)) {
+        fail(`${where}.minQuality: must be one of ${QUALITY_LEVELS_CHECK.join(', ')}`)
+      }
+    }
+  }
+
+  const warden = (map3d as unknown as { warden?: Record<string, unknown> }).warden
+  if (!warden || typeof warden !== 'object' || Array.isArray(warden)) {
+    fail('map-3d.json: missing warden section')
+  } else {
+    const intKeys = [
+      'legColumns',
+      'footStubs',
+      'waistColumns',
+      'torsoColumns',
+      'headColumns',
+      'shoulderColumns',
+      'upperArmColumns',
+      'forearmColumns',
+      'fistColumns',
+    ]
+    const rangeKeys = ['legRadius', 'torsoRadiusRange', 'headRadius', 'armRadius', 'fistRadius']
+    const scalarKeys = [
+      'height',
+      'shoulderWidth',
+      'hipWidth',
+      'waistHeight',
+      'torsoRadius',
+      'torsoDepth',
+      'torsoHeight',
+      'headHeight',
+      'chamferRatio',
+      'tiltJitterDeg',
+      'lengthJitter',
+      'toneJitter',
+      'socketRadius',
+      'socketHeight',
+      'socketDepth',
+      'swayAmpDeg',
+      'swayPeriod',
+      'bobAmp',
+      'turnSpeed',
+    ]
+    const allRequired = [...intKeys, ...rangeKeys, ...scalarKeys]
+    const allowed = new Set(['_note', ...allRequired])
+    for (const reqKey of allRequired) {
+      if (!(reqKey in warden)) fail(`map-3d.json warden: missing ${reqKey}`)
+    }
+    for (const k of Object.keys(warden)) {
+      if (!allowed.has(k)) fail(`map-3d.json warden: unknown key "${k}"`)
+    }
+    for (const k of intKeys) {
+      const v = warden[k]
+      if (!Number.isInteger(v) || (v as number) < 1) {
+        fail(`map-3d.json warden.${k}: must be a positive integer`)
+      }
+    }
+    for (const k of rangeKeys) {
+      const r = warden[k]
+      checkRange(`map-3d.json warden.${k}`, r)
+      if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && r[0] <= 0) {
+        fail(`map-3d.json warden.${k}: values must be > 0`)
+      }
+    }
+    for (const k of scalarKeys) {
+      const v = warden[k]
+      if (!isFiniteNum(v) || v <= 0) {
+        fail(`map-3d.json warden.${k}: must be a finite number > 0`)
+      }
+    }
+    if (isFiniteNum(warden.chamferRatio) && warden.chamferRatio >= 0.5) {
+      fail('map-3d.json warden.chamferRatio: must be < 0.5')
+    }
+    if (isFiniteNum(warden.lengthJitter) && warden.lengthJitter >= 1) {
+      fail('map-3d.json warden.lengthJitter: must be < 1')
+    }
+    if (isFiniteNum(warden.toneJitter) && warden.toneJitter >= 1) {
+      fail('map-3d.json warden.toneJitter: must be < 1')
+    }
+  }
+}
+
 // 3D lintel inscriptions and rune alphabet (rune-alphabet.json, lintel-inscriptions.json).
 const runeAlphabet = loadObject<{
   cell?: unknown

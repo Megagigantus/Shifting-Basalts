@@ -2,12 +2,15 @@
 // builder (tokenSpecs) and Three.js upright portrait discs on bevelled round
 // basalt bases with mine/honor rings, Bloodied/Down markers, and move hops.
 import * as THREE from 'three'
+import { artUrl, type ArtKind } from '../../art'
 import map3dData from '../../data/map-3d.json'
 import { dims } from '../../rules/battleMap'
 import type { BoardPiece } from '../../screens/BattleBoard'
 import type { Plan } from '../plan/layout'
 import { seeded } from '../plan/seeded'
 import { makeBasaltMaterial } from './doorways'
+import { defaultQuality, type QualityLevel } from './quality'
+import { buildWarden, WARDEN, type WardenBody } from './warden'
 
 export const TOKEN_KINDS = ['player', 'summon', 'enemy', 'boss'] as const
 export type TokenKind = (typeof TOKEN_KINDS)[number]
@@ -157,6 +160,37 @@ const STANDEES_LEAN = map3dData.standees as unknown as {
   cardLean: number
   flatLean: number
   topPitchDeg: number
+}
+
+interface BuiltCreatureConfig {
+  builder: 'warden'
+  minQuality: QualityLevel
+}
+
+const QUALITY_RANK: Record<QualityLevel, number> = { low: 0, medium: 1, high: 2 }
+
+const BUILT_CREATURES_BY_URL = (() => {
+  const map = new Map<string, BuiltCreatureConfig>()
+  const raw = map3dData.builtCreatures as unknown as Record<string, unknown> | undefined
+  if (!raw || typeof raw !== 'object') return map
+  for (const [artKey, val] of Object.entries(raw)) {
+    if (artKey === '_note' || !val || typeof val !== 'object') continue
+    const sep = artKey.indexOf(':')
+    if (sep <= 0) continue
+    const folder = artKey.slice(0, sep) as ArtKind
+    const file = artKey.slice(sep + 1)
+    const url = artUrl(folder, file)
+    if (!url) continue
+    map.set(url, val as BuiltCreatureConfig)
+  }
+  return map
+})()
+
+function builtCreatureFor(art: string | null, quality: QualityLevel): BuiltCreatureConfig | null {
+  if (!art) return null
+  const cfg = BUILT_CREATURES_BY_URL.get(art)
+  if (!cfg) return null
+  return QUALITY_RANK[quality] >= QUALITY_RANK[cfg.minQuality] ? cfg : null
 }
 
 const BASE_RADIAL_SEGMENTS = 32
@@ -762,7 +796,13 @@ interface PetalAnim {
 interface TokenEntry {
   spec: TokenSpec
   group: THREE.Group
-  card: THREE.Mesh
+  card: THREE.Mesh | null
+  body: WardenBody | null
+  bodyScale: number
+  bodyYaw: number
+  bodyTargetYaw: number
+  bodyYawInit: boolean
+  badgeAnchorY: number
   baseY: number
   baseCardY: number
   badge: BadgeInfo | null
@@ -808,10 +848,24 @@ export class Tokens {
   private liftKey: string | null = null
   private liftHeight = 0
   private readonly groundOffsets = new Map<string, number>()
+  private qualityLevel: QualityLevel = defaultQuality()
+  private lastUpdateSec: number | null = null
   private disposed = false
 
   constructor(opts: TokensOptions = {}) {
     this.opts = opts
+  }
+
+  /** Set the active render quality tier, swapping built 3D bodies and portrait cards as needed. */
+  setQualityLevel(level: QualityLevel): void {
+    if (this.disposed || this.qualityLevel === level) return
+    this.qualityLevel = level
+    for (const entry of this.entries.values()) {
+      const wantBody = builtCreatureFor(entry.spec.art, this.qualityLevel) !== null
+      if (wantBody !== Boolean(entry.body)) {
+        this.rebuildEntryVisuals(entry, entry.spec)
+      }
+    }
   }
 
   /** Set the viewport height in CSS pixels so state badges keep a minimum on-screen size. */
@@ -941,11 +995,13 @@ export class Tokens {
     this.reconcileLights(specs)
   }
 
-  /** Advance active move hops and family animations at virtual time `nowSec`. Returns true while animating. */
+  /** Advance active move hops, built-body idle motion, and family animations at virtual time `nowSec`. Returns true while animating. */
   update(nowSec: number): boolean {
     if (this.disposed) return false
 
     const reduced = prefersReducedMotion()
+    const dt = this.lastUpdateSec !== null ? Math.max(0, Math.min(0.25, nowSec - this.lastUpdateSec)) : 0
+    this.lastUpdateSec = nowSec
     let animating = false
 
     for (const entry of this.entries.values()) {
@@ -974,9 +1030,33 @@ export class Tokens {
         }
       }
 
+      if (entry.body) {
+        if (entry.bodyYawInit) {
+          let diff = entry.bodyTargetYaw - entry.bodyYaw
+          while (diff > Math.PI) diff -= Math.PI * 2
+          while (diff <= -Math.PI) diff += Math.PI * 2
+          if (Math.abs(diff) > 1e-4) {
+            if (reduced) {
+              entry.bodyYaw = entry.bodyTargetYaw
+              entry.body.group.rotation.y = entry.bodyYaw
+            } else if (dt > 0) {
+              const maxStep = WARDEN.turnSpeed * dt
+              if (Math.abs(diff) <= maxStep) {
+                entry.bodyYaw = entry.bodyTargetYaw
+              } else {
+                entry.bodyYaw += Math.sign(diff) * maxStep
+              }
+              entry.body.group.rotation.y = entry.bodyYaw
+            }
+          }
+        }
+        entry.body.update(nowSec, reduced)
+        if (!reduced) animating = true
+      }
+
       const hiddenMult = entry.spec.hidden ? TOKENS.ghostOpacity : 1
 
-      if (entry.fade) {
+      if (entry.fade && entry.card) {
         const fade = entry.fade
         const frac = reduced
           ? 0.5
@@ -1054,16 +1134,30 @@ export class Tokens {
       orthoWorldHeight = Math.abs(ortho.top - ortho.bottom) / Math.max(1e-4, ortho.zoom)
     }
 
+    const reduced = prefersReducedMotion()
     for (const entry of this.entries.values()) {
-      const leanRad = entry.spec.state === 'down' ? downLeanRad : uprightLeanRad
-      entry.card.rotation.set(-leanRad, yaw, 0)
+      if (entry.card) {
+        const leanRad = entry.spec.state === 'down' ? downLeanRad : uprightLeanRad
+        entry.card.rotation.set(-leanRad, yaw, 0)
+      } else if (entry.body) {
+        entry.bodyTargetYaw = yaw
+        if (!entry.bodyYawInit || reduced) {
+          entry.bodyYaw = yaw
+          entry.body.group.rotation.y = yaw
+          entry.bodyYawInit = true
+        }
+      }
 
       if (entry.badge) {
         const b = entry.badge
-        this.badgeOffset
-          .set(BADGE_OFFSET_X * b.cardSize, BADGE_OFFSET_Y * b.cardSize, BADGE_OFFSET_Z)
-          .applyQuaternion(entry.card.quaternion)
-        b.mesh.position.copy(entry.card.position).add(this.badgeOffset)
+        if (entry.card) {
+          this.badgeOffset
+            .set(BADGE_OFFSET_X * b.cardSize, BADGE_OFFSET_Y * b.cardSize, BADGE_OFFSET_Z)
+            .applyQuaternion(entry.card.quaternion)
+          b.mesh.position.copy(entry.card.position).add(this.badgeOffset)
+        } else {
+          b.mesh.position.set(0, entry.badgeAnchorY, 0)
+        }
         b.mesh.quaternion.copy(camera.quaternion)
 
         let minWorldSize = 0
@@ -1135,7 +1229,13 @@ export class Tokens {
     const entry: TokenEntry = {
       spec,
       group,
-      card: new THREE.Mesh(),
+      card: null,
+      body: null,
+      bodyScale: 1,
+      bodyYaw: 0,
+      bodyTargetYaw: 0,
+      bodyYawInit: false,
+      badgeAnchorY: 0,
       baseY: spec.centre[1],
       baseCardY: TOKENS.baseHeight + TOKENS.cardLift,
       badge: null,
@@ -1213,94 +1313,131 @@ export class Tokens {
 
     const scaleFactor = spec.baseRadius / TOKENS.baseRadius
     const cardSize = TOKENS.cardHeight * scaleFactor
-
-    if (TOKENS.cardLift > 0) {
-      const stemRadius = STEM_RADIUS * Math.max(0.75, Math.min(2.0, scaleFactor))
-      const stem = new THREE.Mesh(this.getStemGeom(), this.getStemMat(spec.hidden))
-      stem.name = 'card-stem'
-      stem.position.set(0, TOKENS.baseHeight + TOKENS.cardLift * 0.5, 0)
-      stem.scale.set(stemRadius, TOKENS.cardLift + STEM_OVERLAP, stemRadius)
-      stem.castShadow = !spec.hidden
-      stem.receiveShadow = true
-      entry.group.add(stem)
-    }
-
-    const { mat: cardMat, uniforms: cardUniforms } = this.makeCardMaterial(spec, fam)
-    entry.materials.push(cardMat)
-
-    const baseCardY = TOKENS.baseHeight + TOKENS.cardLift
-    entry.baseCardY = baseCardY
-
-    const card = new THREE.Mesh(this.getCardGeom(), cardMat)
-    card.rotation.order = 'YXZ'
-    card.position.set(0, baseCardY, 0)
-    card.scale.set(cardSize, cardSize, 1)
-    card.userData.noGBuffer = true
-    if (spec.state === 'down') {
-      card.rotation.x = -THREE.MathUtils.degToRad(TOKENS.downTilt)
-    }
-    entry.card = card
-    entry.group.add(card)
-
     const renderOrder = spec.hidden ? GHOST_RENDER_ORDER : TOKEN_RENDER_ORDER
+    const builtCfg = builtCreatureFor(spec.art, this.qualityLevel)
 
-    let haloMat: THREE.MeshBasicMaterial | null = null
-    if (fam && TOKENS.haloOpacity > 0) {
-      const haloTex = this.getHaloTexture()
-      haloMat = new THREE.MeshBasicMaterial({
-        color: srgbColor(fam.color),
-        ...(haloTex ? { map: haloTex } : {}),
-        transparent: true,
-        opacity: TOKENS.haloOpacity * opacityMult,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        fog: true,
-        toneMapped: true,
+    if (builtCfg) {
+      const body = buildWarden(hashKey(spec.key))
+      const span = Math.min(spec.footprint.w, spec.footprint.h)
+      const bodyScale = span / 2
+      body.group.position.set(0, TOKENS.baseHeight, 0)
+      body.group.scale.setScalar(bodyScale)
+      body.group.rotation.y = entry.bodyYaw
+      body.group.userData.tokenKey = spec.key
+
+      const seenMats = new Set<THREE.Material>()
+      body.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.renderOrder = renderOrder
+          if (spec.hidden) {
+            obj.castShadow = false
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+            for (const m of mats) {
+              if (seenMats.has(m)) continue
+              seenMats.add(m)
+              m.transparent = true
+              m.opacity = TOKENS.ghostOpacity
+              m.depthWrite = false
+              if ('color' in m && m.color instanceof THREE.Color) {
+                m.color.multiply(srgbColor(TOKENS.ghostTint))
+              }
+            }
+          }
+        }
       })
-      entry.materials.push(haloMat)
 
-      const halo = new THREE.Mesh(this.getHaloGeom(), haloMat)
-      halo.name = 'family-halo'
-      halo.position.set(0, 0.5, HALO_Z_OFFSET)
-      halo.userData.noGBuffer = true
-      halo.castShadow = false
-      halo.receiveShadow = false
-      halo.renderOrder = renderOrder
-      card.add(halo)
-    }
+      entry.card = null
+      entry.body = body
+      entry.bodyScale = bodyScale
+      entry.group.add(body.group)
+    } else {
+      entry.body = null
+      if (TOKENS.cardLift > 0) {
+        const stemRadius = STEM_RADIUS * Math.max(0.75, Math.min(2.0, scaleFactor))
+        const stem = new THREE.Mesh(this.getStemGeom(), this.getStemMat(spec.hidden))
+        stem.name = 'card-stem'
+        stem.position.set(0, TOKENS.baseHeight + TOKENS.cardLift * 0.5, 0)
+        stem.scale.set(stemRadius, TOKENS.cardLift + STEM_OVERLAP, stemRadius)
+        stem.castShadow = !spec.hidden
+        stem.receiveShadow = true
+        entry.group.add(stem)
+      }
 
-    if (fam?.effect === 'fade') {
-      const midFrac = 0.5
-      const midOpacity = fam.minOpacity + (1 - fam.minOpacity) * midFrac
-      cardMat.opacity = midOpacity * opacityMult
-      if (haloMat) {
-        haloMat.opacity = midOpacity * opacityMult * TOKENS.haloOpacity
-      }
-      card.position.y = baseCardY - (1 - midFrac) * fam.slip * scaleFactor
-      entry.fade = {
-        mat: cardMat,
-        haloMat,
-        minOpacity: fam.minOpacity,
-        period: fam.period,
-        slip: fam.slip,
-        scaleFactor,
-        phase: keyPhase(spec.key),
-      }
-    }
+      const { mat: cardMat, uniforms: cardUniforms } = this.makeCardMaterial(spec, fam)
+      entry.materials.push(cardMat)
 
-    if (fam?.effect === 'shimmer' && cardUniforms) {
-      entry.shimmer = {
-        uniforms: cardUniforms,
-        amount: fam.amount,
-      }
-      if (prefersReducedMotion()) {
-        cardUniforms.uShimmerAmp.value = 0
-      }
-    }
+      const baseCardY = TOKENS.baseHeight + TOKENS.cardLift
+      entry.baseCardY = baseCardY
 
-    if (fam?.effect === 'petals') {
-      this.buildPetals(entry, spec, fam, scaleFactor)
+      const card = new THREE.Mesh(this.getCardGeom(), cardMat)
+      card.rotation.order = 'YXZ'
+      card.position.set(0, baseCardY, 0)
+      card.scale.set(cardSize, cardSize, 1)
+      card.userData.noGBuffer = true
+      if (spec.state === 'down') {
+        card.rotation.x = -THREE.MathUtils.degToRad(TOKENS.downTilt)
+      }
+      entry.card = card
+      entry.group.add(card)
+
+      let haloMat: THREE.MeshBasicMaterial | null = null
+      if (fam && TOKENS.haloOpacity > 0) {
+        const haloTex = this.getHaloTexture()
+        haloMat = new THREE.MeshBasicMaterial({
+          color: srgbColor(fam.color),
+          ...(haloTex ? { map: haloTex } : {}),
+          transparent: true,
+          opacity: TOKENS.haloOpacity * opacityMult,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          fog: true,
+          toneMapped: true,
+        })
+        entry.materials.push(haloMat)
+
+        const halo = new THREE.Mesh(this.getHaloGeom(), haloMat)
+        halo.name = 'family-halo'
+        halo.position.set(0, 0.5, HALO_Z_OFFSET)
+        halo.userData.noGBuffer = true
+        halo.castShadow = false
+        halo.receiveShadow = false
+        halo.renderOrder = renderOrder
+        card.add(halo)
+      }
+
+      if (fam?.effect === 'fade') {
+        const midFrac = 0.5
+        const midOpacity = fam.minOpacity + (1 - fam.minOpacity) * midFrac
+        cardMat.opacity = midOpacity * opacityMult
+        if (haloMat) {
+          haloMat.opacity = midOpacity * opacityMult * TOKENS.haloOpacity
+        }
+        card.position.y = baseCardY - (1 - midFrac) * fam.slip * scaleFactor
+        entry.fade = {
+          mat: cardMat,
+          haloMat,
+          minOpacity: fam.minOpacity,
+          period: fam.period,
+          slip: fam.slip,
+          scaleFactor,
+          phase: keyPhase(spec.key),
+        }
+      }
+
+      if (fam?.effect === 'shimmer' && cardUniforms) {
+        entry.shimmer = {
+          uniforms: cardUniforms,
+          amount: fam.amount,
+        }
+        if (prefersReducedMotion()) {
+          cardUniforms.uShimmerAmp.value = 0
+        }
+      }
+
+      if (fam?.effect === 'petals') {
+        this.buildPetals(entry, spec, fam, scaleFactor)
+      }
     }
 
     if (spec.state === 'bloodied' || spec.state === 'down') {
@@ -1642,12 +1779,18 @@ export class Tokens {
     badge.receiveShadow = false
     badge.renderOrder = BADGE_RENDER_ORDER
 
-    const offset = new THREE.Vector3(
-      BADGE_OFFSET_X * cardSize,
-      BADGE_OFFSET_Y * cardSize,
-      BADGE_OFFSET_Z,
-    ).applyQuaternion(entry.card.quaternion)
-    badge.position.copy(entry.card.position).add(offset)
+    if (entry.card) {
+      const offset = new THREE.Vector3(
+        BADGE_OFFSET_X * cardSize,
+        BADGE_OFFSET_Y * cardSize,
+        BADGE_OFFSET_Z,
+      ).applyQuaternion(entry.card.quaternion)
+      badge.position.copy(entry.card.position).add(offset)
+    } else {
+      const headTopY = TOKENS.baseHeight + WARDEN.height * entry.bodyScale + baseSize * 0.65
+      entry.badgeAnchorY = headTopY
+      badge.position.set(0, headTopY, 0)
+    }
     badge.scale.set(baseSize, baseSize, 1)
 
     entry.badge = {
@@ -2038,6 +2181,11 @@ uniform float uGhost;`,
 
   private disposeEntry(entry: TokenEntry): void {
     this.clearHpRing(entry)
+    if (entry.body) {
+      entry.body.dispose()
+      entry.body = null
+    }
+    entry.card = null
     for (const mat of entry.materials) mat.dispose()
     entry.materials.length = 0
     if (entry.light) {

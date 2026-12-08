@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
+import { artIds, artUrl } from '../../art'
 import enemiesData from '../../data/enemies.json'
 import map3dData from '../../data/map-3d.json'
 import type { MapPiece } from '../../rules/battleMap'
@@ -1368,6 +1369,147 @@ describe('Tokens family effects', () => {
 
     tokens.setLift(null, 0)
     expect(g1.position.y).toBeCloseTo(1.25, 6)
+
+    tokens.dispose()
+  })
+})
+
+describe('Tokens built creature bodies (Warden)', () => {
+  const wardenArt = artUrl('bosses', 'tessellated-warden')
+  const otherBossId = artIds('bosses').find((id) => id !== 'tessellated-warden') ?? 'other-boss'
+  const otherBossArt = artUrl('bosses', otherBossId) ?? '/fake/other-boss.webp'
+
+  it('builds a 3D body (no card) for the Warden at high and medium quality and falls back to a card on low', () => {
+    expect(wardenArt).toBeTruthy()
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    const specs = tokenSpecs(
+      [makePiece({ key: 'boss:warden', kind: 'boss', x: 4, y: 4, size: 2, art: wardenArt })],
+      plan,
+      { dm: false },
+    )
+
+    const hasCard = (g: THREE.Object3D) =>
+      g.children.some((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry && c.name === '')
+    const hasBody = (g: THREE.Object3D) => g.children.some((c) => c.name === 'warden')
+
+    // High quality (default): 3D body, no portrait card or stem.
+    tokens.setQualityLevel('high')
+    tokens.setSpecs(specs, 0)
+    const group = tokens.group.children[0]
+    expect(hasBody(group)).toBe(true)
+    expect(hasCard(group)).toBe(false)
+    expect(group.children.some((c) => c.name === 'card-stem')).toBe(false)
+
+    // Medium quality: still 3D body.
+    tokens.setQualityLevel('medium')
+    expect(hasBody(group)).toBe(true)
+    expect(hasCard(group)).toBe(false)
+
+    // Low quality: swaps to portrait card.
+    tokens.setQualityLevel('low')
+    expect(hasBody(group)).toBe(false)
+    expect(hasCard(group)).toBe(true)
+
+    // Switching back to medium swaps back to the 3D body.
+    tokens.setQualityLevel('medium')
+    expect(hasBody(group)).toBe(true)
+    expect(hasCard(group)).toBe(false)
+
+    tokens.dispose()
+  })
+
+  it('builds a portrait card for a different boss', () => {
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    tokens.setQualityLevel('high')
+    const specs = tokenSpecs(
+      [makePiece({ key: 'boss:other', kind: 'boss', x: 4, y: 4, size: 2, art: otherBossArt })],
+      plan,
+      { dm: false },
+    )
+    tokens.setSpecs(specs, 0)
+    const group = tokens.group.children[0]
+    expect(group.children.some((c) => c.name === 'warden')).toBe(false)
+    expect(
+      group.children.some((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry),
+    ).toBe(true)
+
+    tokens.dispose()
+  })
+
+  it('resolves keyOf on a Warden body mesh and supports Bloodied and Down badges above the head', () => {
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    tokens.setQualityLevel('high')
+    const specs = tokenSpecs(
+      [
+        makePiece({ key: 'boss:bloodied', kind: 'boss', x: 2, y: 2, size: 2, art: wardenArt, state: 'bloodied' }),
+        makePiece({ key: 'boss:down', kind: 'boss', x: 6, y: 2, size: 2, art: wardenArt, state: 'down' }),
+      ],
+      plan,
+      { dm: false },
+    )
+    tokens.setSpecs(specs, 0)
+
+    const bloodiedGroup = tokens.group.children[0]
+    const downGroup = tokens.group.children[1]
+
+    const bodyRoot = bloodiedGroup.children.find((c) => c.name === 'warden')!
+    let bodyMesh: THREE.Mesh | null = null
+    bodyRoot.traverse((o) => {
+      if (!bodyMesh && o instanceof THREE.Mesh) bodyMesh = o
+    })
+    expect(bodyMesh).not.toBeNull()
+    expect(tokens.keyOf(bodyMesh)).toBe('boss:bloodied')
+
+    const bloodiedBadge = bloodiedGroup.children.find((c) => c.name === 'bloodied-badge') as THREE.Mesh | undefined
+    const downBadge = downGroup.children.find((c) => c.name === 'down-badge') as THREE.Mesh | undefined
+    expect(bloodiedBadge).toBeDefined()
+    expect(downBadge).toBeDefined()
+    expect(bloodiedBadge!.position.y).toBeGreaterThan(map3dData.warden.height)
+    expect(downBadge!.position.y).toBeGreaterThan(map3dData.warden.height)
+
+    // Sway returns true normally and false under reduced motion.
+    expect(tokens.update(1.0)).toBe(true)
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) })
+    try {
+      expect(tokens.update(2.0)).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+      tokens.dispose()
+    }
+  })
+
+  it('applies the ghost look to a hidden DM-only Warden body', () => {
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    tokens.setQualityLevel('high')
+    const specs = tokenSpecs(
+      [makePiece({ key: 'boss:hidden-warden', kind: 'boss', x: 4, y: 4, size: 2, art: wardenArt, hidden: true })],
+      plan,
+      { dm: true },
+    )
+    tokens.setSpecs(specs, 0)
+
+    const ghostGroup = tokens.group.children[0]
+    const bodyRoot = ghostGroup.children.find((c) => c.name === 'warden')!
+    expect(bodyRoot).toBeDefined()
+    expect(ghostGroup.children.some((c) => c.name === 'ghost-ring')).toBe(true)
+
+    let checkedMesh = 0
+    bodyRoot.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        checkedMesh++
+        const mat = o.material as THREE.MeshStandardMaterial
+        expect(o.castShadow).toBe(false)
+        expect(o.renderOrder).toBe(GHOST_RENDER_ORDER)
+        expect(mat.transparent).toBe(true)
+        expect(mat.opacity).toBeCloseTo(cfg.ghostOpacity, 6)
+        expect(mat.depthWrite).toBe(false)
+      }
+    })
+    expect(checkedMesh).toBeGreaterThan(0)
 
     tokens.dispose()
   })
