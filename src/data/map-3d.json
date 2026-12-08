@@ -472,7 +472,7 @@
     "depthFade": 0.15
   },
   "gold": {
-    "_note": "Gold vein network (proposed; easy to tune). density = vein networks per 100 squares of room. Lengths, widths, halo and sideWander in squares. seamShare = chance a step follows the grout seams instead of crossing a top. sideChance, sideWander, sideLength and sideBranches control vertical veins on wall column sides. color is linear RGB. restGlow is the faint resting emissive; seamGlow and seamHalo boost resting line emissive and add a soft stone halo in seam-lit rooms; flareGlow is added when the dungeon acts (uniform 0 to 1).",
+    "_note": "Gold vein network (proposed; easy to tune). density = vein networks per 100 squares of room. Lengths, widths, halo and sideWander in squares. seamShare = chance a step follows the grout seams instead of crossing a top. sideChance, sideWander, sideLength and sideBranches control vertical veins on wall column sides. color is linear RGB. restGlow is the faint resting emissive; seamGlow and seamHalo boost resting line emissive and add a soft stone halo in seam-lit rooms; flareGlow is added when the dungeon acts (uniform 0 to 1). floor (proposed): grout gold on walkable floor. runsPer100 = grout runs per 100 walkable squares; runLength and branchLength in squares; branchChance per edge step; minFloorShare = the least share of the room's total gold length that should lie on walkable floor (grout runs plus top cracks on walkable squares).",
     "density": 3,
     "length": [3, 8],
     "step": 0.14,
@@ -495,7 +495,8 @@
     "flareGlow": 5,
     "halo": 0.06,
     "textureSize": 4096,
-    "margin": 1
+    "margin": 1,
+    "floor": { "runsPer100": 12, "runLength": [2.5, 6], "branchChance": 0.22, "branchLength": [0.4, 1.4], "minFloorShare": 0.38 }
   },
   "quality": {
     "_note": "Render quality tiers (proposed; easy to tune). pixelRatio caps the device pixel ratio. ao: gtao = screen-space ambient occlusion pass, baked = neighbor contact darkening only. detail switches stone shader features on or off. detail.maxDrums caps the real side drums built per column (0 = one plain side).",

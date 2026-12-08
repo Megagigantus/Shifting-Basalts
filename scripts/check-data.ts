@@ -1042,6 +1042,29 @@ if (!extra.gold || typeof extra.gold !== 'object') {
   }
   if (![512, 1024, 2048, 4096].includes(g.textureSize as number)) fail('map-3d.json gold.textureSize: must be 512, 1024, 2048 or 4096')
   checkColor('map-3d.json gold.color', g.color)
+  if (g.floor !== undefined) {
+    const fl = g.floor as Record<string, unknown>
+    if (!fl || typeof fl !== 'object' || Array.isArray(fl)) {
+      fail('map-3d.json gold.floor: must be an object')
+    } else {
+      if (!isFiniteNum(fl.runsPer100) || fl.runsPer100 < 0 || fl.runsPer100 > 50) {
+        fail('map-3d.json gold.floor.runsPer100: must be a number from 0 to 50')
+      }
+      for (const rangeKey of ['runLength', 'branchLength']) {
+        checkRange(`map-3d.json gold.floor.${rangeKey}`, fl[rangeKey])
+        const r = fl[rangeKey] as number[]
+        if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && isFiniteNum(r[1]) && (r[0] < 0 || r[1] > 20)) {
+          fail(`map-3d.json gold.floor.${rangeKey}: values must be from 0 to 20`)
+        }
+      }
+      for (const key of ['branchChance', 'minFloorShare']) {
+        const val = fl[key]
+        if (!isFiniteNum(val) || val < 0 || val > 1) {
+          fail(`map-3d.json gold.floor.${key}: must be a number from 0 to 1`)
+        }
+      }
+    }
+  }
 }
 
 // 3D void, pit depth fade, specks, and column foot contact darkness (map-3d.json void).

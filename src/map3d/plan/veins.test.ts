@@ -4,7 +4,7 @@ import { REVIEW_SHOTS } from '../review/shots'
 import { buildStone, type Stone } from './build'
 import { GAP } from './faces'
 import type { Cell } from './lattice'
-import { GOLD, veinDistanceField, veinNetwork, type VeinSegment } from './veins'
+import { floorGoldShare, GOLD, groutGold, veinDistanceField, veinNetwork, type GroutEdge, type VeinSegment } from './veins'
 import veinsText from './veins.ts?raw'
 
 function makeStone(
@@ -314,5 +314,148 @@ describe('veinNetwork & veinDistanceField', () => {
     const bannedMath = /\bMath\.(random|sin|cos|tan|pow|exp|log|hypot)\b/
     expect(veinsText).not.toMatch(bannedMath)
     expect(veinsText).not.toMatch(/concepts\/|['"]three['"]|['"]react['"]|['"]react-dom['"]/)
+  })
+})
+
+function isWalkableFloorCell(c: Cell, stone: Stone): boolean {
+  const n = stone.plan.n
+  if (c.sx < 0 || c.sy < 0 || c.sx >= n || c.sy >= n) return false
+  const s = stone.plan.sq[c.sy * n + c.sx]
+  return (s.kind === 'floor' || s.kind === 'door' || s.kind === 'entry') && !s.feature && !s.stair
+}
+
+function pointDist(a: [number, number], b: [number, number]): number {
+  const dx = a[0] - b[0]
+  const dz = a[1] - b[1]
+  return Math.sqrt(dx * dx + dz * dz)
+}
+
+function groutTotalLength(stone: Stone, grout: GroutEdge[]): number {
+  let sum = 0
+  for (const g of grout) {
+    const poly = stone.cells[g.cell].poly
+    const a = poly[g.edge]
+    const b = poly[(g.edge + 1) % poly.length]
+    sum += pointDist(a, b)
+  }
+  return sum * 0.5
+}
+
+function countGroutComponents(stone: Stone, grout: GroutEdge[]): number {
+  const verts: [number, number][] = []
+  const getVertex = (p: [number, number]): number => {
+    for (let i = 0; i < verts.length; i++) {
+      if (pointDist(verts[i], p) < 1e-3) return i
+    }
+    verts.push(p)
+    return verts.length - 1
+  }
+
+  const adj = new Map<number, number[]>()
+  for (const g of grout) {
+    const poly = stone.cells[g.cell].poly
+    const va = getVertex(poly[g.edge])
+    const vb = getVertex(poly[(g.edge + 1) % poly.length])
+    if (!adj.has(va)) adj.set(va, [])
+    if (!adj.has(vb)) adj.set(vb, [])
+    adj.get(va)!.push(vb)
+    adj.get(vb)!.push(va)
+  }
+
+  const visited = new Set<number>()
+  let components = 0
+  for (const start of adj.keys()) {
+    if (visited.has(start)) continue
+    components++
+    const stack = [start]
+    visited.add(start)
+    while (stack.length > 0) {
+      const cur = stack.pop()!
+      for (const nxt of adj.get(cur) ?? []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt)
+          stack.push(nxt)
+        }
+      }
+    }
+  }
+  return components
+}
+
+describe('grout gold', () => {
+  const mediumForest = makeStone(101, 'column-forest', 'medium', 2, 2)
+
+  it('produces identical output twice for the same stone', () => {
+    const a = groutGold(mediumForest)
+    const b = groutGold(mediumForest)
+    expect(a.length).toBeGreaterThan(0)
+    expect(a).toEqual(b)
+  })
+
+  it('emits only valid walkable floor cell side pairs with matching endpoints and no duplicates', () => {
+    const grout = groutGold(mediumForest)
+    expect(grout.length).toBeGreaterThan(0)
+    expect(grout.length % 2).toBe(0)
+
+    const seen = new Set<string>()
+    for (const g of grout) {
+      expect(g.cell).toBeGreaterThanOrEqual(0)
+      expect(g.cell).toBeLessThan(mediumForest.cells.length)
+      const c = mediumForest.cells[g.cell]
+      expect(isWalkableFloorCell(c, mediumForest)).toBe(true)
+      expect(g.edge).toBeGreaterThanOrEqual(0)
+      expect(g.edge).toBeLessThan(c.poly.length)
+
+      const key = `${g.cell}:${g.edge}`
+      expect(seen.has(key)).toBe(false)
+      seen.add(key)
+
+      const a0 = c.poly[g.edge]
+      const a1 = c.poly[(g.edge + 1) % c.poly.length]
+      const partners = grout.filter((other) => {
+        if (other.cell === g.cell) return false
+        const oc = mediumForest.cells[other.cell]
+        const b0 = oc.poly[other.edge]
+        const b1 = oc.poly[(other.edge + 1) % oc.poly.length]
+        return (
+          (pointDist(a0, b0) < 1e-3 && pointDist(a1, b1) < 1e-3) ||
+          (pointDist(a0, b1) < 1e-3 && pointDist(a1, b0) < 1e-3)
+        )
+      })
+      expect(partners.length).toBe(1)
+    }
+  })
+
+  it('forms connected runs covering >= 2 squares and meeting minFloorShare in R1, R3 and R4', () => {
+    const floorCfg = GOLD.floor
+    expect(floorCfg).toBeDefined()
+
+    for (const id of ['r1', 'r3', 'r4']) {
+      const shot = REVIEW_SHOTS.find((s) => s.id === id)
+      expect(shot, `missing shot ${id}`).toBeDefined()
+      const stone = buildStone(reviewLook(shot!.room))
+      const grout = groutGold(stone)
+      const segs = veinNetwork(stone)
+
+      const walkableSquares = stone.plan.sq.filter(
+        (s) => (s.kind === 'floor' || s.kind === 'door' || s.kind === 'entry') && !s.feature && !s.stair,
+      ).length
+      const expectedRuns = Math.max(1, Math.round((floorCfg!.runsPer100 * walkableSquares) / 100))
+
+      const components = countGroutComponents(stone, grout)
+      expect(components, `${id} connected components`).toBeGreaterThanOrEqual(1)
+      expect(components, `${id} connected components`).toBeLessThanOrEqual(expectedRuns)
+
+      const totalLen = groutTotalLength(stone, grout)
+      expect(totalLen, `${id} grout length`).toBeGreaterThanOrEqual(2)
+
+      const share = floorGoldShare(stone, segs, grout)
+      expect(share, `${id} floorGoldShare`).toBeGreaterThanOrEqual(floorCfg!.minFloorShare)
+    }
+  })
+
+  it('returns an empty result when cfg.floor is removed', () => {
+    expect(groutGold(mediumForest, { ...GOLD, floor: undefined })).toEqual([])
+    expect(floorGoldShare(mediumForest, [], [])).toBe(0)
   })
 })
