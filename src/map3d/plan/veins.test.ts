@@ -228,6 +228,33 @@ describe('veinNetwork & veinDistanceField', () => {
     }
   })
 
+  it('keeps veinNetwork segment midpoints out of drop and void squares across all REVIEW_SHOTS', () => {
+    const r4Shot = REVIEW_SHOTS.find((s) => s.id === 'r4')
+    expect(r4Shot).toBeDefined()
+    const r4Stone = buildStone(reviewLook(r4Shot!.room))
+    expect(r4Stone.plan.sq.some((s) => s.kind === 'drop')).toBe(true)
+
+    for (const shot of REVIEW_SHOTS) {
+      const stone = buildStone(reviewLook(shot.room))
+      const segs = veinNetwork(stone)
+      const n = stone.plan.n
+      const halfN = n * 0.5
+      expect(segs.length, `${shot.id} segments`).toBeGreaterThan(0)
+
+      for (const s of segs) {
+        const mx = (s.x0 + s.x1) * 0.5
+        const mz = (s.z0 + s.z1) * 0.5
+        const sx = Math.floor(mx + halfN)
+        const sy = Math.floor(mz + halfN)
+        if (sx >= 0 && sy >= 0 && sx < n && sy < n) {
+          const kind = stone.plan.sq[sy * n + sx].kind
+          expect(kind, `${shot.id} midpoint kind`).not.toBe('void')
+          expect(kind, `${shot.id} midpoint kind`).not.toBe('drop')
+        }
+      }
+    }
+  })
+
   it('stays sparse: fewer than 45% of in-room columns in a medium room contain a segment midpoint', () => {
     const stone = mediumForest
     const n = stone.plan.n
@@ -341,7 +368,10 @@ function groutTotalLength(stone: Stone, grout: GroutEdge[]): number {
   return sum * 0.5
 }
 
-function countGroutComponents(stone: Stone, grout: GroutEdge[]): number {
+function groutGraphStats(
+  stone: Stone,
+  grout: GroutEdge[],
+): { edges: number; vertices: number; components: number } {
   const verts: [number, number][] = []
   const getVertex = (p: [number, number]): number => {
     for (let i = 0; i < verts.length; i++) {
@@ -351,11 +381,15 @@ function countGroutComponents(stone: Stone, grout: GroutEdge[]): number {
     return verts.length - 1
   }
 
+  const edgeSet = new Set<string>()
   const adj = new Map<number, number[]>()
   for (const g of grout) {
     const poly = stone.cells[g.cell].poly
     const va = getVertex(poly[g.edge])
     const vb = getVertex(poly[(g.edge + 1) % poly.length])
+    const lo = va < vb ? va : vb
+    const hi = va < vb ? vb : va
+    edgeSet.add(`${lo}:${hi}`)
     if (!adj.has(va)) adj.set(va, [])
     if (!adj.has(vb)) adj.set(vb, [])
     adj.get(va)!.push(vb)
@@ -379,7 +413,11 @@ function countGroutComponents(stone: Stone, grout: GroutEdge[]): number {
       }
     }
   }
-  return components
+  return { edges: edgeSet.size, vertices: adj.size, components }
+}
+
+function countGroutComponents(stone: Stone, grout: GroutEdge[]): number {
+  return groutGraphStats(stone, grout).components
 }
 
 describe('grout gold', () => {
@@ -451,6 +489,28 @@ describe('grout gold', () => {
 
       const share = floorGoldShare(stone, segs, grout)
       expect(share, `${id} floorGoldShare`).toBeGreaterThanOrEqual(floorCfg!.minFloorShare)
+    }
+  })
+
+  it('caps gilded edges per cell at maxCellEdges and forms an acyclic forest in every REVIEW_SHOTS room', () => {
+    const floorCfg = GOLD.floor
+    expect(floorCfg).toBeDefined()
+
+    for (const shot of REVIEW_SHOTS) {
+      const stone = buildStone(reviewLook(shot.room))
+      const grout = groutGold(stone)
+      expect(grout.length, `${shot.id} grout edges`).toBeGreaterThan(0)
+
+      const cellCounts = new Map<number, number>()
+      for (const g of grout) {
+        cellCounts.set(g.cell, (cellCounts.get(g.cell) ?? 0) + 1)
+      }
+      for (const [cell, count] of cellCounts) {
+        expect(count, `${shot.id} cell ${cell} edge count`).toBeLessThanOrEqual(floorCfg!.maxCellEdges)
+      }
+
+      const { edges, vertices, components } = groutGraphStats(stone, grout)
+      expect(edges, `${shot.id} forest invariant (edges = vertices - components)`).toBe(vertices - components)
     }
   })
 

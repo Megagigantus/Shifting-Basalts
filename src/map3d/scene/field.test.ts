@@ -190,7 +190,7 @@ describe('basalt column drum geometry', () => {
       const depthMat = fieldWithDrums.mesh.customDepthMaterial as THREE.MeshDepthMaterial
       const normalMat = fieldWithDrums.normalMaterial
 
-      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v22')
+      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v23')
       expect(depthMat.customProgramCacheKey()).toBe('basalt-field-depth-v7')
       expect(normalMat.customProgramCacheKey()).toBe('basalt-field-normal-v7')
 

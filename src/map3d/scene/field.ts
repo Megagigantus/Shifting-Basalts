@@ -665,7 +665,7 @@ function makeMaterial(
   if (detail.gold) defines.DETAIL_GOLD = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v22-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v23-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.vertexShader =
       'attribute float aNose;\nvarying float vNose;\nvarying vec3 vSideTan;\n' +
@@ -682,7 +682,7 @@ uniform float uToneRange, uSideToneRange, uSideFacetTone, uSideMottle, uSideEdge
 uniform vec2 uSideBevel, uSideChipSize, uJointCount, uJointDepth;
 uniform float uVeinExtent, uGroutEdge, uGroutDepthFade, uGoldWidth, uGoldWidthVar, uGoldRestGlow, uGoldFlareGlow, uGoldHalo, uGoldMargin;
 uniform float uGoldSideChance, uGoldSideWander, uGoldSeamGlow, uGoldSeamHalo;
-uniform float uGoldGroutGlow, uGoldGroutWidth, uGoldGroutColorMix, uGoldMinPx;
+uniform float uGoldGroutBase, uGoldGroutGlow, uGoldGroutWidth, uGoldGroutColorMix, uGoldMinPx;
 uniform vec2 uGoldSideLength, uGoldSideBranches;
 uniform float uVoidLine, uVisibleDepth, uFadeDepth, uHazeShare, uContactHeight, uContactStrength, uUplight, uUplightHeight;
 uniform float uPitRimLine, uPitActive, uPitVisibleDepth, uPitFadeDepth, uPitFloorFadeStart, uPitWallHaze, uPitFloorHaze, uPitGridKeep;
@@ -1088,7 +1088,7 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   veinEmF += uGoldColor * (sideVeinF * (restLineGlow + uPulse * uGoldFlareGlow) * mix(1.0, 0.3, vCut) + sideHaloEm);
   float gEdge = vGoldEdge * smoothstep(1.0 - uGoldGroutWidth, 1.0, groutF);
   col = mix(col, uGoldColor, gEdge * uGoldGroutColorMix);
-  veinEmF += uGoldColor * gEdge * (restLineGlow + uPulse * uGoldFlareGlow) * uGoldGroutGlow * goldEmScale;
+  veinEmF += uGoldColor * gEdge * (max(restLineGlow, uGoldGroutBase) + uPulse * uGoldFlareGlow) * uGoldGroutGlow * goldEmScale;
   veinSpecF = max(veinSpecF, gEdge);
 #endif
   // Pit depth haze: walls sink into dark navy haze below the rim; drop floors stay dimly visible.
@@ -1355,8 +1355,9 @@ export class ColumnField {
       uGoldSideBranches: { value: new THREE.Vector2(sideBranches[0], sideBranches[1]) },
       uGoldSeamGlow: { value: goldCfg.seamGlow ?? 1.6 },
       uGoldSeamHalo: { value: goldCfg.seamHalo ?? 0.35 },
+      uGoldGroutBase: { value: goldCfg.groutBaseGlow ?? 0.35 },
       uGoldGroutGlow: { value: goldCfg.groutGlow ?? 1.6 },
-      uGoldGroutWidth: { value: goldCfg.groutWidth ?? 0.55 },
+      uGoldGroutWidth: { value: goldCfg.groutWidth ?? 0.4 },
       uGoldGroutColorMix: { value: goldCfg.groutColorMix ?? 0.85 },
       uGoldMinPx: { value: goldCfg.minPixelWidth ?? 1.1 },
     }

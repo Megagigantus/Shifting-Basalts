@@ -12,6 +12,8 @@ export interface GoldFloorConfig {
   runLength: [number, number]
   branchChance: number
   branchLength: [number, number]
+  maxCellEdges: number
+  minRunLength: number
   minFloorShare: number
 }
 
@@ -209,24 +211,33 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
   const extent = halfN + cfg.margin
   const rnd = seeded((stone.seed ^ 0x5eed601d) | 0)
 
-  const inRoom: Cell[] = []
-  for (let i = 0; i < cells.length; i++) {
-    const c = cells[i]
-    if (c.sx >= 0 && c.sy >= 0 && c.sx < n && c.sy < n && plan.sq[c.sy * n + c.sx].kind !== 'void') {
-      inRoom.push(c)
-    }
-  }
-  if (inRoom.length === 0) return []
+  const isBlockedKind = (kind: Sq['kind']): boolean => kind === 'void' || kind === 'drop'
 
   const isValidPoint = (x: number, z: number): boolean => {
     if (Math.abs(x) > extent || Math.abs(z) > extent) return false
     const sx = Math.floor(x + halfN)
     const sy = Math.floor(z + halfN)
-    if (sx >= 0 && sy >= 0 && sx < n && sy < n && plan.sq[sy * n + sx].kind === 'void') {
+    if (sx >= 0 && sy >= 0 && sx < n && sy < n && isBlockedKind(plan.sq[sy * n + sx].kind)) {
       return false
     }
     return true
   }
+
+  const inRoom: Cell[] = []
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i]
+    if (
+      c.sx >= 0 &&
+      c.sy >= 0 &&
+      c.sx < n &&
+      c.sy < n &&
+      !isBlockedKind(plan.sq[c.sy * n + c.sx].kind) &&
+      isValidPoint(c.x, c.z)
+    ) {
+      inRoom.push(c)
+    }
+  }
+  if (inRoom.length === 0) return []
 
   const segments: VeinSegment[] = []
   const netCount = Math.max(1, Math.round((cfg.density * n * n) / 100))
@@ -699,7 +710,19 @@ export function groutGold(stone: Stone, cfg: GoldConfig = GOLD): GroutEdge[] {
 
   const rnd = seeded((stone.seed ^ GROUT_SALT) | 0)
   const runCount = Math.max(1, Math.round((floorCfg.runsPer100 * walkableSquares) / 100))
-  const walkedEdges: GraphEdge[] = []
+  const cellEdgeCounts = new Int32Array(cells.length)
+  const visitedVerts = new Set<number>()
+
+  const canTakeEdge = (ei: number, fromV: number): boolean => {
+    const e = graphEdges[ei]
+    if (e.used) return false
+    const nextV = e.u === fromV ? e.v : e.u
+    if (visitedVerts.has(nextV)) return false
+    return (
+      cellEdgeCounts[e.sides[0].cell] < floorCfg.maxCellEdges &&
+      cellEdgeCounts[e.sides[1].cell] < floorCfg.maxCellEdges
+    )
+  }
 
   const pickNextEdge = (
     vi: number,
@@ -710,8 +733,8 @@ export function groutGold(stone: Stone, cfg: GoldConfig = GOLD): GroutEdge[] {
     const candidates: { ei: number; nextV: number; ux: number; uz: number; dot: number }[] = []
     for (let i = 0; i < incident.length; i++) {
       const ei = incident[i]
+      if (!canTakeEdge(ei, vi)) continue
       const e = graphEdges[ei]
-      if (e.used) continue
       const forward = e.u === vi
       const nextV = forward ? e.v : e.u
       const ux = forward ? e.ux : -e.ux
@@ -730,6 +753,7 @@ export function groutGold(stone: Stone, cfg: GoldConfig = GOLD): GroutEdge[] {
     startHz: number,
     targetLen: number,
     allowBranch: boolean,
+    runEdges: GraphEdge[],
   ): void => {
     let curV = startV
     let hx = startHx
@@ -742,13 +766,16 @@ export function groutGold(stone: Stone, cfg: GoldConfig = GOLD): GroutEdge[] {
 
       const edge = graphEdges[picked.ei]
       edge.used = true
-      walkedEdges.push(edge)
+      cellEdgeCounts[edge.sides[0].cell]++
+      cellEdgeCounts[edge.sides[1].cell]++
+      visitedVerts.add(picked.nextV)
+      runEdges.push(edge)
       traveled += edge.len
 
       if (allowBranch && traveled < targetLen - 1e-4 && rnd() < floorCfg.branchChance) {
         const branchLen = lerp(floorCfg.branchLength[0], floorCfg.branchLength[1], rnd())
         // Claiming `edge.used = true` above forces the branch onto a different unused edge at `curV`.
-        walkChain(curV, hx, hz, branchLen, false)
+        walkChain(curV, hx, hz, branchLen, false, runEdges)
       }
 
       curV = picked.nextV
@@ -757,19 +784,31 @@ export function groutGold(stone: Stone, cfg: GoldConfig = GOLD): GroutEdge[] {
     }
   }
 
+  const runs: GraphEdge[][] = []
   for (let ri = 0; ri < runCount; ri++) {
-    const availableVerts = graphVerts.filter((vi) => verts[vi].edges.some((ei) => !graphEdges[ei].used))
+    const availableVerts = graphVerts.filter(
+      (vi) => !visitedVerts.has(vi) && verts[vi].edges.some((ei) => canTakeEdge(ei, vi)),
+    )
     if (availableVerts.length === 0) break
     const startV = availableVerts[Math.floor(rnd() * availableVerts.length)]
+    visitedVerts.add(startV)
     const [hx, hz] = randomDir(rnd)
     const targetLen = lerp(floorCfg.runLength[0], floorCfg.runLength[1], rnd())
-    walkChain(startV, hx, hz, targetLen, true)
+    const runEdges: GraphEdge[] = []
+    walkChain(startV, hx, hz, targetLen, true, runEdges)
+    runs.push(runEdges)
   }
 
   const out: GroutEdge[] = []
-  for (let i = 0; i < walkedEdges.length; i++) {
-    const [s0, s1] = walkedEdges[i].sides
-    out.push(s0, s1)
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i]
+    let runLen = 0
+    for (let j = 0; j < run.length; j++) runLen += run[j].len
+    if (runLen < floorCfg.minRunLength) continue
+    for (let j = 0; j < run.length; j++) {
+      const [s0, s1] = run[j].sides
+      out.push(s0, s1)
+    }
   }
   return out
 }

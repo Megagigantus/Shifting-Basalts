@@ -1064,6 +1064,9 @@ if (!extra.gold || typeof extra.gold !== 'object') {
     fail('map-3d.json gold.widthVariation: must be a number from 0 to 0.9')
   }
   if (![512, 1024, 2048, 4096].includes(g.textureSize as number)) fail('map-3d.json gold.textureSize: must be 512, 1024, 2048 or 4096')
+  if (!isFiniteNum(g.groutBaseGlow) || g.groutBaseGlow < 0 || g.groutBaseGlow > 2) {
+    fail('map-3d.json gold.groutBaseGlow: must be a number from 0 to 2')
+  }
   if (!isFiniteNum(g.groutGlow) || g.groutGlow < 0 || g.groutGlow > 10) {
     fail('map-3d.json gold.groutGlow: must be a number from 0 to 10')
   }
@@ -1082,6 +1085,12 @@ if (!extra.gold || typeof extra.gold !== 'object') {
     if (!fl || typeof fl !== 'object' || Array.isArray(fl)) {
       fail('map-3d.json gold.floor: must be an object')
     } else {
+      if (!Number.isInteger(fl.maxCellEdges) || (fl.maxCellEdges as number) < 1) {
+        fail('map-3d.json gold.floor.maxCellEdges: must be a whole number >= 1')
+      }
+      if (!isFiniteNum(fl.minRunLength) || fl.minRunLength < 0) {
+        fail('map-3d.json gold.floor.minRunLength: must be a number >= 0')
+      }
       if (!isFiniteNum(fl.runsPer100) || fl.runsPer100 < 0 || fl.runsPer100 > 50) {
         fail('map-3d.json gold.floor.runsPer100: must be a number from 0 to 50')
       }
