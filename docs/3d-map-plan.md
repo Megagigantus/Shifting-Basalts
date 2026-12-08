@@ -344,6 +344,23 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 3. **Branches:** the P1f PR opens now, and P1g builds on top of it with its own PR.
 4. **Review loop:** two independent reviewers per round; fix only what both raise.
 
+**P1g status (Dec 8, 2026):** tasks 1 to 10 done, three review rounds run, Final Gate passed (1190 tests, lint, data check and build all clean).
+
+- Done: column drums and tier faces, pit edge band, paver seams with no slivers at height edges, stair tread nosing and a stair fill light, floor grout gold as short single runs (no loops, no gold in pits or chasms), clean chasm trench edge, softer wall and crack gold, aged paper props.
+- No review round produced a shot both reviewers called showable. R2 came closest.
+- The R2 review camera is rotated; the split chamber itself runs north to south with the entry east, as the bible says.
+
+**Next phase (stone look, carried over from P1g reviews).** Both reviewers raised these in round 3:
+
+1. Walls and obstacle clusters read as boxes: no side detail, no breakup along their faces.
+2. R4 cluster gold looks neon.
+3. Light is murky: no raking shadows or light shafts.
+4. Floor tone is too even across a room.
+5. R3: cube-like stair, small plaque, cream ledges (lit tier tops).
+6. R5 shrine and its walls look plain.
+7. R2 outer walls splay outward; rune labels look like stickers.
+8. The pit still reads square. This follows Brian's pit design, so change it only if Brian asks.
+
 ### P2. Tokens, moves and the player view
 
 - Portrait tokens with family effects, Bloodied and Down markers, footprint sizes, summons, honor glows.
