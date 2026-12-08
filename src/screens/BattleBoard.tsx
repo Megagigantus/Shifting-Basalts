@@ -27,6 +27,10 @@ export interface BoardPiece {
   /** Short text shown when there's no art (e.g. initials). */
   fallback: string
   badge?: string
+  /** Enemy creature id (public roster id, when `kind === 'enemy'`). */
+  creature?: string
+  /** Enemy creature family id (when `kind === 'enemy'`). */
+  family?: string
   /** DM only: hidden from players (drawn dashed and faded). */
   hidden?: boolean
   state?: 'bloodied' | 'down' | null

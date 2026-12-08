@@ -596,6 +596,19 @@
     "islandFade": 3,
     "islandColor": [0.016, 0.024, 0.05]
   },
+  "camera": {
+    "_note": "Play, top, turn, zoom and pan camera parameters (proposed; easy to tune). Angles in degrees; turnMs in ms; dragThresholdPx in screen pixels; panMarginSquares in 5 ft squares.",
+    "playTiltDeg": 55,
+    "playFov": 38,
+    "topFov": 24,
+    "minPitchDeg": 30,
+    "maxZoom": 3,
+    "wheelStep": 0.0015,
+    "buttonZoomStep": 1.25,
+    "turnMs": 500,
+    "dragThresholdPx": 6,
+    "panMarginSquares": 0.5
+  },
   "lighting": {
     "_note": "Per-room lighting (proposed; easy to tune). Colours are [r, g, b] sRGB values from 0 to 1. Rooms override only the fields that differ from default.",
     "default": {
@@ -910,6 +923,155 @@
     "cardLean": 12,
     "flatLean": 80,
     "topPitchDeg": 72
+  },
+  "tokens": {
+    "_note": "Creature portrait tokens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; colours are [r, g, b] sRGB in [0, 1].",
+    "baseRadius": 0.42,
+    "baseHeight": 0.06,
+    "baseTone": 0.55,
+    "cardHeight": 1.15,
+    "cardLift": 0.06,
+    "rimWidth": 0.1,
+    "portraitBrightness": 1.25,
+    "portraitContrast": 1.15,
+    "cardEmissive": 0.15,
+    "haloOpacity": 0.22,
+    "kindRim": {
+      "player": [0.788, 0.639, 0.353],
+      "summon": [0.416, 0.725, 0.541],
+      "enemy": [0.788, 0.416, 0.353],
+      "boss": [0.604, 0.353, 0.788]
+    },
+    "outlineOnly": {
+      "wrong-turn-stalker": {
+        "path": [
+          [0.12, 1.0],
+          [0.13, 0.86],
+          [0.16, 0.72],
+          [0.21, 0.64],
+          [0.29, 0.59],
+          [0.37, 0.56],
+          [0.42, 0.51],
+          [0.42, 0.45],
+          [0.39, 0.40],
+          [0.37, 0.32],
+          [0.37, 0.22],
+          [0.40, 0.15],
+          [0.46, 0.115],
+          [0.53, 0.115],
+          [0.58, 0.145],
+          [0.61, 0.22],
+          [0.62, 0.31],
+          [0.60, 0.39],
+          [0.57, 0.45],
+          [0.58, 0.51],
+          [0.63, 0.56],
+          [0.71, 0.59],
+          [0.79, 0.63],
+          [0.83, 0.72],
+          [0.85, 0.86],
+          [0.87, 1.0]
+        ]
+      }
+    },
+    "outlineWidth": 6,
+    "outlineFillOpacity": 0.22,
+    "outlineGlowPx": 8,
+    "maxGateLights": 4,
+    "families": {
+      "wardstones": {
+        "color": [0.82, 0.65, 0.32],
+        "glow": 0.55,
+        "effect": "none"
+      },
+      "the-lost": {
+        "color": [0.65, 0.74, 0.88],
+        "glow": 0.5,
+        "effect": "fade",
+        "minOpacity": 0.35,
+        "period": 4.2,
+        "slip": 0.05
+      },
+      "absorbed-echoes": {
+        "color": [0.84, 0.88, 0.94],
+        "glow": 0.55,
+        "effect": "echo",
+        "pale": 0.5,
+        "runeColor": [0.92, 0.76, 0.34],
+        "runeStrength": 0.95,
+        "period": 3.2
+      },
+      "gate-born": {
+        "color": [0.56, 0.48, 0.95],
+        "glow": 0.7,
+        "effect": "gateLight",
+        "lightColor": [0.58, 0.5, 1.0],
+        "intensity": 2.6,
+        "distance": 3.4
+      },
+      "mazework": {
+        "color": [0.35, 0.78, 0.82],
+        "glow": 0.65,
+        "effect": "shimmer",
+        "amount": 0.022,
+        "speed": 2.8
+      },
+      "inverted-paradise": {
+        "color": [0.94, 0.72, 0.36],
+        "glow": 0.6,
+        "effect": "petals",
+        "count": 7,
+        "petalColor": [0.96, 0.84, 0.66],
+        "petalSize": 0.045,
+        "fallHeight": 0.9,
+        "speed": 0.22,
+        "warmLightColor": [1.0, 0.76, 0.42],
+        "intensity": 1.1,
+        "distance": 2.4
+      }
+    },
+    "mineColor": [0.92, 0.76, 0.34],
+    "honorGold": [0.35, 0.55, 0.8, 1.1, 1.45],
+    "honorGreen": [0.2, 0.83, 0.6],
+    "honorBlue": [0.49, 0.83, 0.99],
+    "bloodiedColor": [0.92, 0.24, 0.3],
+    "downColor": [0.45, 0.47, 0.5],
+    "downTilt": 80,
+    "ghostTint": [0.55, 0.74, 0.96],
+    "ghostOpacity": 0.42,
+    "ghostRingColor": [0.62, 0.8, 1.0],
+    "hpHigh": [0.204, 0.827, 0.6],
+    "hpLow": [0.984, 0.443, 0.522],
+    "hpTrack": [0.94, 0.95, 0.98],
+    "hpRingWidth": 0.036,
+    "hpRingGap": 0.02,
+    "hopMs": 320,
+    "hopHeight": 0.45,
+    "markerSize": 0.18,
+    "markerMinPx": 22
+  },
+  "picking": {
+    "_note": "Token picking, selection ring, and drag preview parameters (proposed; easy to tune). Units: 1 = one 5 ft square; colours are [r, g, b] sRGB in [0, 1].",
+    "liftHeight": 0.25,
+    "selectColor": [0.98, 0.82, 0.38],
+    "targetColor": [0.984, 0.749, 0.141],
+    "lineColor": [0.984, 0.749, 0.141],
+    "lineDash": [0.18, 0.12],
+    "outlineWidth": 0.06
+  },
+  "templates": {
+    "_note": "Spell area template overlays and DM drag handles (proposed; easy to tune). Units: 1 = one 5 ft square; colours are [r, g, b] sRGB in [0, 1] matching 2D orange.",
+    "lift": 0.035,
+    "sampleStep": 0.25,
+    "fillCell": 0.25,
+    "circleSegments": 48,
+    "strokeColor": [0.984, 0.573, 0.235],
+    "strokeOpacity": 0.9,
+    "fillColor": [0.976, 0.451, 0.086],
+    "fillOpacity": 0.22,
+    "ribbonWidth": 0.08,
+    "handleRadius": 0.225,
+    "handleColor": [0.984, 0.749, 0.141]
   },
   "falseWall": {
     "_note": "Revealed false wall overlay (proposed). Sizes in squares.",

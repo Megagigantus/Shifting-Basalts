@@ -5,11 +5,15 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
+import type { SpellTemplate } from '../../rules/rooms'
+import type { BoardPiece } from '../../screens/BattleBoard'
 import { buildStone, type Stone } from '../plan/build'
 import type { Plan } from '../plan/layout'
+import { CAMERA_CONFIG, cameraPose, clampPan, clampZoom, normalizeTurn, type CameraMode } from './cameraRig'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
 import { ColumnField, stairDownDir } from './field'
@@ -17,14 +21,33 @@ import { falseWallLayout } from './falseWall'
 import { flavorLighting } from './flavorLook'
 import { flavorLayout } from './flavorProps'
 import { propLayout, TerrainProps } from './props'
+import {
+  footprintSurfaceY,
+  PICKING,
+  PickingOverlay,
+  pointUnderRay,
+  squareUnderRay,
+  type DragPreviewSpec,
+} from './picking'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
 import { RuneBands } from './runeBands'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
 import { standeeLayout, Standees } from './standees'
+import { surfaceHeightAt, TEMPLATES, Templates } from './templates'
+import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
 
 export type { ExitState } from './doorways'
 
-export type CameraMode = 'play' | 'top' | 'low'
+export type { CameraMode } from './cameraRig'
+
+export type { DragPreviewSpec } from './picking'
+
+/** Interactive camera view state (90-degree turn steps, zoom factor, and world XZ pan). */
+export interface CameraView {
+  turn: number
+  zoom: number
+  pan: [number, number]
+}
 
 /** [r, g, b] sRGB colour channels in [0, 1]. */
 export type RgbColor = [number, number, number]
@@ -181,19 +204,21 @@ export interface StagePose {
   fov: number
 }
 
-const PLAY_FOV = 38
-const TOP_FOV = 24
-const LOW_FOV = 40
-const PLAY_TILT_RAD = THREE.MathUtils.degToRad(55)
-const LOW_HEIGHT = 1.6
-const LOW_INSET = 1.5
-const LOW_PITCH_RAD = THREE.MathUtils.degToRad(14)
 const CAMERA_EASE_MS = 650
 
 interface CameraPose {
   pos: THREE.Vector3
   target: THREE.Vector3
   fov: number
+}
+
+interface CameraOrbit {
+  fromAngle: number
+  deltaAngle: number
+  fromRadius: number
+  toRadius: number
+  fromHeight: number
+  toHeight: number
 }
 
 interface CameraTransition {
@@ -205,6 +230,7 @@ interface CameraTransition {
   toFov: number
   startMs: number
   durationMs: number
+  orbit?: CameraOrbit
 }
 
 interface FlickerEase {
@@ -212,19 +238,6 @@ interface FlickerEase {
   to: number
   startSec: number
   durationSec: number
-}
-
-function entryDirection(side: Stone['plan']['entrySide']): THREE.Vector3 {
-  switch (side) {
-    case 'north':
-      return new THREE.Vector3(0, 0, -1)
-    case 'east':
-      return new THREE.Vector3(1, 0, 0)
-    case 'west':
-      return new THREE.Vector3(-1, 0, 0)
-    default:
-      return new THREE.Vector3(0, 0, 1)
-  }
 }
 
 function prefersReducedMotion(): boolean {
@@ -299,6 +312,30 @@ function makeAbyssMaterial(): THREE.ShaderMaterial {
   })
 }
 
+/** Replaces NaN or infinite colour values with black so bloom cannot spread them. */
+const FINITE_COLOR_SHADER = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    // Test the exponent bits: some GPU compilers optimise isnan() and isinf() away.
+    bool badFloat(float x) { return (floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u; }
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      gl_FragColor = vec4(
+        badFloat(c.r) ? 0.0 : c.r,
+        badFloat(c.g) ? 0.0 : c.g,
+        badFloat(c.b) ? 0.0 : c.b,
+        badFloat(c.a) ? 1.0 : c.a
+      );
+    }
+  `,
+}
+
 /** Owns the WebGLRenderer, scene, lights, cameras, and active ColumnField for a container element. */
 export class Stage {
   private readonly container: HTMLElement
@@ -355,8 +392,26 @@ export class Stage {
   private falseWall: TerrainProps | null = null
   private falseWallSquare: { x: number; y: number } | null = null
   private standees: Standees | null = null
+  private tokens: Tokens | null = null
+  private tokenPieces: BoardPiece[] = []
+  private tokenSpecsList: TokenSpec[] = []
+  private tokenDm = false
+  private tokensAnimating = false
+  private templates: Templates | null = null
+  private templateList: SpellTemplate[] = []
+  private templatesEditable = false
+  private selectedTemplateId: string | null = null
+  private onRender: (() => void) | null = null
+  private readonly raycaster = new THREE.Raycaster()
+  private readonly rayNdc = new THREE.Vector2()
+  private readonly picking = new PickingOverlay()
+  private selectedKey: string | null = null
+  private dragPreview: DragPreviewSpec | null = null
   private exitState: ExitState | null = null
   private cameraMode: CameraMode = 'play'
+  private viewTurn = 0
+  private viewZoom = 1
+  private viewPan: [number, number] = [0, 0]
   private manualPose: StagePose | null = null
   private transition: CameraTransition | null = null
   private baseFogDensity = 0.03
@@ -411,7 +466,7 @@ export class Stage {
     this.fog = new THREE.FogExp2(fogColor, this.baseFogDensity)
     this.scene.fog = this.fog
 
-    this.camera = new THREE.PerspectiveCamera(PLAY_FOV, 1, 0.1, 200)
+    this.camera = new THREE.PerspectiveCamera(CAMERA_CONFIG.playFov, 1, 0.1, 200)
 
     this.hemi = new THREE.HemisphereLight()
     this.scene.add(this.hemi)
@@ -435,6 +490,7 @@ export class Stage {
     this.scene.add(this.abyss)
 
     this.plainNormalMaterial = new THREE.MeshNormalMaterial({ blending: THREE.NoBlending })
+    this.scene.add(this.picking.group)
 
     const islandColor = new THREE.Color().setRGB(
       ATMOSPHERE.islandColor[0],
@@ -535,6 +591,8 @@ export class Stage {
     this.rebuildProps(stone, look)
     this.rebuildFalseWall(stone.plan, this.falseWallSquare)
     this.rebuildStandees(stone, look)
+    this.applyTokens(true)
+    this.applyTemplates()
     this.stairFillPos = stairFillLayout(stone.plan)
 
     this.applyLighting(flavorLighting(look) ?? look.lighting, this.floor)
@@ -549,6 +607,8 @@ export class Stage {
     this.key.shadow.camera.updateProjectionMatrix()
 
     this.baseFogDensity = ATMOSPHERE.fogDensityScale / (n + 4)
+    this.viewZoom = 1
+    this.viewPan = [0, 0]
     this.applyCameraPose(this.cameraMode, true)
     this.updateCameraUniforms()
     this.requestRender()
@@ -560,10 +620,153 @@ export class Stage {
     const hadManual = this.manualPose !== null
     this.manualPose = null
     const changed = mode !== this.cameraMode
+    const hadZoomOrPan = this.viewZoom !== 1 || this.viewPan[0] !== 0 || this.viewPan[1] !== 0
     this.cameraMode = mode
+    this.viewZoom = 1
+    this.viewPan = [0, 0]
     if (!this.stone) return
-    if (!changed && !hadManual && !this.transition && !instant) return
+    if (!changed && !hadManual && !hadZoomOrPan && !this.transition && !instant) return
     this.applyCameraPose(mode, instant || prefersReducedMotion())
+    this.requestRender()
+  }
+
+  /** Return the current view state (turn step, zoom factor, and world XZ pan). */
+  getView(): CameraView {
+    return {
+      turn: this.viewTurn,
+      zoom: this.viewZoom,
+      pan: [this.viewPan[0], this.viewPan[1]],
+    }
+  }
+
+  /** Rotate the camera view around the room centre in 90-degree clockwise (1) or counter-clockwise (-1) steps. */
+  turnCamera(step: 1 | -1): void {
+    if (this.disposed) return
+    if (step !== 1 && step !== -1) return
+    this.viewTurn = normalizeTurn(this.viewTurn + step)
+    if (this.manualPose || !this.stone || this.cameraMode === 'low') return
+
+    const instant = prefersReducedMotion() || CAMERA_CONFIG.turnMs <= 0
+    if (instant) {
+      this.applyCameraPose(this.cameraMode, true)
+      this.requestRender()
+      return
+    }
+
+    const next = this.computePose(this.cameraMode, this.stone)
+    const fromOffsetX = this.camera.position.x - this.cameraTarget.x
+    const fromOffsetZ = this.camera.position.z - this.cameraTarget.z
+    const toOffsetX = next.pos.x - next.target.x
+    const toOffsetZ = next.pos.z - next.target.z
+    const fromAngle = Math.atan2(fromOffsetZ, fromOffsetX)
+    const toAngle = Math.atan2(toOffsetZ, toOffsetX)
+    let deltaAngle = toAngle - fromAngle
+    while (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2
+    while (deltaAngle <= -Math.PI) deltaAngle += Math.PI * 2
+    if (step > 0 && deltaAngle <= 0) deltaAngle += Math.PI * 2
+    if (step < 0 && deltaAngle >= 0) deltaAngle -= Math.PI * 2
+
+    this.transition = {
+      fromPos: this.camera.position.clone(),
+      toPos: next.pos,
+      fromTarget: this.cameraTarget.clone(),
+      toTarget: next.target,
+      fromFov: this.camera.fov,
+      toFov: next.fov,
+      startMs: performance.now(),
+      durationMs: CAMERA_CONFIG.turnMs,
+      orbit: {
+        fromAngle,
+        deltaAngle,
+        fromRadius: Math.hypot(fromOffsetX, fromOffsetZ),
+        toRadius: Math.hypot(toOffsetX, toOffsetZ),
+        fromHeight: this.camera.position.y - this.cameraTarget.y,
+        toHeight: next.pos.y - next.target.y,
+      },
+    }
+    this.requestRender()
+  }
+
+  /** Zoom the camera by a multiplicative factor, optionally keeping the world y=0 point at the NDC anchor fixed. */
+  zoomCamera(factor: number, anchor?: { ndcX: number; ndcY: number }): void {
+    if (this.disposed || this.manualPose || !this.stone || this.cameraMode === 'low') return
+    if (!Number.isFinite(factor) || factor <= 0) return
+
+    if (this.transition) {
+      this.transition = null
+      this.applyCameraPose(this.cameraMode, true)
+    }
+
+    const oldZoom = this.viewZoom
+    const newZoom = clampZoom(oldZoom * factor)
+    if (newZoom <= 1) {
+      if (oldZoom === 1 && this.viewPan[0] === 0 && this.viewPan[1] === 0) return
+      this.viewZoom = 1
+      this.viewPan = [0, 0]
+      this.applyCameraPose(this.cameraMode, true)
+      this.requestRender()
+      return
+    }
+
+    if (anchor && Number.isFinite(anchor.ndcX) && Number.isFinite(anchor.ndcY)) {
+      const before = this.floorPointAtNdc(anchor.ndcX, anchor.ndcY)
+      this.viewZoom = newZoom
+      this.applyCameraPose(this.cameraMode, true)
+      if (before) {
+        const after = this.floorPointAtNdc(anchor.ndcX, anchor.ndcY)
+        if (after) {
+          this.viewPan = clampPan(
+            [this.viewPan[0] + before[0] - after[0], this.viewPan[1] + before[1] - after[1]],
+            this.stone.plan.n,
+          )
+          this.applyCameraPose(this.cameraMode, true)
+        }
+      }
+    } else {
+      this.viewZoom = newZoom
+      this.viewPan = clampPan(this.viewPan, this.stone.plan.n)
+      this.applyCameraPose(this.cameraMode, true)
+    }
+    this.requestRender()
+  }
+
+  /** Pan the camera across the floor plane (y=0) from a screen-pixel pointer delta so the ground follows the pointer. */
+  panCamera(dxPx: number, dyPx: number): void {
+    if (this.disposed || this.manualPose || !this.stone || this.cameraMode === 'low') return
+    if (!Number.isFinite(dxPx) || !Number.isFinite(dyPx)) return
+    if (dxPx === 0 && dyPx === 0) return
+    if (this.viewZoom <= 1) return
+    if (this.width <= 0 || this.height <= 0) return
+
+    if (this.transition) {
+      this.transition = null
+      this.applyCameraPose(this.cameraMode, true)
+    }
+
+    const center = this.floorPointAtNdc(0, 0)
+    const eps = 0.01
+    const stepX = this.floorPointAtNdc(eps, 0)
+    const stepY = this.floorPointAtNdc(0, eps)
+    if (!center || !stepX || !stepY) return
+
+    const dNdcX = (2 * dxPx) / this.width
+    const dNdcY = -(2 * dyPx) / this.height
+    const dWorldX = ((stepX[0] - center[0]) / eps) * dNdcX + ((stepY[0] - center[0]) / eps) * dNdcY
+    const dWorldZ = ((stepX[1] - center[1]) / eps) * dNdcX + ((stepY[1] - center[1]) / eps) * dNdcY
+
+    this.viewPan = clampPan([this.viewPan[0] - dWorldX, this.viewPan[1] - dWorldZ], this.stone.plan.n)
+    this.applyCameraPose(this.cameraMode, true)
+    this.requestRender()
+  }
+
+  /** Reset turn, zoom, and pan back to the default framing for the active camera mode. */
+  resetView(): void {
+    if (this.disposed) return
+    this.viewTurn = 0
+    this.viewZoom = 1
+    this.viewPan = [0, 0]
+    if (this.manualPose || !this.stone) return
+    this.applyCameraPose(this.cameraMode, prefersReducedMotion())
     this.requestRender()
   }
 
@@ -614,6 +817,195 @@ export class Stage {
     this.requestRender()
   }
 
+  /** Set the creature board pieces and viewer role (snaps on room rebuild, hops on moves). */
+  setTokens(pieces: BoardPiece[], dm: boolean): void {
+    if (this.disposed) return
+    this.tokenPieces = pieces
+    this.tokenDm = dm
+    if (!this.stone) return
+    this.applyTokens(false)
+    this.requestRender()
+  }
+
+  /** Set the spell area templates and whether DM origin handles are shown and pickable. */
+  setTemplates(list: readonly SpellTemplate[], editable: boolean): void {
+    if (this.disposed) return
+    this.templateList = list.map((t) => ({ ...t }))
+    this.templatesEditable = editable
+    if (!this.stone) return
+    this.applyTemplates()
+    this.requestRender()
+  }
+
+  /** Highlight a selected template handle, or pass null to clear. */
+  setSelectedTemplate(id: string | null): void {
+    if (this.disposed) return
+    if (this.selectedTemplateId === id) return
+    this.selectedTemplateId = id
+    this.templates?.setSelected(this.templatesEditable ? id : null)
+    this.requestRender()
+  }
+
+  /** Raycast template origin handles for an NDC pointer position, returning the hit template id or null. */
+  pickTemplateHandle(ndcX: number, ndcY: number): string | null {
+    if (
+      this.disposed ||
+      !this.stone ||
+      !this.templates ||
+      !this.templatesEditable ||
+      !Number.isFinite(ndcX) ||
+      !Number.isFinite(ndcY)
+    ) {
+      return null
+    }
+    this.camera.updateMatrixWorld()
+    this.rayNdc.set(ndcX, ndcY)
+    this.raycaster.setFromCamera(this.rayNdc, this.camera)
+    return this.templates.pickHandle(this.raycaster)
+  }
+
+  /** Raycast the floor plane or column tops and return fractional square coordinates, or null. */
+  pickPoint(ndcX: number, ndcY: number): { x: number; y: number } | null {
+    if (this.disposed || !this.stone || !Number.isFinite(ndcX) || !Number.isFinite(ndcY)) {
+      return null
+    }
+    this.camera.updateMatrixWorld()
+    this.rayNdc.set(ndcX, ndcY)
+    this.raycaster.setFromCamera(this.rayNdc, this.camera)
+    const { origin, direction } = this.raycaster.ray
+    return pointUnderRay(
+      [origin.x, origin.y, origin.z],
+      [direction.x, direction.y, direction.z],
+      this.stone.plan,
+    )
+  }
+
+  /** Return container CSS pixel positions for each active template's origin label. */
+  getTemplateLabels(): { id: string; x: number; y: number }[] {
+    if (this.disposed || !this.stone || this.templateList.length === 0) return []
+    const plan = this.stone.plan
+    const half = plan.n * 0.5
+    const out: { id: string; x: number; y: number }[] = []
+    for (const t of this.templateList) {
+      const y = surfaceHeightAt(plan, t.x, t.y) + TEMPLATES.lift
+      const screen = this.projectToScreen([t.x - half, y, t.y - half])
+      if (screen) {
+        out.push({ id: t.id, x: screen.x, y: screen.y })
+      }
+    }
+    return out
+  }
+
+  /** Register a lightweight callback invoked after each rendered frame (used to reposition HTML labels). */
+  setOnRender(cb: (() => void) | null): void {
+    if (this.disposed) return
+    this.onRender = cb
+  }
+
+  /** Raycast live tokens first, then grid squares via `squareUnderRay`, for an NDC pointer position. */
+  pick(ndcX: number, ndcY: number): { tokenKey: string | null; square: { x: number; y: number } | null } {
+    if (this.disposed || !this.stone || !Number.isFinite(ndcX) || !Number.isFinite(ndcY)) {
+      return { tokenKey: null, square: null }
+    }
+    this.camera.updateMatrixWorld()
+    this.rayNdc.set(ndcX, ndcY)
+    this.raycaster.setFromCamera(this.rayNdc, this.camera)
+
+    let tokenKey: string | null = null
+    if (this.tokens) {
+      this.tokens.group.updateMatrixWorld(true)
+      const hits = this.raycaster.intersectObject(this.tokens.group, true)
+      for (const hit of hits) {
+        const key = this.tokens.keyOf(hit.object)
+        if (key) {
+          tokenKey = key
+          break
+        }
+      }
+    }
+
+    const { origin, direction } = this.raycaster.ray
+    const square = squareUnderRay(
+      [origin.x, origin.y, origin.z],
+      [direction.x, direction.y, direction.z],
+      this.stone.plan,
+    )
+    return { tokenKey, square }
+  }
+
+  /** Highlight a selected token with a base ring, or pass null to clear. */
+  setSelected(key: string | null): void {
+    if (this.disposed) return
+    if (this.selectedKey === key) return
+    this.selectedKey = key
+    this.syncSelectionOverlay()
+    this.requestRender()
+  }
+
+  /** Show or clear the drag target outline, dashed path line, and token lift. */
+  setDragPreview(preview: DragPreviewSpec | null): void {
+    if (this.disposed) return
+    const cur = this.dragPreview
+    if (
+      cur === preview ||
+      (cur !== null &&
+        preview !== null &&
+        cur.key === preview.key &&
+        cur.from.x === preview.from.x &&
+        cur.from.y === preview.from.y &&
+        cur.to.x === preview.to.x &&
+        cur.to.y === preview.to.y &&
+        cur.w === preview.w &&
+        cur.h === preview.h)
+    ) {
+      return
+    }
+    this.dragPreview = preview
+      ? {
+          key: preview.key,
+          from: { x: preview.from.x, y: preview.from.y },
+          to: { x: preview.to.x, y: preview.to.y },
+          w: preview.w,
+          h: preview.h,
+        }
+      : null
+    this.tokens?.setLift(this.dragPreview ? this.dragPreview.key : null, this.dragPreview ? PICKING.liftHeight : 0)
+    this.picking.setDragPreview(this.dragPreview, this.stone?.plan ?? null)
+    this.requestRender()
+  }
+
+  /** Project a world-space point into container CSS pixel coordinates, or null if behind the camera. */
+  projectToScreen(world: readonly [number, number, number]): { x: number; y: number } | null {
+    if (this.disposed || this.width <= 0 || this.height <= 0) return null
+    this.camera.updateMatrixWorld()
+    const v = new THREE.Vector3(world[0], world[1], world[2]).project(this.camera)
+    if (!Number.isFinite(v.x) || !Number.isFinite(v.y) || !Number.isFinite(v.z) || v.z < -1 || v.z > 1) {
+      return null
+    }
+    return {
+      x: (v.x * 0.5 + 0.5) * this.width,
+      y: (-v.y * 0.5 + 0.5) * this.height,
+    }
+  }
+
+  /** World-space surface centre of a square or footprint, or null before a room is loaded. */
+  squareCenterWorld(x: number, y: number, w = 1, h = 1): [number, number, number] | null {
+    if (this.disposed || !this.stone) return null
+    const plan = this.stone.plan
+    const half = plan.n * 0.5
+    return [x + w * 0.5 - half, footprintSurfaceY(plan, x, y, w, h), y + h * 0.5 - half]
+  }
+
+  /** World-space anchor above a live token card for floating HTML labels, or null if absent. */
+  tokenAnchorWorld(key: string): [number, number, number] | null {
+    if (this.disposed) return null
+    const spec = this.tokenSpecsList.find((s) => s.key === key)
+    if (!spec) return null
+    const scaleFactor = spec.baseRadius / TOKENS.baseRadius
+    const cardTop = TOKENS.baseHeight + TOKENS.cardLift + TOKENS.cardHeight * scaleFactor
+    return [spec.centre[0], spec.centre[1] + cardTop, spec.centre[2]]
+  }
+
   /** Flare the gold veins: 0 is the faint resting glow, 1 is full flare (when the dungeon acts). */
   setVeinFlare(v: number): void {
     if (this.disposed) return
@@ -657,6 +1049,7 @@ export class Stage {
     this.lastFrameMs = null
     this.updateFlicker()
     this.updateProps()
+    this.updateTokens()
     this.requestRender()
   }
 
@@ -664,7 +1057,7 @@ export class Stage {
   setTimeScale(v: number): void {
     if (this.disposed) return
     this.clockScale = Number.isFinite(v) ? v : 0
-    if ((this.flickerEase || (this.propsAnimating && !prefersReducedMotion())) && this.clockScale > 0) {
+    if ((this.flickerEase || ((this.propsAnimating || this.tokensAnimating) && !prefersReducedMotion())) && this.clockScale > 0) {
       this.scheduleFrame()
     }
   }
@@ -695,6 +1088,7 @@ export class Stage {
     }
     this.updateFlicker()
     this.updateProps()
+    this.updateTokens()
     this.renderFrame()
   }
 
@@ -705,6 +1099,7 @@ export class Stage {
     this.flickerEase = null
     this.propsAnimating = false
     this.propsReducedApplied = false
+    this.tokensAnimating = false
 
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId)
@@ -713,6 +1108,26 @@ export class Stage {
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.resizeObserver.disconnect()
 
+    this.scene.remove(this.picking.group)
+    this.picking.dispose()
+    this.dragPreview = null
+    this.selectedKey = null
+    this.tokenSpecsList = []
+    this.onRender = null
+    this.templateList = []
+    this.templatesEditable = false
+    this.selectedTemplateId = null
+
+    if (this.templates) {
+      this.scene.remove(this.templates.group)
+      this.templates.dispose()
+      this.templates = null
+    }
+    if (this.tokens) {
+      this.scene.remove(this.tokens.group)
+      this.tokens.dispose()
+      this.tokens = null
+    }
     if (this.standees) {
       this.scene.remove(this.standees.group)
       this.standees.dispose()
@@ -888,6 +1303,41 @@ export class Stage {
     this.scene.add(standees.group)
   }
 
+  private applyTokens(instant: boolean): void {
+    if (!this.stone) return
+    if (!this.tokens) {
+      this.tokens = new Tokens({ onLoad: () => this.requestRender() })
+      this.tokens.setViewportHeight(this.height)
+      this.scene.add(this.tokens.group)
+    }
+    const specs = tokenSpecs(this.tokenPieces, this.stone.plan, { dm: this.tokenDm })
+    this.tokenSpecsList = specs
+    this.tokens.setSpecs(specs, this.clockSeconds, instant)
+    this.tokens.setLift(this.dragPreview ? this.dragPreview.key : null, this.dragPreview ? PICKING.liftHeight : 0)
+    this.tokensAnimating = this.tokens.update(this.clockSeconds)
+    this.syncSelectionOverlay()
+    this.picking.setDragPreview(this.dragPreview, this.stone.plan)
+  }
+
+  private applyTemplates(): void {
+    if (!this.stone) return
+    if (!this.templates) {
+      this.templates = new Templates()
+      this.scene.add(this.templates.group)
+    }
+    this.templates.setTemplates(this.templateList, this.stone.plan.n, this.stone.plan, this.templatesEditable)
+    this.templates.setSelected(this.templatesEditable ? this.selectedTemplateId : null)
+  }
+
+  private syncSelectionOverlay(): void {
+    if (!this.selectedKey) {
+      this.picking.setSelected(null)
+      return
+    }
+    const spec = this.tokenSpecsList.find((s) => s.key === this.selectedKey) ?? null
+    this.picking.setSelected(spec ? { centre: spec.centre, baseRadius: spec.baseRadius } : null)
+  }
+
   private disposeComposer(): void {
     if (this.composer) {
       for (const pass of this.composer.passes) {
@@ -948,6 +1398,9 @@ export class Stage {
     }
 
     if (tier.bloom.enabled) {
+      // One NaN or infinite pixel (seen at phone widths in play view) makes bloom blur
+      // black over the whole frame, so zero bad pixels before the bloom pass.
+      composer.addPass(new ShaderPass(FINITE_COLOR_SHADER))
       composer.addPass(
         new UnrealBloomPass(
           new THREE.Vector2(dbW, dbH),
@@ -1104,45 +1557,45 @@ export class Stage {
     return this.propsAnimating
   }
 
+  private updateTokens(): boolean {
+    if (!this.tokens) {
+      this.tokensAnimating = false
+      return false
+    }
+    this.tokensAnimating = this.tokens.update(this.clockSeconds)
+    return this.tokensAnimating
+  }
+
+  private floorPointAtNdc(ndcX: number, ndcY: number): [number, number] | null {
+    this.camera.updateMatrixWorld()
+    const pt = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera)
+    const origin = this.camera.position
+    const dx = pt.x - origin.x
+    const dy = pt.y - origin.y
+    const dz = pt.z - origin.z
+    if (dy >= -1e-6) return null
+    const t = -origin.y / dy
+    if (t <= 0) return null
+    return [origin.x + t * dx, origin.z + t * dz]
+  }
+
   private computePose(mode: CameraMode, stone: Stone): CameraPose {
-    const n = stone.plan.n
     const aspect = this.width > 0 && this.height > 0 ? this.width / this.height : 1
-    const dir = entryDirection(stone.plan.entrySide)
-    const halfSpan = n / 2 + 0.65
-
-    if (mode === 'top') {
-      const tanHalf = Math.tan(THREE.MathUtils.degToRad(TOP_FOV) / 2)
-      const dist = halfSpan / (tanHalf * Math.min(1, aspect))
-      return {
-        pos: dir.clone().multiplyScalar(0.02).setY(dist),
-        target: new THREE.Vector3(0, 0, 0),
-        fov: TOP_FOV,
-      }
+    const pose = cameraPose({
+      mode,
+      n: stone.plan.n,
+      aspect,
+      entrySide: stone.plan.entrySide,
+      isBoss: this.isBoss,
+      turn: this.viewTurn,
+      zoom: this.viewZoom,
+      pan: this.viewPan,
+    })
+    return {
+      pos: new THREE.Vector3(pose.pos[0], pose.pos[1], pose.pos[2]),
+      target: new THREE.Vector3(pose.target[0], pose.target[1], pose.target[2]),
+      fov: pose.fov,
     }
-
-    if (mode === 'low') {
-      const pos = dir
-        .clone()
-        .multiplyScalar(n / 2 - LOW_INSET)
-        .setY(LOW_HEIGHT)
-      const horizDist = LOW_HEIGHT / Math.tan(LOW_PITCH_RAD)
-      const target = pos.clone().addScaledVector(dir, -horizDist).setY(0)
-      return { pos, target, fov: LOW_FOV }
-    }
-
-    const tanHalf = Math.tan(THREE.MathUtils.degToRad(PLAY_FOV) / 2)
-    const fitDist = halfSpan / (tanHalf * Math.min(1, aspect)) + (n / 2) * Math.cos(PLAY_TILT_RAD)
-    const d = Math.max(n * 1.25 + 5, fitDist)
-    const target = this.isBoss
-      ? dir.clone().multiplyScalar(-n * 0.1).setY(0.8)
-      : dir.clone().multiplyScalar(0.6).setY(0.4)
-    const pos = dir
-      .clone()
-      .multiplyScalar(Math.cos(PLAY_TILT_RAD) * d)
-      .add(target)
-      .setY(Math.sin(PLAY_TILT_RAD) * d)
-
-    return { pos, target, fov: PLAY_FOV }
   }
 
   private applyDirectPose(pose: StagePose): void {
@@ -1153,6 +1606,7 @@ export class Stage {
     this.camera.lookAt(this.cameraTarget)
     this.camera.updateProjectionMatrix()
     this.updateFogForDistance()
+    this.updateCameraUniforms()
   }
 
   private applyCameraPose(mode: CameraMode, instant: boolean): void {
@@ -1171,6 +1625,7 @@ export class Stage {
       this.camera.lookAt(this.cameraTarget)
       this.camera.updateProjectionMatrix()
       this.updateFogForDistance()
+      this.updateCameraUniforms()
       return
     }
 
@@ -1229,6 +1684,7 @@ export class Stage {
       this.gbufferTarget.setSize(Math.max(1, this.drawingSize.x), Math.max(1, this.drawingSize.y))
     }
     this.camera.aspect = w / h
+    this.tokens?.setViewportHeight(h)
 
     if (this.manualPose) {
       this.applyDirectPose(this.manualPose)
@@ -1238,6 +1694,10 @@ export class Stage {
         this.transition.toPos.copy(next.pos)
         this.transition.toTarget.copy(next.target)
         this.transition.toFov = next.fov
+        if (this.transition.orbit) {
+          this.transition.orbit.toRadius = Math.hypot(next.pos.x - next.target.x, next.pos.z - next.target.z)
+          this.transition.orbit.toHeight = next.pos.y - next.target.y
+        }
       } else {
         this.applyCameraPose(this.cameraMode, true)
       }
@@ -1261,7 +1721,8 @@ export class Stage {
       this.live ||
       this.needsRender ||
       this.transition !== null ||
-      ((this.flickerEase !== null || (this.propsAnimating && !prefersReducedMotion())) && this.clockScale > 0)
+      ((this.flickerEase !== null || ((this.propsAnimating || this.tokensAnimating) && !prefersReducedMotion())) &&
+        this.clockScale > 0)
     ) {
       this.scheduleFrame()
     }
@@ -1282,10 +1743,12 @@ export class Stage {
     this.needsRender = false
     this.updateCameraUniforms()
     this.standees?.faceCamera(this.camera)
+    this.tokens?.faceCamera(this.camera)
     if (this.gbufferTarget) {
       this.renderGBuffer()
     }
     this.composer.render()
+    this.onRender?.()
   }
 
   private tick = (nowMs: number): void => {
@@ -1293,7 +1756,9 @@ export class Stage {
     if (this.disposed || document.hidden) return
 
     const advancingClock =
-      this.live || ((this.flickerEase !== null || (this.propsAnimating && !prefersReducedMotion())) && this.clockScale > 0)
+      this.live ||
+      ((this.flickerEase !== null || ((this.propsAnimating || this.tokensAnimating) && !prefersReducedMotion())) &&
+        this.clockScale > 0)
     if (advancingClock) {
       if (this.lastFrameMs !== null && this.clockScale !== 0) {
         const dtSec = Math.max(0, (nowMs - this.lastFrameMs) / 1000)
@@ -1322,12 +1787,30 @@ export class Stage {
         animating = true
       }
     }
+    const wasTokensAnimating = this.tokensAnimating
+    if (this.updateTokens() || wasTokensAnimating) {
+      this.needsRender = true
+      if (this.tokensAnimating && this.clockScale > 0) {
+        animating = true
+      }
+    }
     if (this.transition) {
-      const { fromPos, toPos, fromTarget, toTarget, fromFov, toFov, startMs, durationMs } = this.transition
+      const { fromPos, toPos, fromTarget, toTarget, fromFov, toFov, startMs, durationMs, orbit } = this.transition
       const raw = durationMs > 0 ? Math.min(1, (nowMs - startMs) / durationMs) : 1
       const k = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2
-      this.camera.position.lerpVectors(fromPos, toPos, k)
       this.cameraTarget.lerpVectors(fromTarget, toTarget, k)
+      if (orbit && raw < 1) {
+        const angle = orbit.fromAngle + orbit.deltaAngle * k
+        const radius = orbit.fromRadius + (orbit.toRadius - orbit.fromRadius) * k
+        const height = orbit.fromHeight + (orbit.toHeight - orbit.fromHeight) * k
+        this.camera.position.set(
+          this.cameraTarget.x + Math.cos(angle) * radius,
+          this.cameraTarget.y + height,
+          this.cameraTarget.z + Math.sin(angle) * radius,
+        )
+      } else {
+        this.camera.position.lerpVectors(fromPos, toPos, k)
+      }
       this.camera.fov = fromFov + (toFov - fromFov) * k
       this.camera.lookAt(this.cameraTarget)
       this.camera.updateProjectionMatrix()

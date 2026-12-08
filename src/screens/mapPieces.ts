@@ -1,13 +1,13 @@
 // Turning map data into board pieces for the DM and player screens.
 import { honorClasses, portraitHonors } from '../rules/portraitHonors'
-import type { RunPlayer } from '../model/run'
+import type { RunPlayer, RunState } from '../model/run'
 import type { Character } from '../model/character'
 import { useMemo } from 'react'
 import { useCharacters } from '../useCharacters'
 import { creatureOf } from '../rules/encounters'
 import { terrainOf, trickOf } from '../rules/rooms'
-import { inPhase, mirrorSpot, startSquares, type MapPiece } from '../rules/battleMap'
-import type { TokenSpot } from '../runStore'
+import { inPhase, mapPhase, mirrorSpot, startSquares, type MapPiece } from '../rules/battleMap'
+import { roomKeyOf, type TokenSpot } from '../runStore'
 import { artUrl, type ArtKind } from '../art'
 import type { BoardPiece } from './BattleBoard'
 
@@ -59,6 +59,7 @@ export function roomPieces(
   const phase = opts.phase ?? 1
   return pieces.filter((p) => inPhase(p, phase)).map((p) => {
     const isTrue = p.kind === 'exit' && Number(p.id) === opts.trueExit
+    const enemyCreature = p.kind === 'enemy' ? creatureOf(p.id) : null
     const name =
       p.kind === 'exit'
         ? `Doorway ${p.id}${isTrue ? ' (true exit)' : ''}`
@@ -66,8 +67,8 @@ export function roomPieces(
           ? terrainOf(p.id).name
           : p.kind === 'trick'
             ? `${trickOf(p.id).name} (trick)`
-            : p.kind === 'enemy'
-              ? creatureOf(p.id).name
+            : enemyCreature
+              ? enemyCreature.name
               : (p.name ?? p.id)
     const art =
       p.kind === 'boss'
@@ -94,6 +95,10 @@ export function roomPieces(
     }
     if (p.w !== undefined) piece.w = p.w
     if (p.h !== undefined) piece.h = p.h
+    if (enemyCreature) {
+      piece.creature = p.id
+      piece.family = enemyCreature.family
+    }
     return piece
   })
 }
@@ -178,6 +183,43 @@ export function playerPieces(
     })
   })
   return out
+}
+
+/**
+ * All board pieces for the player/Table battle map, built solely from the
+ * player-safe `state.run.roomView` (never `state.dm`).
+ */
+export function playerBoardPieces(args: {
+  state: RunState
+  myIds: string[]
+  readOnly: boolean
+  tokens: Record<string, TokenSpot>
+  looks: Record<string, CharacterLook | undefined>
+}): BoardPiece[] {
+  const view = args.state.run.roomView
+  const map = view?.map ?? null
+  if (!view || !map) return []
+
+  const roomKey = roomKeyOf(view)
+  const mine = (id: string) => args.myIds.includes(id)
+  const counts: number[] = []
+  for (const p of map.pieces) {
+    if (p.kind !== 'enemy') continue
+    const group = Number(p.key.split(':')[1])
+    counts[group] = (counts[group] ?? 0) + 1
+  }
+
+  const phase = mapPhase(map, Boolean(view.bossBloodied))
+  return [
+    ...roomPieces(map.pieces, {
+      trueExit: view.trueExit,
+      groupCounts: counts,
+      movable: false,
+      phase,
+      bloodied: Boolean(view.bossBloodied),
+    }),
+    ...playerPieces(args.state.players, args.looks, map, args.tokens, roomKey, (id) => !args.readOnly && mine(id), mine),
+  ]
 }
 
 /** Whose token a board key belongs to ("pc:" or "sm:" keys), or null for room pieces. */

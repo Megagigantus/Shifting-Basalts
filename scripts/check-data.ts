@@ -1030,8 +1030,12 @@ const extra = map3d as unknown as {
   darkness?: Record<string, unknown>
   shafts?: Record<string, unknown>
   atmosphere?: Record<string, unknown>
+  camera?: Record<string, unknown>
   props?: Record<string, unknown>
   standees?: Record<string, unknown>
+  tokens?: Record<string, unknown>
+  picking?: Record<string, unknown>
+  templates?: Record<string, unknown>
   falseWall?: Record<string, unknown>
   flavor?: Record<string, unknown>
   flavorProps?: Record<string, unknown>
@@ -1490,6 +1494,44 @@ if (!extra.atmosphere || typeof extra.atmosphere !== 'object' || Array.isArray(e
   }
 }
 
+// 3D camera limits and controls (map-3d.json camera). Keep in sync with src/map3d/scene/cameraRig.ts.
+if (!extra.camera || typeof extra.camera !== 'object' || Array.isArray(extra.camera)) {
+  fail('map-3d.json: missing camera section')
+} else {
+  const c = extra.camera
+  if (!isFiniteNum(c.minPitchDeg) || c.minPitchDeg <= 0 || c.minPitchDeg >= 90) {
+    fail('map-3d.json camera.minPitchDeg: must be a number > 0 and < 90')
+  }
+  if (
+    !isFiniteNum(c.playTiltDeg) ||
+    c.playTiltDeg >= 90 ||
+    (isFiniteNum(c.minPitchDeg) && c.playTiltDeg < c.minPitchDeg)
+  ) {
+    fail('map-3d.json camera.playTiltDeg: must be a number >= minPitchDeg and < 90')
+  }
+  for (const key of ['playFov', 'topFov']) {
+    const val = c[key]
+    if (!isFiniteNum(val) || val <= 0 || val >= 180) {
+      fail(`map-3d.json camera.${key}: must be a number > 0 and < 180`)
+    }
+  }
+  if (!isFiniteNum(c.maxZoom) || c.maxZoom < 1) {
+    fail('map-3d.json camera.maxZoom: must be a number >= 1')
+  }
+  if (!isFiniteNum(c.wheelStep) || c.wheelStep <= 0) {
+    fail('map-3d.json camera.wheelStep: must be a number > 0')
+  }
+  if (!isFiniteNum(c.buttonZoomStep) || c.buttonZoomStep <= 1) {
+    fail('map-3d.json camera.buttonZoomStep: must be a number > 1')
+  }
+  for (const key of ['turnMs', 'dragThresholdPx', 'panMarginSquares']) {
+    const val = c[key]
+    if (!isFiniteNum(val) || val < 0) {
+      fail(`map-3d.json camera.${key}: must be a number >= 0`)
+    }
+  }
+}
+
 // 3D per-room lighting (map-3d.json lighting). Keep in sync with src/map3d/scene/stage.ts.
 const LIGHTING_COLOR_KEYS = ['keyColor', 'hemiSky', 'hemiGround', 'rimColor', 'uplightColor', 'stairFillColor'] as const
 const LIGHTING_NONNEG_KEYS = [
@@ -1929,6 +1971,355 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
     } else if (v <= 0) {
       fail(`${field}: must be > 0`)
     }
+  }
+}
+
+// 3D creature portrait tokens (map-3d.json tokens). Keep in sync with src/map3d/scene/tokens.ts.
+if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tokens)) {
+  fail('map-3d.json: missing tokens section')
+} else {
+  const t = extra.tokens
+  const requiredKeys = [
+    'baseRadius',
+    'baseHeight',
+    'baseTone',
+    'cardHeight',
+    'cardLift',
+    'rimWidth',
+    'portraitBrightness',
+    'portraitContrast',
+    'cardEmissive',
+    'haloOpacity',
+    'kindRim',
+    'outlineOnly',
+    'outlineWidth',
+    'outlineFillOpacity',
+    'outlineGlowPx',
+    'maxGateLights',
+    'families',
+    'mineColor',
+    'honorGold',
+    'honorGreen',
+    'honorBlue',
+    'bloodiedColor',
+    'downColor',
+    'downTilt',
+    'ghostTint',
+    'ghostOpacity',
+    'ghostRingColor',
+    'hpHigh',
+    'hpLow',
+    'hpTrack',
+    'hpRingWidth',
+    'hpRingGap',
+    'hopMs',
+    'hopHeight',
+    'markerSize',
+    'markerMinPx',
+  ]
+  for (const reqKey of requiredKeys) {
+    if (!(reqKey in t)) fail(`map-3d.json tokens: missing ${reqKey}`)
+  }
+  const allowedKeys = new Set(['_note', ...requiredKeys])
+  for (const key of Object.keys(t)) {
+    if (!allowedKeys.has(key)) fail(`map-3d.json tokens: unknown key "${key}"`)
+  }
+  for (const colorKey of [
+    'mineColor',
+    'honorGreen',
+    'honorBlue',
+    'bloodiedColor',
+    'downColor',
+    'ghostTint',
+    'ghostRingColor',
+    'hpHigh',
+    'hpLow',
+    'hpTrack',
+  ]) {
+    if (colorKey in t) checkColor(`map-3d.json tokens.${colorKey}`, t[colorKey])
+  }
+  if ('kindRim' in t) {
+    const kr = t.kindRim as Record<string, unknown> | undefined
+    if (!kr || typeof kr !== 'object' || Array.isArray(kr)) {
+      fail('map-3d.json tokens.kindRim: must be an object')
+    } else {
+      const TOKEN_KINDS_CHECK = ['player', 'summon', 'enemy', 'boss']
+      for (const k of TOKEN_KINDS_CHECK) {
+        if (!(k in kr)) fail(`map-3d.json tokens.kindRim: missing "${k}"`)
+        else checkColor(`map-3d.json tokens.kindRim.${k}`, kr[k])
+      }
+      for (const k of Object.keys(kr)) {
+        if (!TOKEN_KINDS_CHECK.includes(k)) fail(`map-3d.json tokens.kindRim: unknown kind "${k}"`)
+      }
+    }
+  }
+  if ('outlineOnly' in t) {
+    const oo = t.outlineOnly as Record<string, unknown> | undefined
+    if (!oo || typeof oo !== 'object' || Array.isArray(oo)) {
+      fail('map-3d.json tokens.outlineOnly: must be an object keyed by creature id')
+    } else {
+      for (const [id, entry] of Object.entries(oo)) {
+        const where = `map-3d.json tokens.outlineOnly "${id}"`
+        if (!creatureIds.has(id)) fail(`${where}: unknown creature "${id}"`)
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          fail(`${where}: must be an object with a path array`)
+          continue
+        }
+        const path = (entry as Record<string, unknown>).path
+        if (!Array.isArray(path) || path.length < 3) {
+          fail(`${where}.path: must have at least 3 points`)
+          continue
+        }
+        for (let i = 0; i < path.length; i++) {
+          const pt = path[i]
+          if (
+            !Array.isArray(pt) ||
+            pt.length !== 2 ||
+            !isFiniteNum(pt[0]) ||
+            !isFiniteNum(pt[1]) ||
+            pt[0] < 0 ||
+            pt[0] > 1 ||
+            pt[1] < 0 ||
+            pt[1] > 1
+          ) {
+            fail(`${where}.path[${i}]: expected [x, y] with coordinates in 0..1`)
+          }
+        }
+      }
+    }
+  }
+  if ('maxGateLights' in t) {
+    if (!Number.isInteger(t.maxGateLights) || (t.maxGateLights as number) < 0) {
+      fail('map-3d.json tokens.maxGateLights: must be a whole number >= 0')
+    }
+  }
+  if ('families' in t) {
+    const famMap = t.families as Record<string, unknown> | undefined
+    if (!famMap || typeof famMap !== 'object' || Array.isArray(famMap)) {
+      fail('map-3d.json tokens.families: must be an object')
+    } else {
+      for (const fid of familyIds) {
+        if (!(fid in famMap)) fail(`map-3d.json tokens.families: missing entry for family "${fid}"`)
+      }
+      const FAMILY_EFFECTS = ['none', 'fade', 'echo', 'gateLight', 'shimmer', 'petals'] as const
+      const EFFECT_PARAMS: Record<string, { scalars: { key: string; min: number; max?: number; inclusiveMin?: boolean; integer?: boolean }[]; colors: string[] }> = {
+        none: { scalars: [], colors: [] },
+        fade: {
+          scalars: [
+            { key: 'minOpacity', min: 0, max: 1, inclusiveMin: false },
+            { key: 'period', min: 0, inclusiveMin: false },
+            { key: 'slip', min: 0, max: 1, inclusiveMin: true },
+          ],
+          colors: [],
+        },
+        echo: {
+          scalars: [
+            { key: 'pale', min: 0, max: 1, inclusiveMin: true },
+            { key: 'runeStrength', min: 0, inclusiveMin: true },
+            { key: 'period', min: 0, inclusiveMin: false },
+          ],
+          colors: ['runeColor'],
+        },
+        gateLight: {
+          scalars: [
+            { key: 'intensity', min: 0, inclusiveMin: true },
+            { key: 'distance', min: 0, inclusiveMin: false },
+          ],
+          colors: ['lightColor'],
+        },
+        shimmer: {
+          scalars: [
+            { key: 'amount', min: 0, max: 0.25, inclusiveMin: true },
+            { key: 'speed', min: 0, inclusiveMin: true },
+          ],
+          colors: [],
+        },
+        petals: {
+          scalars: [
+            { key: 'count', min: 1, inclusiveMin: true, integer: true },
+            { key: 'petalSize', min: 0, inclusiveMin: false },
+            { key: 'fallHeight', min: 0, inclusiveMin: false },
+            { key: 'speed', min: 0, inclusiveMin: false },
+            { key: 'intensity', min: 0, inclusiveMin: true },
+            { key: 'distance', min: 0, inclusiveMin: false },
+          ],
+          colors: ['petalColor', 'warmLightColor'],
+        },
+      }
+      for (const [fid, rawCfg] of Object.entries(famMap)) {
+        const where = `map-3d.json tokens.families "${fid}"`
+        if (!familyIds.has(fid)) fail(`${where}: unknown enemy family`)
+        if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) {
+          fail(`${where}: must be an object`)
+          continue
+        }
+        const cfg = rawCfg as Record<string, unknown>
+        if (!('color' in cfg)) fail(`${where}: missing color`)
+        else checkColor(`${where}.color`, cfg.color)
+        if (!('glow' in cfg) || !isFiniteNum(cfg.glow) || cfg.glow < 0) {
+          fail(`${where}.glow: must be a finite number >= 0`)
+        }
+        if (typeof cfg.effect !== 'string' || !(FAMILY_EFFECTS as readonly string[]).includes(cfg.effect)) {
+          fail(`${where}.effect: unknown effect "${String(cfg.effect)}"`)
+          continue
+        }
+        const spec = EFFECT_PARAMS[cfg.effect]
+        const allowedFamKeys = new Set(['color', 'glow', 'effect', ...spec.scalars.map((s) => s.key), ...spec.colors])
+        for (const k of Object.keys(cfg)) {
+          if (!allowedFamKeys.has(k)) fail(`${where}: unknown parameter "${k}" for effect "${cfg.effect}"`)
+        }
+        for (const cKey of spec.colors) {
+          if (!(cKey in cfg)) fail(`${where}: missing ${cKey}`)
+          else checkColor(`${where}.${cKey}`, cfg[cKey])
+        }
+        for (const s of spec.scalars) {
+          if (!(s.key in cfg)) {
+            fail(`${where}: missing ${s.key}`)
+            continue
+          }
+          const v = cfg[s.key]
+          if (!isFiniteNum(v)) {
+            fail(`${where}.${s.key}: must be a finite number`)
+            continue
+          }
+          if (s.integer && !Number.isInteger(v)) {
+            fail(`${where}.${s.key}: must be a whole number`)
+          }
+          const tooLow = s.inclusiveMin ? v < s.min : v <= s.min
+          const tooHigh = s.max !== undefined && v > s.max
+          if (tooLow || tooHigh) {
+            fail(`${where}.${s.key}: out of range`)
+          }
+        }
+      }
+    }
+  }
+  if ('honorGold' in t) {
+    const hg = t.honorGold
+    if (!Array.isArray(hg) || hg.length !== 5 || !hg.every((v) => isFiniteNum(v) && v > 0)) {
+      fail('map-3d.json tokens.honorGold: must be an array of 5 numbers > 0')
+    }
+  }
+  const checkScalar = (k: string, min: number, max: number, inclusiveMin = false, inclusiveMax = true) => {
+    if (!(k in t)) return
+    const v = t[k]
+    const field = `map-3d.json tokens.${k}`
+    if (!isFiniteNum(v)) {
+      fail(`${field}: must be a finite number`)
+      return
+    }
+    if ((inclusiveMin ? v < min : v <= min) || (inclusiveMax ? v > max : v >= max)) {
+      const lo = inclusiveMin ? '>=' : '>'
+      const hi = inclusiveMax ? '<=' : '<'
+      fail(`${field}: must be ${lo} ${min} and ${hi} ${max}`)
+    }
+  }
+  checkScalar('baseRadius', 0, 0.5, false, true)
+  checkScalar('baseHeight', 0, 1, false, true)
+  checkScalar('baseTone', 0, 3, false, true)
+  checkScalar('cardHeight', 0, 2, false, true)
+  checkScalar('cardLift', 0, 0.5, true, true)
+  checkScalar('rimWidth', 0, 0.25, false, true)
+  checkScalar('portraitBrightness', 0.5, 3, false, true)
+  checkScalar('portraitContrast', 0.5, 3, false, true)
+  checkScalar('cardEmissive', 0, 0.5, true, true)
+  checkScalar('haloOpacity', 0, 1, true, true)
+  checkScalar('outlineWidth', 1, 24, true, true)
+  checkScalar('outlineFillOpacity', 0, 1, true, true)
+  checkScalar('outlineGlowPx', 0, 48, true, true)
+  checkScalar('downTilt', 45, 90, true, true)
+  checkScalar('ghostOpacity', 0, 1, false, false)
+  checkScalar('hpRingWidth', 0, 0.25, false, true)
+  checkScalar('hpRingGap', 0, 0.25, true, true)
+  checkScalar('hopMs', 0, 5000, false, true)
+  checkScalar('hopHeight', 0, 3, false, true)
+  checkScalar('markerSize', 0, 1, false, true)
+  checkScalar('markerMinPx', 4, 64, true, true)
+}
+
+// 3D token picking and drag preview (map-3d.json picking). Keep in sync with src/map3d/scene/picking.ts.
+if (!extra.picking || typeof extra.picking !== 'object' || Array.isArray(extra.picking)) {
+  fail('map-3d.json: missing picking section')
+} else {
+  const pk = extra.picking
+  const requiredKeys = ['liftHeight', 'selectColor', 'targetColor', 'lineColor', 'lineDash', 'outlineWidth']
+  for (const reqKey of requiredKeys) {
+    if (!(reqKey in pk)) fail(`map-3d.json picking: missing ${reqKey}`)
+  }
+  const allowedKeys = new Set(['_note', ...requiredKeys])
+  for (const key of Object.keys(pk)) {
+    if (!allowedKeys.has(key)) fail(`map-3d.json picking: unknown key "${key}"`)
+  }
+  for (const colorKey of ['selectColor', 'targetColor', 'lineColor']) {
+    if (colorKey in pk) checkColor(`map-3d.json picking.${colorKey}`, pk[colorKey])
+  }
+  if ('liftHeight' in pk && (!isFiniteNum(pk.liftHeight) || pk.liftHeight <= 0 || pk.liftHeight > 2)) {
+    fail('map-3d.json picking.liftHeight: must be a number > 0 and <= 2')
+  }
+  if ('outlineWidth' in pk && (!isFiniteNum(pk.outlineWidth) || pk.outlineWidth <= 0 || pk.outlineWidth > 0.5)) {
+    fail('map-3d.json picking.outlineWidth: must be a number > 0 and <= 0.5')
+  }
+  if ('lineDash' in pk) {
+    const ld = pk.lineDash
+    if (!Array.isArray(ld) || ld.length !== 2 || !isFiniteNum(ld[0]) || !isFiniteNum(ld[1]) || ld[0] <= 0 || ld[1] <= 0) {
+      fail('map-3d.json picking.lineDash: expected [dash, gap] with values > 0')
+    }
+  }
+}
+
+// 3D spell area templates (map-3d.json templates). Keep in sync with src/map3d/scene/templates.ts.
+if (!extra.templates || typeof extra.templates !== 'object' || Array.isArray(extra.templates)) {
+  fail('map-3d.json: missing templates section')
+} else {
+  const tpl = extra.templates
+  const requiredKeys = [
+    'lift',
+    'sampleStep',
+    'fillCell',
+    'circleSegments',
+    'strokeColor',
+    'strokeOpacity',
+    'fillColor',
+    'fillOpacity',
+    'ribbonWidth',
+    'handleRadius',
+    'handleColor',
+  ]
+  for (const reqKey of requiredKeys) {
+    if (!(reqKey in tpl)) fail(`map-3d.json templates: missing ${reqKey}`)
+  }
+  const allowedKeys = new Set(['_note', ...requiredKeys])
+  for (const key of Object.keys(tpl)) {
+    if (!allowedKeys.has(key)) fail(`map-3d.json templates: unknown key "${key}"`)
+  }
+  for (const colorKey of ['strokeColor', 'fillColor', 'handleColor']) {
+    if (colorKey in tpl) checkColor(`map-3d.json templates.${colorKey}`, tpl[colorKey])
+  }
+  if ('lift' in tpl && (!isFiniteNum(tpl.lift) || tpl.lift <= 0 || tpl.lift > 1)) {
+    fail('map-3d.json templates.lift: must be a number > 0 and <= 1')
+  }
+  if ('sampleStep' in tpl && (!isFiniteNum(tpl.sampleStep) || tpl.sampleStep <= 0 || tpl.sampleStep > 1)) {
+    fail('map-3d.json templates.sampleStep: must be a number > 0 and <= 1')
+  }
+  if ('fillCell' in tpl && (!isFiniteNum(tpl.fillCell) || tpl.fillCell <= 0 || tpl.fillCell > 1)) {
+    fail('map-3d.json templates.fillCell: must be a number > 0 and <= 1')
+  }
+  if (
+    'circleSegments' in tpl &&
+    (!Number.isInteger(tpl.circleSegments) || (tpl.circleSegments as number) < 12 || (tpl.circleSegments as number) > 128)
+  ) {
+    fail('map-3d.json templates.circleSegments: must be a whole number from 12 to 128')
+  }
+  for (const opKey of ['strokeOpacity', 'fillOpacity']) {
+    if (opKey in tpl && (!isFiniteNum(tpl[opKey]) || (tpl[opKey] as number) <= 0 || (tpl[opKey] as number) > 1)) {
+      fail(`map-3d.json templates.${opKey}: must be a number > 0 and <= 1`)
+    }
+  }
+  if ('ribbonWidth' in tpl && (!isFiniteNum(tpl.ribbonWidth) || tpl.ribbonWidth <= 0 || tpl.ribbonWidth > 0.5)) {
+    fail('map-3d.json templates.ribbonWidth: must be a number > 0 and <= 0.5')
+  }
+  if ('handleRadius' in tpl && (!isFiniteNum(tpl.handleRadius) || tpl.handleRadius <= 0 || tpl.handleRadius > 1)) {
+    fail('map-3d.json templates.handleRadius: must be a number > 0 and <= 1')
   }
 }
 

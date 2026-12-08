@@ -368,6 +368,29 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 - Player view on phones, fed only player-visible data.
 - **Done when:** a player and the DM see the same moves live; a test proves the player scene contains no hidden ids; the phone layout works held upright.
 
+#### P2 decisions (Brian, Dec 8, 2026)
+
+| Question | Decision |
+| --- | --- |
+| Starting P2 before P1 passes | Yes. P1's stone-look items (listed under P1g) wait for a later pass |
+| Dev flag | Stays on for everyone, phones included. Players' phones show the 2D/3D switch only when opened with `?map3d=1` |
+| DM extras | On the DM's 3D map only: hidden (unrevealed) tokens drawn as faded, see-through ghosts, and a thin HP ring on enemy bases like the 2D rim. Never in any player or Table scene |
+| Spell area templates | Drawn and draggable in 3D in P2 (circle, cone, line, cube), saving through the existing `onTemplateMove` |
+| Camera | Play and Top buttons, turn the view in 90° steps, wheel and pinch zoom. Never below about 30°. Limits live in `map-3d.json` |
+
+**Defaults (not asked):** moving works like the 2D board: drag, tap to select then tap a square, and arrow keys, with the same `movable` rules and the same `onMove` saves. Both views draw from the same `BoardPiece` list, so they always agree. Tunables (base sizes, family colors and effects, marker looks, camera limits) live in `map-3d.json` and are checked by `check-data`.
+
+#### P2 tasks (`feature/3d-map-p2-tokens`)
+
+1. **Portrait tokens (Hydrogen):** each player, summon, enemy and boss piece stands as its portrait card on a round base sized to its footprint (Tiny 0.5, Medium 1, Large 2, Huge 3, Gargantuan 4 squares), riding the top of the column it stands on and turning to face the camera. The viewer's own token gets the gold outline, honor glows match the 2D classes, and Bloodied and Down show as markers, never numbers. Pieces with no art show their fallback initials.
+2. **Family colors and effects (Hydrogen):** the base glows in the creature's family color, and each family carries its effect from the art bible (The Lost faded and slipping, Absorbed Echoes pale with gold rune light, Gate-Born blue-violet light on nearby stone, Mazework shimmer with the Wrong-Turn Stalker as an outline only, Inverted Paradise warm light and petals). Reduced motion stops the motion. Family comes from public enemy data, never from stats.
+3. **DM extras and the leak test (Hydrogen):** DM-only ghosts for hidden pieces and the HP ring. A test builds the token scene inputs from the player and Table paths and proves no hidden id, hidden piece or HP value is present.
+4. **Picking and moving (Hydrogen):** raycast from pointer to square, drag on desktop and touch, tap then tap, arrow keys, the same rules and saves as 2D. Camera gestures never start a token drag by accident.
+5. **Camera controls (Hydrogen):** 90° turns, wheel and pinch zoom with clamps from data, and a phone held upright pulls back to fit the whole room.
+6. **Spell area templates (Hydrogen):** the four shapes drawn as glowing outlines on the column tops, draggable, saving through `onTemplateMove`.
+7. **Players' phones (Hydrogen):** `PlayerBattleMap` offers the switch on players' own interactive maps too (behind the flag), and the layout works held upright.
+8. **Live check:** the DM and a player in two browsers on the `local` emulator see the same moves; then a review round with tokens in shot, the **Final Gate** and the PR.
+
 ### P3. Shifts and tricks
 
 - All 15 shift effect kinds (`chasms`, `conveyor`, `eclipse`, `gravity`, `halves`, `highlight`, `march`, `mirror`, `orbit`, `place`, `push`, `rotate`, `sections`, `tilt`, `tracks`) and the room shift wave.
