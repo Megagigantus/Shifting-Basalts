@@ -389,11 +389,19 @@ export type ShiftEffect =
       note: string
     }
 
+export interface SquareAction {
+  id: string
+  label: string
+  art: string
+  note?: string
+}
+
 export interface ArenaData {
   entrance: { x: number; y: number; w: number; h: number }
   tokens: { name: string; size: number; art: string; hp: string; x: number; y: number; note?: string; forms?: Record<string, string> }[]
   objects: { art: string; name: string; x: number; y: number; w: number; h: number; phase?: number; note?: string }[]
   areas: { kind: string; name: string; x: number; y: number; w: number; h: number; phase?: number; secret?: boolean }[]
+  squareActions?: SquareAction[]
   shiftEffect?: ShiftEffect
   bloodiedEffect?: ShiftEffect
   phase2?: boolean
@@ -403,6 +411,8 @@ const ARENAS = arenaData.arenas as unknown as Record<string, ArenaData>
 export const PALETTE = arenaData.palette as { art: string; name: string; w: number; h: number; floor?: boolean }[]
 export const isFloorObject = (art: string): boolean => Boolean(PALETTE.find((p) => p.art === art)?.floor)
 export const arenaOf = (bossId: string): ArenaData | undefined => ARENAS[bossId]
+export const squareActionsOf = (bossId: string | undefined | null): SquareAction[] =>
+  (bossId ? ARENAS[bossId]?.squareActions : undefined) ?? []
 export const shiftEffectOf = (bossId: string | undefined | null): ShiftEffect | undefined =>
   bossId ? ARENAS[bossId]?.shiftEffect : undefined
 export const bloodiedEffectOf = (bossId: string | undefined | null): ShiftEffect | undefined =>
@@ -530,6 +540,35 @@ export function removeObject(map: BattleMap, key: string): BattleMap {
   const piece = map.pieces.find((p) => p.key === key)
   if (!piece || piece.kind !== 'object') throw new Error('Only objects can be removed.')
   return { ...map, pieces: map.pieces.filter((p) => p.key !== key) }
+}
+
+/** Raise a 5 ft pillar object at (x, y) from a palette entry (creatures on the square are allowed). */
+export function raisePillar(map: BattleMap, art: string, x: number, y: number): BattleMap {
+  const item = PALETTE.find((p) => p.art === art)
+  if (!item) throw new Error("That object isn't in the palette.")
+  if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= map.squares || y >= map.squares) {
+    throw new Error('That square is off the map.')
+  }
+  if (doorSquares(map).some((q) => q.x === x && q.y === y)) {
+    throw new Error("Can't raise a pillar on the entrance.")
+  }
+  const blocked = map.pieces.some((p) => {
+    if (p.kind !== 'object' && p.kind !== 'terrain') return false
+    const { w, h } = dims(p)
+    return x >= p.x && x < p.x + w && y >= p.y && y < p.y + h
+  })
+  if (blocked) {
+    throw new Error('That square already has an object or terrain feature on it.')
+  }
+  const used = map.pieces
+    .filter((p) => p.key.startsWith('pillar:'))
+    .map((p) => Number(p.key.slice(7)))
+    .filter((n) => Number.isFinite(n))
+  const key = `pillar:${used.length ? Math.max(...used) + 1 : 1}`
+  return {
+    ...map,
+    pieces: [...map.pieces, { key, kind: 'object', id: art, x, y, size: 1, w: 1, h: 1, name: item.name }],
+  }
 }
 
 /** A piece as players see it: no hidden things, and for enemies only Bloodied or Down. */

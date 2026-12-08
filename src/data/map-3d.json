@@ -109,6 +109,12 @@
       "relativeToFloor": false,
       "climbCost": 6
     },
+    "pillar": {
+      "effect": "climb-column",
+      "top": [2, 2.2],
+      "relativeToFloor": true,
+      "climbCost": 6
+    },
     "fissure": {
       "effect": "jump-line",
       "runFeature": "fissure-run"
@@ -322,7 +328,7 @@
     "noLimit": 100
   },
   "profiles": {
-    "_note": "Sub-square height profiles by feature or terrain id (proposed; easy to tune). Units: 1 = one 5 ft square. causeway (bridge): raise lifts the full deck above s.h; parapetWidth and parapetHeight set the low wall along void-bordering edges; postSize and postHeight set the taller corner posts; limit caps column size.",
+    "_note": "Sub-square height profiles by feature or terrain id (proposed; easy to tune). Units: 1 = one 5 ft square. causeway (bridge): raise lifts the full deck above s.h; parapetWidth and parapetHeight set the low wall along void-bordering edges; postSize and postHeight set the taller corner posts; limit caps column size. pillar (tall-column, tall-columns, pillar): raised stone column of radius within its square.",
     "hex-dais": {
       "profile": "disc",
       "radius": 0.62,
@@ -395,6 +401,13 @@
       "limit": 0.35
     },
     "tall-column": {
+      "profile": "pillar",
+      "radius": 0.42,
+      "topJitter": 0.08,
+      "baseJitter": 0.05,
+      "limit": 0.35
+    },
+    "pillar": {
       "profile": "pillar",
       "radius": 0.42,
       "topJitter": 0.08,
@@ -909,8 +922,8 @@
     }
   },
   "standees": {
-    "_note": "Object standees from icon art (proposed). Sizes in squares; angles in degrees. floorLift is above heights.floorJitter. cardSink is below the base top. baseTone multiplies propMaterials.stone. skip: objects drawn another way.",
-    "skip": ["darkness", "tall-column"],
+    "_note": "Object standees from icon art (proposed). Sizes in squares; angles in degrees. floorLift is above heights.floorJitter. cardSink is below the base top. baseTone multiplies propMaterials.stone. skip: objects drawn another way (darkness volumes; tall-column and pillar raised as 3D stone).",
+    "skip": ["darkness", "tall-column", "pillar"],
     "floorLift": 0.02,
     "floorInset": 0.04,
     "floorEmissive": 0.25,
@@ -1474,7 +1487,7 @@
     }
   },
   "shifts": {
-    "_note": "Per shift kind: how the stone wave sweeps the room (proposed; easy to tune). sweep: edge | linear | centreLine | converge | radiate | spots | strips | ring. speedScale multiplies motion.wave.speed. ripple is the heave (squares) of unchanged columns. tilt leans the floor (squares at the room edge) toward the downhill side, then settles. spotRadius is how many squares around each target box heave for spots.",
+    "_note": "Per shift kind and boss square action: how the stone wave sweeps the room (proposed; easy to tune). sweep: edge | linear | centreLine | converge | radiate | spots | strips | ring. speedScale multiplies motion.wave.speed. ripple is the heave (squares) of unchanged columns. tilt leans the floor (squares at the room edge) toward the downhill side, then settles. spotRadius is how many squares around each target box heave for spots.",
     "default": { "sweep": "edge", "speedScale": 1, "ripple": 0.25 },
     "conveyor": { "sweep": "strips", "speedScale": 0.8, "ripple": 0.3 },
     "march": { "sweep": "linear", "dir": "S", "speedScale": 1, "ripple": 0.15 },
@@ -1491,6 +1504,8 @@
     "eclipse": { "sweep": "radiate", "speedScale": 0.9, "ripple": 0.25 },
     "highlight": { "sweep": "spots", "speedScale": 1.4, "ripple": 0.3, "spotRadius": 1 },
     "place": { "sweep": "spots", "speedScale": 1.2, "ripple": 0.35, "spotRadius": 1.5 },
-    "gate-shear": { "sweep": "radiate", "speedScale": 0.7, "ripple": 0.1, "shudderSinking": true }
+    "gate-shear": { "sweep": "radiate", "speedScale": 0.7, "ripple": 0.1, "shudderSinking": true },
+    "columnar-slam": { "sweep": "radiate", "speedScale": 0.7, "ripple": 0.2 },
+    "raise-pillar": { "sweep": "radiate", "speedScale": 0.7, "ripple": 0.2 }
   }
 }

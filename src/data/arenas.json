@@ -79,6 +79,20 @@
           }
         ]
       },
+      "squareActions": [
+        {
+          "id": "columnar-slam",
+          "label": "Columnar Slam",
+          "art": "pillar",
+          "note": "Raises a 5 ft pillar in the target's old space. Move the pushed token by hand."
+        },
+        {
+          "id": "raise-pillar",
+          "label": "Raise Pillar",
+          "art": "pillar",
+          "note": "Legendary action: a 5 ft pillar rises in an empty space within 30 ft."
+        }
+      ],
       "notes": "Open hex floor so Columnar Slam pillars and Piston Floor sections have room. Slam pillars are added during the fight."
     },
     "choir-hollow-column": {

@@ -3,7 +3,8 @@ import { emptyDungeonLayer, emptyProfile, type Character } from '../model/charac
 import type { RunState } from '../model/run'
 import { mapPhase, type MapPiece } from '../rules/battleMap'
 import { bossBloodied, hpTrackers } from '../rules/hp'
-import { changeHp, layOutMap, reveal, startFloor } from '../rules/roomFlow'
+import { roomLook } from '../rules/map3dLook'
+import { changeHp, enterRoom, layOutMap, raiseSquareAction, reveal, startFloor } from '../rules/roomFlow'
 import { newRunState } from '../rules/runFlow'
 import { roomKeyOf } from '../runStore'
 import type { BoardPiece } from '../screens/BattleBoard'
@@ -11,6 +12,7 @@ import { playerBoardPieces, playerPieces, roomPieces } from '../screens/mapPiece
 import type { Plan, Sq } from './plan/layout'
 import { tokenSpecs, type TokenSpec } from './scene/tokens'
 import { trickTileSpecs } from './scene/trickTiles'
+import { shiftParamsFor } from './shiftParams'
 
 function seeded(seed: number) {
   let s = seed >>> 0
@@ -248,5 +250,52 @@ describe('3D map player & Table leak protection', () => {
     const shown = specsAfter.find((s) => s.id === unrevealedId)
     expect(shown).toBeDefined()
     expect(shown!.state).toBe('revealed')
+  })
+
+  it('carries nothing hidden in player look or scene inputs when a pillar and action stamp are present', () => {
+    let state = startFloor(newRunState('r', 'X', [char('a'), char('b')], []), seeded(41))
+    state = enterRoom(
+      {
+        ...state,
+        run: { ...state.run, floor: 1, room: 5 },
+        dm: { floorPlan: [], room: null, bossId: 'tessellated-warden' },
+      },
+      seeded(42),
+    )
+    state = raiseSquareAction(state, 'columnar-slam', 5, 5)
+
+    const view = state.run.roomView!
+    const look = roomLook(view, state.run.id)!
+    expect(view.shifts).toEqual([])
+    expect(state.dm!.room!.shifts).toEqual([{ bossId: 'tessellated-warden', revealed: false }])
+    expect(look.structure).toContainEqual({ kind: 'object', id: 'pillar', x: 5, y: 5, w: 1, h: 1 })
+    expect(view.shiftStamp).toEqual({
+      n: 1,
+      bossId: 'tessellated-warden',
+      kind: 'columnar-slam',
+      which: 'action',
+      x: 5,
+      y: 5,
+    })
+
+    const plan = makeFlatPlan(look.squares)
+    const playerPiecesList = playerBoardPieces({ state, myIds: ['a'], readOnly: false, tokens: {}, looks: {} })
+    const playerSpecs = tokenSpecs(playerPiecesList, plan, { dm: false })
+    const playerTricks = trickTileSpecs(playerPiecesList, plan, { dm: false, sprung: view.sprung ?? [] })
+    const tablePiecesList = playerBoardPieces({ state, myIds: [], readOnly: true, tokens: {}, looks: {} })
+    const tableSpecs = tokenSpecs(tablePiecesList, plan, { dm: false })
+
+    expect(shiftParamsFor(view.shiftStamp!, playerPiecesList)).toEqual({
+      kind: 'columnar-slam',
+      target: { x: 5, y: 5 },
+    })
+
+    // The room view's boss pieces name their HP tracker (hp: "boss"), never a number.
+    for (const p of view.map?.pieces ?? []) {
+      expect(typeof (p as { hp?: unknown }).hp === 'number').toBe(false)
+    }
+    const serialized = JSON.stringify({ look, shiftStamp: view.shiftStamp, playerPiecesList, playerSpecs, playerTricks, tablePiecesList, tableSpecs })
+    expect(serialized).not.toMatch(/"hp"|"damage"|"marks"|"actionsUsed"|"resistancesUsed"|"secret"|hpPct/)
+    expect(serialized).not.toContain('"hidden":true')
   })
 })

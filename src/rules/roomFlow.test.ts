@@ -18,6 +18,7 @@ import {
   PUDDLES,
   PUDDLE_SUMMARY,
   puddlesInPlay,
+  raiseSquareAction,
   refreshLegendaryActions,
   rerollBoss,
   rerollEncounter,
@@ -1065,5 +1066,75 @@ describe('shiftStamp and springTrick', () => {
     expect(() => springTrick(state, 'unknown-trick')).toThrow("That trick isn't in this room.")
     const noRoom = enterRoom(defeatBoss(bossRoom()), seeded(99))
     expect(() => springTrick(noRoom, 'gate-shear')).toThrow("There's no room to spring a trick in.")
+  })
+
+  it('raiseSquareAction adds a pillar, bumps shiftStamp with which: action, x, y, and leaves shifts unrevealed', () => {
+    const enterBoss = (bossId: string) => {
+      const base = start()
+      return enterRoom(
+        {
+          ...base,
+          run: { ...base.run, floor: 1, room: 5 },
+          dm: { floorPlan: [], room: null, bossId },
+        },
+        seeded(1),
+      )
+    }
+
+    let state = enterBoss('tessellated-warden')
+    expect(state.dm?.room?.shifts).toEqual([{ bossId: 'tessellated-warden', revealed: false }])
+
+    state = raiseSquareAction(state, 'columnar-slam', 5, 5)
+    expect(state.dm?.room?.map?.pieces.find((p) => p.key === 'pillar:1')).toEqual({
+      key: 'pillar:1',
+      kind: 'object',
+      id: 'pillar',
+      x: 5,
+      y: 5,
+      size: 1,
+      w: 1,
+      h: 1,
+      name: 'Raised pillar',
+    })
+    expect(state.run.roomView?.map?.pieces.find((p) => p.key === 'pillar:1')).toMatchObject({
+      key: 'pillar:1',
+      id: 'pillar',
+      x: 5,
+      y: 5,
+    })
+    expect(state.dm?.room?.shiftStamp).toEqual({
+      n: 1,
+      bossId: 'tessellated-warden',
+      kind: 'columnar-slam',
+      which: 'action',
+      x: 5,
+      y: 5,
+    })
+    expect(state.run.roomView?.shiftStamp).toEqual({
+      n: 1,
+      bossId: 'tessellated-warden',
+      kind: 'columnar-slam',
+      which: 'action',
+      x: 5,
+      y: 5,
+    })
+    expect(state.dm?.room?.shifts).toEqual([{ bossId: 'tessellated-warden', revealed: false }])
+    expect(state.run.roomView?.shifts).toEqual([])
+
+    state = raiseSquareAction(state, 'raise-pillar', 8, 6)
+    expect(state.dm?.room?.map?.pieces.find((p) => p.key === 'pillar:2')).toMatchObject({ x: 8, y: 6, id: 'pillar' })
+    expect(state.dm?.room?.shiftStamp).toEqual({
+      n: 2,
+      bossId: 'tessellated-warden',
+      kind: 'raise-pillar',
+      which: 'action',
+      x: 8,
+      y: 6,
+    })
+    expect(state.run.roomView?.shifts).toEqual([])
+
+    const otherBoss = enterBoss('choir-hollow-column')
+    expect(() => raiseSquareAction(otherBoss, 'columnar-slam', 5, 5)).toThrow()
+    expect(() => raiseSquareAction(otherBoss, 'raise-pillar', 5, 5)).toThrow()
   })
 })

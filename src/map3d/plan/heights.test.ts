@@ -1061,7 +1061,14 @@ describe('heights', () => {
       map3dData.features['narrow-catwalk'].dropFeature,
     ])
 
+    // Profile type names (such as 'pillar') are code literals even when a feature shares the name.
+    const profileTypes = new Set(
+      Object.values(map3dData.profiles as Record<string, unknown>)
+        .map((v) => (v && typeof v === 'object' ? (v as { profile?: unknown }).profile : undefined))
+        .filter((v): v is string => typeof v === 'string'),
+    )
     for (const id of ids) {
+      if (profileTypes.has(id)) continue
       expect(heightsText).not.toContain(`'${id}'`)
       expect(heightsText).not.toContain(`"${id}"`)
     }

@@ -41,6 +41,13 @@ export function shiftParamsFor(stamp: ShiftStamp, pieces: readonly BoardPiece[])
   const params: ShiftMotionParams = { kind: stamp.kind }
   if (stamp.dir !== undefined) params.dir = stamp.dir
 
+  if (stamp.which === 'action') {
+    if (stamp.x !== undefined && stamp.y !== undefined) {
+      params.target = { x: stamp.x, y: stamp.y }
+    }
+    return params
+  }
+
   const effect = stamp.which === 'bloodied' ? bloodiedEffectOf(stamp.bossId) : shiftEffectOf(stamp.bossId)
   if (!effect || effect.kind !== stamp.kind) return params
 

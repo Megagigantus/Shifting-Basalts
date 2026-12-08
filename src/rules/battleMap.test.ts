@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { emptyDungeonLayer, emptyProfile, type Character } from '../model/character'
 import { newRunState } from './runFlow'
 import { changeHp, layOutMap, moveMapPiece, rerollEncounter, reveal, startFloor } from './roomFlow'
-import { areaArtOf, avoidSquares, entranceSquares, placeArena, footprint, mirrorMap, moveDistanceFeet, movePiece, placeMap, playerMap, startSquares, type BattleMap } from './battleMap'
+import { areaArtOf, avoidSquares, entranceSquares, placeArena, footprint, mirrorMap, moveDistanceFeet, movePiece, placeMap, playerMap, raisePillar, squareActionsOf, startSquares, type BattleMap } from './battleMap'
 import { mirroredTokenSpots } from '../screens/mapPieces'
 import type { BoardPiece } from '../screens/BattleBoard'
 import { hpTrackers } from './hp'
@@ -345,5 +345,67 @@ describe('moveDistanceFeet', () => {
     expect(moveDistanceFeet({ x: 4, y: 4 }, { x: 1, y: 1 })).toBe(15)
     expect(moveDistanceFeet({ x: 4, y: 4 }, { x: 2, y: 3 })).toBe(10)
     expect(moveDistanceFeet({ x: 1.2, y: 2.8 }, { x: 3.9, y: 1.1 })).toBe(15)
+  })
+})
+
+describe('raisePillar', () => {
+  const wardenMap = () => placeArena({ ...room(1), kind: 'boss', boss: { id: 'tessellated-warden', partySize: 4 } })!
+
+  it('returns squareActions only for arenas that define them', () => {
+    expect(squareActionsOf('tessellated-warden').map((a) => a.id)).toEqual(['columnar-slam', 'raise-pillar'])
+    expect(squareActionsOf('choir-hollow-column')).toEqual([])
+    expect(squareActionsOf(null)).toEqual([])
+  })
+
+  it('adds pillar:1 then pillar:2 with 1x1 dimensions and palette name', () => {
+    const first = raisePillar(wardenMap(), 'pillar', 5, 5)
+    expect(first.pieces.find((p) => p.key === 'pillar:1')).toEqual({
+      key: 'pillar:1',
+      kind: 'object',
+      id: 'pillar',
+      x: 5,
+      y: 5,
+      size: 1,
+      w: 1,
+      h: 1,
+      name: 'Raised pillar',
+    })
+
+    const second = raisePillar(first, 'pillar', 5, 6)
+    expect(second.pieces.find((p) => p.key === 'pillar:2')).toEqual({
+      key: 'pillar:2',
+      kind: 'object',
+      id: 'pillar',
+      x: 5,
+      y: 6,
+      size: 1,
+      w: 1,
+      h: 1,
+      name: 'Raised pillar',
+    })
+  })
+
+  it('throws for off-map squares, door squares, and squares covered by a 2x2 object', () => {
+    const base = wardenMap()
+    expect(() => raisePillar(base, 'pillar', -1, 5)).toThrow()
+    expect(() => raisePillar(base, 'pillar', 14, 5)).toThrow()
+    expect(() => raisePillar(base, 'pillar', 5, -1)).toThrow()
+    expect(() => raisePillar(base, 'pillar', 5, 14)).toThrow()
+
+    expect(() => raisePillar(base, 'pillar', 6, 13)).toThrow()
+    expect(() => raisePillar(base, 'pillar', 7, 13)).toThrow()
+
+    const withTwoByTwo: BattleMap = {
+      ...base,
+      pieces: [...base.pieces, { key: 'drop:1', kind: 'object', id: 'pit', x: 2, y: 7, size: 1, w: 2, h: 2, name: 'Pit' }],
+    }
+    expect(() => raisePillar(withTwoByTwo, 'pillar', 3, 8)).toThrow()
+  })
+
+  it('allows raising a pillar on a square occupied by a creature token', () => {
+    const base = wardenMap()
+    const boss = base.pieces.find((p) => p.kind === 'boss')!
+    const next = raisePillar(base, 'pillar', boss.x, boss.y)
+    expect(next.pieces.find((p) => p.key === 'pillar:1')).toMatchObject({ x: boss.x, y: boss.y, id: 'pillar' })
   })
 })

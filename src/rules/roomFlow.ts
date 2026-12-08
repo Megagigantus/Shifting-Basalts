@@ -12,7 +12,7 @@ import { generateEncounter } from './encounters'
 import { averageBoonLevel, bossBoonFactor, roomBoonFactor } from './boonLevel'
 import { bossOf, bossPressures, buildBoss, pickBoss, restlessShiftActions, veteranCrownApplies } from './bosses'
 import { applyHp, bossBloodied, emptyHp, hpShown, hpTrackers } from './hp'
-import { addObject, mapPhase, movePiece, placeArena, placeMap, removeObject, shiftEffectOf, swapForm, type BattleMap } from './battleMap'
+import { addObject, mapPhase, movePiece, placeArena, placeMap, raisePillar, removeObject, shiftEffectOf, squareActionsOf, swapForm, type BattleMap } from './battleMap'
 import { planShift, type Direction } from './shiftEffects'
 import { trickLineAreas } from './trickLines'
 import { advanceRing, hasRing, nextRound, pullBackRing, ringOf, ringSettings, squaresAcross, startRing, type RingState } from './closingRing'
@@ -231,6 +231,26 @@ export const dropMapObject = (state: RunState, art: string) => withMap(state, (m
 
 /** The DM removes an object from the map. */
 export const removeMapObject = (state: RunState, key: string) => withMap(state, (m) => removeObject(m, key))
+
+/** Apply a boss arena's square action (e.g. Columnar Slam or Raise Pillar) without revealing its Shift Action. */
+export function raiseSquareAction(state: RunState, actionId: string, x: number, y: number): RunState {
+  const room = state.dm?.room
+  if (!room?.boss) throw new Error("There's no boss in this room.")
+  if (!room.map) throw new Error('This room has no battle map.')
+  const bossId = room.boss.id
+  const action = squareActionsOf(bossId).find((a) => a.id === actionId)
+  if (!action) throw new Error('This boss has no such square action.')
+  const nextMap = raisePillar(room.map, action.art, x, y)
+  const shiftStamp: ShiftStamp = {
+    n: (room.shiftStamp?.n ?? 0) + 1,
+    bossId,
+    kind: actionId,
+    which: 'action',
+    x,
+    y,
+  }
+  return withRoom(state, { ...room, map: nextMap, shiftStamp })
+}
 
 /** Kaelen and Vyr: swap the boss token to the other form. */
 export const swapBossForm = (state: RunState) => withMap(state, swapForm)

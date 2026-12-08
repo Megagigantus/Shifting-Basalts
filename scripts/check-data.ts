@@ -366,6 +366,7 @@ const arenaData = loadObject<{
       tokens: { name: string; size: number; art: string; hp: string; x: number; y: number; forms?: Record<string, string> }[]
       objects: (Box & { art: string; name: string; phase?: number })[]
       areas: (Box & { kind: string; name: string; phase?: number })[]
+      squareActions?: { id: string; label: string; art: string; note?: string }[]
       shiftEffect?: Record<string, unknown>
       bloodiedEffect?: Record<string, unknown>
       phase2?: boolean
@@ -382,6 +383,7 @@ const N = arenaData.squares
 const inGrid = (b: Box) => b.x >= 0 && b.y >= 0 && b.w >= 1 && b.h >= 1 && b.x + b.w <= N && b.y + b.h <= N
 const paletteArts = new Set(arenaData.palette.map((p) => p.art))
 const EFFECT_KINDS = ['chasms', 'conveyor', 'eclipse', 'gravity', 'halves', 'highlight', 'march', 'mirror', 'orbit', 'place', 'push', 'rotate', 'sections', 'tilt', 'tracks']
+const squareActionIds = new Set<string>()
 const bossParts = bossData.bosses as unknown as { id: string; parts?: { name: string; count: number }[] }[]
 for (const b of bossParts) if (!arenaData.arenas[b.id]) fail(`arenas.json: no arena for boss "${b.id}"`)
 for (const [id, arena] of Object.entries(arenaData.arenas)) {
@@ -408,6 +410,32 @@ for (const [id, arena] of Object.entries(arenaData.arenas)) {
     if (p.phase === 2 && !arena.phase2 && !arena.areas.some((a) => a.phase === 2)) fail(`${where} "${p.name}": phase 2 piece in an arena without phase 2`)
   }
   if (arena.phase2 && !artFiles.has(`arenas:${id}-phase-2`)) fail(`${where}: phase2 is on but there's no "arenas:${id}-phase-2" art`)
+  if (arena.squareActions !== undefined) {
+    if (!Array.isArray(arena.squareActions)) {
+      fail(`${where}: squareActions must be an array`)
+    } else {
+      const seenActionIds = new Set<string>()
+      for (const sa of arena.squareActions) {
+        if (!sa || typeof sa !== 'object' || Array.isArray(sa)) {
+          fail(`${where} squareActions: each entry must be an object`)
+          continue
+        }
+        if (typeof sa.id !== 'string' || !sa.id.trim()) {
+          fail(`${where} squareActions: entry needs a non-empty id`)
+        } else {
+          if (seenActionIds.has(sa.id)) fail(`${where} squareActions: duplicate id "${sa.id}"`)
+          seenActionIds.add(sa.id)
+          squareActionIds.add(sa.id)
+        }
+        if (typeof sa.label !== 'string' || !sa.label.trim()) {
+          fail(`${where} squareActions "${String(sa.id)}": needs a non-empty label`)
+        }
+        if (typeof sa.art !== 'string' || !paletteArts.has(sa.art)) {
+          fail(`${where} squareActions "${String(sa.id)}": art "${String(sa.art)}" isn't in palette`)
+        }
+      }
+    }
+  }
   for (const field of ['shiftEffect', 'bloodiedEffect'] as const) {
     const eff = arena[field]
     if (!eff) continue
@@ -3047,7 +3075,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     for (const [kind, rawEntry] of Object.entries(shifts)) {
       if (kind === '_note') continue
       const where = `map-3d.json shifts "${kind}"`
-      if (kind !== 'default' && kind !== 'gate-shear' && !EFFECT_KINDS.includes(kind)) {
+      if (kind !== 'default' && kind !== 'gate-shear' && !EFFECT_KINDS.includes(kind) && !squareActionIds.has(kind)) {
         fail(`${where}: unknown shift kind`)
       }
       if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {

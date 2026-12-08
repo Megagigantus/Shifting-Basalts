@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { placeMap } from '../../rules/battleMap'
+import { placeArena, placeMap, raisePillar } from '../../rules/battleMap'
 import { generateEncounter } from '../../rules/encounters'
 import { roomLook } from '../../rules/map3dLook'
 import { generateRoom, playerView, type Room } from '../../rules/rooms'
+import { standeeLayout } from '../scene/standees'
 import { buildStone } from './build'
 import { seeded } from './seeded'
 
@@ -61,5 +62,32 @@ describe('buildStone', () => {
     for (const { sx, sy } of plainBlocks) {
       expect(a.cells.some((c) => c.sx === sx && c.sy === sy)).toBe(true)
     }
+  })
+
+  it('raises a Warden arena pillar square above the floor, skips standee, and keeps every exit reachable', () => {
+    const r = seeded(77)
+    const base = generateRoom(1, 5, 'boss', r)
+    const room: Room = { ...base, boss: { id: 'tessellated-warden', partySize: 4 } }
+    room.map = raisePillar(placeArena(room)!, 'pillar', 5, 5)
+    const wardenLook = roomLook(playerView(room), 'run-warden')!
+    const stone = buildStone(wardenLook)
+
+    expect(stone.plan.unreachable).toEqual([])
+    const sq = stone.plan.sq[5 * stone.plan.n + 5]
+    expect(sq.kind).toBe('block')
+    expect(sq.feature).toBe('pillar')
+
+    const pillarTops = stone.cells
+      .map((c, i) => ({ c, top: stone.tops[i] }))
+      .filter(({ c }) => c.sx === 5 && c.sy === 5)
+      .map(({ top }) => top)
+    expect(pillarTops.length).toBeGreaterThan(0)
+    expect(Math.max(...pillarTops)).toBeGreaterThanOrEqual(sq.h + 2)
+    expect(standeeLayout(stone.plan, wardenLook).some((s) => s.id === 'pillar')).toBe(false)
+
+    // With an explicit exit on the grid, every exit remains reachable around the pillar.
+    const withExit = buildStone({ ...wardenLook, exits: [{ exit: 1, x: 6, y: 0 }] })
+    expect(withExit.plan.unreachable).toEqual([])
+    expect(withExit.plan.routes[1]?.length).toBeGreaterThan(0)
   })
 })
