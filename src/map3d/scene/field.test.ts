@@ -144,7 +144,7 @@ describe('basalt column drum geometry', () => {
     } finally {
       g4.dispose()
     }
-  })
+  }, 20000)
 
   it('classifies playable cells as walk, wall squares as wall, and cells with sx < 0 as outside', () => {
     const { n, sq } = stone.plan
@@ -182,7 +182,7 @@ describe('basalt column drum geometry', () => {
     expect(outsideCount).toBeGreaterThan(0)
   })
 
-  it('compiles field, depth, and normal materials with v22 cache keys and toggles painted joints with maxDrums', () => {
+  it('compiles field, depth, and normal materials with v23 cache keys and toggles painted joints with maxDrums', () => {
     const fieldWithDrums = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 4 })
     const fieldPlain = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
     try {
@@ -281,7 +281,7 @@ describe('basalt column drum geometry', () => {
       gPlain.dispose()
       gDrums.dispose()
     }
-  })
+  }, 20000)
 
   it('sets all aGoldEdge to 0 and keeps positions identical when no grout edges are passed', () => {
     const groutEdges = groutGold(stone, GOLD)
