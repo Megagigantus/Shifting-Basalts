@@ -1,6 +1,12 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import { ColumnRide } from './columnRide'
+import {
+  addColumnRideAttributes,
+  applyColumnRideShader,
+  COLUMN_RIDE_UNIFORMS,
+  ColumnRide,
+} from './columnRide'
+import { CELL_TEX_WIDTH } from './field'
 
 describe('ColumnRide', () => {
   it('moves each tracked object by its own cell offset from its recorded base and resets back', () => {
@@ -121,5 +127,81 @@ describe('ColumnRide', () => {
     expect(tile.position.y).toBeCloseTo(1.0)
     ride.reset()
     expect(tile.position.y).toBeCloseTo(1.0)
+  })
+})
+
+describe('applyColumnRideShader', () => {
+  it('injects ride attributes, shared uniforms, and vertex offset while chaining existing hooks', () => {
+    expect(COLUMN_RIDE_UNIFORMS.uRideOn.value).toBe(0)
+    expect(COLUMN_RIDE_UNIFORMS.uRideCells.value).toBeInstanceOf(THREE.DataTexture)
+
+    const mat = new THREE.MeshBasicMaterial()
+    let prevRan = false
+    mat.customProgramCacheKey = () => 'custom-mat'
+    mat.onBeforeCompile = (shader) => {
+      prevRan = true
+      shader.uniforms.uPrior = { value: 7 }
+    }
+
+    applyColumnRideShader(mat)
+    expect(mat.customProgramCacheKey()).toBe('custom-mat|column-ride')
+
+    const fakeShader: {
+      vertexShader: string
+      fragmentShader: string
+      uniforms: Record<string, THREE.IUniform>
+    } = {
+      vertexShader: '#include <begin_vertex>',
+      fragmentShader: '',
+      uniforms: {},
+    }
+
+    mat.onBeforeCompile(
+      fakeShader as unknown as THREE.WebGLProgramParametersWithUniforms,
+      {} as unknown as THREE.WebGLRenderer,
+    )
+
+    expect(prevRan).toBe(true)
+    expect(fakeShader.uniforms.uPrior?.value).toBe(7)
+    expect(fakeShader.uniforms.uRideCells).toBe(COLUMN_RIDE_UNIFORMS.uRideCells)
+    expect(fakeShader.uniforms.uRideOn).toBe(COLUMN_RIDE_UNIFORMS.uRideOn)
+
+    expect(fakeShader.vertexShader).toContain('attribute float aRideCell;')
+    expect(fakeShader.vertexShader).toContain('attribute float aRideBase;')
+    expect(fakeShader.vertexShader).toContain('uniform highp sampler2D uRideCells;')
+    expect(fakeShader.vertexShader).toContain('uniform float uRideOn;')
+
+    const beginIdx = fakeShader.vertexShader.indexOf('#include <begin_vertex>')
+    const offsetLine = `texelFetch(uRideCells, ivec2(ci % ${CELL_TEX_WIDTH}, ci / ${CELL_TEX_WIDTH}), 0).x - aRideBase;`
+    const offsetIdx = fakeShader.vertexShader.indexOf(offsetLine)
+    expect(beginIdx).toBeGreaterThanOrEqual(0)
+    expect(offsetIdx).toBeGreaterThan(beginIdx)
+    expect(fakeShader.vertexShader).toContain('uRideOn > 0.5 && aRideCell > 0.5')
+    expect(fakeShader.vertexShader).toContain('int ci = int(aRideCell - 0.5);')
+    expect(fakeShader.vertexShader).toContain('transformed.y +=')
+
+    mat.dispose()
+  })
+})
+
+describe('addColumnRideAttributes', () => {
+  it('sets aRideCell and aRideBase attributes with one scalar value per vertex', () => {
+    const geom = new THREE.BufferGeometry()
+    geom.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 0, 1], 3))
+
+    addColumnRideAttributes(geom, new Float32Array([1, 4, 9]), new Float32Array([0.5, 1.25, -0.5]))
+
+    const cellAttr = geom.getAttribute('aRideCell')
+    const baseAttr = geom.getAttribute('aRideBase')
+    expect(cellAttr).toBeDefined()
+    expect(baseAttr).toBeDefined()
+    expect(cellAttr.itemSize).toBe(1)
+    expect(baseAttr.itemSize).toBe(1)
+    expect(cellAttr.count).toBe(3)
+    expect(baseAttr.count).toBe(3)
+    expect(Array.from(cellAttr.array)).toEqual([1, 4, 9])
+    expect(Array.from(baseAttr.array)).toEqual([0.5, 1.25, -0.5])
+
+    geom.dispose()
   })
 })

@@ -14,7 +14,7 @@ import type { BoardPiece } from '../../screens/BattleBoard'
 import { buildStone, type Stone } from '../plan/build'
 import type { Plan } from '../plan/layout'
 import { CAMERA_CONFIG, cameraPose, clampPan, clampZoom, normalizeTurn, type CameraMode } from './cameraRig'
-import { ColumnRide } from './columnRide'
+import { COLUMN_RIDE_UNIFORMS, ColumnRide } from './columnRide'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
 import { Dust, DUST_CONFIG } from './dust'
@@ -660,6 +660,7 @@ export class Stage {
       this.fieldAnimating = false
       this.tokens?.setGroundOffsets(EMPTY_OFFSETS)
       this.columnRide.reset()
+      COLUMN_RIDE_UNIFORMS.uRideOn.value = 0
     }
 
     this.requestRender()
@@ -669,6 +670,7 @@ export class Stage {
   setRoom(look: RoomLook, opts?: { animate?: boolean; shift?: ShiftMotionParams }): void {
     if (this.disposed) return
     this.columnRide.reset()
+    COLUMN_RIDE_UNIFORMS.uRideOn.value = 0
     this.columnRide.clear()
 
     const oldStone = this.stone
@@ -1628,7 +1630,7 @@ export class Stage {
     this.zonesFade = null
     const specs = zoneLayout(stone.plan, stone.holes, look.areas ?? [])
     if (specs.length === 0) return
-    const zones = new Zones(specs, stone.plan, { onLoad: () => this.requestRender() })
+    const zones = new Zones(specs, stone.plan, { onLoad: () => this.requestRender() }, this.surfaceFor(stone))
     this.zones = zones
     this.scene.add(zones.group)
   }
@@ -1657,6 +1659,7 @@ export class Stage {
     } else {
       this.tokens.setGroundOffsets(EMPTY_OFFSETS)
       this.columnRide.reset()
+      COLUMN_RIDE_UNIFORMS.uRideOn.value = 0
     }
     this.tokensAnimating = this.tokens.update(this.clockSeconds)
     this.syncSelectionOverlay()
@@ -1678,6 +1681,8 @@ export class Stage {
     const field = this.field
     const stone = this.stone
     if (!field || !stone) return
+    COLUMN_RIDE_UNIFORMS.uRideCells.value = field.cellTexture
+    COLUMN_RIDE_UNIFORMS.uRideOn.value = 1
     this.columnRide.apply((i) => field.topAt(i) - (stone.tops[i] ?? 0))
   }
 
@@ -1886,17 +1891,30 @@ export class Stage {
     return true
   }
 
+  private surfaceFor(stone: Stone): ColumnSurface {
+    let surface = this.templateSurfaces.get(stone)
+    if (!surface) {
+      const { n, sq } = stone.plan
+      const wall = new Uint8Array(stone.cells.length)
+      for (let i = 0; i < stone.cells.length; i++) {
+        const c = stone.cells[i]
+        if (c.sx >= 0 && c.sy >= 0 && c.sx < n && c.sy < n && sq[c.sy * n + c.sx]?.kind === 'wall') {
+          wall[i] = 1
+        }
+      }
+      surface = { cells: stone.cells, tops: stone.tops, wall }
+      this.templateSurfaces.set(stone, surface)
+    }
+    return surface
+  }
+
   private applyTemplates(): void {
     if (!this.stone) return
     if (!this.templates) {
       this.templates = new Templates()
       this.scene.add(this.templates.group)
     }
-    let surface = this.templateSurfaces.get(this.stone)
-    if (!surface) {
-      surface = { cells: this.stone.cells, tops: this.stone.tops }
-      this.templateSurfaces.set(this.stone, surface)
-    }
+    const surface = this.surfaceFor(this.stone)
     this.templates.setTemplates(this.templateList, this.stone.plan.n, this.stone.plan, this.templatesEditable, surface)
     this.templates.setSelected(this.templatesEditable ? this.selectedTemplateId : null)
   }
@@ -2144,6 +2162,7 @@ export class Stage {
         this.fieldAnimating = false
         this.tokens?.setGroundOffsets(EMPTY_OFFSETS)
         this.columnRide.reset()
+        COLUMN_RIDE_UNIFORMS.uRideOn.value = 0
       }
       return false
     }
@@ -2155,6 +2174,7 @@ export class Stage {
     } else {
       this.tokens?.setGroundOffsets(EMPTY_OFFSETS)
       this.columnRide.reset()
+      COLUMN_RIDE_UNIFORMS.uRideOn.value = 0
     }
     return busy
   }

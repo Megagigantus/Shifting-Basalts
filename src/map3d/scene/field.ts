@@ -22,7 +22,8 @@ import {
 import type { QualitySettings } from './quality'
 
 export const CHAMFER = 0.045
-const TEXW = 1024
+export const CELL_TEX_WIDTH = 1024
+const TEXW = CELL_TEX_WIDTH
 const BOTTOM = 9
 const GROUT = map3dData.grout
 const VOID = map3dData.void
@@ -1418,6 +1419,11 @@ export class ColumnField {
   /** True while any column is still animating or shaking. */
   get busy(): boolean {
     return this.isBusy
+  }
+
+  /** Live RGBA float DataTexture storing per-column animated top heights in channel R. */
+  get cellTexture(): THREE.DataTexture {
+    return this.texA
   }
 
   /** Current (possibly animated) top height of `stone.cells[cellIdx]`. */

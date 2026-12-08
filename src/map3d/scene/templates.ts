@@ -6,6 +6,7 @@ import type { SpellTemplate } from '../../rules/rooms'
 import { LINE_WIDTH_FEET } from '../../rules/templates'
 import type { Cell } from '../plan/lattice'
 import type { Plan } from '../plan/layout'
+import { addColumnRideAttributes, applyColumnRideShader } from './columnRide'
 
 export type RgbColor = [number, number, number]
 
@@ -24,16 +25,19 @@ export interface TemplatesConfig {
   handleColor: RgbColor
 }
 
-/** Voronoi column top surface in world coordinates (`cells` + matching `tops` array). */
+/** Voronoi column top surface in world coordinates (`cells`, `tops`, and optional `wall` flag). */
 export interface ColumnSurface {
-  cells: readonly Pick<Cell, 'x' | 'z' | 'poly' | 'sx'>[]
+  cells: readonly (Pick<Cell, 'x' | 'z' | 'poly' | 'sx'> & Partial<Pick<Cell, 'i'>>)[]
   tops: ArrayLike<number>
+  wall?: ArrayLike<number>
 }
 
 export const TEMPLATES = map3dData.templates as unknown as TemplatesConfig
 
 const LINE_WIDTH_SQUARES = LINE_WIDTH_FEET / 5
 const DEFAULT_FILL_CELL = 0.25
+/** Largest step up a stroke takes onto a neighbouring column; taller columns are jambs or wall edges. */
+const STROKE_MAX_CLIMB = 0.6
 export const FILL_LIFT_FACTOR = 0.6
 const HANDLE_LIFT_EXTRA = 0.005
 const HANDLE_SEGMENTS = 24
@@ -105,6 +109,15 @@ export function templateOutline(
     default:
       return []
   }
+}
+
+/** Whether the clamped square under fractional `(sx, sy)` is a `'wall'` square. */
+export function isWallSquare(plan: Pick<Plan, 'n' | 'sq'>, sx: number, sy: number): boolean {
+  const { n, sq } = plan
+  if (n <= 0 || sq.length === 0) return false
+  const gx = Math.min(n - 1, Math.max(0, Math.floor(sx)))
+  const gy = Math.min(n - 1, Math.max(0, Math.floor(sy)))
+  return sq[gy * n + gx]?.kind === 'wall'
 }
 
 /**
@@ -189,18 +202,25 @@ function getSurfaceBucketGrid(surface: ColumnSurface): SurfaceBucketGrid {
 }
 
 /**
- * Top height of the column (`sx >= 0`) whose centre is nearest to world `(wx, wz)`,
- * using a cached 1 × 1 world bucket grid per surface. Returns 0 when there are no valid cells.
+ * Index into `surface.cells` of the valid column (`sx >= 0`) whose centre is nearest to world `(wx, wz)`,
+ * using a cached 1 × 1 world bucket grid per surface. Returns -1 when there are no matching cells.
  */
-export function columnTopAt(surface: ColumnSurface, wx: number, wz: number): number {
-  if (!Number.isFinite(wx) || !Number.isFinite(wz)) return 0
+export function columnIndexAt(
+  surface: ColumnSurface,
+  wx: number,
+  wz: number,
+  opts?: { skipWall?: boolean },
+): number {
+  if (!Number.isFinite(wx) || !Number.isFinite(wz)) return -1
   const grid = getSurfaceBucketGrid(surface)
-  if (grid.validIndices.length === 0) return 0
+  if (grid.validIndices.length === 0) return -1
 
+  const skipWall = Boolean(opts?.skipWall && surface.wall)
   let bestIdx = -1
   let bestDist2 = Infinity
 
   const checkCell = (idx: number) => {
+    if (skipWall && surface.wall![idx]) return
     const c = surface.cells[idx]
     const dx = c.x - wx
     const dz = c.z - wz
@@ -217,8 +237,7 @@ export function columnTopAt(surface: ColumnSurface, wx: number, wz: number): num
 
   if (!buckets || qx < minBx - 2 || qx > maxBx + 2 || qz < minBz - 2 || qz > maxBz + 2) {
     for (const idx of grid.validIndices) checkCell(idx)
-    const top = bestIdx >= 0 ? surface.tops[bestIdx] : 0
-    return Number.isFinite(top) ? top : 0
+    return bestIdx
   }
 
   const maxSpan = Math.max(
@@ -263,7 +282,31 @@ export function columnTopAt(surface: ColumnSurface, wx: number, wz: number): num
     }
   }
 
-  const top = bestIdx >= 0 ? surface.tops[bestIdx] : 0
+  return bestIdx
+}
+
+/** Extract `(cell.i + 1, tops[idx])` for a surface cell index, or `(0, 0)` when out of range. */
+export function columnRideEntry(surface: ColumnSurface, idx: number): [number, number] {
+  if (idx < 0) return [0, 0]
+  const cell = surface.cells[idx]
+  const rideCell = cell && typeof cell.i === 'number' && Number.isFinite(cell.i) && cell.i >= 0 ? cell.i + 1 : 0
+  const top = surface.tops[idx]
+  const rideBase = Number.isFinite(top) ? top : 0
+  return [rideCell, rideBase]
+}
+
+/**
+ * Top height of the column (`sx >= 0`) whose centre is nearest to world `(wx, wz)`,
+ * using a cached 1 × 1 world bucket grid per surface. Returns 0 when there are no matching cells.
+ */
+export function columnTopAt(
+  surface: ColumnSurface,
+  wx: number,
+  wz: number,
+  opts?: { skipWall?: boolean },
+): number {
+  const idx = columnIndexAt(surface, wx, wz, opts)
+  const top = idx >= 0 ? surface.tops[idx] : 0
   return Number.isFinite(top) ? top : 0
 }
 
@@ -313,7 +356,12 @@ export function drapeOutline(
   return out
 }
 
-function buildRibbonGeometry(draped: readonly [number, number, number][], width: number): THREE.BufferGeometry | null {
+function buildRibbonGeometry(
+  draped: readonly [number, number, number][],
+  width: number,
+  surface?: ColumnSurface,
+  plan?: Pick<Plan, 'n' | 'sq'>,
+): THREE.BufferGeometry | null {
   if (draped.length < 3) return null
   const pts: [number, number, number][] = []
   for (const p of draped) {
@@ -333,8 +381,11 @@ function buildRibbonGeometry(draped: readonly [number, number, number][], width:
   if (m < 3) return null
 
   const positions = new Float32Array(m * 2 * 3)
+  const rideCells = surface ? new Float32Array(m * 2) : null
+  const rideBases = surface ? new Float32Array(m * 2) : null
   const indices: number[] = []
   const halfW = width * 0.5
+  const half = plan ? plan.n * 0.5 : 0
 
   for (let i = 0; i < m; i++) {
     const prev = pts[(i - 1 + m) % m]
@@ -381,6 +432,17 @@ function buildRibbonGeometry(draped: readonly [number, number, number][], width:
     positions[v0 + 4] = curr[1]
     positions[v0 + 5] = curr[2] + mz * off
 
+    if (surface && rideCells && rideBases) {
+      const onWall = plan ? isWallSquare(plan, curr[0] + half, curr[2] + half) : false
+      const [rideCell, rideBase] = onWall
+        ? [0, 0]
+        : columnRideEntry(surface, columnIndexAt(surface, curr[0], curr[2], { skipWall: true }))
+      rideCells[2 * i] = rideCell
+      rideCells[2 * i + 1] = rideCell
+      rideBases[2 * i] = rideBase
+      rideBases[2 * i + 1] = rideBase
+    }
+
     const j = (i + 1) % m
     const a = 2 * i
     const b = 2 * i + 1
@@ -391,6 +453,9 @@ function buildRibbonGeometry(draped: readonly [number, number, number][], width:
 
   const geom = new THREE.BufferGeometry()
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  if (rideCells && rideBases) {
+    addColumnRideAttributes(geom, rideCells, rideBases)
+  }
   geom.setIndex(indices)
   geom.computeVertexNormals()
   return geom
@@ -522,6 +587,8 @@ export function buildColumnFillGeometry(
   const safeInset = Number.isFinite(inset) && inset > 0 ? inset : 0
   const fillLift = lift * FILL_LIFT_FACTOR
   const verts: number[] = []
+  const rideCells: number[] = []
+  const rideBases: number[] = []
   const indices: number[] = []
 
   for (let i = 0; i < surface.cells.length; i++) {
@@ -555,11 +622,13 @@ export function buildColumnFillGeometry(
     const clipped = clipPolyToEdges(insetPoly, edges)
     if (!clipped) continue
 
-    const top = surface.tops[i]
-    const wy = (Number.isFinite(top) ? top : 0) + fillLift
+    const [rideCell, rideBase] = columnRideEntry(surface, i)
+    const wy = rideBase + fillLift
     const base = verts.length / 3
     for (const p of clipped) {
       verts.push(p[0], wy, p[1])
+      rideCells.push(rideCell)
+      rideBases.push(rideBase)
     }
     for (let k = 1; k < clipped.length - 1; k++) {
       indices.push(base, base + k, base + k + 1)
@@ -569,6 +638,7 @@ export function buildColumnFillGeometry(
   if (indices.length === 0) return null
   const geom = new THREE.BufferGeometry()
   geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+  addColumnRideAttributes(geom, new Float32Array(rideCells), new Float32Array(rideBases))
   geom.setIndex(indices)
   geom.computeVertexNormals()
   return geom
@@ -705,6 +775,7 @@ export class Templates {
       side: THREE.DoubleSide,
       toneMapped: false,
     })
+    applyColumnRideShader(this.fillMat)
     this.strokeMat = new THREE.MeshBasicMaterial({
       color: srgbColor(TEMPLATES.strokeColor),
       transparent: true,
@@ -713,6 +784,7 @@ export class Templates {
       side: THREE.DoubleSide,
       toneMapped: false,
     })
+    applyColumnRideShader(this.strokeMat)
     const handleColor = srgbColor(TEMPLATES.handleColor)
     this.handleDiscMat = new THREE.MeshBasicMaterial({
       color: handleColor,
@@ -865,10 +937,16 @@ export class Templates {
 
       const half = n * 0.5
       const heightAt = surface
-        ? (sx: number, sy: number) => columnTopAt(surface, sx - half, sy - half)
+        ? (sx: number, sy: number) => {
+            const squareH = surfaceHeightAt(plan, sx, sy)
+            if (isWallSquare(plan, sx, sy)) return squareH
+            const colTop = columnTopAt(surface, sx - half, sy - half, { skipWall: true })
+            // A tall neighbour (door jamb, wall edge) spilling over this square must not pull the stroke up.
+            return colTop > squareH + STROKE_MAX_CLIMB ? squareH : colTop
+          }
         : undefined
       const draped = drapeOutline(outline, plan, TEMPLATES.sampleStep, TEMPLATES.lift, heightAt)
-      const ribbonGeom = buildRibbonGeometry(draped, TEMPLATES.ribbonWidth)
+      const ribbonGeom = buildRibbonGeometry(draped, TEMPLATES.ribbonWidth, surface, plan)
       if (ribbonGeom) {
         geometries.push(ribbonGeom)
         const strokeMesh = new THREE.Mesh(ribbonGeom, this.strokeMat)

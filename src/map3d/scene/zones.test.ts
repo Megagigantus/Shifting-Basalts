@@ -3,8 +3,11 @@ import { describe, expect, it } from 'vitest'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
 import { applyAreaHeights } from '../plan/areaHeights'
+import { buildStone } from '../plan/build'
+import type { Plan, Sq } from '../plan/layout'
 import { makePlan } from '../plan/layout'
 import { reviewLook } from '../review/room'
+import { columnTopAt, type ColumnSurface } from './templates'
 import { ZONES, zoneLayout, Zones } from './zones'
 import zonesText from './zones.ts?raw'
 
@@ -448,5 +451,195 @@ describe('Zones', () => {
 
     zones.dispose()
     expect(zones.group.children).toHaveLength(0)
+  })
+
+  it('adds ride attributes, patches materials, and keeps outlines above column tops when a surface is provided', () => {
+    const look = makeFlatLook(1, 'medium')
+    const areas: RoomLook['areas'] = [
+      { kind: 'raised', x: 2, y: 2, w: 2, h: 2 },
+      { kind: 'mirror', x: 5, y: 5, w: 2, h: 2 },
+      { kind: 'meadow', x: 5, y: 2, w: 2, h: 2 },
+    ]
+    const lookWithAreas: RoomLook = { ...look, areas }
+    const stone = buildStone(lookWithAreas)
+    const surface: ColumnSurface = { cells: stone.cells, tops: stone.tops }
+    const specs = zoneLayout(stone.plan, stone.holes, areas)
+
+    const zonesWithSurface = new Zones(specs, stone.plan, {}, surface)
+    const surfaceMeshes = zonesWithSurface.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    expect(surfaceMeshes.length).toBeGreaterThan(0)
+
+    const outlineMeshes = surfaceMeshes.filter((m) => m.renderOrder === ZONES.renderOrder + 1)
+    expect(outlineMeshes.length).toBeGreaterThan(0)
+
+    for (const mesh of surfaceMeshes) {
+      const pos = mesh.geometry.getAttribute('position')
+      const rideCell = mesh.geometry.getAttribute('aRideCell')
+      const rideBase = mesh.geometry.getAttribute('aRideBase')
+      expect(rideCell).toBeDefined()
+      expect(rideBase).toBeDefined()
+      expect(rideCell.count).toBe(pos.count)
+      expect(rideBase.count).toBe(pos.count)
+      for (let i = 0; i < rideCell.count; i++) {
+        expect(rideCell.getX(i)).toBeGreaterThan(0)
+      }
+      expect((mesh.material as THREE.MeshBasicMaterial).customProgramCacheKey()).toContain('column-ride')
+    }
+
+    // On a floor plan with varying column tops (including a column standing above its square at 0.2),
+    // every outline vertex y stays >= the nearest column top and carries positive ride attributes.
+    const n = 10
+    const sq: Sq[] = Array.from({ length: n * n }, () => ({
+      kind: 'floor' as const,
+      h: 0,
+      top: 0,
+      arch: false,
+    }))
+    const floorPlan: Plan = {
+      n,
+      sq,
+      doors: [],
+      entry: [],
+      entrySide: 'south',
+      routes: {},
+      unreachable: [],
+      carved: 0,
+      hanging: [],
+    }
+    const floorCells: ColumnSurface['cells'][number][] = []
+    const floorTops: number[] = []
+    let cellId = 0
+    for (let gy = 0; gy < n; gy++) {
+      for (let gx = 0; gx < n; gx++) {
+        const cx = gx - n * 0.5 + 0.5
+        const cz = gy - n * 0.5 + 0.5
+        floorCells.push({
+          i: cellId,
+          x: cx,
+          z: cz,
+          sx: gx,
+          poly: [
+            [cx - 0.5, cz - 0.5],
+            [cx + 0.5, cz - 0.5],
+            [cx + 0.5, cz + 0.5],
+            [cx - 0.5, cz + 0.5],
+          ],
+        })
+        floorTops.push(gx === 5 && gy === 5 ? 0.2 : ((gx + gy) % 3) * 0.015)
+        cellId++
+      }
+    }
+    const bumpSurface: ColumnSurface = { cells: floorCells, tops: floorTops }
+    const bumpSpecs = zoneLayout(floorPlan, new Set(), [{ kind: 'mirror', x: 4, y: 4, w: 2, h: 2 }])
+    const bumpZones = new Zones(bumpSpecs, floorPlan, {}, bumpSurface)
+    const bumpMeshes = bumpZones.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    const bumpOutlines = bumpMeshes.filter((m) => m.renderOrder === ZONES.renderOrder + 1)
+    expect(bumpOutlines).toHaveLength(1)
+    const bumpPos = bumpOutlines[0].geometry.getAttribute('position')
+    const bumpRideCell = bumpOutlines[0].geometry.getAttribute('aRideCell')
+    let sawElevated = false
+    for (let i = 0; i < bumpPos.count; i++) {
+      const vx = bumpPos.getX(i)
+      const vy = bumpPos.getY(i)
+      const vz = bumpPos.getZ(i)
+      const colTop = columnTopAt(bumpSurface, vx, vz)
+      expect(vy).toBeGreaterThanOrEqual(colTop - 1e-6)
+      expect(bumpRideCell.getX(i)).toBeGreaterThan(0)
+      if (colTop >= 0.19) {
+        sawElevated = true
+        expect(vy).toBeGreaterThanOrEqual(0.2 + 0.005 + ZONES.lift * 1.5 - 1e-6)
+      }
+    }
+    expect(sawElevated).toBe(true)
+
+    // Without a surface, zone meshes carry no aRideCell / aRideBase attributes.
+    const zonesNoSurface = new Zones(specs, stone.plan, {})
+    const plainMeshes = zonesNoSurface.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    expect(plainMeshes.length).toBe(surfaceMeshes.length)
+    for (const mesh of plainMeshes) {
+      expect(mesh.geometry.getAttribute('aRideCell')).toBeUndefined()
+      expect(mesh.geometry.getAttribute('aRideBase')).toBeUndefined()
+    }
+
+    zonesWithSurface.dispose()
+    bumpZones.dispose()
+    zonesNoSurface.dispose()
+  })
+
+  it('does not spike zone outlines onto encroaching wall columns near walls and drops ride on wall squares', () => {
+    const n = 10
+    const sq: Sq[] = Array.from({ length: n * n }, (_, idx) => {
+      const y = Math.floor(idx / n)
+      return y === 0
+        ? { kind: 'wall' as const, h: 0, top: 5.0, arch: false }
+        : { kind: 'floor' as const, h: 0, top: 0, arch: false }
+    })
+    const plan: Plan = {
+      n,
+      sq,
+      doors: [],
+      entry: [],
+      entrySide: 'south',
+      routes: {},
+      unreachable: [],
+      carved: 0,
+      hanging: [],
+    }
+    const wallTop = 5.0
+    const floorTop = 0.05
+    // Wall cell (0) sits in row 0 just north of z = -4, nearer to floor outline z = -3.9
+    // than floor cell (1) at z = -3.4.
+    const surface: ColumnSurface = {
+      cells: [
+        { i: 0, x: 0, z: -4.05, sx: 5, poly: [[-5, -5], [5, -5], [5, -3.9], [-5, -3.9]] },
+        { i: 1, x: 0, z: -3.4, sx: 5, poly: [[-5, -3.9], [5, -3.9], [5, 5], [-5, 5]] },
+      ],
+      tops: [wallTop, floorTop],
+      wall: [1, 0],
+    }
+
+    // Zone beside the north wall: outline at y = 1.1 (z = -3.9) stays at floor height, not wall top.
+    const specs = zoneLayout(plan, new Set(), [{ kind: 'mirror', x: 4, y: 1.1, w: 2, h: 2 }])
+    const zones = new Zones(specs, plan, {}, surface)
+    const meshes = zones.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    const outlineMeshes = meshes.filter((m) => m.renderOrder === ZONES.renderOrder + 1)
+    expect(outlineMeshes).toHaveLength(1)
+
+    const pos = outlineMeshes[0].geometry.getAttribute('position')
+    const rideCell = outlineMeshes[0].geometry.getAttribute('aRideCell')
+    const rideBase = outlineMeshes[0].geometry.getAttribute('aRideBase')
+    const maxFloorOutlineY = floorTop + 0.005 + ZONES.lift * 1.5 + 1e-6
+    for (let i = 0; i < pos.count; i++) {
+      expect(pos.getY(i)).toBeLessThanOrEqual(maxFloorOutlineY)
+      expect(rideCell.getX(i)).toBe(2)
+      expect(rideBase.getX(i)).toBeCloseTo(floorTop, 6)
+    }
+
+    // Zone crossing onto wall row 0 keeps wall-square vertices at square height with aRideCell = 0.
+    const wallSpecs = zoneLayout(plan, new Set(), [{ kind: 'mirror', x: 4, y: 0.5, w: 2, h: 2 }])
+    const wallZones = new Zones(wallSpecs, plan, {}, surface)
+    const wallOutlines = wallZones.group.children.filter(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.renderOrder === ZONES.renderOrder + 1,
+    )
+    expect(wallOutlines).toHaveLength(1)
+    const wallPos = wallOutlines[0].geometry.getAttribute('position')
+    const wallRide = wallOutlines[0].geometry.getAttribute('aRideCell')
+    let sawWallZero = false
+    let sawFloorRide = false
+    for (let i = 0; i < wallPos.count; i++) {
+      expect(wallPos.getY(i)).toBeLessThanOrEqual(maxFloorOutlineY)
+      if (wallPos.getZ(i) < -4.2) {
+        sawWallZero = true
+        expect(wallRide.getX(i)).toBe(0)
+      } else if (wallPos.getZ(i) > -3.8) {
+        sawFloorRide = true
+        expect(wallRide.getX(i)).toBe(2)
+      }
+    }
+    expect(sawWallZero).toBe(true)
+    expect(sawFloorRide).toBe(true)
+
+    zones.dispose()
+    wallZones.dispose()
   })
 })

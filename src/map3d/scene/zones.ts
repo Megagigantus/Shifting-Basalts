@@ -7,7 +7,8 @@ import { artUrl, type ArtKind } from '../../art'
 import { areaArtOf } from '../../rules/battleMap'
 import type { RoomLook } from '../../rules/map3dLook'
 import type { Plan } from '../plan/layout'
-import { surfaceHeightAt } from './templates'
+import { addColumnRideAttributes, applyColumnRideShader } from './columnRide'
+import { columnIndexAt, columnRideEntry, isWallSquare, surfaceHeightAt, type ColumnSurface } from './templates'
 
 export type RgbColor = [number, number, number]
 
@@ -70,6 +71,18 @@ const ELLIPSE_SEGMENTS = 32
 const OUTLINE_SAMPLE_STEP = 0.25
 const SOFT_GRID_POINTS = 4
 const OUTLINE_LIFT_FACTOR = 1.5
+const OUTLINE_COLUMN_EPSILON = 0.005
+/** Largest step up an outline takes onto a neighbouring column; taller columns are jambs or wall edges. */
+const OUTLINE_MAX_CLIMB = 0.6
+const OBSTACLE_KINDS: ReadonlySet<string> = new Set(['wall', 'block'])
+
+function isObstacleSquare(plan: Pick<Plan, 'n' | 'sq'>, sx: number, sy: number): boolean {
+  const { n, sq } = plan
+  if (n <= 0 || sq.length === 0) return false
+  const gx = Math.min(n - 1, Math.max(0, Math.floor(sx)))
+  const gy = Math.min(n - 1, Math.max(0, Math.floor(sy)))
+  return OBSTACLE_KINDS.has(sq[gy * n + gx]?.kind ?? '')
+}
 const MAX_MITER_SCALE = 2.5
 const MIN_MITER_DOT = 0.35
 const INWARD_NUDGE = 1e-5
@@ -497,8 +510,13 @@ function pushVertexAttributes(
   positions: number[],
   uvs: number[],
   colors: number[],
+  surface?: ColumnSurface,
+  rideCells?: number[],
+  rideBases?: number[],
 ): void {
-  positions.push(sx - half, y, sy - half)
+  const wx = sx - half
+  const wz = sy - half
+  positions.push(wx, y, wz)
   if (uvTileSquares !== null) {
     if (uvTileSquares > 0) {
       uvs.push((sx - box.x) / uvTileSquares, 1 - (sy - box.y) / uvTileSquares)
@@ -508,6 +526,11 @@ function pushVertexAttributes(
   }
   if (isSoft) {
     colors.push(1, 1, 1, softAlpha(sx, sy, box, ZONES.softEdge))
+  }
+  if (surface && rideCells && rideBases) {
+    const [rideCell, rideBase] = columnRideEntry(surface, columnIndexAt(surface, wx, wz))
+    rideCells.push(rideCell)
+    rideBases.push(rideBase)
   }
 }
 
@@ -519,6 +542,7 @@ function buildFillGeometry(
   spec: ZoneSpec,
   plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
   uvTileSquares: number | null,
+  surface?: ColumnSurface,
 ): THREE.BufferGeometry | null {
   if (spec.fillSquares.length === 0) return null
 
@@ -528,6 +552,8 @@ function buildFillGeometry(
   const positions: number[] = []
   const uvs: number[] = []
   const colors: number[] = []
+  const rideCells: number[] = []
+  const rideBases: number[] = []
   const indices: number[] = []
 
   if (spec.style.shape === 'ellipse') {
@@ -548,7 +574,21 @@ function buildFillGeometry(
       const y = surfaceHeightAt(plan, sq.x + 0.5, sq.y + 0.5) + ZONES.lift
       const base = positions.length / 3
       for (const p of clipped) {
-        pushVertexAttributes(p[0], p[1], y, half, box, uvTileSquares, isSoft, positions, uvs, colors)
+        pushVertexAttributes(
+          p[0],
+          p[1],
+          y,
+          half,
+          box,
+          uvTileSquares,
+          isSoft,
+          positions,
+          uvs,
+          colors,
+          surface,
+          rideCells,
+          rideBases,
+        )
       }
       for (let k = 1; k < clipped.length - 1; k++) {
         indices.push(base, base + k, base + k + 1)
@@ -563,7 +603,21 @@ function buildFillGeometry(
         const sy = sq.y + iy / (grid - 1)
         for (let ix = 0; ix < grid; ix++) {
           const sx = sq.x + ix / (grid - 1)
-          pushVertexAttributes(sx, sy, y, half, box, uvTileSquares, isSoft, positions, uvs, colors)
+          pushVertexAttributes(
+            sx,
+            sy,
+            y,
+            half,
+            box,
+            uvTileSquares,
+            isSoft,
+            positions,
+            uvs,
+            colors,
+            surface,
+            rideCells,
+            rideBases,
+          )
         }
       }
       for (let iy = 0; iy < grid - 1; iy++) {
@@ -587,6 +641,9 @@ function buildFillGeometry(
   if (isSoft) {
     geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4))
   }
+  if (surface) {
+    addColumnRideAttributes(geom, new Float32Array(rideCells), new Float32Array(rideBases))
+  }
   geom.setIndex(indices)
   geom.computeVertexNormals()
   return geom
@@ -596,6 +653,7 @@ function drapeClosedOutline(
   outline: readonly [number, number][],
   closed: boolean,
   plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
+  surface?: ColumnSurface,
 ): [number, number, number][] {
   if (outline.length < (closed ? 3 : 2)) return []
   const half = plan.n * 0.5
@@ -628,9 +686,24 @@ function drapeClosedOutline(
       const px = a[0] + dx * tProbe
       const py = a[1] + dy * tProbe
       const inside = surfaceHeightAt(plan, px + nx * INWARD_NUDGE, py + ny * INWARD_NUDGE)
-      const outside = surfaceHeightAt(plan, px - nx * INWARD_NUDGE, py - ny * INWARD_NUDGE)
-      const wy = Math.max(inside, outside) + lift
-      out.push([sx - half, wy, sy - half])
+      const ox = px - nx * INWARD_NUDGE
+      const oy = py - ny * INWARD_NUDGE
+      // Walls and blocks beside an area are obstacles, not ground the outline should climb onto.
+      const outside = isObstacleSquare(plan, ox, oy) ? inside : surfaceHeightAt(plan, ox, oy)
+      const wx = sx - half
+      const wz = sy - half
+      let baseH = Math.max(inside, outside)
+      if (surface && !isWallSquare(plan, sx, sy)) {
+        const colIdx = columnIndexAt(surface, wx, wz, { skipWall: true })
+        if (colIdx >= 0) {
+          const top = surface.tops[colIdx]
+          const colTop = Number.isFinite(top) ? top : 0
+          // A tall neighbour (door jamb, wall edge) spilling over the edge must not pull the outline up.
+          if (colTop <= baseH + OUTLINE_MAX_CLIMB) baseH = Math.max(baseH, colTop + OUTLINE_COLUMN_EPSILON)
+        }
+      }
+      const wy = baseH + lift
+      out.push([wx, wy, wz])
     }
   }
   return out
@@ -640,6 +713,8 @@ function buildRibbonGeometry(
   draped: readonly [number, number, number][],
   width: number,
   closed: boolean,
+  plan: Pick<Plan, 'n' | 'sq'>,
+  surface?: ColumnSurface,
 ): THREE.BufferGeometry | null {
   if (draped.length < (closed ? 3 : 2) || width <= 0) return null
   const pts: [number, number, number][] = []
@@ -660,8 +735,11 @@ function buildRibbonGeometry(
   if (m < (closed ? 3 : 2)) return null
 
   const positions = new Float32Array(m * 2 * 3)
+  const rideCells = surface ? new Float32Array(m * 2) : null
+  const rideBases = surface ? new Float32Array(m * 2) : null
   const indices: number[] = []
   const halfW = width * 0.5
+  const half = plan.n * 0.5
 
   for (let i = 0; i < m; i++) {
     const curr = pts[i]
@@ -721,12 +799,32 @@ function buildRibbonGeometry(
     }
 
     const v0 = i * 6
-    positions[v0] = curr[0] - mx * off
+    const x0 = curr[0] - mx * off
+    const z0 = curr[2] - mz * off
+    const x1 = curr[0] + mx * off
+    const z1 = curr[2] + mz * off
+    positions[v0] = x0
     positions[v0 + 1] = curr[1]
-    positions[v0 + 2] = curr[2] - mz * off
-    positions[v0 + 3] = curr[0] + mx * off
+    positions[v0 + 2] = z0
+    positions[v0 + 3] = x1
     positions[v0 + 4] = curr[1]
-    positions[v0 + 5] = curr[2] + mz * off
+    positions[v0 + 5] = z1
+
+    if (surface && rideCells && rideBases) {
+      if (isWallSquare(plan, curr[0] + half, curr[2] + half)) {
+        rideCells[2 * i] = 0
+        rideBases[2 * i] = 0
+        rideCells[2 * i + 1] = 0
+        rideBases[2 * i + 1] = 0
+      } else {
+        const [c0, b0] = columnRideEntry(surface, columnIndexAt(surface, x0, z0, { skipWall: true }))
+        const [c1, b1] = columnRideEntry(surface, columnIndexAt(surface, x1, z1, { skipWall: true }))
+        rideCells[2 * i] = c0
+        rideBases[2 * i] = b0
+        rideCells[2 * i + 1] = c1
+        rideBases[2 * i + 1] = b1
+      }
+    }
 
     if (closed || i < m - 1) {
       const j = (i + 1) % m
@@ -740,6 +838,9 @@ function buildRibbonGeometry(
 
   const geom = new THREE.BufferGeometry()
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  if (rideCells && rideBases) {
+    addColumnRideAttributes(geom, rideCells, rideBases)
+  }
   geom.setIndex(indices)
   geom.computeVertexNormals()
   return geom
@@ -759,6 +860,7 @@ export class Zones {
     specs: readonly ZoneSpec[],
     plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
     opts?: ZonesOptions,
+    surface?: ColumnSurface,
   ) {
     if (specs.length === 0) return
 
@@ -779,7 +881,7 @@ export class Zones {
               : 0
             : null
 
-        const fillGeom = buildFillGeometry(spec, plan, uvTileSquares)
+        const fillGeom = buildFillGeometry(spec, plan, uvTileSquares, surface)
         if (fillGeom) {
           this.geometries.push(fillGeom)
           const fillColor = spec.style.fill ?? [1, 1, 1]
@@ -793,6 +895,7 @@ export class Zones {
             toneMapped: false,
             vertexColors: Boolean(spec.style.soft),
           })
+          if (surface) applyColumnRideShader(mat)
           const entry: MaterialEntry = { mat, baseOpacity: plainOpacity }
           this.materials.push(mat)
           this.materialEntries.push(entry)
@@ -826,8 +929,8 @@ export class Zones {
         for (const path of spec.outlinePaths) {
           const minPoints = path.closed ? 3 : 2
           if (path.points.length < minPoints) continue
-          const draped = drapeClosedOutline(path.points, path.closed, plan)
-          const ribbonGeom = buildRibbonGeometry(draped, ZONES.outlineWidth, path.closed)
+          const draped = drapeClosedOutline(path.points, path.closed, plan, surface)
+          const ribbonGeom = buildRibbonGeometry(draped, ZONES.outlineWidth, path.closed, plan, surface)
           if (!ribbonGeom) continue
           this.geometries.push(ribbonGeom)
           const outlineOpacity = spec.style.outlineOpacity!
@@ -839,6 +942,7 @@ export class Zones {
             side: THREE.DoubleSide,
             toneMapped: false,
           })
+          if (surface) applyColumnRideShader(mat)
           this.materials.push(mat)
           this.materialEntries.push({ mat, baseOpacity: outlineOpacity })
 
