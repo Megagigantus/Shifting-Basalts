@@ -87,16 +87,11 @@ export function footprintSurfaceY(plan: Plan, x: number, y: number, w: number, h
   return Number.isFinite(highest) ? highest : 0
 }
 
-/**
- * March a 3D world ray across the grid and return the first square whose standing top
- * it hits (void/drop ignored until their floor), or the floor plane hit clamped to the grid.
- * Returns null if the ray points at the sky or does not descend toward the map.
- */
-export function squareUnderRay(
+function marchGridRay(
   origin: readonly [number, number, number],
   dir: readonly [number, number, number],
   plan: Plan,
-): { x: number; y: number } | null {
+): { square: { x: number; y: number }; point: { x: number; y: number } } | null {
   const n = plan.n
   if (n <= 0) return null
   const [ox, oy, oz] = origin
@@ -124,6 +119,7 @@ export function squareUnderRay(
   const half = n * 0.5
   const gx0 = ox + half
   const gz0 = oz + half
+  const clampGrid = (v: number) => Math.min(n, Math.max(0, v))
 
   let tMinX = -Infinity
   let tMaxX = Infinity
@@ -203,12 +199,16 @@ export function squareUnderRay(
         const top = squareStandingTop(sq)
         const yEnter = oy + dy * tCur
         const yExit = oy + dy * tNext
-        if (sq.kind === 'void' || sq.kind === 'drop') {
-          if (yEnter >= top - 1e-6 && yExit <= top + 1e-6) {
-            return { x: ix, y: iz }
+        const hit =
+          sq.kind === 'void' || sq.kind === 'drop'
+            ? yEnter >= top - 1e-6 && yExit <= top + 1e-6
+            : yExit <= top + 1e-6
+        if (hit) {
+          const tHit = yEnter < top ? tCur : Math.max(tCur, Math.min(tNext, (top - oy) / dy))
+          return {
+            square: { x: ix, y: iz },
+            point: { x: clampGrid(gx0 + dx * tHit), y: clampGrid(gz0 + dz * tHit) },
           }
-        } else if (yExit <= top + 1e-6) {
-          return { x: ix, y: iz }
         }
       }
 
@@ -231,9 +231,40 @@ export function squareUnderRay(
   const fx = gx0 + dx * tFloor
   const fz = gz0 + dz * tFloor
   return {
-    x: Math.min(n - 1, Math.max(0, Math.floor(fx))),
-    y: Math.min(n - 1, Math.max(0, Math.floor(fz))),
+    square: {
+      x: Math.min(n - 1, Math.max(0, Math.floor(fx))),
+      y: Math.min(n - 1, Math.max(0, Math.floor(fz))),
+    },
+    point: {
+      x: clampGrid(fx),
+      y: clampGrid(fz),
+    },
   }
+}
+
+/**
+ * March a 3D world ray across the grid and return the first square whose standing top
+ * it hits (void/drop ignored until their floor), or the floor plane hit clamped to the grid.
+ * Returns null if the ray points at the sky or does not descend toward the map.
+ */
+export function squareUnderRay(
+  origin: readonly [number, number, number],
+  dir: readonly [number, number, number],
+  plan: Plan,
+): { x: number; y: number } | null {
+  return marchGridRay(origin, dir, plan)?.square ?? null
+}
+
+/**
+ * March a 3D world ray across the grid and return the hit point in fractional square
+ * coordinates (0..n) on the first column top or floor plane, or null for upward/sky rays.
+ */
+export function pointUnderRay(
+  origin: readonly [number, number, number],
+  dir: readonly [number, number, number],
+  plan: Plan,
+): { x: number; y: number } | null {
+  return marchGridRay(origin, dir, plan)?.point ?? null
 }
 
 /**

@@ -8,6 +8,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
+import type { SpellTemplate } from '../../rules/rooms'
 import type { BoardPiece } from '../../screens/BattleBoard'
 import { buildStone, type Stone } from '../plan/build'
 import type { Plan } from '../plan/layout'
@@ -23,6 +24,7 @@ import {
   footprintSurfaceY,
   PICKING,
   PickingOverlay,
+  pointUnderRay,
   squareUnderRay,
   type DragPreviewSpec,
 } from './picking'
@@ -30,6 +32,7 @@ import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } 
 import { RuneBands } from './runeBands'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
 import { standeeLayout, Standees } from './standees'
+import { surfaceHeightAt, TEMPLATES, Templates } from './templates'
 import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
 
 export type { ExitState } from './doorways'
@@ -369,6 +372,11 @@ export class Stage {
   private tokenSpecsList: TokenSpec[] = []
   private tokenDm = false
   private tokensAnimating = false
+  private templates: Templates | null = null
+  private templateList: SpellTemplate[] = []
+  private templatesEditable = false
+  private selectedTemplateId: string | null = null
+  private onRender: (() => void) | null = null
   private readonly raycaster = new THREE.Raycaster()
   private readonly rayNdc = new THREE.Vector2()
   private readonly picking = new PickingOverlay()
@@ -559,6 +567,7 @@ export class Stage {
     this.rebuildFalseWall(stone.plan, this.falseWallSquare)
     this.rebuildStandees(stone, look)
     this.applyTokens(true)
+    this.applyTemplates()
     this.stairFillPos = stairFillLayout(stone.plan)
 
     this.applyLighting(flavorLighting(look) ?? look.lighting, this.floor)
@@ -793,6 +802,81 @@ export class Stage {
     this.requestRender()
   }
 
+  /** Set the spell area templates and whether DM origin handles are shown and pickable. */
+  setTemplates(list: readonly SpellTemplate[], editable: boolean): void {
+    if (this.disposed) return
+    this.templateList = list.map((t) => ({ ...t }))
+    this.templatesEditable = editable
+    if (!this.stone) return
+    this.applyTemplates()
+    this.requestRender()
+  }
+
+  /** Highlight a selected template handle, or pass null to clear. */
+  setSelectedTemplate(id: string | null): void {
+    if (this.disposed) return
+    if (this.selectedTemplateId === id) return
+    this.selectedTemplateId = id
+    this.templates?.setSelected(this.templatesEditable ? id : null)
+    this.requestRender()
+  }
+
+  /** Raycast template origin handles for an NDC pointer position, returning the hit template id or null. */
+  pickTemplateHandle(ndcX: number, ndcY: number): string | null {
+    if (
+      this.disposed ||
+      !this.stone ||
+      !this.templates ||
+      !this.templatesEditable ||
+      !Number.isFinite(ndcX) ||
+      !Number.isFinite(ndcY)
+    ) {
+      return null
+    }
+    this.camera.updateMatrixWorld()
+    this.rayNdc.set(ndcX, ndcY)
+    this.raycaster.setFromCamera(this.rayNdc, this.camera)
+    return this.templates.pickHandle(this.raycaster)
+  }
+
+  /** Raycast the floor plane or column tops and return fractional square coordinates, or null. */
+  pickPoint(ndcX: number, ndcY: number): { x: number; y: number } | null {
+    if (this.disposed || !this.stone || !Number.isFinite(ndcX) || !Number.isFinite(ndcY)) {
+      return null
+    }
+    this.camera.updateMatrixWorld()
+    this.rayNdc.set(ndcX, ndcY)
+    this.raycaster.setFromCamera(this.rayNdc, this.camera)
+    const { origin, direction } = this.raycaster.ray
+    return pointUnderRay(
+      [origin.x, origin.y, origin.z],
+      [direction.x, direction.y, direction.z],
+      this.stone.plan,
+    )
+  }
+
+  /** Return container CSS pixel positions for each active template's origin label. */
+  getTemplateLabels(): { id: string; x: number; y: number }[] {
+    if (this.disposed || !this.stone || this.templateList.length === 0) return []
+    const plan = this.stone.plan
+    const half = plan.n * 0.5
+    const out: { id: string; x: number; y: number }[] = []
+    for (const t of this.templateList) {
+      const y = surfaceHeightAt(plan, t.x, t.y) + TEMPLATES.lift
+      const screen = this.projectToScreen([t.x - half, y, t.y - half])
+      if (screen) {
+        out.push({ id: t.id, x: screen.x, y: screen.y })
+      }
+    }
+    return out
+  }
+
+  /** Register a lightweight callback invoked after each rendered frame (used to reposition HTML labels). */
+  setOnRender(cb: (() => void) | null): void {
+    if (this.disposed) return
+    this.onRender = cb
+  }
+
   /** Raycast live tokens first, then grid squares via `squareUnderRay`, for an NDC pointer position. */
   pick(ndcX: number, ndcY: number): { tokenKey: string | null; square: { x: number; y: number } | null } {
     if (this.disposed || !this.stone || !Number.isFinite(ndcX) || !Number.isFinite(ndcY)) {
@@ -1004,7 +1088,16 @@ export class Stage {
     this.dragPreview = null
     this.selectedKey = null
     this.tokenSpecsList = []
+    this.onRender = null
+    this.templateList = []
+    this.templatesEditable = false
+    this.selectedTemplateId = null
 
+    if (this.templates) {
+      this.scene.remove(this.templates.group)
+      this.templates.dispose()
+      this.templates = null
+    }
     if (this.tokens) {
       this.scene.remove(this.tokens.group)
       this.tokens.dispose()
@@ -1198,6 +1291,16 @@ export class Stage {
     this.tokensAnimating = this.tokens.update(this.clockSeconds)
     this.syncSelectionOverlay()
     this.picking.setDragPreview(this.dragPreview, this.stone.plan)
+  }
+
+  private applyTemplates(): void {
+    if (!this.stone) return
+    if (!this.templates) {
+      this.templates = new Templates()
+      this.scene.add(this.templates.group)
+    }
+    this.templates.setTemplates(this.templateList, this.stone.plan.n, this.stone.plan, this.templatesEditable)
+    this.templates.setSelected(this.templatesEditable ? this.selectedTemplateId : null)
   }
 
   private syncSelectionOverlay(): void {
@@ -1615,6 +1718,7 @@ export class Stage {
       this.renderGBuffer()
     }
     this.composer.render()
+    this.onRender?.()
   }
 
   private tick = (nowMs: number): void => {

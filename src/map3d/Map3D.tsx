@@ -3,6 +3,8 @@ import { RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { dims, moveDistanceFeet } from '../rules/battleMap'
 import type { RoomLook } from '../rules/map3dLook'
+import type { SpellTemplate } from '../rules/rooms'
+import { TEMPLATE_SHAPES } from '../rules/templates'
 import type { BattleBoardProps, BoardPiece } from '../screens/BattleBoard'
 import { cx } from '../ui/tone'
 import { MapControls } from './controls'
@@ -38,6 +40,19 @@ interface ActiveDrag {
   movedSquare: boolean
 }
 
+interface TemplateDrag {
+  pointerId: number
+  id: string
+  startX: number
+  startY: number
+  origX: number
+  origY: number
+  x: number
+  y: number
+  movedPastThreshold: boolean
+  moved: boolean
+}
+
 interface PendingTap {
   pointerId: number
   startX: number
@@ -53,6 +68,11 @@ interface FloatingLabel {
 }
 
 const CREATURE_KINDS = new Set<string>(TOKEN_KINDS)
+const TEMPLATE_LABEL_BY_ID = new Map(TEMPLATE_SHAPES.map((s) => [s.id, s.label.toLowerCase()]))
+
+function templateShapeLabel(shape: string): string {
+  return TEMPLATE_LABEL_BY_ID.get(shape) ?? shape.toLowerCase()
+}
 
 export default function Map3D({
   look,
@@ -62,8 +82,10 @@ export default function Map3D({
   round,
   squares,
   pieces,
+  templates = [],
   busy,
   onMove,
+  onTemplateMove,
   dm = false,
   style,
 }: Map3DProps) {
@@ -73,12 +95,17 @@ export default function Map3D({
   const appliedLookRef = useRef<RoomLook | null>(null)
   const appliedCameraRef = useRef<CameraMode | null>(null)
   const dragRef = useRef<ActiveDrag | null>(null)
+  const templateDragRef = useRef<TemplateDrag | null>(null)
   const tapRef = useRef<PendingTap | null>(null)
   const cancelDragRef = useRef<() => void>(() => {})
+  const applyTemplatesRef = useRef<() => void>(() => {})
+  const syncTemplateLabelsRef = useRef<() => void>(() => {})
+  const templateLabelRefs = useRef(new Map<string, HTMLSpanElement>())
 
   const [localCamera, setLocalCamera] = useState<CameraMode>('play')
   const [failed, setFailed] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
+  const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null)
   const [rulerLabel, setRulerLabel] = useState<(FloatingLabel & { feet: number }) | null>(null)
   const [inspectTip, setInspectTip] = useState<(FloatingLabel & { key: string; text: string }) | null>(null)
 
@@ -88,7 +115,10 @@ export default function Map3D({
   const stableLook = useMemo(() => (lookKey ? (JSON.parse(lookKey) as RoomLook) : null), [lookKey])
   const piecesKey = JSON.stringify(pieces)
   const stablePieces = useMemo(() => JSON.parse(piecesKey) as BoardPiece[], [piecesKey])
+  const templatesKey = JSON.stringify(templates)
+  const stableTemplates = useMemo(() => JSON.parse(templatesKey) as SpellTemplate[], [templatesKey])
   const hasLook = stableLook !== null
+  const canMoveTemplates = Boolean(onTemplateMove)
   const gridSquares = stableLook?.squares ?? squares
   const exitTrue = exitState?.trueExit ?? null
   const exitRevealed = exitState?.revealed ?? false
@@ -110,12 +140,16 @@ export default function Map3D({
 
   const pieceByKeyRef = useRef(pieceByKey)
   pieceByKeyRef.current = pieceByKey
+  const templatesRef = useRef(stableTemplates)
+  templatesRef.current = stableTemplates
   const selectedRef = useRef(selected)
   selectedRef.current = selected
   const busyRef = useRef(busy)
   busyRef.current = busy
   const onMoveRef = useRef(onMove)
   onMoveRef.current = onMove
+  const onTemplateMoveRef = useRef(onTemplateMove)
+  onTemplateMoveRef.current = onTemplateMove
   const squaresRef = useRef(gridSquares)
   squaresRef.current = gridSquares
 
@@ -161,7 +195,54 @@ export default function Map3D({
       }
     }
 
+    const syncTemplateLabels = () => {
+      const maxW = el.clientWidth
+      const maxH = el.clientHeight
+      const labels = stage.getTemplateLabels()
+      const byId = new Map(labels.map((l) => [l.id, l]))
+      for (const [id, span] of templateLabelRefs.current) {
+        const pos = byId.get(id)
+        if (!pos || maxW <= 0 || maxH <= 0) {
+          span.style.visibility = 'hidden'
+          continue
+        }
+        const padX = Math.min(48, maxW * 0.25)
+        const x = Math.max(padX, Math.min(Math.max(padX, maxW - padX), pos.x))
+        const y = Math.max(8, Math.min(Math.max(8, maxH - 8), pos.y))
+        const flipAbove = pos.y >= maxH - 28
+        span.style.visibility = 'visible'
+        span.style.left = `${x}px`
+        span.style.top = `${y}px`
+        span.style.transform = flipAbove ? 'translate(-50%, calc(-100% - 10px))' : 'translate(-50%, 10px)'
+      }
+    }
+    syncTemplateLabelsRef.current = syncTemplateLabels
+
+    const applyTemplatesToStage = () => {
+      const list = templatesRef.current
+      const tDrag = templateDragRef.current
+      const effective =
+        tDrag && tDrag.moved
+          ? list.map((t) => (t.id === tDrag.id ? { ...t, x: tDrag.x, y: tDrag.y } : t))
+          : list
+      stage.setTemplates(effective, Boolean(onTemplateMoveRef.current))
+    }
+    applyTemplatesRef.current = applyTemplatesToStage
+
+    stage.setOnRender(syncTemplateLabels)
+
     const cancelDrag = () => {
+      const tDrag = templateDragRef.current
+      if (tDrag) {
+        templateDragRef.current = null
+        try {
+          el.releasePointerCapture?.(tDrag.pointerId)
+        } catch {
+          // Ignore release errors for synthetic or already-released pointers.
+        }
+        applyTemplatesToStage()
+        syncTemplateLabels()
+      }
       const drag = dragRef.current
       if (!drag) return
       dragRef.current = null
@@ -181,6 +262,13 @@ export default function Map3D({
         tapRef.current = null
         return false
       }
+      if (templateDragRef.current !== null) {
+        if (e.pointerId !== templateDragRef.current.pointerId) {
+          cancelDrag()
+        }
+        tapRef.current = null
+        return false
+      }
       if (dragRef.current !== null) {
         if (e.pointerId !== dragRef.current.pointerId) {
           cancelDrag()
@@ -195,6 +283,38 @@ export default function Map3D({
 
       const coords = toNdc(e.clientX, e.clientY)
       if (!coords) return false
+
+      if (onTemplateMoveRef.current) {
+        const handleId = stage.pickTemplateHandle(coords.ndcX, coords.ndcY)
+        const tpl = handleId ? templatesRef.current.find((t) => t.id === handleId) : undefined
+        if (tpl) {
+          e.preventDefault()
+          el.focus({ preventScroll: true })
+          setInspectTip(null)
+          setSelected(null)
+          setSelectedTemplate(tpl.id)
+          templateDragRef.current = {
+            pointerId: e.pointerId,
+            id: tpl.id,
+            startX: e.clientX,
+            startY: e.clientY,
+            origX: tpl.x,
+            origY: tpl.y,
+            x: tpl.x,
+            y: tpl.y,
+            movedPastThreshold: false,
+            moved: false,
+          }
+          tapRef.current = null
+          try {
+            el.setPointerCapture?.(e.pointerId)
+          } catch {
+            // Ignore capture errors for synthetic pointers.
+          }
+          return true
+        }
+      }
+
       const hit = stage.pick(coords.ndcX, coords.ndcY)
       const piece = hit.tokenKey ? pieceByKeyRef.current.get(hit.tokenKey) : undefined
 
@@ -202,6 +322,7 @@ export default function Map3D({
         e.preventDefault()
         el.focus({ preventScroll: true })
         setInspectTip(null)
+        setSelectedTemplate(null)
         const wasSelected = selectedRef.current === piece.key
         setSelected(piece.key)
         const fp = dims(piece)
@@ -255,6 +376,37 @@ export default function Map3D({
             tapRef.current.movedPastThreshold = true
           }
         }
+      }
+
+      const tDrag = templateDragRef.current
+      if (tDrag && e.pointerId === tDrag.pointerId) {
+        if (busyRef.current) {
+          cancelDrag()
+          return
+        }
+        const moved = Math.hypot(e.clientX - tDrag.startX, e.clientY - tDrag.startY)
+        if (!tDrag.movedPastThreshold) {
+          if (moved < CAMERA_CONFIG.dragThresholdPx) return
+          tDrag.movedPastThreshold = true
+        }
+        if (!onTemplateMoveRef.current || !templatesRef.current.some((t) => t.id === tDrag.id)) {
+          cancelDrag()
+          return
+        }
+        const coords = toNdc(e.clientX, e.clientY)
+        if (coords) {
+          const pt = stage.pickPoint(coords.ndcX, coords.ndcY)
+          if (pt) {
+            tDrag.x = pt.x
+            tDrag.y = pt.y
+            if (pt.x !== tDrag.origX || pt.y !== tDrag.origY) {
+              tDrag.moved = true
+            }
+          }
+        }
+        applyTemplatesToStage()
+        syncTemplateLabels()
+        return
       }
 
       const drag = dragRef.current
@@ -319,6 +471,24 @@ export default function Map3D({
 
     const onPointerUp = (event: Event) => {
       const e = event as PointerEvent
+      const tDrag = templateDragRef.current
+      if (tDrag && e.pointerId === tDrag.pointerId) {
+        templateDragRef.current = null
+        try {
+          el.releasePointerCapture?.(e.pointerId)
+        } catch {
+          // Ignore release errors for synthetic pointers.
+        }
+        applyTemplatesToStage()
+        syncTemplateLabels()
+        const save = onTemplateMoveRef.current
+        const tpl = templatesRef.current.find((t) => t.id === tDrag.id)
+        if (tpl && save && !busyRef.current && tDrag.moved && (tDrag.x !== tDrag.origX || tDrag.y !== tDrag.origY)) {
+          save(tDrag.id, tDrag.x, tDrag.y)
+        }
+        return
+      }
+
       const drag = dragRef.current
       if (drag && e.pointerId === drag.pointerId) {
         dragRef.current = null
@@ -375,6 +545,7 @@ export default function Map3D({
       }
 
       setInspectTip(null)
+      setSelectedTemplate(null)
       if (hit.square && selectedRef.current) {
         const sel = pieceByKeyRef.current.get(selectedRef.current)
         if (sel && sel.movable) {
@@ -388,7 +559,10 @@ export default function Map3D({
 
     const onPointerCancel = (event: Event) => {
       const e = event as PointerEvent
-      if (dragRef.current && e.pointerId === dragRef.current.pointerId) {
+      if (
+        (dragRef.current && e.pointerId === dragRef.current.pointerId) ||
+        (templateDragRef.current && e.pointerId === templateDragRef.current.pointerId)
+      ) {
         cancelDrag()
       }
       if (tapRef.current && e.pointerId === tapRef.current.pointerId) {
@@ -413,6 +587,9 @@ export default function Map3D({
       el.removeEventListener('lostpointercapture', onPointerCancel)
       cancelDrag()
       cancelDragRef.current = () => {}
+      applyTemplatesRef.current = () => {}
+      syncTemplateLabelsRef.current = () => {}
+      stage.setOnRender(null)
       tapRef.current = null
       controls.dispose()
       controlsRef.current = null
@@ -426,6 +603,21 @@ export default function Map3D({
   useEffect(() => {
     stageRef.current?.setTokens(stablePieces, dm)
   }, [hasLook, stablePieces, dm])
+
+  useEffect(() => {
+    applyTemplatesRef.current()
+    syncTemplateLabelsRef.current()
+  }, [hasLook, stableTemplates, canMoveTemplates])
+
+  useEffect(() => {
+    if (selectedTemplate && (!canMoveTemplates || !stableTemplates.some((t) => t.id === selectedTemplate))) {
+      setSelectedTemplate(null)
+    }
+  }, [stableTemplates, selectedTemplate, canMoveTemplates])
+
+  useEffect(() => {
+    stageRef.current?.setSelectedTemplate(selectedTemplate)
+  }, [hasLook, selectedTemplate])
 
   useEffect(() => {
     if (selected && !pieceByKey.get(selected)?.movable) {
@@ -495,14 +687,19 @@ export default function Map3D({
   }
 
   const selectedPiece = selected ? (pieceByKey.get(selected) ?? null) : null
+  const selectedTpl = selectedTemplate ? (stableTemplates.find((t) => t.id === selectedTemplate) ?? null) : null
   const selectedTag =
     selectedPiece?.state === 'down' ? ', down' : selectedPiece?.state === 'bloodied' ? ', Bloodied' : ''
   const mapAriaLabel = selectedPiece
     ? `3D battle map. Selected ${selectedPiece.label}${selectedTag}, square ${selectedPiece.x + 1}, ${selectedPiece.y + 1}. Use arrow keys to move, Escape to deselect.`
-    : '3D battle map'
+    : selectedTpl
+      ? `3D battle map. Selected ${selectedTpl.size} ft ${templateShapeLabel(selectedTpl.shape)} template. Use arrow keys to move, Escape to deselect.`
+      : '3D battle map'
   const liveAnnouncement = selectedPiece
     ? `Selected ${selectedPiece.label}, square ${selectedPiece.x + 1}, ${selectedPiece.y + 1}`
-    : ''
+    : selectedTpl
+      ? `Selected ${selectedTpl.size} ft ${templateShapeLabel(selectedTpl.shape)} template`
+      : ''
 
   const clampLabel = (lbl: FloatingLabel) => {
     const padX = Math.min(48, lbl.maxW * 0.25)
@@ -525,19 +722,37 @@ export default function Map3D({
         aria-label={mapAriaLabel}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
-            if (dragRef.current) {
+            if (dragRef.current || templateDragRef.current) {
               e.preventDefault()
               cancelDragRef.current()
               return
             }
-            if (selected !== null || inspectTip !== null) {
+            if (selected !== null || selectedTemplate !== null || inspectTip !== null) {
               e.preventDefault()
               setSelected(null)
+              setSelectedTemplate(null)
               setInspectTip(null)
             }
             return
           }
-          if (!selected || busy) return
+          if (busy) return
+          if (selectedTemplate && onTemplateMove) {
+            const tpl = stableTemplates.find((t) => t.id === selectedTemplate)
+            if (tpl) {
+              const turn = stageRef.current?.getView().turn ?? 0
+              const step = arrowStep(e.key, turn, stableLook?.entrance)
+              if (step) {
+                e.preventDefault()
+                const nextX = Math.max(0, Math.min(gridSquares, tpl.x + step[0] * 0.5))
+                const nextY = Math.max(0, Math.min(gridSquares, tpl.y + step[1] * 0.5))
+                if (nextX !== tpl.x || nextY !== tpl.y) {
+                  onTemplateMove(tpl.id, nextX, nextY)
+                }
+                return
+              }
+            }
+          }
+          if (!selected) return
           const piece = pieceByKey.get(selected)
           if (!piece || !piece.movable) return
           const turn = stageRef.current?.getView().turn ?? 0
@@ -578,6 +793,21 @@ export default function Map3D({
           {inspectTip.text}
         </span>
       )}
+      {hasLook &&
+        !failed &&
+        stableTemplates.map((t) => (
+          <span
+            key={`tpl-label:${t.id}`}
+            ref={(node) => {
+              if (node) templateLabelRefs.current.set(t.id, node)
+              else templateLabelRefs.current.delete(t.id)
+            }}
+            aria-hidden="true"
+            className="pointer-events-none absolute z-[4] whitespace-nowrap rounded-full border border-orange-400/40 bg-stone-950/85 px-1.5 py-0.5 font-mono text-[0.65rem] font-semibold leading-tight text-orange-200 shadow"
+          >
+            {t.size} ft {templateShapeLabel(t.shape)}
+          </span>
+        ))}
       {!hasLook && (
         <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-stone-400">
           No map for this room

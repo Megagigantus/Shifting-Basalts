@@ -1,0 +1,237 @@
+import * as THREE from 'three'
+import { describe, expect, it } from 'vitest'
+import map3dData from '../../data/map-3d.json'
+import type { SpellTemplate } from '../../rules/rooms'
+import { LINE_WIDTH_FEET } from '../../rules/templates'
+import type { Plan, Sq } from '../plan/layout'
+import { pointUnderRay } from './picking'
+import { drapeOutline, TEMPLATES, templateOutline, Templates } from './templates'
+
+function makePlanGrid(n = 10, overrides?: Map<string, Partial<Sq>>): Plan {
+  const sq: Sq[] = Array.from({ length: n * n }, (_, idx) => {
+    const x = idx % n
+    const y = Math.floor(idx / n)
+    const patch = overrides?.get(`${x},${y}`)
+    return { kind: 'floor', h: 0, top: 0, arch: false, ...patch }
+  })
+  return {
+    n,
+    sq,
+    doors: [],
+    entry: [],
+    entrySide: 'south',
+    routes: {},
+    unreachable: [],
+    carved: 0,
+    hanging: [],
+  }
+}
+
+/** Reference 2D SVG rotate(angle cx cy) math matching BattleBoard.tsx (y down, clockwise). */
+function svgRotate(cx: number, cy: number, angleDeg: number, px: number, py: number): [number, number] {
+  const rad = (angleDeg * Math.PI) / 180
+  const dx = px - cx
+  const dy = py - cy
+  return [
+    cx + dx * Math.cos(rad) - dy * Math.sin(rad),
+    cy + dx * Math.sin(rad) + dy * Math.cos(rad),
+  ]
+}
+
+function expectPointsClose(actual: readonly [number, number][], expected: readonly [number, number][]) {
+  expect(actual).toHaveLength(expected.length)
+  for (let i = 0; i < expected.length; i++) {
+    expect(actual[i][0]).toBeCloseTo(expected[i][0], 6)
+    expect(actual[i][1]).toBeCloseTo(expected[i][1], 6)
+  }
+}
+
+describe('templateOutline', () => {
+  const lineW = LINE_WIDTH_FEET / 5
+
+  it('matches 2D circle geometry around (x, y) across angles', () => {
+    for (const angle of [0, 90, 45]) {
+      const tpl: SpellTemplate = { id: 'c1', shape: 'circle', size: 20, x: 4.5, y: 5.5, angle }
+      const pts = templateOutline(tpl, lineW, 32)
+      expect(pts).toHaveLength(33)
+      expect(pts[0]).toEqual(pts[pts.length - 1])
+      for (const [px, py] of pts) {
+        expect(Math.hypot(px - tpl.x, py - tpl.y)).toBeCloseTo(4, 6)
+      }
+    }
+  })
+
+  it('matches 2D cube geometry at angles 0, 90, 45', () => {
+    for (const angle of [0, 90, 45]) {
+      const tpl: SpellTemplate = { id: 'q1', shape: 'cube', size: 15, x: 5, y: 4, angle }
+      const len = 3
+      const h = len / 2
+      const expected: [number, number][] = [
+        svgRotate(tpl.x, tpl.y, angle, tpl.x - h, tpl.y - h),
+        svgRotate(tpl.x, tpl.y, angle, tpl.x + h, tpl.y - h),
+        svgRotate(tpl.x, tpl.y, angle, tpl.x + h, tpl.y + h),
+        svgRotate(tpl.x, tpl.y, angle, tpl.x - h, tpl.y + h),
+      ]
+      expected.push([...expected[0]] as [number, number])
+      expectPointsClose(templateOutline(tpl, lineW, 32), expected)
+    }
+  })
+
+  it('matches 2D line geometry at angles 0, 90, 45', () => {
+    for (const angle of [0, 90, 45]) {
+      const tpl: SpellTemplate = { id: 'l1', shape: 'line', size: 30, x: 2, y: 6, angle }
+      const len = 6
+      const hw = lineW / 2
+      const expected: [number, number][] = [
+        svgRotate(tpl.x, tpl.y, angle, tpl.x, tpl.y - hw),
+        svgRotate(tpl.x, tpl.y, angle, tpl.x + len, tpl.y - hw),
+        svgRotate(tpl.x, tpl.y, angle, tpl.x + len, tpl.y + hw),
+        svgRotate(tpl.x, tpl.y, angle, tpl.x, tpl.y + hw),
+      ]
+      expected.push([...expected[0]] as [number, number])
+      expectPointsClose(templateOutline(tpl, lineW, 32), expected)
+    }
+  })
+
+  it('matches 2D cone geometry at angles 0, 90, 45', () => {
+    for (const angle of [0, 90, 45]) {
+      const tpl: SpellTemplate = { id: 'k1', shape: 'cone', size: 20, x: 3.5, y: 4.5, angle }
+      const len = 4
+      const expected: [number, number][] = [
+        [tpl.x, tpl.y],
+        svgRotate(tpl.x, tpl.y, angle, tpl.x + len, tpl.y - len / 2),
+        svgRotate(tpl.x, tpl.y, angle, tpl.x + len, tpl.y + len / 2),
+        [tpl.x, tpl.y],
+      ]
+      expectPointsClose(templateOutline(tpl, lineW, 32), expected)
+    }
+  })
+
+  it('returns an empty outline for unknown shapes', () => {
+    const tpl: SpellTemplate = { id: 'u1', shape: 'ellipse', size: 15, x: 5, y: 5, angle: 0 }
+    expect(templateOutline(tpl, lineW, 32)).toEqual([])
+  })
+})
+
+describe('drapeOutline', () => {
+  it('resamples along segments and steps up onto raised blocks and walls', () => {
+    const plan = makePlanGrid(
+      10,
+      new Map([
+        ['4,4', { kind: 'block', h: 0, top: 2.5 }],
+        ['5,4', { kind: 'wall', h: 1, top: 4.2 }],
+      ]),
+    )
+    const outline = templateOutline({ id: 'l1', shape: 'line', size: 20, x: 2.5, y: 4.5, angle: 0 }, 0.5, 32)
+    const draped = drapeOutline(outline, plan, 0.25)
+
+    // Line of length 4 + width 0.5 (inside row 4) -> perimeter 9, sampled every 0.25 -> > 30 points.
+    expect(draped.length).toBeGreaterThan(30)
+    expect(draped[0]).toEqual(draped[draped.length - 1])
+
+    // Points over floor (sx in [2.5, 4)): world x in [-2.5, -1)
+    const floorPts = draped.filter(([wx]) => wx >= -2.5 && wx < -1.05)
+    // Points over block (4,4) (sx in [4, 5)): world x in [-1, 0)
+    const blockPts = draped.filter(([wx]) => wx >= -0.95 && wx < -0.05)
+    // Points over wall (5,4) (sx in [5, 6)): world x in [0, 1)
+    const wallPts = draped.filter(([wx]) => wx >= 0.05 && wx < 0.95)
+
+    expect(floorPts.length).toBeGreaterThan(0)
+    expect(blockPts.length).toBeGreaterThan(0)
+    expect(wallPts.length).toBeGreaterThan(0)
+
+    const lift = map3dData.templates.lift
+    for (const [, wy] of floorPts) expect(wy).toBeCloseTo(lift, 6)
+    for (const [, wy] of blockPts) expect(wy).toBeCloseTo(2.5 + lift, 6)
+    for (const [, wy] of wallPts) expect(wy).toBeCloseTo(4.2 + lift, 6)
+  })
+})
+
+describe('Templates Three.js builder', () => {
+  it('adds, preserves unchanged, updates moved, and removes templates by id', () => {
+    const plan = makePlanGrid(10)
+    const templates = new Templates()
+    const t1: SpellTemplate = { id: 'tpl-1', shape: 'circle', size: 15, x: 3, y: 4, angle: 0 }
+    const t2: SpellTemplate = { id: 'tpl-2', shape: 'cube', size: 10, x: 6, y: 6, angle: 45 }
+
+    templates.setTemplates([t1, t2], 10, plan, true)
+    expect(templates.group.children).toHaveLength(2)
+    const g1Initial = templates.group.getObjectByName('template:tpl-1')
+    const g2Initial = templates.group.getObjectByName('template:tpl-2')
+    expect(g1Initial).toBeDefined()
+    expect(g2Initial).toBeDefined()
+
+    // Re-applying identical data must not rebuild either group.
+    templates.setTemplates([{ ...t1 }, { ...t2 }], 10, plan, true)
+    expect(templates.group.getObjectByName('template:tpl-1')).toBe(g1Initial)
+    expect(templates.group.getObjectByName('template:tpl-2')).toBe(g2Initial)
+
+    // Moving t1 and removing t2 + adding t3 keeps nothing stale and rebuilds only t1.
+    const t1Moved: SpellTemplate = { ...t1, x: 3.5 }
+    const t3: SpellTemplate = { id: 'tpl-3', shape: 'cone', size: 15, x: 2, y: 2, angle: 90 }
+    templates.setTemplates([t1Moved, t3], 10, plan, true)
+    expect(templates.group.children).toHaveLength(2)
+    expect(templates.group.getObjectByName('template:tpl-1')).not.toBe(g1Initial)
+    expect(templates.group.getObjectByName('template:tpl-2')).toBeUndefined()
+    expect(templates.group.getObjectByName('template:tpl-3')).toBeDefined()
+
+    templates.dispose()
+  })
+
+  it('draws and picks handles only when editable, and omits handles when not editable', () => {
+    const plan = makePlanGrid(10)
+    const templates = new Templates()
+    const t1: SpellTemplate = { id: 'tpl-1', shape: 'circle', size: 20, x: 5, y: 5, angle: 0 }
+
+    // Non-editable (player/table): no handle group and pickHandle returns null.
+    templates.setTemplates([t1], 10, plan, false)
+    const groupReadOnly = templates.group.getObjectByName('template:tpl-1')!
+    expect(groupReadOnly.getObjectByName('template-handle:tpl-1')).toBeUndefined()
+
+    const rayDown = new THREE.Raycaster(new THREE.Vector3(0, 10, 0), new THREE.Vector3(0, -1, 0))
+    expect(templates.pickHandle(rayDown)).toBeNull()
+
+    // Editable (DM): handle appears at origin (world 0, y, 0 for (5, 5) on 10x10) and is pickable.
+    templates.setTemplates([t1], 10, plan, true)
+    const handleGroup = groupReadOnly.getObjectByName('template-handle:tpl-1')!
+    expect(handleGroup).toBeDefined()
+    expect(handleGroup.position.x).toBeCloseTo(0, 6)
+    expect(handleGroup.position.z).toBeCloseTo(0, 6)
+    expect(handleGroup.position.y).toBeGreaterThanOrEqual(TEMPLATES.lift)
+    expect(templates.pickHandle(rayDown)).toBe('tpl-1')
+
+    // Ray missing the handle returns null.
+    const rayMiss = new THREE.Raycaster(new THREE.Vector3(3, 10, 3), new THREE.Vector3(0, -1, 0))
+    expect(templates.pickHandle(rayMiss)).toBeNull()
+
+    // Toggling back to non-editable removes the handle cleanly.
+    templates.setTemplates([t1], 10, plan, false)
+    expect(groupReadOnly.getObjectByName('template-handle:tpl-1')).toBeUndefined()
+    expect(templates.pickHandle(rayDown)).toBeNull()
+
+    templates.dispose()
+  })
+})
+
+describe('pointUnderRay', () => {
+  it('returns fractional square coords on floor and raised column tops', () => {
+    const plan = makePlanGrid(10, new Map([['4,4', { kind: 'block', h: 0, top: 2.5 }]]))
+
+    // Straight down onto (2.25, 3.75) -> world (-2.75, y, -1.25)
+    const floorHit = pointUnderRay([-2.75, 10, -1.25], [0, -1, 0], plan)
+    expect(floorHit).not.toBeNull()
+    expect(floorHit!.x).toBeCloseTo(2.25, 5)
+    expect(floorHit!.y).toBeCloseTo(3.75, 5)
+
+    // Angled ray hitting top of block (4,4) at (4.25, 4.75) -> world (-0.75, 2.5, -0.25)
+    const origin: [number, number, number] = [-0.75, 8, 5.5]
+    const dir: [number, number, number] = [0, 2.5 - 8, -0.25 - 5.5]
+    const blockHit = pointUnderRay(origin, dir, plan)
+    expect(blockHit).not.toBeNull()
+    expect(blockHit!.x).toBeCloseTo(4.25, 5)
+    expect(blockHit!.y).toBeCloseTo(4.75, 5)
+
+    // Upward ray returns null.
+    expect(pointUnderRay([0, 5, 0], [0, 1, 0], plan)).toBeNull()
+  })
+})

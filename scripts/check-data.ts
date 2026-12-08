@@ -1035,6 +1035,7 @@ const extra = map3d as unknown as {
   standees?: Record<string, unknown>
   tokens?: Record<string, unknown>
   picking?: Record<string, unknown>
+  templates?: Record<string, unknown>
   falseWall?: Record<string, unknown>
   flavor?: Record<string, unknown>
   flavorProps?: Record<string, unknown>
@@ -2223,6 +2224,58 @@ if (!extra.picking || typeof extra.picking !== 'object' || Array.isArray(extra.p
     if (!Array.isArray(ld) || ld.length !== 2 || !isFiniteNum(ld[0]) || !isFiniteNum(ld[1]) || ld[0] <= 0 || ld[1] <= 0) {
       fail('map-3d.json picking.lineDash: expected [dash, gap] with values > 0')
     }
+  }
+}
+
+// 3D spell area templates (map-3d.json templates). Keep in sync with src/map3d/scene/templates.ts.
+if (!extra.templates || typeof extra.templates !== 'object' || Array.isArray(extra.templates)) {
+  fail('map-3d.json: missing templates section')
+} else {
+  const tpl = extra.templates
+  const requiredKeys = [
+    'lift',
+    'sampleStep',
+    'circleSegments',
+    'strokeColor',
+    'strokeOpacity',
+    'fillColor',
+    'fillOpacity',
+    'ribbonWidth',
+    'handleRadius',
+    'handleColor',
+  ]
+  for (const reqKey of requiredKeys) {
+    if (!(reqKey in tpl)) fail(`map-3d.json templates: missing ${reqKey}`)
+  }
+  const allowedKeys = new Set(['_note', ...requiredKeys])
+  for (const key of Object.keys(tpl)) {
+    if (!allowedKeys.has(key)) fail(`map-3d.json templates: unknown key "${key}"`)
+  }
+  for (const colorKey of ['strokeColor', 'fillColor', 'handleColor']) {
+    if (colorKey in tpl) checkColor(`map-3d.json templates.${colorKey}`, tpl[colorKey])
+  }
+  if ('lift' in tpl && (!isFiniteNum(tpl.lift) || tpl.lift <= 0 || tpl.lift > 1)) {
+    fail('map-3d.json templates.lift: must be a number > 0 and <= 1')
+  }
+  if ('sampleStep' in tpl && (!isFiniteNum(tpl.sampleStep) || tpl.sampleStep <= 0 || tpl.sampleStep > 1)) {
+    fail('map-3d.json templates.sampleStep: must be a number > 0 and <= 1')
+  }
+  if (
+    'circleSegments' in tpl &&
+    (!Number.isInteger(tpl.circleSegments) || (tpl.circleSegments as number) < 12 || (tpl.circleSegments as number) > 128)
+  ) {
+    fail('map-3d.json templates.circleSegments: must be a whole number from 12 to 128')
+  }
+  for (const opKey of ['strokeOpacity', 'fillOpacity']) {
+    if (opKey in tpl && (!isFiniteNum(tpl[opKey]) || (tpl[opKey] as number) <= 0 || (tpl[opKey] as number) > 1)) {
+      fail(`map-3d.json templates.${opKey}: must be a number > 0 and <= 1`)
+    }
+  }
+  if ('ribbonWidth' in tpl && (!isFiniteNum(tpl.ribbonWidth) || tpl.ribbonWidth <= 0 || tpl.ribbonWidth > 0.5)) {
+    fail('map-3d.json templates.ribbonWidth: must be a number > 0 and <= 0.5')
+  }
+  if ('handleRadius' in tpl && (!isFiniteNum(tpl.handleRadius) || tpl.handleRadius <= 0 || tpl.handleRadius > 1)) {
+    fail('map-3d.json templates.handleRadius: must be a number > 0 and <= 1')
   }
 }
 

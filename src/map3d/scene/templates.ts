@@ -1,0 +1,654 @@
+// Spell area template overlays and DM drag handles for the 3D basalt battle map:
+// pure outline & draping math (templateOutline, drapeOutline) plus Three.js meshes (Templates).
+import * as THREE from 'three'
+import map3dData from '../../data/map-3d.json'
+import type { SpellTemplate } from '../../rules/rooms'
+import { LINE_WIDTH_FEET } from '../../rules/templates'
+import type { Plan } from '../plan/layout'
+import { squareStandingTop } from './picking'
+
+export type RgbColor = [number, number, number]
+
+export interface TemplatesConfig {
+  lift: number
+  sampleStep: number
+  circleSegments: number
+  strokeColor: RgbColor
+  strokeOpacity: number
+  fillColor: RgbColor
+  fillOpacity: number
+  ribbonWidth: number
+  handleRadius: number
+  handleColor: RgbColor
+}
+
+export const TEMPLATES = map3dData.templates as unknown as TemplatesConfig
+
+const LINE_WIDTH_SQUARES = LINE_WIDTH_FEET / 5
+const FILL_CELL_STEP = 0.5
+const FILL_LIFT_FACTOR = 0.6
+const HANDLE_LIFT_EXTRA = 0.005
+const HANDLE_SEGMENTS = 24
+const HANDLE_DISC_SCALE = 0.72
+const HANDLE_DISC_OPACITY = 0.45
+const HANDLE_RING_OPACITY = 0.95
+const HANDLE_SELECT_INNER = 1.15
+const HANDLE_SELECT_OUTER = 1.38
+const TEMPLATE_FILL_RENDER_ORDER = 9
+const TEMPLATE_STROKE_RENDER_ORDER = 10
+const TEMPLATE_HANDLE_RENDER_ORDER = 11
+const MAX_MITER_SCALE = 2.5
+const MIN_MITER_DOT = 0.35
+const MAX_FILL_CELLS_PER_AXIS = 200
+
+function srgbColor(rgb: RgbColor): THREE.Color {
+  return new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace)
+}
+
+/**
+ * Compute the closed 2D outline of a spell template in square coordinates,
+ * matching the 2D SVG shapes and clockwise-from-east rotation in BattleBoard.
+ */
+export function templateOutline(
+  t: SpellTemplate,
+  lineWidthSquares: number,
+  segments: number,
+): [number, number][] {
+  const len = t.size / 5
+  if (!Number.isFinite(len) || len <= 0 || !Number.isFinite(t.x) || !Number.isFinite(t.y) || !Number.isFinite(t.angle)) {
+    return []
+  }
+
+  const rad = (t.angle * Math.PI) / 180
+  const cos = Math.cos(rad)
+  const sin = Math.sin(rad)
+  const rot = (dx: number, dy: number): [number, number] => [
+    t.x + dx * cos - dy * sin,
+    t.y + dx * sin + dy * cos,
+  ]
+
+  switch (t.shape) {
+    case 'circle': {
+      const count = Math.max(3, Math.round(segments))
+      const pts: [number, number][] = []
+      for (let i = 0; i < count; i++) {
+        const theta = (i / count) * Math.PI * 2
+        pts.push([t.x + len * Math.cos(theta), t.y + len * Math.sin(theta)])
+      }
+      pts.push([pts[0][0], pts[0][1]])
+      return pts
+    }
+    case 'cube': {
+      const h = len * 0.5
+      const c0 = rot(-h, -h)
+      return [c0, rot(h, -h), rot(h, h), rot(-h, h), [c0[0], c0[1]]]
+    }
+    case 'line': {
+      const hw = lineWidthSquares * 0.5
+      if (!Number.isFinite(hw) || hw <= 0) return []
+      const c0 = rot(0, -hw)
+      return [c0, rot(len, -hw), rot(len, hw), rot(0, hw), [c0[0], c0[1]]]
+    }
+    case 'cone': {
+      const origin: [number, number] = [t.x, t.y]
+      return [origin, rot(len, -len * 0.5), rot(len, len * 0.5), [origin[0], origin[1]]]
+    }
+    default:
+      return []
+  }
+}
+
+/** Standing height of the plan square under fractional square coordinates (sx, sy). */
+export function surfaceHeightAt(plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>, sx: number, sy: number): number {
+  const { n, sq } = plan
+  if (n <= 0 || sq.length === 0) return 0
+  const gx = Math.min(n - 1, Math.max(0, Math.floor(sx)))
+  const gy = Math.min(n - 1, Math.max(0, Math.floor(sy)))
+  const cell = sq[gy * n + gx]
+  if (!cell) return 0
+  if (cell.stair && plan.stairRise) {
+    const half = n * 0.5
+    const stairY = plan.stairRise(sx - half, sy - half)
+    if (stairY !== null) return stairY
+  }
+  return squareStandingTop(cell)
+}
+
+/**
+ * Resample a square-coordinate outline every `sampleStep` squares and drape each point
+ * onto world coordinates `[wx, wy, wz]` at the standing height of the square under it plus `lift`.
+ */
+export function drapeOutline(
+  points: readonly [number, number][],
+  plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
+  sampleStep: number,
+  lift = TEMPLATES.lift,
+): [number, number, number][] {
+  if (points.length === 0) return []
+  const half = plan.n * 0.5
+  const step = Math.max(1e-4, sampleStep)
+  const toWorld = (sx: number, sy: number): [number, number, number] => [
+    sx - half,
+    surfaceHeightAt(plan, sx, sy) + lift,
+    sy - half,
+  ]
+
+  if (points.length === 1) {
+    return [toWorld(points[0][0], points[0][1])]
+  }
+
+  const out: [number, number, number][] = []
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i]
+    const b = points[i + 1]
+    const dx = b[0] - a[0]
+    const dy = b[1] - a[1]
+    const dist = Math.hypot(dx, dy)
+    const steps = Math.max(1, Math.ceil(dist / step))
+    const start = i === 0 ? 0 : 1
+    for (let s = start; s <= steps; s++) {
+      if (s === steps) {
+        out.push(toWorld(b[0], b[1]))
+      } else {
+        const t = s / steps
+        out.push(toWorld(a[0] + dx * t, a[1] + dy * t))
+      }
+    }
+  }
+  return out
+}
+
+function buildRibbonGeometry(draped: readonly [number, number, number][], width: number): THREE.BufferGeometry | null {
+  if (draped.length < 3) return null
+  const pts: [number, number, number][] = []
+  for (const p of draped) {
+    const prev = pts[pts.length - 1]
+    if (!prev || Math.hypot(p[0] - prev[0], p[2] - prev[2]) > 1e-6) {
+      pts.push(p)
+    }
+  }
+  if (pts.length > 1) {
+    const first = pts[0]
+    const last = pts[pts.length - 1]
+    if (Math.hypot(last[0] - first[0], last[2] - first[2]) <= 1e-6) {
+      pts.pop()
+    }
+  }
+  const m = pts.length
+  if (m < 3) return null
+
+  const positions = new Float32Array(m * 2 * 3)
+  const indices: number[] = []
+  const halfW = width * 0.5
+
+  for (let i = 0; i < m; i++) {
+    const prev = pts[(i - 1 + m) % m]
+    const curr = pts[i]
+    const next = pts[(i + 1) % m]
+
+    let tx1 = curr[0] - prev[0]
+    let tz1 = curr[2] - prev[2]
+    const l1 = Math.hypot(tx1, tz1) || 1
+    tx1 /= l1
+    tz1 /= l1
+
+    let tx2 = next[0] - curr[0]
+    let tz2 = next[2] - curr[2]
+    const l2 = Math.hypot(tx2, tz2) || 1
+    tx2 /= l2
+    tz2 /= l2
+
+    const nx1 = -tz1
+    const nz1 = tx1
+    const nx2 = -tz2
+    const nz2 = tx2
+
+    let mx = nx1 + nx2
+    let mz = nz1 + nz2
+    const ml = Math.hypot(mx, mz)
+    if (ml < 1e-6) {
+      mx = nx2
+      mz = nz2
+    } else {
+      mx /= ml
+      mz /= ml
+    }
+
+    const dot = mx * nx2 + mz * nz2
+    const miter = Math.min(MAX_MITER_SCALE, 1 / Math.max(MIN_MITER_DOT, dot))
+    const off = halfW * miter
+
+    const v0 = i * 6
+    positions[v0] = curr[0] - mx * off
+    positions[v0 + 1] = curr[1]
+    positions[v0 + 2] = curr[2] - mz * off
+    positions[v0 + 3] = curr[0] + mx * off
+    positions[v0 + 4] = curr[1]
+    positions[v0 + 5] = curr[2] + mz * off
+
+    const j = (i + 1) % m
+    const a = 2 * i
+    const b = 2 * i + 1
+    const c = 2 * j
+    const d = 2 * j + 1
+    indices.push(a, b, c, b, d, c)
+  }
+
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geom.setIndex(indices)
+  geom.computeVertexNormals()
+  return geom
+}
+
+interface ClipEdge {
+  ax: number
+  ay: number
+  nx: number
+  ny: number
+}
+
+function clipPolygonToHalfPlane(poly: readonly [number, number][], edge: ClipEdge): [number, number][] {
+  const out: [number, number][] = []
+  const n = poly.length
+  if (n === 0) return out
+
+  const signedDist = (p: readonly [number, number]) => (p[0] - edge.ax) * edge.nx + (p[1] - edge.ay) * edge.ny
+  const eps = -1e-7
+
+  for (let i = 0; i < n; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % n]
+    const da = signedDist(a)
+    const db = signedDist(b)
+    const inA = da >= eps
+    const inB = db >= eps
+    if (inA && inB) {
+      out.push(b)
+    } else if (inA && !inB) {
+      const t = da / (da - db)
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
+    } else if (!inA && inB) {
+      const t = da / (da - db)
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], b)
+    }
+  }
+  return out
+}
+
+function buildFillGeometry(
+  outline: readonly [number, number][],
+  plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
+  lift: number,
+): THREE.BufferGeometry | null {
+  if (outline.length < 3 || plan.n <= 0) return null
+  const poly = [...outline]
+  if (poly.length > 1) {
+    const first = poly[0]
+    const last = poly[poly.length - 1]
+    if (Math.hypot(last[0] - first[0], last[1] - first[1]) <= 1e-6) {
+      poly.pop()
+    }
+  }
+  if (poly.length < 3) return null
+
+  let area2 = 0
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    area2 += a[0] * b[1] - b[0] * a[1]
+    if (a[0] < minX) minX = a[0]
+    if (a[0] > maxX) maxX = a[0]
+    if (a[1] < minY) minY = a[1]
+    if (a[1] > maxY) maxY = a[1]
+  }
+  if (Math.abs(area2) < 1e-8) return null
+  const windingSign = area2 > 0 ? 1 : -1
+
+  const edges: ClipEdge[] = []
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    const ex = b[0] - a[0]
+    const ey = b[1] - a[1]
+    const elen = Math.hypot(ex, ey)
+    if (elen < 1e-8) continue
+    edges.push({
+      ax: a[0],
+      ay: a[1],
+      nx: (-ey * windingSign) / elen,
+      ny: (ex * windingSign) / elen,
+    })
+  }
+  if (edges.length < 3) return null
+
+  const spanX = maxX - minX
+  const spanY = maxY - minY
+  const stepX = Math.max(FILL_CELL_STEP, spanX / MAX_FILL_CELLS_PER_AXIS)
+  const stepY = Math.max(FILL_CELL_STEP, spanY / MAX_FILL_CELLS_PER_AXIS)
+  const startX = Math.floor(minX / stepX) * stepX
+  const startY = Math.floor(minY / stepY) * stepY
+  const cols = Math.ceil((maxX - startX) / stepX)
+  const rows = Math.ceil((maxY - startY) / stepY)
+
+  const n = plan.n
+  const half = n * 0.5
+  const fillLift = lift * FILL_LIFT_FACTOR
+  const verts: number[] = []
+  const indices: number[] = []
+
+  for (let r = 0; r < rows; r++) {
+    const cy0 = startY + r * stepY
+    const cy1 = cy0 + stepY
+    const gy = Math.min(n - 1, Math.max(0, Math.floor((cy0 + cy1) * 0.5)))
+    for (let c = 0; c < cols; c++) {
+      const cx0 = startX + c * stepX
+      const cx1 = cx0 + stepX
+      let clipped: [number, number][] = [
+        [cx0, cy0],
+        [cx1, cy0],
+        [cx1, cy1],
+        [cx0, cy1],
+      ]
+      for (const edge of edges) {
+        clipped = clipPolygonToHalfPlane(clipped, edge)
+        if (clipped.length < 3) break
+      }
+      if (clipped.length < 3) continue
+
+      const gx = Math.min(n - 1, Math.max(0, Math.floor((cx0 + cx1) * 0.5)))
+      const sq = plan.sq[gy * n + gx]
+      const isStair = Boolean(sq?.stair && plan.stairRise)
+      const flatY = (sq ? squareStandingTop(sq) : 0) + fillLift
+
+      const base = verts.length / 3
+      for (const p of clipped) {
+        const wx = p[0] - half
+        const wz = p[1] - half
+        const wy = isStair ? (plan.stairRise!(wx, wz) ?? sq!.h) + fillLift : flatY
+        verts.push(wx, wy, wz)
+      }
+      for (let k = 1; k < clipped.length - 1; k++) {
+        indices.push(base, base + k, base + k + 1)
+      }
+    }
+  }
+
+  if (indices.length === 0) return null
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+  geom.setIndex(indices)
+  geom.computeVertexNormals()
+  return geom
+}
+
+function sameTemplate(a: SpellTemplate, b: SpellTemplate): boolean {
+  return (
+    a.id === b.id &&
+    a.shape === b.shape &&
+    a.size === b.size &&
+    a.x === b.x &&
+    a.y === b.y &&
+    a.angle === b.angle
+  )
+}
+
+interface TemplateEntry {
+  template: SpellTemplate
+  n: number
+  plan: Plan
+  group: THREE.Group
+  geometries: THREE.BufferGeometry[]
+  handleGroup: THREE.Group | null
+  selectRing: THREE.Mesh | null
+  handlePickables: THREE.Object3D[]
+}
+
+/** Three.js renderer for draped spell area templates and optional DM origin handles. */
+export class Templates {
+  readonly group = new THREE.Group()
+  private readonly entries = new Map<string, TemplateEntry>()
+  private readonly fillMat: THREE.MeshBasicMaterial
+  private readonly strokeMat: THREE.MeshBasicMaterial
+  private readonly handleDiscMat: THREE.MeshBasicMaterial
+  private readonly handleRingMat: THREE.MeshBasicMaterial
+  private readonly handleSelectMat: THREE.MeshBasicMaterial
+  private readonly handleDiscGeom: THREE.CircleGeometry
+  private readonly handleRingGeom: THREE.RingGeometry
+  private readonly handleSelectGeom: THREE.RingGeometry
+  private editable = false
+  private selectedId: string | null = null
+  private disposed = false
+
+  constructor() {
+    this.fillMat = new THREE.MeshBasicMaterial({
+      color: srgbColor(TEMPLATES.fillColor),
+      transparent: true,
+      opacity: TEMPLATES.fillOpacity,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    })
+    this.strokeMat = new THREE.MeshBasicMaterial({
+      color: srgbColor(TEMPLATES.strokeColor),
+      transparent: true,
+      opacity: TEMPLATES.strokeOpacity,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    })
+    const handleColor = srgbColor(TEMPLATES.handleColor)
+    this.handleDiscMat = new THREE.MeshBasicMaterial({
+      color: handleColor,
+      transparent: true,
+      opacity: HANDLE_DISC_OPACITY,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    })
+    this.handleRingMat = new THREE.MeshBasicMaterial({
+      color: handleColor,
+      transparent: true,
+      opacity: HANDLE_RING_OPACITY,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    })
+    this.handleSelectMat = new THREE.MeshBasicMaterial({
+      color: handleColor,
+      transparent: true,
+      opacity: HANDLE_RING_OPACITY,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    })
+
+    const innerR = TEMPLATES.handleRadius * HANDLE_DISC_SCALE
+    this.handleDiscGeom = new THREE.CircleGeometry(innerR, HANDLE_SEGMENTS)
+    this.handleDiscGeom.rotateX(-Math.PI * 0.5)
+    this.handleRingGeom = new THREE.RingGeometry(innerR, TEMPLATES.handleRadius, HANDLE_SEGMENTS)
+    this.handleRingGeom.rotateX(-Math.PI * 0.5)
+    this.handleSelectGeom = new THREE.RingGeometry(
+      TEMPLATES.handleRadius * HANDLE_SELECT_INNER,
+      TEMPLATES.handleRadius * HANDLE_SELECT_OUTER,
+      HANDLE_SEGMENTS,
+    )
+    this.handleSelectGeom.rotateX(-Math.PI * 0.5)
+  }
+
+  /** Sync active templates on the stage, updating by id without rebuilding unchanged ones. */
+  setTemplates(list: readonly SpellTemplate[], n: number, plan: Plan, editable = false): void {
+    if (this.disposed) return
+    this.editable = editable
+
+    const nextIds = new Set<string>()
+    for (const t of list) {
+      nextIds.add(t.id)
+      const existing = this.entries.get(t.id)
+      if (existing && existing.n === n && existing.plan === plan && sameTemplate(existing.template, t)) {
+        this.syncHandle(existing, editable)
+        continue
+      }
+      if (existing) {
+        this.removeEntry(t.id, existing)
+      }
+      const entry = this.buildEntry(t, n, plan, editable)
+      this.entries.set(t.id, entry)
+      this.group.add(entry.group)
+    }
+
+    for (const [id, entry] of this.entries) {
+      if (!nextIds.has(id)) {
+        this.removeEntry(id, entry)
+      }
+    }
+  }
+
+  /** Highlight the selected template handle, or pass null to clear. */
+  setSelected(id: string | null): void {
+    if (this.disposed) return
+    this.selectedId = id
+    for (const entry of this.entries.values()) {
+      if (entry.selectRing) {
+        entry.selectRing.visible = this.editable && entry.template.id === id
+      }
+    }
+  }
+
+  /** Raycast origin handles and return the hit template id, or null when none/not editable. */
+  pickHandle(raycaster: THREE.Raycaster): string | null {
+    if (this.disposed || !this.editable || this.entries.size === 0) return null
+    const targets: THREE.Object3D[] = []
+    for (const entry of this.entries.values()) {
+      for (const obj of entry.handlePickables) targets.push(obj)
+    }
+    if (targets.length === 0) return null
+    this.group.updateMatrixWorld(true)
+    const hits = raycaster.intersectObjects(targets, false)
+    for (const hit of hits) {
+      const id = hit.object.userData.templateHandleId
+      if (typeof id === 'string') return id
+    }
+    return null
+  }
+
+  /** Dispose all template geometries and shared materials. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    for (const [id, entry] of this.entries) {
+      this.removeEntry(id, entry)
+    }
+    this.entries.clear()
+    this.group.clear()
+    this.handleDiscGeom.dispose()
+    this.handleRingGeom.dispose()
+    this.handleSelectGeom.dispose()
+    this.fillMat.dispose()
+    this.strokeMat.dispose()
+    this.handleDiscMat.dispose()
+    this.handleRingMat.dispose()
+    this.handleSelectMat.dispose()
+  }
+
+  private buildEntry(t: SpellTemplate, n: number, plan: Plan, editable: boolean): TemplateEntry {
+    const entryGroup = new THREE.Group()
+    entryGroup.name = `template:${t.id}`
+    const geometries: THREE.BufferGeometry[] = []
+
+    const outline = templateOutline(t, LINE_WIDTH_SQUARES, TEMPLATES.circleSegments)
+    if (outline.length >= 3) {
+      const fillGeom = buildFillGeometry(outline, plan, TEMPLATES.lift)
+      if (fillGeom) {
+        geometries.push(fillGeom)
+        const fillMesh = new THREE.Mesh(fillGeom, this.fillMat)
+        fillMesh.renderOrder = TEMPLATE_FILL_RENDER_ORDER
+        fillMesh.userData.noGBuffer = true
+        entryGroup.add(fillMesh)
+      }
+
+      const draped = drapeOutline(outline, plan, TEMPLATES.sampleStep, TEMPLATES.lift)
+      const ribbonGeom = buildRibbonGeometry(draped, TEMPLATES.ribbonWidth)
+      if (ribbonGeom) {
+        geometries.push(ribbonGeom)
+        const strokeMesh = new THREE.Mesh(ribbonGeom, this.strokeMat)
+        strokeMesh.renderOrder = TEMPLATE_STROKE_RENDER_ORDER
+        strokeMesh.userData.noGBuffer = true
+        entryGroup.add(strokeMesh)
+      }
+    }
+
+    const entry: TemplateEntry = {
+      template: { ...t },
+      n,
+      plan,
+      group: entryGroup,
+      geometries,
+      handleGroup: null,
+      selectRing: null,
+      handlePickables: [],
+    }
+    this.syncHandle(entry, editable)
+    return entry
+  }
+
+  private syncHandle(entry: TemplateEntry, editable: boolean): void {
+    if (!editable) {
+      if (entry.handleGroup) {
+        entry.group.remove(entry.handleGroup)
+        entry.handleGroup.clear()
+        entry.handleGroup = null
+        entry.selectRing = null
+        entry.handlePickables = []
+      }
+      return
+    }
+
+    if (!entry.handleGroup) {
+      const { template, n, plan } = entry
+      const half = n * 0.5
+      const handleGroup = new THREE.Group()
+      handleGroup.name = `template-handle:${template.id}`
+      const hy = surfaceHeightAt(plan, template.x, template.y) + TEMPLATES.lift + HANDLE_LIFT_EXTRA
+      handleGroup.position.set(template.x - half, hy, template.y - half)
+
+      const disc = new THREE.Mesh(this.handleDiscGeom, this.handleDiscMat)
+      disc.renderOrder = TEMPLATE_HANDLE_RENDER_ORDER
+      disc.userData.noGBuffer = true
+      disc.userData.templateHandleId = template.id
+
+      const ring = new THREE.Mesh(this.handleRingGeom, this.handleRingMat)
+      ring.renderOrder = TEMPLATE_HANDLE_RENDER_ORDER
+      ring.userData.noGBuffer = true
+      ring.userData.templateHandleId = template.id
+
+      const selectRing = new THREE.Mesh(this.handleSelectGeom, this.handleSelectMat)
+      selectRing.renderOrder = TEMPLATE_HANDLE_RENDER_ORDER
+      selectRing.userData.noGBuffer = true
+      selectRing.visible = template.id === this.selectedId
+
+      handleGroup.add(disc, ring, selectRing)
+      entry.group.add(handleGroup)
+      entry.handleGroup = handleGroup
+      entry.selectRing = selectRing
+      entry.handlePickables = [disc, ring]
+    } else if (entry.selectRing) {
+      entry.selectRing.visible = entry.template.id === this.selectedId
+    }
+  }
+
+  private removeEntry(id: string, entry: TemplateEntry): void {
+    this.group.remove(entry.group)
+    entry.group.clear()
+    for (const g of entry.geometries) g.dispose()
+    entry.geometries.length = 0
+    entry.handleGroup = null
+    entry.selectRing = null
+    entry.handlePickables = []
+    this.entries.delete(id)
+  }
+}
