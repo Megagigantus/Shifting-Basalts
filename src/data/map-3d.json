@@ -1378,7 +1378,7 @@
     "wave": { "speed": 0.085, "jitter": 0.3, "duration": 0.7, "durationJitter": 0.5, "overshoot": 1.7, "ripple": 0.25, "flare": 0.35 },
     "drop": { "shudder": 0.5, "spread": 0.22, "jitter": 0.08, "gravity": 9, "floor": -14 },
     "shake": { "seconds": 0.6 },
-    "dust": { "perColumn": 8, "maxBursts": 160, "maxParticles": 1400, "life": 1.6, "rise": 0.35, "spread": 0.55, "size": 0.18, "color": [0.88, 0.88, 0.92], "opacity": 0.32 },
+    "dust": { "perColumn": 8, "maxBursts": 160, "maxParticles": 1400, "life": 1.6, "rise": 0.35, "spread": 0.55, "size": 0.34, "color": [0.8, 0.82, 0.86], "opacity": 0.18 },
     "cameraShake": { "amplitude": 0.06, "seconds": 0.8 }
   },
   "areaHeights": {
