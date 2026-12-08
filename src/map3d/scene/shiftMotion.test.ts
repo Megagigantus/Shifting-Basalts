@@ -153,4 +153,56 @@ describe('shiftMotion recipes and sweep plans', () => {
     expect(tiltPlan.ripple[cells.length - 2]).toBeGreaterThan(0)
     expect(tiltPlan.ripple[cells.length - 1]).toBeLessThan(0)
   })
+
+  it('sweeps ring clockwise from north (east < south < west)', () => {
+    const n = 5
+    const cells = makeGridCells(n, 0)
+    const { delay, ripple } = shiftWavePlan(cells, n, { kind: 'orbit' })
+
+    const northIdx = 0 * n + 2 // (0, -2)
+    const eastIdx = 2 * n + 4 // (2, 0)
+    const southIdx = 4 * n + 2 // (0, 2)
+    const westIdx = 2 * n + 0 // (-2, 0)
+
+    expect(delay[northIdx]).toBeCloseTo(0, 6)
+    expect(delay[eastIdx]).toBeGreaterThan(delay[northIdx])
+    expect(delay[southIdx]).toBeGreaterThan(delay[eastIdx])
+    expect(delay[westIdx]).toBeGreaterThan(delay[southIdx])
+    for (let i = 0; i < cells.length; i++) {
+      expect(ripple[i]).toBeGreaterThan(0)
+    }
+  })
+
+  it('zeroes ripple on inner cells when band is true and within is given', () => {
+    const n = 4
+    const cells = makeGridCells(n, 0)
+    const { ripple } = shiftWavePlan(cells, n, { kind: 'rotate', within: 1 })
+
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i]
+      const onEdge = c.sx === 0 || c.sy === 0 || c.sx === n - 1 || c.sy === n - 1
+      if (onEdge) {
+        expect(ripple[i]).toBeGreaterThan(0)
+      } else {
+        expect(ripple[i]).toBe(0)
+      }
+    }
+  })
+
+  it('tilts gravity toward params.dir and falls back to edge when dir is omitted', () => {
+    const n = 4
+    const cells = makeGridCells(n, 0)
+    const eastGravity = shiftWavePlan(cells, n, { kind: 'gravity', dir: 'E' })
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i].x > 0) expect(eastGravity.ripple[i]).toBeLessThan(0)
+      else expect(eastGravity.ripple[i]).toBeGreaterThan(0)
+    }
+
+    const noDir = shiftWavePlan(cells, n, { kind: 'gravity' }, { x: -1.5, z: -1.5 })
+    expect(noDir.delay[0]).toBeCloseTo(0, 6)
+    expect(noDir.delay[cells.length - 1]).toBeGreaterThan(noDir.delay[0])
+    for (let i = 0; i < cells.length; i++) {
+      expect(noDir.ripple[i]).toBe(0)
+    }
+  })
 })

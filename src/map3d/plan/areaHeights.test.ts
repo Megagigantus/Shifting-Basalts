@@ -1,0 +1,155 @@
+import { describe, expect, it } from 'vitest'
+import map3dData from '../../data/map-3d.json'
+import type { RoomLook } from '../../rules/map3dLook'
+import { reviewLook } from '../review/room'
+import { applyAreaHeights } from './areaHeights'
+import { buildStone } from './build'
+import { makePlan } from './layout'
+
+function smallFlatLook(seed = 1): RoomLook {
+  return reviewLook({
+    seed,
+    floor: 1,
+    shape: 'switchback',
+    size: 'small',
+    elevation: 1,
+    lighting: 'dim-seam-light',
+    terrain: [],
+  })
+}
+
+describe('applyAreaHeights', () => {
+  it('leaves the plan unchanged and returns no holes when there are no areas', () => {
+    const look = smallFlatLook()
+    const plan = makePlan(look)
+    const fresh = makePlan(look)
+
+    const holes = applyAreaHeights(plan, [])
+    expect(holes.size).toBe(0)
+    expect(plan).toEqual(fresh)
+  })
+
+  it('raises a 2x2 raised area by 3 on floor squares only', () => {
+    const look = smallFlatLook()
+    const plan = makePlan(look)
+    const fresh = makePlan(look)
+    const n = plan.n
+
+    const holes = applyAreaHeights(plan, [{ kind: 'raised', x: 1, y: 1, w: 2, h: 2 }])
+    expect(holes.size).toBe(0)
+
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const i = y * n + x
+        const inArea = x >= 1 && x < 3 && y >= 1 && y < 3
+        if (inArea) {
+          expect(plan.sq[i].kind).toBe('floor')
+          expect(plan.sq[i].h).toBe(fresh.sq[i].h + 3)
+          expect(plan.sq[i].top).toBe(fresh.sq[i].top)
+        } else {
+          expect(plan.sq[i]).toEqual(fresh.sq[i])
+        }
+      }
+    }
+  })
+
+  it('lowers a 2x2 pit area by 2 on floor squares', () => {
+    const look = smallFlatLook()
+    const plan = makePlan(look)
+    const fresh = makePlan(look)
+    const n = plan.n
+
+    const holes = applyAreaHeights(plan, [{ kind: 'pit', x: 1, y: 1, w: 2, h: 2 }])
+    expect(holes.size).toBe(0)
+
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const i = y * n + x
+        const inArea = x >= 1 && x < 3 && y >= 1 && y < 3
+        if (inArea) {
+          expect(plan.sq[i].h).toBe(fresh.sq[i].h - 2)
+        } else {
+          expect(plan.sq[i]).toEqual(fresh.sq[i])
+        }
+      }
+    }
+  })
+
+  it('returns chasm keys as holes and leaves square heights unchanged', () => {
+    const look = smallFlatLook()
+    const plan = makePlan(look)
+    const fresh = makePlan(look)
+
+    const holes = applyAreaHeights(plan, [{ kind: 'chasm', x: 1, y: 1, w: 2, h: 2 }])
+    expect(holes).toEqual(new Set(['1,1', '2,1', '1,2', '2,2']))
+    expect(plan).toEqual(fresh)
+  })
+
+  it('never alters wall or block squares', () => {
+    const look = smallFlatLook()
+    const plan = makePlan(look)
+    const fresh = makePlan(look)
+    const n = plan.n
+
+    expect(plan.sq[0].kind).toBe('wall')
+    const blockIdx = plan.sq.findIndex((s) => s.kind === 'block')
+    expect(blockIdx).toBeGreaterThan(-1)
+    const bx = blockIdx % n
+    const by = Math.floor(blockIdx / n)
+
+    const holes = applyAreaHeights(plan, [
+      { kind: 'raised', x: 0, y: 0, w: 1, h: 1 },
+      { kind: 'chasm', x: 0, y: 0, w: 1, h: 1 },
+      { kind: 'raised', x: bx, y: by, w: 1, h: 1 },
+      { kind: 'chasm', x: bx, y: by, w: 1, h: 1 },
+    ])
+
+    expect(holes.size).toBe(0)
+    expect(plan).toEqual(fresh)
+  })
+
+  it('skips phase-tagged areas', () => {
+    const look = smallFlatLook()
+    const plan = makePlan(look)
+    const fresh = makePlan(look)
+
+    const holes = applyAreaHeights(plan, [
+      { kind: 'raised', x: 1, y: 1, w: 2, h: 2, phase: 1 },
+      { kind: 'chasm', x: 1, y: 1, w: 2, h: 2, phase: 2 },
+    ])
+
+    expect(holes.size).toBe(0)
+    expect(plan).toEqual(fresh)
+  })
+})
+
+describe('buildStone with area heights', () => {
+  it('populates stone.holes for chasm areas and drops those columns below the floor', () => {
+    const base = smallFlatLook()
+    const look: RoomLook = {
+      ...base,
+      areas: [{ kind: 'chasm', x: 1, y: 1, w: 2, h: 2 }],
+    }
+    const stone = buildStone(look)
+    const expectedHoles = new Set(['1,1', '2,1', '1,2', '2,2'])
+    expect(stone.holes).toEqual(expectedHoles)
+
+    const holeDepth = map3dData.heights.holeDepth
+    const drops = map3dData.void.rim.drops
+    const minRimDrop = drops[0][0]
+    const maxRimDrop = drops[drops.length - 1][1]
+
+    const chasmTops: number[] = []
+    for (let i = 0; i < stone.cells.length; i++) {
+      const c = stone.cells[i]
+      if (expectedHoles.has(`${c.sx},${c.sy}`)) {
+        const top = stone.tops[i]
+        chasmTops.push(top)
+        const isHoleDepth = Math.abs(top - holeDepth) < 1e-6
+        const isRimLedge = top <= -minRimDrop + 1e-6 && top >= -maxRimDrop - 1e-6
+        expect(isHoleDepth || isRimLedge).toBe(true)
+      }
+    }
+    expect(chasmTops.length).toBeGreaterThan(0)
+  })
+})

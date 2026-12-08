@@ -77,6 +77,14 @@ describe('shiftParamsFor', () => {
     expect(params).toEqual({ kind: 'tilt', dir: 'SW' })
   })
 
+  it('passes within for a rotate stamp', () => {
+    const params = shiftParamsFor(
+      { n: 1, bossId: 'kaelen-and-vyr', kind: 'rotate', which: 'shift' },
+      [],
+    )
+    expect(params).toEqual({ kind: 'rotate', within: 1 })
+  })
+
   it('returns only { kind } for an unknown boss id', () => {
     const params = shiftParamsFor(
       { n: 1, bossId: 'unknown-boss', kind: 'march', which: 'shift' },

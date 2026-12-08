@@ -5,7 +5,7 @@ import { MOTION } from './motion'
 
 export type ShiftDir = 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W' | 'NW'
 
-export type ShiftSweep = 'edge' | 'linear' | 'centreLine' | 'converge' | 'strips'
+export type ShiftSweep = 'edge' | 'linear' | 'centreLine' | 'converge' | 'strips' | 'ring'
 
 export interface ShiftRecipe {
   sweep: ShiftSweep
@@ -14,11 +14,14 @@ export interface ShiftRecipe {
   dir?: ShiftDir
   axis?: 'ew' | 'ns'
   tilt?: number
+  band?: boolean
+  shudderSinking?: boolean
 }
 
 export interface ShiftMotionParams {
   kind: string
   dir?: ShiftDir
+  within?: number
   target?: { x: number; y: number }
   strips?: { x: number; w: number; dy: -1 | 1 }[]
 }
@@ -26,6 +29,7 @@ export interface ShiftMotionParams {
 export type ShiftCell = Pick<Cell, 'x' | 'z' | 'sx' | 'sy' | 'r1' | 'r2' | 'r3'>
 
 const INV_SQRT2 = 1 / Math.sqrt(2)
+const TWO_PI = Math.PI * 2
 
 const DIR_VECTORS: Record<ShiftDir, readonly [number, number]> = {
   N: [0, -1],
@@ -142,8 +146,19 @@ export function shiftWavePlan(
         d = edgeDistance(c.x, c.z, origin)
         cellRipple = 0
       }
+    } else if (sweep === 'ring') {
+      let a = Math.atan2(c.z, c.x) + Math.PI / 2
+      if (a < 0) a += TWO_PI
+      if (a >= TWO_PI) a -= TWO_PI
+      d = ((a / TWO_PI) * Math.PI * n) / 2
     } else {
       d = edgeDistance(c.x, c.z, origin)
+    }
+
+    if (recipe.band && params.within !== undefined) {
+      if (Math.max(Math.abs(c.x), Math.abs(c.z)) < half - params.within) {
+        cellRipple = 0
+      }
     }
 
     delay[i] = d * speed + c.r2 * jitter

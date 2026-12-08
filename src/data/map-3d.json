@@ -1352,13 +1352,24 @@
     "dust": { "perColumn": 3, "maxBursts": 120, "maxParticles": 600, "life": 1.4, "rise": 0.6, "spread": 0.25, "size": 0.12, "color": [0.62, 0.58, 0.52], "opacity": 0.55 },
     "cameraShake": { "amplitude": 0.06, "seconds": 0.8 }
   },
+  "areaHeights": {
+    "_note": "Map area kinds that change floor height in 3D (proposed; easy to tune). raise is in squares (1 = 5 ft) added to the floor; hole makes the squares an open drop. Warden Piston Floor: raised 15 ft up, pit 10 ft down (arenas.json).",
+    "raised": { "raise": 3 },
+    "pit": { "raise": -2 },
+    "chasm": { "hole": true }
+  },
   "shifts": {
-    "_note": "Per shift kind: how the stone wave sweeps the room (proposed; easy to tune). sweep: edge | linear | centreLine | converge | strips. speedScale multiplies motion.wave.speed. ripple is the heave (squares) of unchanged columns. tilt leans the floor (squares at the room edge) toward the downhill side, then settles.",
+    "_note": "Per shift kind: how the stone wave sweeps the room (proposed; easy to tune). sweep: edge | linear | centreLine | converge | strips | ring. speedScale multiplies motion.wave.speed. ripple is the heave (squares) of unchanged columns. tilt leans the floor (squares at the room edge) toward the downhill side, then settles.",
     "default": { "sweep": "edge", "speedScale": 1, "ripple": 0.25 },
     "conveyor": { "sweep": "strips", "speedScale": 0.8, "ripple": 0.3 },
     "march": { "sweep": "linear", "dir": "S", "speedScale": 1, "ripple": 0.15 },
     "mirror": { "sweep": "centreLine", "axis": "ew", "speedScale": 1.2, "ripple": 0.35 },
     "push": { "sweep": "converge", "speedScale": 1, "ripple": 0.35 },
-    "tilt": { "sweep": "linear", "speedScale": 0.6, "ripple": 0, "tilt": 0.6 }
+    "tilt": { "sweep": "linear", "speedScale": 0.6, "ripple": 0, "tilt": 0.6 },
+    "rotate": { "sweep": "ring", "speedScale": 1, "ripple": 0.3, "band": true },
+    "orbit": { "sweep": "ring", "speedScale": 1.2, "ripple": 0.2 },
+    "gravity": { "sweep": "linear", "speedScale": 0.6, "ripple": 0, "tilt": 0.5 },
+    "tracks": { "sweep": "edge", "speedScale": 0.5, "ripple": 0.2 },
+    "sections": { "sweep": "edge", "speedScale": 1, "ripple": 0.15, "shudderSinking": true }
   }
 }

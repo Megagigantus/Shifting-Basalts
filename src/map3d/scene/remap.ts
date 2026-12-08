@@ -161,10 +161,12 @@ export function waveOrigin(
   return best
 }
 
-/** Indices (y * n + x) of squares whose kind or heights differ between two plans of the same size. */
+/** Indices (y * n + x) of squares whose kind, heights, or hole status differ between two plans of the same size. */
 export function changedSquares(
   oldSq: readonly { kind: string; h: number; top: number }[],
   newSq: readonly { kind: string; h: number; top: number }[],
+  oldHoles?: ReadonlySet<string>,
+  newHoles?: ReadonlySet<string>,
 ): Set<number> {
   const out = new Set<number>()
   const len = Math.min(oldSq.length, newSq.length)
@@ -172,6 +174,26 @@ export function changedSquares(
     const a = oldSq[i]
     const b = newSq[i]
     if (a.kind !== b.kind || Math.abs(a.h - b.h) > 1e-6 || Math.abs(a.top - b.top) > 1e-6) out.add(i)
+  }
+  if (oldHoles || newHoles) {
+    const n = Math.round(Math.sqrt(len))
+    if (n * n === len && n > 0) {
+      const addMissing = (holes: ReadonlySet<string> | undefined, other: ReadonlySet<string> | undefined) => {
+        if (!holes) return
+        for (const key of holes) {
+          if (other?.has(key)) continue
+          const comma = key.indexOf(',')
+          if (comma <= 0) continue
+          const x = Number(key.slice(0, comma))
+          const y = Number(key.slice(comma + 1))
+          if (Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < n && y >= 0 && y < n) {
+            out.add(y * n + x)
+          }
+        }
+      }
+      addMissing(oldHoles, newHoles)
+      addMissing(newHoles, oldHoles)
+    }
   }
   return out
 }

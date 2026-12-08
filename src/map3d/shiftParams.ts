@@ -22,6 +22,8 @@ export function shiftParamsFor(stamp: ShiftStamp, pieces: readonly BoardPiece[])
         y: boss.y + Math.floor((boss.h ?? boss.size) / 2),
       }
     }
+  } else if (effect.kind === 'rotate') {
+    params.within = effect.within
   }
 
   return params

@@ -131,4 +131,16 @@ describe('changedSquares and keepChangedOnly', () => {
     expect(Array.from(out)).toEqual([1, 6, 3])
     expect(Array.from(remapped)).toEqual([5, 6, 7])
   })
+
+  it('marks a square changed when its hole status differs', () => {
+    const sq = [
+      { kind: 'floor', h: 0, top: 0 },
+      { kind: 'floor', h: 0, top: 0 },
+      { kind: 'floor', h: 0, top: 0 },
+      { kind: 'floor', h: 0, top: 0 },
+    ]
+    expect([...changedSquares(sq, sq, new Set(), new Set(['1,0']))]).toEqual([1])
+    expect([...changedSquares(sq, sq, new Set(['0,1']), new Set())]).toEqual([2])
+    expect([...changedSquares(sq, sq, new Set(['1,1']), new Set(['1,1']))]).toEqual([])
+  })
 })

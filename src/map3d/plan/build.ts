@@ -2,6 +2,7 @@
 // the column lattice (with height seams) and each column's resting height.
 // Pure and deterministic, so every device builds the identical room.
 import type { RoomLook } from '../../rules/map3dLook'
+import { applyAreaHeights } from './areaHeights'
 import { cellTop, heightSeams, sizeLimit, wallAcross, type HeightCtx } from './heights'
 import { makeCells, type Cell } from './lattice'
 import { makePlan, type Plan } from './layout'
@@ -13,10 +14,16 @@ export interface Stone {
   seed: number
   /** Resting top height of each column, indexed like `cells`. */
   tops: Float32Array
+  /** Hole square keys ("x,y") from area heights and dynamic state. */
+  holes: Set<string>
 }
 
 export function buildStone(look: RoomLook, dynamic: Partial<Pick<HeightCtx, 'raise' | 'holes'>> = {}): Stone {
   const plan = makePlan(look)
+  const holes = applyAreaHeights(plan, look.areas ?? [])
+  if (dynamic.holes) {
+    for (const k of dynamic.holes) holes.add(k)
+  }
   const limit = sizeLimit(plan)
   const n = plan.n
   const half = n / 2
@@ -47,8 +54,8 @@ export function buildStone(look: RoomLook, dynamic: Partial<Pick<HeightCtx, 'rai
     pillar,
     lowEdge,
   })
-  const ctx: HeightCtx = { plan, raise: dynamic.raise ?? new Map(), holes: dynamic.holes ?? new Set() }
+  const ctx: HeightCtx = { plan, raise: dynamic.raise ?? new Map(), holes }
   const tops = new Float32Array(cells.length)
   for (let i = 0; i < cells.length; i++) tops[i] = cellTop(cells[i], ctx)
-  return { plan, cells, tops, seed: look.seed }
+  return { plan, cells, tops, seed: look.seed, holes }
 }

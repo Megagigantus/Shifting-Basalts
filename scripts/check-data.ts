@@ -2804,13 +2804,49 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   }
 }
 
+// 3D map area height overrides (map-3d.json areaHeights). Keep in sync with src/map3d/plan/areaHeights.ts.
+{
+  const areaHeights = (map3d as unknown as { areaHeights?: Record<string, unknown> }).areaHeights
+  if (!areaHeights || typeof areaHeights !== 'object' || Array.isArray(areaHeights)) {
+    fail('map-3d.json: missing areaHeights section')
+  } else {
+    for (const [kind, rawEntry] of Object.entries(areaHeights)) {
+      if (kind === '_note') continue
+      const where = `map-3d.json areaHeights "${kind}"`
+      if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      const entry = rawEntry as Record<string, unknown>
+      for (const k of Object.keys(entry)) {
+        if (k !== 'raise' && k !== 'hole') {
+          fail(`${where}: unknown key "${k}"`)
+        }
+      }
+      const hasRaise = 'raise' in entry
+      const hasHole = 'hole' in entry
+      if (hasRaise && hasHole) {
+        fail(`${where}: cannot set both raise and hole`)
+      } else if (!hasRaise && !hasHole) {
+        fail(`${where}: must set raise or hole`)
+      }
+      if (hasRaise && !isFiniteNum(entry.raise)) {
+        fail(`${where}.raise: must be a finite number`)
+      }
+      if (hasHole && entry.hole !== true) {
+        fail(`${where}.hole: must be true`)
+      }
+    }
+  }
+}
+
 // 3D boss shift sweep recipes (map-3d.json shifts). Keep in sync with src/map3d/scene/shiftMotion.ts.
 {
   const shifts = (map3d as unknown as { shifts?: Record<string, unknown> }).shifts
-  const SHIFT_SWEEPS = ['edge', 'linear', 'centreLine', 'converge', 'strips']
+  const SHIFT_SWEEPS = ['edge', 'linear', 'centreLine', 'converge', 'strips', 'ring']
   const SHIFT_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
   const SHIFT_AXES = ['ew', 'ns']
-  const SHIFT_ALLOWED_KEYS = ['_note', 'sweep', 'speedScale', 'ripple', 'dir', 'axis', 'tilt']
+  const SHIFT_ALLOWED_KEYS = ['_note', 'sweep', 'speedScale', 'ripple', 'dir', 'axis', 'tilt', 'band', 'shudderSinking']
   if (!shifts || typeof shifts !== 'object' || Array.isArray(shifts)) {
     fail('map-3d.json: missing shifts section')
   } else {
@@ -2845,10 +2881,16 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       if ('tilt' in entry && (!isFiniteNum(entry.tilt) || entry.tilt < 0)) {
         fail(`${where}.tilt: must be a finite number >= 0`)
       }
+      if ('band' in entry && typeof entry.band !== 'boolean') {
+        fail(`${where}.band: must be true or false`)
+      }
+      if ('shudderSinking' in entry && typeof entry.shudderSinking !== 'boolean') {
+        fail(`${where}.shudderSinking: must be true or false`)
+      }
       if ('dir' in entry && (typeof entry.dir !== 'string' || !SHIFT_DIRS.includes(entry.dir))) {
         fail(`${where}.dir: must be one of ${SHIFT_DIRS.join(', ')}`)
       }
-      if (entry.sweep === 'linear' && kind !== 'tilt') {
+      if (entry.sweep === 'linear' && entry.tilt === undefined) {
         if (typeof entry.dir !== 'string' || !SHIFT_DIRS.includes(entry.dir)) {
           fail(`${where}: linear sweep requires a valid dir (${SHIFT_DIRS.join(', ')})`)
         }

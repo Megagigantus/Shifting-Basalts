@@ -31,10 +31,11 @@ import {
   type DragPreviewSpec,
 } from './picking'
 import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } from './quality'
+import { MOTION } from './motion'
 import { changedCells, changedSquares, keepChangedOnly, nearestCellIndex, remapTops, waveOrigin } from './remap'
 import { RuneBands } from './runeBands'
 import { LightShafts, SHAFTS, shaftLayout } from './shafts'
-import { shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
+import { recipeFor, shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
 import { standeeLayout, Standees } from './standees'
 import { surfaceHeightAt, TEMPLATES, Templates } from './templates'
 import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
@@ -632,7 +633,7 @@ export class Stage {
         stone.tops,
         stone.cells,
         n,
-        changedSquares(oldStone.plan.sq, stone.plan.sq),
+        changedSquares(oldStone.plan.sq, stone.plan.sq, oldStone.holes, stone.holes),
       )
       const changed = changedCells(remapped, stone.tops)
       const origin = waveOrigin(stone.cells, changed, n)
@@ -656,12 +657,29 @@ export class Stage {
             this.dustAnimating = this.dust.liveCount > 0
           }
         }
-        const waveDur = opts?.shift
-          ? field.waveWith(stone.tops, this.clockSeconds, {
-              ...shiftWavePlan(stone.cells, n, opts.shift, origin),
-              instant: reduced,
-            })
-          : field.wave(stone.tops, this.clockSeconds, origin, { instant: reduced })
+        let waveDur = 0
+        if (opts?.shift) {
+          const wavePlan = shiftWavePlan(stone.cells, n, opts.shift, origin)
+          if (!reduced && recipeFor(opts.shift.kind).shudderSinking) {
+            const shudder = MOTION.drop.shudder
+            const sinking: number[] = []
+            for (let i = 0; i < stone.cells.length; i++) {
+              if (remapped[i] - stone.tops[i] > 0.5) {
+                wavePlan.delay[i] += shudder
+                sinking.push(i)
+              }
+            }
+            if (sinking.length > 0) {
+              field.shake(sinking, this.clockSeconds, shudder)
+            }
+          }
+          waveDur = field.waveWith(stone.tops, this.clockSeconds, {
+            ...wavePlan,
+            instant: reduced,
+          })
+        } else {
+          waveDur = field.wave(stone.tops, this.clockSeconds, origin, { instant: reduced })
+        }
         this.fieldAnimating = field.busy
         this.startCameraShake(waveDur, reduced)
       }
