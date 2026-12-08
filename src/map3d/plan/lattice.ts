@@ -46,6 +46,8 @@ interface PreparedSeam extends Seam {
   maxZ: number
   axisX: boolean
   axisZ: boolean
+  posPaver: boolean
+  negPaver: boolean
 }
 
 type BBox = [number, number, number, number]
@@ -64,6 +66,7 @@ const DEGENERATE_AREA = 1e-9
  * Optional `opts.across` overrides the noise width and `opts.limit` wherever it returns a number.
  * Optional `opts.seams` pre-seeds mirrored fixed pairs and clips cells along each seam.
  * Optional `opts.paver` seeds a jittered hex lattice as fixed points inside walkable floor areas.
+ * Optional `opts.lowEdge` marks pit and chasm squares: seams facing them keep the plain seam treatment.
  * Optional `opts.pillar` seeds a jittered hex lattice as fixed points inside plain obstacle block areas.
  */
 export function makeCells(
@@ -75,6 +78,7 @@ export function makeCells(
     seams?: Seam[]
     paver?: (x: number, z: number) => boolean
     pillar?: (x: number, z: number) => boolean
+    lowEdge?: (x: number, z: number) => boolean
   },
 ): Cell[] {
   const rnd = seeded(seed ^ 0x9e3779b9)
@@ -105,24 +109,44 @@ export function makeCells(
   }
 
   const rawSeams = opts?.seams
-  const seams = rawSeams && rawSeams.length > 0 ? prepareSeams(mergeSeams(rawSeams)) : []
-  const fixedPts = seams.length > 0 ? seedSeamPoints(seams, bound, targetRadius) : []
   const paver = opts?.paver
   const pillar = opts?.pillar
+  const seams = rawSeams && rawSeams.length > 0 ? prepareSeams(mergeSeams(rawSeams), paver, opts?.lowEdge) : []
+  const fixedPts = seams.length > 0 ? seedSeamPoints(seams, bound, targetRadius, paver) : []
+  const paverSeams = seams.filter((s) => s.posPaver || s.negPaver)
   const insidePaver = paver ? withMargin(paver, halfN) : undefined
   const insidePillar = pillar ? withMargin(pillar, halfN) : undefined
   if (insidePaver) {
-    fixedPts.push(...generatePaverPoints(halfN, seed, insidePaver, PAVERS.across, PAVERS.jitter, PAVER_SALT))
+    const paverPts = generatePaverPoints(halfN, seed, insidePaver, PAVERS.across, PAVERS.jitter, PAVER_SALT)
+    if (paverSeams.length > 0) {
+      for (const pt of paverPts) {
+        if (!nearAnyPaverSeam(pt.x, pt.z, paverSeams)) fixedPts.push(pt)
+      }
+    } else {
+      fixedPts.push(...paverPts)
+    }
   }
   if (insidePillar) {
-    fixedPts.push(
-      ...generatePaverPoints(halfN, seed, insidePillar, PAVERS.blockAcross, PAVERS.blockJitter, PILLAR_SALT),
-    )
+    const pillarPts = generatePaverPoints(halfN, seed, insidePillar, PAVERS.blockAcross, PAVERS.blockJitter, PILLAR_SALT)
+    // Block hexes beside paver floor leave the seam's guard band to the mirrored paver row.
+    const guard = 2 * PAVERS.seamRow * PAVERS.across
+    for (const pt of pillarPts) {
+      if (paverSeams.length === 0 || !nearSeamBand(pt.x, pt.z, paverSeams, guard, 0, false)) fixedPts.push(pt)
+    }
   }
-  const insideFixed =
+  const insideBase =
     insidePaver && insidePillar
       ? (x: number, z: number): boolean => insidePaver(x, z) || insidePillar(x, z)
       : insidePaver ?? insidePillar
+  const nearPaverSeamGuard =
+    paverSeams.length > 0
+      ? (x: number, z: number): boolean => nearSeamBand(x, z, paverSeams, 2 * PAVERS.seamRow * PAVERS.across, 0, false)
+      : undefined
+  const insideFixed = nearPaverSeamGuard
+    ? insideBase
+      ? (x: number, z: number): boolean => insideBase(x, z) || nearPaverSeamGuard(x, z)
+      : nearPaverSeamGuard
+    : insideBase
   const sampled = samplePoissonDisk(bound, targetRadius, rnd, fixedPts, insideFixed)
   let xy = sampled.pts
   const fixedCount = sampled.fixedCount
@@ -135,6 +159,8 @@ export function makeCells(
       const poly = v.cellPolygon(i)
       if (!poly || poly.length < 3) return p
       const { x, z } = polygonStats(poly)
+      // Relaxing must not pull a point into a paver seam's guard band either.
+      if (nearPaverSeamGuard && nearPaverSeamGuard(x, z)) return p
       return [x, z]
     })
   }
@@ -567,64 +593,206 @@ function mergeSeams(seams: Seam[]): Seam[] {
   return out
 }
 
-function prepareSeams(seams: Seam[]): PreparedSeam[] {
-  const out: PreparedSeam[] = []
+function isPaverSide(
+  x0: number,
+  z0: number,
+  dx: number,
+  dz: number,
+  nx: number,
+  nz: number,
+  paver: (x: number, z: number) => boolean,
+  lowEdge?: (x: number, z: number) => boolean,
+): boolean {
+  const dist = PAVERS.seamRow * PAVERS.across
+  let hits = 0
+  let low = 0
+  for (const frac of [0.25, 0.5, 0.75]) {
+    const mx = x0 + dx * frac
+    const mz = z0 + dz * frac
+    if (paver(mx + nx * dist, mz + nz * dist)) hits++
+    if (lowEdge && lowEdge(mx - nx * dist, mz - nz * dist)) low++
+  }
+  // Pit and chasm edges keep their broken rim and chipped lip instead of a paver row.
+  return hits >= 2 && low < 2
+}
+
+function nearSeamBand(
+  x: number,
+  z: number,
+  seams: PreparedSeam[],
+  maxPerp: number,
+  endPad: number,
+  inclusive: boolean,
+): boolean {
+  const boxPad = maxPerp + endPad
   for (const s of seams) {
+    if (x < s.minX - boxPad || x > s.maxX + boxPad || z < s.minZ - boxPad || z > s.maxZ + boxPad) continue
+    const dx = x - s.x0
+    const dz = z - s.z0
+    const along = dx * s.ux + dz * s.uz
+    if (along < -endPad || along > s.len + endPad) continue
+    const perp = Math.abs(-s.uz * dx + s.ux * dz)
+    if (inclusive ? perp <= maxPerp : perp < maxPerp) return true
+  }
+  return false
+}
+
+function nearAnyPaverSeam(x: number, z: number, seams: PreparedSeam[]): boolean {
+  return nearSeamBand(x, z, seams, PAVERS.seamClear * PAVERS.across, PAVERS.across * 0.5, true)
+}
+
+/**
+ * Merged seams can run along a whole wall line that borders paver floor only in part.
+ * Cut each one into whole-square steps, judge each step's paver sides, and re-join
+ * neighbouring steps that agree, so each run gets the right edge treatment.
+ */
+function splitByPaverSide(seams: Seam[], paver: (x: number, z: number) => boolean, lowEdge?: (x: number, z: number) => boolean): Seam[] {
+  const out: Seam[] = []
+  for (const s of seams) {
+    const dx = s.x1 - s.x0
+    const dz = s.z1 - s.z0
+    const len = Math.sqrt(dx * dx + dz * dz)
+    const steps = Math.round(len)
+    if ((dx !== 0 && dz !== 0) || steps < 2 || Math.abs(len - steps) > 1e-6) {
+      out.push(s)
+      continue
+    }
+    const sx = dx / steps
+    const sz = dz / steps
+    const sides = (k: number): string => {
+      const x0 = s.x0 + sx * k
+      const z0 = s.z0 + sz * k
+      return `${isPaverSide(x0, z0, sx, sz, -sz, sx, paver, lowEdge)}|${isPaverSide(x0, z0, sx, sz, sz, -sx, paver, lowEdge)}`
+    }
+    let start = 0
+    let key = sides(0)
+    for (let k = 1; k <= steps; k++) {
+      const next = k < steps ? sides(k) : ''
+      if (next === key) continue
+      out.push({ ...s, x0: s.x0 + sx * start, z0: s.z0 + sz * start, x1: s.x0 + sx * k, z1: s.z0 + sz * k })
+      start = k
+      key = next
+    }
+  }
+  return out
+}
+
+function prepareSeams(seams: Seam[], paver?: (x: number, z: number) => boolean, lowEdge?: (x: number, z: number) => boolean): PreparedSeam[] {
+  const out: PreparedSeam[] = []
+  for (const s of paver ? splitByPaverSide(seams, paver, lowEdge) : seams) {
     const dx = s.x1 - s.x0
     const dz = s.z1 - s.z0
     const len2 = dx * dx + dz * dz
     if (len2 < 1e-16) continue
     const len = Math.sqrt(len2)
+    const ux = dx / len
+    const uz = dz / len
+    const nx = -uz
+    const nz = ux
     out.push({
       ...s,
       dx,
       dz,
       len,
       len2,
-      ux: dx / len,
-      uz: dz / len,
+      ux,
+      uz,
       minX: Math.min(s.x0, s.x1),
       maxX: Math.max(s.x0, s.x1),
       minZ: Math.min(s.z0, s.z1),
       maxZ: Math.max(s.z0, s.z1),
       axisX: s.x0 === s.x1,
       axisZ: s.z0 === s.z1,
+      posPaver: paver ? isPaverSide(s.x0, s.z0, dx, dz, nx, nz, paver, lowEdge) : false,
+      negPaver: paver ? isPaverSide(s.x0, s.z0, dx, dz, -nx, -nz, paver, lowEdge) : false,
     })
   }
   return out
 }
 
-/** Generate mirrored fixed point pairs straddling each seam at half the local target spacing. */
+/** Generate mirrored fixed point pairs straddling non-paver seams, and aligned paver rows (mirrored on one-sided seams). */
 function seedSeamPoints(
   seams: PreparedSeam[],
   bound: number,
   targetRadius: (x: number, z: number) => number,
+  paver?: (x: number, z: number) => boolean,
 ): FixedPoint[] {
   const pts: FixedPoint[] = []
+  const rowDist = PAVERS.seamRow * PAVERS.across
+  const rowStep = PAVERS.across
+  const rowRadius = rowStep * LATTICE.spacingFactor
+  const dedupDist = 0.6 * rowStep
+  const dedupDist2 = dedupDist * dedupDist
+  const rowPts: { x: number; z: number }[] = []
+  const mirrorPts: { x: number; z: number }[] = []
+  const paverSeams = seams.filter((s) => s.posPaver || s.negPaver)
+  const guard = 2 * rowDist
+
+  const inBound = (x: number, z: number): boolean => x >= -bound && x <= bound && z >= -bound && z <= bound
+  const nearPoint = (x: number, z: number, list: { x: number; z: number }[]): boolean => {
+    for (const q of list) {
+      const dx = x - q.x
+      const dz = z - q.z
+      if (dx * dx + dz * dz <= dedupDist2) return true
+    }
+    return false
+  }
+
   for (const s of seams) {
     const nx = -s.uz
     const nz = s.ux
-    const sStart = targetRadius(s.x0, s.z0)
-    let t = Math.min(s.len * 0.5, sStart * 0.5)
-    let placedOnSeam = false
-    while (t <= s.len - 1e-6) {
-      const mx = s.x0 + s.ux * t
-      const mz = s.z0 + s.uz * t
-      const sp = targetRadius(mx, mz)
-      if (placedOnSeam && t > s.len - 0.25 * sp) break
-      const halfSp = sp * 0.5
-      const p1x = mx + nx * halfSp
-      const p1z = mz + nz * halfSp
-      const p2x = mx - nx * halfSp
-      const p2z = mz - nz * halfSp
-      if (p1x >= -bound && p1x <= bound && p1z >= -bound && p1z <= bound) {
-        pts.push({ x: p1x, z: p1z, r: sp })
+    if (!s.posPaver && !s.negPaver) {
+      const sStart = targetRadius(s.x0, s.z0)
+      let t = Math.min(s.len * 0.5, sStart * 0.5)
+      let placedOnSeam = false
+      while (t <= s.len - 1e-6) {
+        const mx = s.x0 + s.ux * t
+        const mz = s.z0 + s.uz * t
+        const sp = targetRadius(mx, mz)
+        if (placedOnSeam && t > s.len - 0.25 * sp) break
+        const halfSp = sp * 0.5
+        for (const sign of [1, -1] as const) {
+          const px = mx + sign * nx * halfSp
+          const pz = mz + sign * nz * halfSp
+          // Where this seam meets a paver edge (a T-junction), leave the paver row's guard band
+          // to the mirrored row, or these points pull the border into the floor.
+          if (inBound(px, pz) && !nearSeamBand(px, pz, paverSeams, guard, 0, false)) {
+            pts.push({ x: px, z: pz, r: sp })
+          }
+        }
+        placedOnSeam = true
+        t += sp
       }
-      if (p2x >= -bound && p2x <= bound && p2z >= -bound && p2z <= bound) {
-        pts.push({ x: p2x, z: p2z, r: sp })
+      continue
+    }
+
+    if (!paver) continue
+    const oneSided = s.posPaver !== s.negPaver
+    for (const [isPaver, sign] of [
+      [s.posPaver, 1],
+      [s.negPaver, -1],
+    ] as const) {
+      if (!isPaver) continue
+      for (let t = rowStep * 0.5; t <= s.len - 1e-6; t += rowStep) {
+        const cx = s.x0 + s.ux * t
+        const cz = s.z0 + s.uz * t
+        const px = cx + sign * nx * rowDist
+        const pz = cz + sign * nz * rowDist
+        if (!inBound(px, pz) || !paver(px, pz)) continue
+        if (nearPoint(px, pz, rowPts)) continue
+        pts.push({ x: px, z: pz, r: rowRadius })
+        rowPts.push({ x: px, z: pz })
+
+        // Mirror across one-sided seams so the Voronoi border lands on the seam.
+        if (oneSided) {
+          const mx = cx - sign * nx * rowDist
+          const mz = cz - sign * nz * rowDist
+          if (inBound(mx, mz) && !paver(mx, mz) && !nearPoint(mx, mz, rowPts) && !nearPoint(mx, mz, mirrorPts)) {
+            pts.push({ x: mx, z: mz, r: rowRadius })
+            mirrorPts.push({ x: mx, z: mz })
+          }
+        }
       }
-      placedOnSeam = true
-      t += sp
     }
   }
   return pts

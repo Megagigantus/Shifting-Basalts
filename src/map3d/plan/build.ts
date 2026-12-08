@@ -1,13 +1,10 @@
 // One call that raises a room's stone from its public look: the square plan,
 // the column lattice (with height seams) and each column's resting height.
 // Pure and deterministic, so every device builds the identical room.
-import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
 import { cellTop, heightSeams, sizeLimit, wallAcross, type HeightCtx } from './heights'
 import { makeCells, type Cell } from './lattice'
 import { makePlan, type Plan } from './layout'
-
-const PAVERS = map3dData.pavers
 
 export interface Stone {
   plan: Plan
@@ -32,12 +29,15 @@ export function buildStone(look: RoomLook, dynamic: Partial<Pick<HeightCtx, 'rai
   const paver = (x: number, z: number): boolean => {
     const s = squareAt(x, z)
     if (!s || (s.kind !== 'floor' && s.kind !== 'door' && s.kind !== 'entry')) return false
-    if (s.feature || s.stair) return false
-    return limit(x, z) >= PAVERS.across
+    return !s.feature && !s.stair
   }
   const pillar = (x: number, z: number): boolean => {
     const s = squareAt(x, z)
     return !!s && s.kind === 'block' && !s.wallish && !s.feature
+  }
+  const lowEdge = (x: number, z: number): boolean => {
+    const s = squareAt(x, z)
+    return !!s && (s.kind === 'drop' || s.kind === 'void')
   }
   const cells = makeCells(look.squares, look.seed, {
     limit,
@@ -45,6 +45,7 @@ export function buildStone(look: RoomLook, dynamic: Partial<Pick<HeightCtx, 'rai
     seams: heightSeams(plan),
     paver,
     pillar,
+    lowEdge,
   })
   const ctx: HeightCtx = { plan, raise: dynamic.raise ?? new Map(), holes: dynamic.holes ?? new Set() }
   const tops = new Float32Array(cells.length)

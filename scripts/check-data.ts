@@ -667,6 +667,15 @@ if (!map3d.pavers || typeof map3d.pavers !== 'object' || Array.isArray(map3d.pav
   if (!isFiniteNum(p.blockJitter) || p.blockJitter < 0 || p.blockJitter > 0.4) {
     fail('map-3d.json pavers.blockJitter: must be a number from 0 to 0.4')
   }
+  if (!isFiniteNum(p.seamRow) || p.seamRow < 0.2 || p.seamRow > 1) {
+    fail('map-3d.json pavers.seamRow: must be a number from 0.2 to 1')
+  }
+  if (!isFiniteNum(p.seamClear) || p.seamClear < 0.3 || p.seamClear > 1.5) {
+    fail('map-3d.json pavers.seamClear: must be a number from 0.3 to 1.5')
+  }
+  if (!isFiniteNum(p.minEdgeShare) || p.minEdgeShare < 0 || p.minEdgeShare > 0.8) {
+    fail('map-3d.json pavers.minEdgeShare: must be a number from 0 to 0.8')
+  }
 }
 
 if (!map3d.walls || typeof map3d.walls !== 'object' || Array.isArray(map3d.walls)) {

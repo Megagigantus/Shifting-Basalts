@@ -137,14 +137,17 @@
     "wallBundles": { "cell": 0.7, "chance": 0.3, "wide": [0.55, 0.9], "narrow": [0.24, 0.36] }
   },
   "pavers": {
-    "_note": "Walkable floor hex paver lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square. blockAcross and blockJitter are the hex lattice spacing and jitter (in squares) for plain obstacle block squares.",
+    "_note": "Walkable floor hex paver lattice parameters (proposed; easy to tune). Units: 1 = one 5 ft square. blockAcross and blockJitter are the hex lattice spacing and jitter (in squares) for plain obstacle block squares. seamRow (proposed): along a straight seam bordering paver floor, one row of paver centres sits seamRow * across from the seam, spaced across apart, replacing the seam-seeded points on that side; seamClear * across is the band next to the seam where ordinary hex lattice points are dropped so the row has room; minEdgeShare is the smallest clipped walkable paver piece, as a share of a full paver, that the tests allow.",
     "across": 0.5,
     "drift": 0.12,
     "driftScale": 0.35,
     "jitter": 0.1,
     "margin": 0.15,
     "blockAcross": 0.62,
-    "blockJitter": 0.12
+    "blockJitter": 0.12,
+    "seamRow": 0.5,
+    "seamClear": 0.7,
+    "minEdgeShare": 0.22
   },
   "walls": {
     "_note": "Wall shaping (proposed; easy to tune). Units: 1 = one 5 ft square. Steps are measured from the wall face that meets the floor. stepJitter is the height spread of each base step column; stepSkipChance is the chance a base column skips its step and rises with the wall body, so the base reads broken, not as straight ledges. crown (proposed): wall body columns are grouped by a seeded coarse grid of `size` squares; each group shares one of the `steps` offsets (plus up to `jitter` per column) so wall tops step in small groups instead of a picket line.",
