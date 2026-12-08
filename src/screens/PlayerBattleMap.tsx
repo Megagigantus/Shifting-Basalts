@@ -10,7 +10,7 @@ import { falseWallSquare, roomLook } from '../rules/map3dLook'
 import { LazyMap3D, MapViewSwitch } from '../map3d/switch'
 import { useMapView } from '../map3d/mapView'
 import { BattleBoard, type BattleBoardProps } from './BattleBoard'
-import { playerPieces, roomPieces, spotAfterMove, tokenOwner, useLooks } from './mapPieces'
+import { playerBoardPieces, spotAfterMove, tokenOwner, useLooks } from './mapPieces'
 import { Grid3x3 } from 'lucide-react'
 import { Panel } from '../ui/Panel'
 import { Pill } from '../ui/Pill'
@@ -39,22 +39,12 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
 
   const roomKey = roomKeyOf(view)
   const mine = (id: string) => myIds.includes(id)
-  const counts: number[] = []
-  for (const p of map.pieces) {
-    if (p.kind !== 'enemy') continue
-    const group = Number(p.key.split(':')[1])
-    counts[group] = (counts[group] ?? 0) + 1
-  }
-
   const phase = mapPhase(map, Boolean(view.bossBloodied))
   const mapArt = map.arena
     ? ((phase === 2 ? artUrl('arenas', `${map.arena}-phase-2`) : null) ?? artUrl('arenas', map.arena))
     : artUrl('maps', view.shape)
 
-  const pieces = [
-    ...roomPieces(map.pieces, { trueExit: view.trueExit, groupCounts: counts, movable: false, phase, bloodied: Boolean(view.bossBloodied) }),
-    ...playerPieces(state.players, looks, map, tokens, roomKey, (id) => !readOnly && mine(id), mine),
-  ]
+  const pieces = playerBoardPieces({ state, myIds, readOnly, tokens, looks })
 
   const showSwitch = readOnly && mapView.enabled
   const is3d = readOnly && mapView.view === '3d'

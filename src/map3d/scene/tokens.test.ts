@@ -8,7 +8,7 @@ import { roomPieces } from '../../screens/mapPieces'
 import type { Plan, Sq } from '../plan/layout'
 import { makePlan } from '../plan/layout'
 import { reviewLook } from '../review/room'
-import { parseHonorClass, TOKEN_FAMILY_EFFECTS, TOKEN_KINDS, tokenSpecs, Tokens } from './tokens'
+import { drawOutlinePortraitDisc, parseHonorClass, TOKEN_FAMILY_EFFECTS, TOKEN_KINDS, tokenSpecs, Tokens } from './tokens'
 import tokensText from './tokens.ts?raw'
 
 const cfg = map3dData.tokens
@@ -516,5 +516,230 @@ describe('Tokens family effects', () => {
       t1.dispose()
       t2.dispose()
     }
+  })
+
+  it('draws hidden tokens as see-through ghosts with dashed rings, no shadows, and post-solid renderOrder', () => {
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    const specs = tokenSpecs(
+      [
+        makePiece({ key: 'enemy:ghost', kind: 'enemy', x: 3, y: 3, hidden: true, creature: 'hexling', family: 'wardstones' }),
+        makePiece({ key: 'enemy:solid', kind: 'enemy', x: 1, y: 1, hidden: false, creature: 'hexling', family: 'wardstones' }),
+      ],
+      plan,
+      { dm: true },
+    )
+    tokens.setSpecs(specs, 0)
+
+    const ghostGroup = tokens.group.children[0]
+    const solidGroup = tokens.group.children[1]
+
+    const ghostBase = ghostGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry,
+    )!
+    const ghostCard = ghostGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+    )!
+    const ghostRing = ghostGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'ghost-ring',
+    )!
+
+    const expectedTint = new THREE.Color().setRGB(cfg.ghostTint[0], cfg.ghostTint[1], cfg.ghostTint[2], THREE.SRGBColorSpace)
+    const expectedRingColor = new THREE.Color().setRGB(
+      cfg.ghostRingColor[0],
+      cfg.ghostRingColor[1],
+      cfg.ghostRingColor[2],
+      THREE.SRGBColorSpace,
+    )
+
+    expect(ghostBase.castShadow).toBe(false)
+    expect((ghostBase.material as THREE.MeshStandardMaterial).transparent).toBe(true)
+    expect((ghostBase.material as THREE.MeshStandardMaterial).opacity).toBeCloseTo(cfg.ghostOpacity, 6)
+    expect((ghostBase.material as THREE.MeshStandardMaterial).depthWrite).toBe(false)
+
+    expect((ghostCard.material as THREE.MeshBasicMaterial).transparent).toBe(true)
+    expect((ghostCard.material as THREE.MeshBasicMaterial).opacity).toBeCloseTo(cfg.ghostOpacity, 6)
+    expect((ghostCard.material as THREE.MeshBasicMaterial).depthWrite).toBe(false)
+    expect((ghostCard.material as THREE.MeshBasicMaterial).color.r).toBeCloseTo(expectedTint.r, 5)
+    expect((ghostCard.material as THREE.MeshBasicMaterial).color.g).toBeCloseTo(expectedTint.g, 5)
+    expect((ghostCard.material as THREE.MeshBasicMaterial).color.b).toBeCloseTo(expectedTint.b, 5)
+
+    expect(ghostRing).toBeDefined()
+    expect((ghostRing.material as THREE.MeshBasicMaterial).color.r).toBeCloseTo(expectedRingColor.r, 5)
+    expect((ghostRing.material as THREE.MeshBasicMaterial).color.g).toBeCloseTo(expectedRingColor.g, 5)
+    expect((ghostRing.material as THREE.MeshBasicMaterial).color.b).toBeCloseTo(expectedRingColor.b, 5)
+
+    const solidBase = solidGroup.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry,
+    )!
+    expect(solidBase.castShadow).toBe(true)
+    expect((solidBase.material as THREE.MeshStandardMaterial).depthWrite).toBe(true)
+    expect(solidBase.renderOrder).toBe(0)
+    expect(solidGroup.children.some((c) => c.name === 'ghost-ring')).toBe(false)
+
+    ghostGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        expect(o.castShadow).toBe(false)
+        expect((o.material as THREE.Material).depthWrite).toBe(false)
+        expect(o.renderOrder).toBeGreaterThan(solidBase.renderOrder)
+      }
+    })
+
+    tokens.dispose()
+  })
+
+  it('draws HP rings only for dm: true + hpPct + not Down, thresholds at 0.5, and rebuilds only on hpPct/state change', () => {
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    const srgb = (c: number[]) => new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace)
+    const high = srgb(cfg.hpHigh)
+    const low = srgb(cfg.hpLow)
+    const trackCol = srgb(cfg.hpTrack)
+
+    const dmSpecs = tokenSpecs(
+      [
+        makePiece({ key: 'boss:above', kind: 'boss', x: 1, y: 1, hpPct: 0.51 }),
+        makePiece({ key: 'enemy:down', kind: 'enemy', x: 2, y: 2, hpPct: 0, state: 'down' }),
+        makePiece({ key: 'enemy:half', kind: 'enemy', x: 3, y: 3, hpPct: 0.5 }),
+        makePiece({ key: 'enemy:high', kind: 'enemy', x: 4, y: 4, hpPct: 0.75 }),
+        makePiece({ key: 'enemy:none', kind: 'enemy', x: 5, y: 5 }),
+      ],
+      plan,
+      { dm: true },
+    )
+    tokens.setSpecs(dmSpecs, 0)
+
+    const findHp = (key: string) => {
+      const idx = dmSpecs.findIndex((s) => s.key === key)
+      const g = tokens.group.children[idx]
+      return {
+        group: g,
+        card: g.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry)!,
+        track: g.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'hp-track'),
+        arc: g.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'hp-arc'),
+      }
+    }
+
+    const boss = findHp('boss:above')
+    expect(boss.track).toBeDefined()
+    expect(boss.arc).toBeDefined()
+    expect((boss.track!.material as THREE.MeshBasicMaterial).color.getHex()).toBe(trackCol.getHex())
+    expect((boss.arc!.material as THREE.MeshBasicMaterial).color.getHex()).toBe(high.getHex())
+
+    const half = findHp('enemy:half')
+    expect(half.track).toBeDefined()
+    expect(half.arc).toBeDefined()
+    expect((half.arc!.material as THREE.MeshBasicMaterial).color.getHex()).toBe(low.getHex())
+
+    const highEnemy = findHp('enemy:high')
+    const arcGeomParams = (highEnemy.arc!.geometry as THREE.RingGeometry).parameters
+    expect(arcGeomParams.innerRadius).toBeCloseTo(cfg.baseRadius + cfg.hpRingGap, 5)
+    expect(arcGeomParams.outerRadius).toBeCloseTo(cfg.baseRadius + cfg.hpRingGap + cfg.hpRingWidth, 5)
+    expect(arcGeomParams.thetaLength).toBeCloseTo(0.75 * Math.PI * 2, 5)
+    expect(arcGeomParams.thetaStart).toBeCloseTo(Math.PI * 0.5 - 0.75 * Math.PI * 2, 5)
+
+    const down = findHp('enemy:down')
+    expect(down.track).toBeUndefined()
+    expect(down.arc).toBeUndefined()
+
+    const none = findHp('enemy:none')
+    expect(none.track).toBeUndefined()
+    expect(none.arc).toBeUndefined()
+
+    // Moving without changing hpPct or state keeps both the card and HP ring intact.
+    const movedSpecs = tokenSpecs(
+      [makePiece({ key: 'enemy:high', kind: 'enemy', x: 6, y: 4, hpPct: 0.75 })],
+      plan,
+      { dm: true },
+    )
+    tokens.setSpecs(movedSpecs, 1)
+    const afterMoveGroup = tokens.group.children[0]
+    expect(afterMoveGroup.children.find((c) => c.name === 'hp-arc')).toBe(highEnemy.arc)
+    expect(
+      afterMoveGroup.children.find((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry),
+    ).toBe(highEnemy.card)
+
+    // Changing hpPct rebuilds the HP ring with the new threshold color while keeping the card.
+    const hurtSpecs = tokenSpecs(
+      [makePiece({ key: 'enemy:high', kind: 'enemy', x: 6, y: 4, hpPct: 0.4 })],
+      plan,
+      { dm: true },
+    )
+    tokens.setSpecs(hurtSpecs, 2)
+    const newArc = afterMoveGroup.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'hp-arc')!
+    expect(newArc).not.toBe(highEnemy.arc)
+    expect((newArc.material as THREE.MeshBasicMaterial).color.getHex()).toBe(low.getHex())
+    expect(
+      afterMoveGroup.children.find((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry),
+    ).toBe(highEnemy.card)
+
+    // Changing state to down removes the HP ring.
+    const downSpecs = tokenSpecs(
+      [makePiece({ key: 'enemy:high', kind: 'enemy', x: 6, y: 4, hpPct: 0, state: 'down' })],
+      plan,
+      { dm: true },
+    )
+    tokens.setSpecs(downSpecs, 3)
+    expect(afterMoveGroup.children.find((c) => c.name === 'hp-track')).toBeUndefined()
+    expect(afterMoveGroup.children.find((c) => c.name === 'hp-arc')).toBeUndefined()
+
+    tokens.dispose()
+  })
+
+  it('produces no HP ring and no ghost for dm: false specs', () => {
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    const specs = tokenSpecs(
+      [
+        makePiece({ key: 'enemy:visible', kind: 'enemy', x: 1, y: 1, hidden: false, hpPct: 0.6 }),
+        makePiece({ key: 'enemy:secret', kind: 'enemy', x: 2, y: 2, hidden: true, hpPct: 0.8 }),
+      ],
+      plan,
+      { dm: false },
+    )
+    expect(specs).toHaveLength(1)
+    tokens.setSpecs(specs, 0)
+
+    const group = tokens.group.children[0]
+    expect(group.children.some((c) => c.name === 'hp-track' || c.name === 'hp-arc' || c.name === 'ghost-ring')).toBe(false)
+    const base = group.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry,
+    )!
+    expect(base.castShadow).toBe(true)
+    expect(base.renderOrder).toBe(0)
+
+    tokens.dispose()
+  })
+
+  it('drawOutlinePortraitDisc draws a visible edge band with empty portrait fill for a synthetic square', () => {
+    const probe = typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null
+    if (!probe) return
+
+    const size = 256
+    const src = document.createElement('canvas')
+    src.width = size
+    src.height = size
+    const sctx = src.getContext('2d')!
+    sctx.clearRect(0, 0, size, size)
+    sctx.fillStyle = '#ffffff'
+    sctx.fillRect(64, 64, 128, 128)
+
+    const out = document.createElement('canvas')
+    out.width = size
+    out.height = size
+    drawOutlinePortraitDisc(out, src, 'WS', false)
+
+    const data = out.getContext('2d')!.getImageData(0, 0, size, size).data
+    const alphaAt = (x: number, y: number) => data[(y * size + x) * 4 + 3]
+
+    // Edge band across the left edge (x = 64, y = 128) has non-transparent pixels >= outlineWidth wide.
+    let edgeWidth = 0
+    for (let x = 50; x <= 78; x++) {
+      if (alphaAt(x, 128) > 10) edgeWidth++
+    }
+    expect(edgeWidth).toBeGreaterThanOrEqual(cfg.outlineWidth)
+    // Interior and exterior stay transparent.
+    expect(alphaAt(128, 128)).toBe(0)
+    expect(alphaAt(10, 10)).toBe(0)
   })
 })

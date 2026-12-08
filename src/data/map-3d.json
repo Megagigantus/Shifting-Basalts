@@ -926,6 +926,7 @@
       "boss": [0.604, 0.353, 0.788]
     },
     "outlineOnly": ["wrong-turn-stalker"],
+    "outlineWidth": 6,
     "maxGateLights": 4,
     "families": {
       "wardstones": {
@@ -986,7 +987,14 @@
     "bloodiedColor": [0.92, 0.24, 0.3],
     "downColor": [0.45, 0.47, 0.5],
     "downTilt": 80,
-    "hiddenOpacity": 0.42,
+    "ghostTint": [0.55, 0.74, 0.96],
+    "ghostOpacity": 0.42,
+    "ghostRingColor": [0.62, 0.8, 1.0],
+    "hpHigh": [0.204, 0.827, 0.6],
+    "hpLow": [0.984, 0.443, 0.522],
+    "hpTrack": [0.94, 0.95, 0.98],
+    "hpRingWidth": 0.036,
+    "hpRingGap": 0.02,
     "hopMs": 320,
     "hopHeight": 0.45,
     "markerSize": 0.14

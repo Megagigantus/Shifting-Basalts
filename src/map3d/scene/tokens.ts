@@ -90,6 +90,7 @@ export interface TokensConfig {
   rimWidth: number
   kindRim: Record<TokenKind, RgbColor>
   outlineOnly: string[]
+  outlineWidth: number
   maxGateLights: number
   families: Record<string, FamilyEffectConfig>
   mineColor: RgbColor
@@ -99,7 +100,14 @@ export interface TokensConfig {
   bloodiedColor: RgbColor
   downColor: RgbColor
   downTilt: number
-  hiddenOpacity: number
+  ghostTint: RgbColor
+  ghostOpacity: number
+  ghostRingColor: RgbColor
+  hpHigh: RgbColor
+  hpLow: RgbColor
+  hpTrack: RgbColor
+  hpRingWidth: number
+  hpRingGap: number
   hopMs: number
   hopHeight: number
   markerSize: number
@@ -152,6 +160,15 @@ const CARD_TEX_SIZE = 256
 const ALPHA_TEST = 0.4
 const TRANSPARENT_ALPHA_TEST = 0.02
 const BLOODIED_TINT_MIX = 0.35
+const GHOST_RENDER_ORDER = 10
+const GHOST_DASH_COUNT = 12
+const GHOST_DASH_FILL = 0.55
+const GHOST_RING_LIFT = 0.002
+const HP_TRACK_LIFT = 0.002
+const HP_ARC_LIFT = 0.004
+const HP_TRACK_OPACITY = 0.18
+const HP_ARC_OPACITY = 0.92
+const HP_ARC_SEGMENTS = 48
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
@@ -389,7 +406,12 @@ function drawOutlineFallbackDisc(canvas: HTMLCanvasElement, fallback: string, do
   ctx.restore()
 }
 
-function drawOutlinePortraitDisc(canvas: HTMLCanvasElement, img: HTMLImageElement, fallback: string, down: boolean): void {
+export function drawOutlinePortraitDisc(
+  canvas: HTMLCanvasElement,
+  img: HTMLImageElement | HTMLCanvasElement,
+  fallback: string,
+  down: boolean,
+): void {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
   const size = canvas.width
@@ -402,8 +424,8 @@ function drawOutlinePortraitDisc(canvas: HTMLCanvasElement, img: HTMLImageElemen
   ctx.beginPath()
   ctx.arc(half, half, radius, 0, Math.PI * 2)
   ctx.clip()
-  const iw = img.naturalWidth || img.width || size
-  const ih = img.naturalHeight || img.height || size
+  const iw = ('naturalWidth' in img ? img.naturalWidth : 0) || img.width || size
+  const ih = ('naturalHeight' in img ? img.naturalHeight : 0) || img.height || size
   const scale = Math.max((radius * 2) / iw, (radius * 2) / ih)
   const dw = iw * scale
   const dh = ih * scale
@@ -415,35 +437,38 @@ function drawOutlinePortraitDisc(canvas: HTMLCanvasElement, img: HTMLImageElemen
     const data = imgData.data
     const lum = new Float32Array(size * size)
     const alpha = new Float32Array(size * size)
-    let hasAlpha = false
     const innerR = radius - 3
+    const innerR2 = innerR * innerR
+    let minA = 1
+    let maxA = 0
 
     for (let y = 0; y < size; y++) {
+      const dy = y - half
       for (let x = 0; x < size; x++) {
         const idx = y * size + x
         const p = idx * 4
         const a = data[p + 3] / 255
         alpha[idx] = a
         lum[idx] = (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) / 255
-        if (a > 0.02 && a < 0.96) {
-          const d = Math.hypot(x - half, y - half)
-          if (d < innerR) hasAlpha = true
+        const dx = x - half
+        if (dx * dx + dy * dy < innerR2) {
+          if (a < minA) minA = a
+          if (a > maxA) maxA = a
         }
       }
     }
 
+    const hasAlpha = minA < 0.9 && maxA > 0.1 && maxA - minA > 0.2
     const src = hasAlpha ? alpha : lum
-    const lo = hasAlpha ? 0.12 : 0.15
-    const hi = hasAlpha ? 0.35 : 0.38
-    const out = ctx.createImageData(size, size)
-    const dst = out.data
-    const maxR2 = innerR * innerR
+    const lo = hasAlpha ? 0.08 : 0.05
+    const hi = hasAlpha ? 0.28 : 0.2
+    const rawEdge = new Float32Array(size * size)
 
     for (let y = 1; y < size - 1; y++) {
       const dy = y - half
       for (let x = 1; x < size - 1; x++) {
         const dx = x - half
-        if (dx * dx + dy * dy > maxR2) continue
+        if (dx * dx + dy * dy > innerR2) continue
 
         const row0 = (y - 1) * size
         const row1 = y * size
@@ -463,12 +488,49 @@ function drawOutlinePortraitDisc(canvas: HTMLCanvasElement, img: HTMLImageElemen
         if (grad <= lo) continue
 
         const t = Math.min(1, (grad - lo) / (hi - lo))
-        const edgeAlpha = t * t * (3 - 2 * t)
-        const p = (row1 + x) * 4
+        rawEdge[row1 + x] = Math.pow(t, 0.75)
+      }
+    }
+
+    const strokePx = Math.max(1, TOKENS.outlineWidth * (size / CARD_TEX_SIZE))
+    const dilateR = Math.max(1, strokePx * 0.5)
+    const maxOffset = Math.ceil(dilateR)
+    const offsets: { dx: number; dy: number; w: number }[] = []
+    for (let oy = -maxOffset; oy <= maxOffset; oy++) {
+      for (let ox = -maxOffset; ox <= maxOffset; ox++) {
+        const dist = Math.hypot(ox, oy)
+        if (dist > dilateR) continue
+        const w = dist <= dilateR - 1 ? 1 : Math.max(0.35, 1 - (dist - (dilateR - 1)) * 0.65)
+        offsets.push({ dx: ox, dy: oy, w })
+      }
+    }
+
+    const out = ctx.createImageData(size, size)
+    const dst = out.data
+    const clipR2 = (radius - 0.5) * (radius - 0.5)
+
+    for (let y = 0; y < size; y++) {
+      const dy = y - half
+      for (let x = 0; x < size; x++) {
+        const dx = x - half
+        if (dx * dx + dy * dy > clipR2) continue
+
+        let best = 0
+        for (let k = 0; k < offsets.length; k++) {
+          const o = offsets[k]
+          const sx = x + o.dx
+          const sy = y + o.dy
+          if (sx < 0 || sx >= size || sy < 0 || sy >= size) continue
+          const v = rawEdge[sy * size + sx] * o.w
+          if (v > best) best = v
+        }
+        if (best <= 0.04) continue
+
+        const p = (y * size + x) * 4
         dst[p] = 255
         dst[p + 1] = 255
         dst[p + 2] = 255
-        dst[p + 3] = Math.round(edgeAlpha * 255)
+        dst[p + 3] = Math.round(Math.min(1, best) * 255)
       }
     }
 
@@ -478,7 +540,7 @@ function drawOutlinePortraitDisc(canvas: HTMLCanvasElement, img: HTMLImageElemen
   }
 }
 
-function sameVisuals(a: TokenSpec, b: TokenSpec): boolean {
+function sameNonHpVisuals(a: TokenSpec, b: TokenSpec): boolean {
   return (
     a.kind === b.kind &&
     a.baseRadius === b.baseRadius &&
@@ -525,6 +587,7 @@ interface CardShaderUniforms {
   uTokenPhase: THREE.IUniform<number>
   uEchoPale: THREE.IUniform<number>
   uGlowMult: THREE.IUniform<number>
+  uGhost: THREE.IUniform<number>
 }
 
 interface ShimmerAnim {
@@ -553,6 +616,8 @@ interface TokenEntry {
   card: THREE.Mesh
   baseCardY: number
   materials: THREE.Material[]
+  hpMeshes: THREE.Mesh[]
+  hpMaterials: THREE.Material[]
   hop: HopState | null
   fade: FadeAnim | null
   echo: EchoAnim | null
@@ -610,8 +675,10 @@ export class Tokens {
         prevSpec.centre[1] !== spec.centre[1] ||
         prevSpec.centre[2] !== spec.centre[2]
 
-      if (!sameVisuals(prevSpec, spec)) {
+      if (!sameNonHpVisuals(prevSpec, spec)) {
         this.rebuildEntryVisuals(existing, spec)
+      } else if (prevSpec.hpPct !== spec.hpPct) {
+        this.rebuildHpRing(existing, spec)
       }
 
       if (reduced) {
@@ -673,7 +740,7 @@ export class Tokens {
         }
       }
 
-      const hiddenMult = entry.spec.hidden ? TOKENS.hiddenOpacity : 1
+      const hiddenMult = entry.spec.hidden ? TOKENS.ghostOpacity : 1
 
       if (entry.fade) {
         const fade = entry.fade
@@ -784,6 +851,8 @@ export class Tokens {
       card: new THREE.Mesh(),
       baseCardY: TOKENS.baseHeight + TOKENS.cardLift,
       materials: [],
+      hpMeshes: [],
+      hpMaterials: [],
       hop: null,
       fade: null,
       echo: null,
@@ -832,7 +901,7 @@ export class Tokens {
     entry.group.add(card)
 
     if (fam?.effect === 'fade') {
-      const hiddenMult = spec.hidden ? TOKENS.hiddenOpacity : 1
+      const hiddenMult = spec.hidden ? TOKENS.ghostOpacity : 1
       const midFrac = 0.5
       const midOpacity = fam.minOpacity + (1 - fam.minOpacity) * midFrac
       cardMat.opacity = midOpacity * hiddenMult
@@ -865,10 +934,109 @@ export class Tokens {
       const marker = this.buildStateMarker(entry, spec, cardSize, scaleFactor)
       entry.group.add(marker)
     }
+
+    if (spec.hidden) {
+      const ghostRingInner = spec.baseRadius * (BASE_BEVEL - 0.09)
+      const ghostRingOuter = spec.baseRadius * BASE_BEVEL
+      const ghostRingMat = new THREE.MeshBasicMaterial({
+        color: srgbColor(TOKENS.ghostRingColor),
+        transparent: true,
+        opacity: Math.min(1, TOKENS.ghostOpacity * 1.4),
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+      entry.materials.push(ghostRingMat)
+      const ghostRing = new THREE.Mesh(this.getGhostRingGeom(ghostRingInner, ghostRingOuter), ghostRingMat)
+      ghostRing.name = 'ghost-ring'
+      ghostRing.position.set(0, TOKENS.baseHeight + GHOST_RING_LIFT, 0)
+      ghostRing.userData.noGBuffer = true
+      ghostRing.castShadow = false
+      ghostRing.receiveShadow = false
+      entry.group.add(ghostRing)
+    }
+
+    this.buildHpRing(entry, spec)
+
+    const renderOrder = spec.hidden ? GHOST_RENDER_ORDER : 0
+    for (const child of entry.group.children) {
+      if (child instanceof THREE.Mesh) {
+        child.renderOrder = renderOrder
+        if (spec.hidden) {
+          child.castShadow = false
+        }
+      }
+    }
+  }
+
+  private clearHpRing(entry: TokenEntry): void {
+    for (const mesh of entry.hpMeshes) {
+      entry.group.remove(mesh)
+    }
+    entry.hpMeshes.length = 0
+    for (const mat of entry.hpMaterials) {
+      mat.dispose()
+    }
+    entry.hpMaterials.length = 0
+  }
+
+  private rebuildHpRing(entry: TokenEntry, spec: TokenSpec): void {
+    this.clearHpRing(entry)
+    this.buildHpRing(entry, spec)
+  }
+
+  private buildHpRing(entry: TokenEntry, spec: TokenSpec): void {
+    if (spec.hpPct === undefined || spec.state === 'down') return
+
+    const scaleFactor = spec.baseRadius / TOKENS.baseRadius
+    const inner = spec.baseRadius + TOKENS.hpRingGap * scaleFactor
+    const outer = inner + TOKENS.hpRingWidth * scaleFactor
+    const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
+    const renderOrder = spec.hidden ? GHOST_RENDER_ORDER : 0
+
+    const trackMat = new THREE.MeshBasicMaterial({
+      color: srgbColor(TOKENS.hpTrack),
+      transparent: true,
+      opacity: HP_TRACK_OPACITY * opacityMult,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    entry.hpMaterials.push(trackMat)
+    const track = new THREE.Mesh(this.getRingGeom(inner, outer), trackMat)
+    track.name = 'hp-track'
+    track.position.set(0, TOKENS.baseHeight + HP_TRACK_LIFT, 0)
+    track.userData.noGBuffer = true
+    track.castShadow = false
+    track.receiveShadow = false
+    track.renderOrder = renderOrder
+    entry.hpMeshes.push(track)
+    entry.group.add(track)
+
+    const hpFraction = Math.max(0, Math.min(1, spec.hpPct))
+    if (hpFraction > 0) {
+      const arcColor = srgbColor(hpFraction > 0.5 ? TOKENS.hpHigh : TOKENS.hpLow)
+      const arcMat = new THREE.MeshBasicMaterial({
+        color: arcColor,
+        transparent: true,
+        opacity: HP_ARC_OPACITY * opacityMult,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+      entry.hpMaterials.push(arcMat)
+      const arcGeom = hpFraction >= 1 ? this.getRingGeom(inner, outer) : this.getHpArcGeom(inner, outer, hpFraction)
+      const arc = new THREE.Mesh(arcGeom, arcMat)
+      arc.name = 'hp-arc'
+      arc.position.set(0, TOKENS.baseHeight + HP_ARC_LIFT, 0)
+      arc.userData.noGBuffer = true
+      arc.castShadow = false
+      arc.receiveShadow = false
+      arc.renderOrder = renderOrder
+      entry.hpMeshes.push(arc)
+      entry.group.add(arc)
+    }
   }
 
   private buildBaseRings(entry: TokenEntry, spec: TokenSpec): void {
-    const opacityMult = spec.hidden ? TOKENS.hiddenOpacity : 1
+    const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
     let r = spec.baseRadius * 1.01
 
     const addRing = (
@@ -891,7 +1059,7 @@ export class Tokens {
         side: THREE.DoubleSide,
         transparent: opacity * opacityMult < 1,
         opacity: opacity * opacityMult,
-        depthWrite: opacity * opacityMult >= 1,
+        depthWrite: !spec.hidden && opacity * opacityMult >= 1,
       })
       entry.materials.push(mat)
 
@@ -937,12 +1105,12 @@ export class Tokens {
     const mat = new THREE.MeshStandardMaterial({
       color,
       emissive: color,
-      emissiveIntensity: spec.hidden ? 0.25 * TOKENS.hiddenOpacity : 0.25,
+      emissiveIntensity: spec.hidden ? 0.25 * TOKENS.ghostOpacity : 0.25,
       roughness: 0.6,
       metalness: 0,
       side: THREE.DoubleSide,
       transparent: spec.hidden,
-      opacity: spec.hidden ? TOKENS.hiddenOpacity : 1,
+      opacity: spec.hidden ? TOKENS.ghostOpacity : 1,
       depthWrite: !spec.hidden,
     })
     entry.materials.push(mat)
@@ -1022,7 +1190,7 @@ export class Tokens {
       if (lightColor && usedLights < TOKENS.maxGateLights) {
         usedLights++
         const scaleFactor = spec.baseRadius / TOKENS.baseRadius
-        const effIntensity = intensity * (spec.hidden ? TOKENS.hiddenOpacity : 1)
+        const effIntensity = intensity * (spec.hidden ? TOKENS.ghostOpacity : 1)
         const effDistance = distance * Math.max(0.8, scaleFactor)
         const lightY = TOKENS.baseHeight + 0.16 * scaleFactor
 
@@ -1056,7 +1224,7 @@ export class Tokens {
       roughness: isBloodied ? 0.35 : 0.7,
       metalness: 0.1,
       transparent: spec.hidden,
-      opacity: spec.hidden ? TOKENS.hiddenOpacity : 1,
+      opacity: spec.hidden ? TOKENS.ghostOpacity : 1,
       depthWrite: !spec.hidden,
     })
     entry.materials.push(mat)
@@ -1093,6 +1261,9 @@ export class Tokens {
     } else if (spec.state === 'bloodied') {
       tint.lerp(srgbColor(TOKENS.bloodiedColor), BLOODIED_TINT_MIX)
     }
+    if (spec.hidden) {
+      tint.multiply(srgbColor(TOKENS.ghostTint))
+    }
 
     const isFade = fam?.effect === 'fade'
     const transparent = spec.hidden || isFade || spec.outlineOnly
@@ -1100,7 +1271,7 @@ export class Tokens {
       map: tex,
       color: tint,
       transparent,
-      opacity: spec.hidden ? TOKENS.hiddenOpacity : 1,
+      opacity: spec.hidden ? TOKENS.ghostOpacity : 1,
       alphaTest: transparent ? TRANSPARENT_ALPHA_TEST : ALPHA_TEST,
       depthWrite: !transparent,
       side: THREE.DoubleSide,
@@ -1108,7 +1279,7 @@ export class Tokens {
       toneMapped: true,
     })
 
-    const needsShader = fam?.effect === 'shimmer' || fam?.effect === 'echo' || spec.outlineOnly
+    const needsShader = fam?.effect === 'shimmer' || fam?.effect === 'echo' || spec.outlineOnly || spec.hidden
     if (!needsShader) {
       return { mat, uniforms: null }
     }
@@ -1120,11 +1291,12 @@ export class Tokens {
       uTokenPhase: { value: keyPhase(spec.key) },
       uEchoPale: { value: fam?.effect === 'echo' ? fam.pale : 0 },
       uGlowMult: {
-        value: spec.outlineOnly && fam ? 1 + (spec.hidden ? fam.glow * TOKENS.hiddenOpacity : fam.glow) : 1,
+        value: spec.outlineOnly && fam ? 1 + (spec.hidden ? fam.glow * TOKENS.ghostOpacity : fam.glow) : 1,
       },
+      uGhost: { value: spec.hidden ? 1 : 0 },
     }
 
-    mat.customProgramCacheKey = () => 'token-card-effect-v1'
+    mat.customProgramCacheKey = () => 'token-card-effect-v2'
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms)
       shader.fragmentShader = shader.fragmentShader
@@ -1136,7 +1308,8 @@ uniform float uShimmerAmp;
 uniform float uShimmerSpeed;
 uniform float uTokenPhase;
 uniform float uEchoPale;
-uniform float uGlowMult;`,
+uniform float uGlowMult;
+uniform float uGhost;`,
         )
         .replace(
           '#include <map_fragment>',
@@ -1153,6 +1326,10 @@ uniform float uGlowMult;`,
     float lum = dot(sampledDiffuseColor.rgb, vec3(0.299, 0.587, 0.114));
     vec3 paleCol = mix(vec3(lum), vec3(0.88, 0.94, 1.0), 0.55);
     sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, paleCol, uEchoPale);
+  }
+  if (uGhost > 0.5) {
+    float ghostLum = dot(sampledDiffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+    sampledDiffuseColor.rgb = vec3(ghostLum);
   }
   diffuseColor *= sampledDiffuseColor;
   diffuseColor.rgb *= uGlowMult;
@@ -1263,6 +1440,61 @@ uniform float uGlowMult;`,
     return geom
   }
 
+  private getHpArcGeom(inner: number, outer: number, frac: number): THREE.BufferGeometry {
+    const clamped = Math.max(0, Math.min(1, frac))
+    const key = `hp:${inner.toFixed(4)}:${outer.toFixed(4)}:${clamped.toFixed(4)}`
+    const existing = this.ringGeometries.get(key)
+    if (existing) return existing
+    const thetaLength = clamped * Math.PI * 2
+    const thetaStart = Math.PI * 0.5 - thetaLength
+    const segs = Math.max(3, Math.ceil(HP_ARC_SEGMENTS * clamped))
+    const geom = new THREE.RingGeometry(inner, outer, segs, 1, thetaStart, thetaLength)
+    geom.rotateX(-Math.PI * 0.5)
+    this.ringGeometries.set(key, geom)
+    return geom
+  }
+
+  private getGhostRingGeom(inner: number, outer: number): THREE.BufferGeometry {
+    const key = `ghost:${inner.toFixed(4)}:${outer.toFixed(4)}`
+    const existing = this.ringGeometries.get(key)
+    if (existing) return existing
+
+    const sub = 3
+    const positions: number[] = []
+    const normals: number[] = []
+    const indices: number[] = []
+    const step = (Math.PI * 2) / GHOST_DASH_COUNT
+    const span = step * GHOST_DASH_FILL
+
+    for (let d = 0; d < GHOST_DASH_COUNT; d++) {
+      const baseVert = positions.length / 3
+      const a0 = d * step
+      for (let s = 0; s <= sub; s++) {
+        const a = a0 + (span * s) / sub
+        const c = Math.cos(a)
+        const sn = Math.sin(a)
+        positions.push(inner * c, 0, inner * sn)
+        normals.push(0, 1, 0)
+        positions.push(outer * c, 0, outer * sn)
+        normals.push(0, 1, 0)
+      }
+      for (let s = 0; s < sub; s++) {
+        const i0 = baseVert + s * 2
+        const i1 = i0 + 1
+        const i2 = i0 + 2
+        const i3 = i0 + 3
+        indices.push(i0, i2, i1, i1, i2, i3)
+      }
+    }
+
+    const geom = new THREE.BufferGeometry()
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+    geom.setIndex(indices)
+    this.ringGeometries.set(key, geom)
+    return geom
+  }
+
   private getBaseMat(hidden: boolean): THREE.MeshStandardMaterial {
     if (!this.baseMat) {
       const stone = map3dData.propMaterials.stone as RgbColor
@@ -1273,10 +1505,10 @@ uniform float uGlowMult;`,
     if (!hidden) return this.baseMat
     if (!this.hiddenBaseMat) {
       const stone = map3dData.propMaterials.stone as RgbColor
-      const color = srgbColor(stone).multiplyScalar(TOKENS.baseTone)
+      const color = srgbColor(stone).multiplyScalar(TOKENS.baseTone).multiply(srgbColor(TOKENS.ghostTint))
       const mat = makeBasaltMaterial(color)
       mat.transparent = true
-      mat.opacity = TOKENS.hiddenOpacity
+      mat.opacity = TOKENS.ghostOpacity
       mat.depthWrite = false
       this.hiddenBaseMat = mat
       this.sharedMaterials.push(mat)
@@ -1285,6 +1517,7 @@ uniform float uGlowMult;`,
   }
 
   private disposeEntry(entry: TokenEntry): void {
+    this.clearHpRing(entry)
     for (const mat of entry.materials) mat.dispose()
     entry.materials.length = 0
     if (entry.light) {

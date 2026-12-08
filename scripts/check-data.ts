@@ -1947,6 +1947,7 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     'rimWidth',
     'kindRim',
     'outlineOnly',
+    'outlineWidth',
     'maxGateLights',
     'families',
     'mineColor',
@@ -1956,7 +1957,14 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     'bloodiedColor',
     'downColor',
     'downTilt',
-    'hiddenOpacity',
+    'ghostTint',
+    'ghostOpacity',
+    'ghostRingColor',
+    'hpHigh',
+    'hpLow',
+    'hpTrack',
+    'hpRingWidth',
+    'hpRingGap',
     'hopMs',
     'hopHeight',
     'markerSize',
@@ -1968,7 +1976,18 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   for (const key of Object.keys(t)) {
     if (!allowedKeys.has(key)) fail(`map-3d.json tokens: unknown key "${key}"`)
   }
-  for (const colorKey of ['mineColor', 'honorGreen', 'honorBlue', 'bloodiedColor', 'downColor']) {
+  for (const colorKey of [
+    'mineColor',
+    'honorGreen',
+    'honorBlue',
+    'bloodiedColor',
+    'downColor',
+    'ghostTint',
+    'ghostRingColor',
+    'hpHigh',
+    'hpLow',
+    'hpTrack',
+  ]) {
     if (colorKey in t) checkColor(`map-3d.json tokens.${colorKey}`, t[colorKey])
   }
   if ('kindRim' in t) {
@@ -2127,8 +2146,11 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   checkScalar('cardHeight', 0, 2, false, true)
   checkScalar('cardLift', 0, 0.5, true, true)
   checkScalar('rimWidth', 0, 0.25, false, true)
+  checkScalar('outlineWidth', 1, 24, true, true)
   checkScalar('downTilt', 45, 90, true, true)
-  checkScalar('hiddenOpacity', 0, 1, false, false)
+  checkScalar('ghostOpacity', 0, 1, false, false)
+  checkScalar('hpRingWidth', 0, 0.25, false, true)
+  checkScalar('hpRingGap', 0, 0.25, true, true)
   checkScalar('hopMs', 0, 5000, false, true)
   checkScalar('hopHeight', 0, 3, false, true)
   checkScalar('markerSize', 0, 1, false, true)
