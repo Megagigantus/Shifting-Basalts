@@ -5,6 +5,8 @@
     "bossReveal": "table",
     "bossPhase2": "table",
     "shift": "table",
+    "columnRise": "table",
+    "columnSink": "table",
     "trap": "table",
     "lootCommon": "tableAndOwn",
     "lootUncommon": "tableAndOwn",

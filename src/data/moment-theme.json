@@ -214,6 +214,8 @@
     "ringAdvance": null,
     "fortuneDie": null,
     "shift": null,
+    "columnRise": null,
+    "columnSink": null,
     "trap": null,
     "loot": null,
     "lootCommon": null,

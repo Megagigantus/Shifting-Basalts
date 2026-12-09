@@ -15,6 +15,7 @@ import {
   seededRandom,
   type RoomSize,
 } from './soundDesign'
+import { STONE_LENGTH, STONE_TRIM, stoneRecipes } from './synthStone'
 
 export type { RoomSize }
 
@@ -22,7 +23,7 @@ export type { RoomSize }
 export const SYNTH_KEYS = [
   'deal', 'dim', 'flipNew', 'flipDeepened', 'flipHidden', 'fuseLead', 'flipFused', 'evolveLead', 'flipEvolved',
   'accentThils', 'claimed', 'conditionMet',
-  'roomOpen', 'bossReveal', 'bossPhase2', 'bossDefeated', 'shift', 'trap',
+  'roomOpen', 'bossReveal', 'bossPhase2', 'bossDefeated', 'shift', 'columnRise', 'columnSink', 'trap',
   'playerDown', 'playerVanished', 'partyWipe', 'loot',
   'lootCommon', 'lootUncommon', 'lootRare', 'lootVeryRare', 'lootLegendary',
   'fusionDone', 'evolutionDone', 'lore', 'spendBasalts', 'spendDevotions',
@@ -84,7 +85,7 @@ interface Bus {
 }
 
 /** One play: its own dry and reverb gains, so per-play volume works. */
-interface Voice {
+export interface Voice {
   sfx: GainNode
   rev: GainNode
   group: SoundGroup
@@ -96,7 +97,7 @@ interface Voice {
   nodes: AudioNode[]
 }
 
-type Recipe = (v: Voice, t: number, k: number, span: number) => void
+export type Recipe = (v: Voice, t: number, k: number, span: number) => void
 
 const buses = new WeakMap<BaseAudioContext, Bus>()
 const broken = new Set<string>()
@@ -823,6 +824,13 @@ function thunder(v: Voice, t: number, vol: number): void {
   out(g, v, 0.8, 0.7)
 }
 
+const KIT = {
+  G, O, N, F, perc, swell, out, bell, ping, noiseBurst, breath, thud, grind,
+  dust, boom, riser, crackle, shimmer, hum, mtof, ctx: () => ac,
+}
+
+export type SynthKit = typeof KIT
+
 /* ------------------------------------------------------------------ */
 /* Recipes (v = voice, t = start time, k = small random pitch factor) */
 /* ------------------------------------------------------------------ */
@@ -830,6 +838,8 @@ function thunder(v: Voice, t: number, vol: number): void {
 const D_MAJ = [62, 66, 69, 74]
 
 const RECIPES: Record<SynthKey, Recipe> = {
+  ...stoneRecipes(KIT),
+
   // ---- Boon reveal ----
 
   // Cards sliding out across stone, one after another
@@ -1111,28 +1121,6 @@ const RECIPES: Record<SynthKey, Recipe> = {
     thud(v, t + 1.35, 95 * k, 36 * k, 0.45, 0.55)
     grind(v, t + 1.45, 1.1, 0.22, 240 * k, 140 * k, -0.25)
     dust(v, t + 1.85, 0.9, 0.05)
-  },
-
-  // The floor lurching, columns sliding and locking
-  shift(v, t, k) {
-    thud(v, t, 95 * k, 38 * k, 0.6, 0.6)
-    grind(v, t + 0.12, 0.95, 0.45, 520 * k, 240 * k, -0.3)
-    grind(v, t + 0.18, 0.9, 0.22, 560 * k, 260 * k, 0.35)
-    thud(v, t + 1.12, 140 * k, 55 * k, 0.55, 0.35)
-    noiseBurst(v, t + 1.12, 'highpass', 2800, 0.7, 0.25, 0.04, 0.1)
-    dust(v, t + 1.15, 0.6, 0.06)
-  },
-
-  // Sharp click and snap, a mechanism releasing
-  trap(v, t, k) {
-    noiseBurst(v, t, 'highpass', 3000 * k, 0.7, 0.35, 0.025, 0.05)
-    const o = O('square', 1900 * k, t, t + 0.05), lp = F('lowpass', 3500), g = G(0)
-    perc(g.gain, t, 0.08, 0.03); o.connect(lp); lp.connect(g)
-    out(g, v, 0.9, 0.1)
-    noiseBurst(v, t + 0.09, 'bandpass', 1500 * k, 2, 0.5, 0.12, 0.15)
-    thud(v, t + 0.09, 190 * k, 60 * k, 0.45, 0.18)
-    // A low dissonant ring hangs in the air after the snap
-    bell(v, t + 0.1, 61, 0.05, 1.0, 0.7, k, 0, 0.3, 2.37)
   },
 
   // Low, hollow bell toll with a soft dark hum underneath
@@ -1424,8 +1412,9 @@ const RECIPES: Record<SynthKey, Recipe> = {
 
 /** How long each recipe rings, in seconds. */
 const LENGTH: Partial<Record<SynthKey, number>> = {
+  ...STONE_LENGTH,
   deal: 0.8, dim: 1.2, flipNew: 1, flipDeepened: 1.3, flipHidden: 2.4, fuseLead: 0.4, flipFused: 2.3, evolveLead: 0.4, flipEvolved: 2.6,
-  accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, bossPhase2: 3.2, bossDefeated: 3.5, shift: 2, trap: 1.3,
+  accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, bossPhase2: 3.2, bossDefeated: 3.5,
   playerDown: 3, playerVanished: 2.5, partyWipe: 4.5,
   lootCommon: 0.6, lootUncommon: 1.6, lootRare: 2, lootVeryRare: 2.6, lootLegendary: 4.6,
   fusionDone: 2.4, evolutionDone: 2.8, lore: 3.2, spendBasalts: 1.4, spendDevotions: 2.6,
@@ -1440,11 +1429,11 @@ const LENGTH: Partial<Record<SynthKey, number>> = {
  * dungeon cues -18 to -12, and the Vault opening loudest at -11.
  */
 const TRIM: Partial<Record<SynthKey, number>> = {
+  ...STONE_TRIM,
   deal: 1.74, dim: 0.36, flipNew: 2.88, flipDeepened: 2.72, flipHidden: 0.67, fuseLead: 1, flipFused: 0.85, evolveLead: 0.85, flipEvolved: 0.5,
   accentThils: 1.33, claimed: 2.75, conditionMet: 0.87, roomOpen: 0.45, bossReveal: 0.7,
   bossPhase2: 0.7, // estimate (not measured; matched to bossReveal)
   bossDefeated: 0.7, // estimate (not measured; near bossReveal)
-  shift: 1.64, trap: 2.6,
   playerDown: 0.65, // estimate (not measured; below dungeon cues, quieter than trap)
   playerVanished: 0.75, // estimate (not measured; light and mysterious)
   partyWipe: 0.55, // estimate (not measured; heavy rumble near roomOpen/bossReveal)
