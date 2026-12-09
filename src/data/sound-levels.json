@@ -16,64 +16,522 @@
   "tolerance": 1.5,
   "peakMaxDb": -1,
   "trims": {
-    "shift": 2.37,
+    "shift": 3.903,
     "columnRise": 1.58,
-    "columnSink": 1.32,
-    "trap": 0.75,
-    "snapPillar": 1.8,
-    "staticVent": 1.66,
-    "shatterStep": 2.8,
-    "crushingColumns": 1.5,
-    "ricochetMonolith": 1.8,
+    "columnSink": 1.471,
+    "trap": 0.727,
+    "snapPillar": 2.807,
+    "staticVent": 1.444,
+    "shatterStep": 4.573,
+    "crushingColumns": 2.016,
+    "ricochetMonolith": 1.979,
     "magneticFloor": 1,
-    "gateShear": 1.1,
-    "strideVent": 1,
-    "gravityInversionTile": 4.2,
-    "unseenAperture": 1.7,
-    "loopingCorridor": 2.7,
+    "gateShear": 1.201,
+    "strideVent": 0.941,
+    "gravityInversionTile": 6.819,
+    "unseenAperture": 3.796,
+    "loopingCorridor": 3.929,
     "memoryDrain": 5,
-    "deal": 1.74,
-    "dim": 0.36,
-    "flipNew": 2.88,
+    "deal": 1.838,
+    "dim": 0.366,
+    "flipNew": 2.713,
     "flipDeepened": 2.72,
-    "flipHidden": 0.67,
+    "flipHidden": 0.723,
     "fuseLead": 1,
-    "flipFused": 0.85,
+    "flipFused": 0.875,
     "evolveLead": 0.85,
-    "flipEvolved": 0.5,
+    "flipEvolved": 0.486,
     "accentThils": 1.33,
     "claimed": 2.75,
     "conditionMet": 0.87,
     "roomOpen": 0.45,
     "bossReveal": 0.7,
     "bossPhase2": 0.7,
-    "bossDefeated": 0.7,
-    "playerDown": 0.65,
-    "playerVanished": 0.75,
+    "bossDefeated": 2.3,
+    "playerDown": 1.277,
+    "playerVanished": 0.728,
     "partyWipe": 0.55,
-    "loot": 1.88,
+    "loot": 2.057,
     "lootCommon": 3.09,
     "lootUncommon": 1.88,
-    "lootRare": 2.37,
+    "lootRare": 2.402,
     "lootVeryRare": 2.88,
     "lootLegendary": 0.87,
     "fusionDone": 0.75,
     "evolutionDone": 1.23,
-    "lore": 1.11,
-    "spendBasalts": 0.56,
-    "spendDevotions": 0.94,
+    "lore": 1.136,
+    "spendBasalts": 0.543,
+    "spendDevotions": 0.861,
     "vaultOpen": 0.84,
-    "relicClaimed": 1.86,
+    "relicClaimed": 1.66,
     "relicWake": 1.36,
-    "extractSuccess": 1.1,
+    "extractSuccess": 2.592,
     "fullClear": 0.85,
-    "reprieve": 2.4,
-    "ringAdvance": 1.6,
-    "fortuneDie": 2.4
+    "reprieve": 2.563,
+    "ringAdvance": 1.655,
+    "fortuneDie": 2.503
   },
   "flavorTrims": {
-    "shift": {}
+    "shift": {
+      "sections": 0.234,
+      "push": 0.675,
+      "conveyor": 1.044,
+      "rotate": 0.977,
+      "tracks": 0.929,
+      "orbit": 0.934,
+      "tilt": 0.867,
+      "march": 0.827,
+      "highlight": 0.649,
+      "mirror": 0.633,
+      "gravity": 0.201,
+      "chasms": 0.234,
+      "halves": 0.659,
+      "eclipse": 0.975,
+      "place": 0.627
+    }
   },
-  "targets": {},
-  "measured": {}
+  "targets": {
+    "deal": -25.6,
+    "dim": -28.1,
+    "flipNew": -23.4,
+    "flipDeepened": -21.6,
+    "flipHidden": -21.8,
+    "fuseLead": -24.2,
+    "flipFused": -16,
+    "evolveLead": -20.2,
+    "flipEvolved": -16.7,
+    "accentThils": -18.7,
+    "claimed": -24.2,
+    "conditionMet": -21.2,
+    "roomOpen": -17.1,
+    "bossReveal": -10.5,
+    "bossPhase2": -11.9,
+    "bossDefeated": -12,
+    "shift": -15,
+    "columnRise": -17,
+    "columnSink": -17,
+    "trap": -13,
+    "snapPillar": -15,
+    "staticVent": -15,
+    "shatterStep": -16,
+    "crushingColumns": -15,
+    "ricochetMonolith": -15,
+    "magneticFloor": -15,
+    "gateShear": -15,
+    "strideVent": -15,
+    "gravityInversionTile": -16,
+    "unseenAperture": -15,
+    "loopingCorridor": -16,
+    "memoryDrain": -17,
+    "playerDown": -19,
+    "playerVanished": -24,
+    "partyWipe": -13.8,
+    "loot": -18.8,
+    "lootCommon": -23.1,
+    "lootUncommon": -19.5,
+    "lootRare": -16.7,
+    "lootVeryRare": -14.5,
+    "lootLegendary": -12.5,
+    "fusionDone": -14.4,
+    "evolutionDone": -14.5,
+    "lore": -17.1,
+    "spendBasalts": -22.1,
+    "spendDevotions": -19.7,
+    "vaultOpen": -11.4,
+    "relicClaimed": -15.2,
+    "relicWake": -15.9,
+    "extractSuccess": -16,
+    "fullClear": -13.2,
+    "reprieve": -21.2,
+    "ringAdvance": -16.7,
+    "fortuneDie": -21.1
+  },
+  "measured": {
+    "deal": {
+      "lufs": -25.3,
+      "minLufs": -25.3,
+      "maxLufs": -25.3,
+      "peakDb": -15.6
+    },
+    "dim": {
+      "lufs": -28.1,
+      "minLufs": -28.1,
+      "maxLufs": -28.1,
+      "peakDb": -21.8
+    },
+    "flipNew": {
+      "lufs": -23.7,
+      "minLufs": -23.7,
+      "maxLufs": -23.7,
+      "peakDb": -16.8
+    },
+    "flipDeepened": {
+      "lufs": -21.5,
+      "minLufs": -21.5,
+      "maxLufs": -21.5,
+      "peakDb": -14.3
+    },
+    "flipHidden": {
+      "lufs": -21.1,
+      "minLufs": -21.1,
+      "maxLufs": -21.1,
+      "peakDb": -15.1
+    },
+    "fuseLead": {
+      "lufs": -24.1,
+      "minLufs": -24.1,
+      "maxLufs": -24.1,
+      "peakDb": -16.2
+    },
+    "flipFused": {
+      "lufs": -15.7,
+      "minLufs": -15.7,
+      "maxLufs": -15.7,
+      "peakDb": -9.2
+    },
+    "evolveLead": {
+      "lufs": -20.1,
+      "minLufs": -20.1,
+      "maxLufs": -20.1,
+      "peakDb": -6.9
+    },
+    "flipEvolved": {
+      "lufs": -16.9,
+      "minLufs": -16.9,
+      "maxLufs": -16.9,
+      "peakDb": -8.3
+    },
+    "accentThils": {
+      "lufs": -18.9,
+      "minLufs": -18.9,
+      "maxLufs": -18.9,
+      "peakDb": -12.3
+    },
+    "claimed": {
+      "lufs": -24.4,
+      "minLufs": -24.4,
+      "maxLufs": -24.4,
+      "peakDb": -16.8
+    },
+    "conditionMet": {
+      "lufs": -21.1,
+      "minLufs": -21.1,
+      "maxLufs": -21.1,
+      "peakDb": -14.6
+    },
+    "roomOpen": {
+      "lufs": -17.2,
+      "minLufs": -17.2,
+      "maxLufs": -17.2,
+      "peakDb": -8.4
+    },
+    "bossReveal": {
+      "lufs": -10.6,
+      "minLufs": -10.6,
+      "maxLufs": -10.6,
+      "peakDb": -5.4
+    },
+    "bossPhase2": {
+      "lufs": -11.9,
+      "minLufs": -11.9,
+      "maxLufs": -11.9,
+      "peakDb": -4.2
+    },
+    "bossDefeated": {
+      "lufs": -12.3,
+      "minLufs": -12.3,
+      "maxLufs": -12.3,
+      "peakDb": -4
+    },
+    "shift": {
+      "lufs": -15.1,
+      "minLufs": -15.4,
+      "maxLufs": -14.8,
+      "peakDb": -2.5,
+      "flavors": {
+        "sections": {
+          "lufs": -14.8,
+          "peakDb": -4.5
+        },
+        "push": {
+          "lufs": -15,
+          "peakDb": -4.3
+        },
+        "conveyor": {
+          "lufs": -15,
+          "peakDb": -2.4
+        },
+        "rotate": {
+          "lufs": -15,
+          "peakDb": -2.8
+        },
+        "tracks": {
+          "lufs": -15.2,
+          "peakDb": -2.3
+        },
+        "orbit": {
+          "lufs": -15.2,
+          "peakDb": -3
+        },
+        "tilt": {
+          "lufs": -15,
+          "peakDb": -2.9
+        },
+        "march": {
+          "lufs": -15.1,
+          "peakDb": -2.8
+        },
+        "highlight": {
+          "lufs": -14.9,
+          "peakDb": -4
+        },
+        "mirror": {
+          "lufs": -15.1,
+          "peakDb": -3.1
+        },
+        "gravity": {
+          "lufs": -14.7,
+          "peakDb": -4.7
+        },
+        "chasms": {
+          "lufs": -14.8,
+          "peakDb": -4.7
+        },
+        "halves": {
+          "lufs": -15.1,
+          "peakDb": -3.6
+        },
+        "eclipse": {
+          "lufs": -15.1,
+          "peakDb": -2.7
+        },
+        "place": {
+          "lufs": -15,
+          "peakDb": -4.3
+        }
+      }
+    },
+    "columnRise": {
+      "lufs": -17,
+      "minLufs": -18.3,
+      "maxLufs": -16.1,
+      "peakDb": -5.1
+    },
+    "columnSink": {
+      "lufs": -17.1,
+      "minLufs": -18.1,
+      "maxLufs": -16.5,
+      "peakDb": -3.7
+    },
+    "trap": {
+      "lufs": -12.8,
+      "minLufs": -12.9,
+      "maxLufs": -12.7,
+      "peakDb": -7
+    },
+    "snapPillar": {
+      "lufs": -15.2,
+      "minLufs": -15.6,
+      "maxLufs": -14.8,
+      "peakDb": -3.4
+    },
+    "staticVent": {
+      "lufs": -15.1,
+      "minLufs": -15.6,
+      "maxLufs": -14.4,
+      "peakDb": -5.4
+    },
+    "shatterStep": {
+      "lufs": -16.8,
+      "minLufs": -16.9,
+      "maxLufs": -16.7,
+      "peakDb": -2.2
+    },
+    "crushingColumns": {
+      "lufs": -15.2,
+      "minLufs": -15.5,
+      "maxLufs": -14.6,
+      "peakDb": -2.9
+    },
+    "ricochetMonolith": {
+      "lufs": -15.1,
+      "minLufs": -15.6,
+      "maxLufs": -14.7,
+      "peakDb": -3.5
+    },
+    "magneticFloor": {
+      "lufs": -14.9,
+      "minLufs": -15.5,
+      "maxLufs": -14,
+      "peakDb": -5.1
+    },
+    "gateShear": {
+      "lufs": -15.1,
+      "minLufs": -15.6,
+      "maxLufs": -14.3,
+      "peakDb": -8.6
+    },
+    "strideVent": {
+      "lufs": -14.9,
+      "minLufs": -15.6,
+      "maxLufs": -14.6,
+      "peakDb": -3.9
+    },
+    "gravityInversionTile": {
+      "lufs": -16,
+      "minLufs": -16.1,
+      "maxLufs": -16,
+      "peakDb": -4.2
+    },
+    "unseenAperture": {
+      "lufs": -15.4,
+      "minLufs": -15.4,
+      "maxLufs": -15.3,
+      "peakDb": -1.9
+    },
+    "loopingCorridor": {
+      "lufs": -16.3,
+      "minLufs": -16.5,
+      "maxLufs": -16,
+      "peakDb": -3
+    },
+    "memoryDrain": {
+      "lufs": -17,
+      "minLufs": -17.9,
+      "maxLufs": -16.2,
+      "peakDb": -9
+    },
+    "playerDown": {
+      "lufs": -18.9,
+      "minLufs": -18.9,
+      "maxLufs": -18.9,
+      "peakDb": -10.8
+    },
+    "playerVanished": {
+      "lufs": -24.3,
+      "minLufs": -24.3,
+      "maxLufs": -24.3,
+      "peakDb": -17
+    },
+    "partyWipe": {
+      "lufs": -13.6,
+      "minLufs": -13.6,
+      "maxLufs": -13.6,
+      "peakDb": -5.9
+    },
+    "loot": {
+      "lufs": -18.8,
+      "minLufs": -18.8,
+      "maxLufs": -18.8,
+      "peakDb": -10.8
+    },
+    "lootCommon": {
+      "lufs": -23.3,
+      "minLufs": -23.3,
+      "maxLufs": -23.3,
+      "peakDb": -11.8
+    },
+    "lootUncommon": {
+      "lufs": -19.3,
+      "minLufs": -19.3,
+      "maxLufs": -19.3,
+      "peakDb": -10.4
+    },
+    "lootRare": {
+      "lufs": -16.6,
+      "minLufs": -16.6,
+      "maxLufs": -16.6,
+      "peakDb": -8.7
+    },
+    "lootVeryRare": {
+      "lufs": -14.3,
+      "minLufs": -14.3,
+      "maxLufs": -14.3,
+      "peakDb": -6
+    },
+    "lootLegendary": {
+      "lufs": -12.6,
+      "minLufs": -12.6,
+      "maxLufs": -12.6,
+      "peakDb": -5
+    },
+    "fusionDone": {
+      "lufs": -14.4,
+      "minLufs": -14.4,
+      "maxLufs": -14.4,
+      "peakDb": -9.2
+    },
+    "evolutionDone": {
+      "lufs": -14.5,
+      "minLufs": -14.5,
+      "maxLufs": -14.5,
+      "peakDb": -4.8
+    },
+    "lore": {
+      "lufs": -17,
+      "minLufs": -17,
+      "maxLufs": -17,
+      "peakDb": -7.5
+    },
+    "spendBasalts": {
+      "lufs": -22,
+      "minLufs": -22,
+      "maxLufs": -22,
+      "peakDb": -14.8
+    },
+    "spendDevotions": {
+      "lufs": -20.5,
+      "minLufs": -20.5,
+      "maxLufs": -20.5,
+      "peakDb": -12.9
+    },
+    "vaultOpen": {
+      "lufs": -11.4,
+      "minLufs": -11.4,
+      "maxLufs": -11.4,
+      "peakDb": -3.3
+    },
+    "relicClaimed": {
+      "lufs": -15.5,
+      "minLufs": -15.5,
+      "maxLufs": -15.5,
+      "peakDb": -8.3
+    },
+    "relicWake": {
+      "lufs": -15.9,
+      "minLufs": -15.9,
+      "maxLufs": -15.9,
+      "peakDb": -5.5
+    },
+    "extractSuccess": {
+      "lufs": -15.8,
+      "minLufs": -15.8,
+      "maxLufs": -15.8,
+      "peakDb": -7.6
+    },
+    "fullClear": {
+      "lufs": -13.1,
+      "minLufs": -13.1,
+      "maxLufs": -13.1,
+      "peakDb": -5.2
+    },
+    "reprieve": {
+      "lufs": -21.1,
+      "minLufs": -21.1,
+      "maxLufs": -21.1,
+      "peakDb": -12.6
+    },
+    "ringAdvance": {
+      "lufs": -16.6,
+      "minLufs": -16.6,
+      "maxLufs": -16.6,
+      "peakDb": -4.3
+    },
+    "fortuneDie": {
+      "lufs": -20.9,
+      "minLufs": -20.9,
+      "maxLufs": -20.9,
+      "peakDb": -7
+    }
+  }
 }

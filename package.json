@@ -14,7 +14,8 @@
     "test": "vitest run src",
     "test:rules": "firebase emulators:exec --only firestore --project demo-shifting-basalts \"vitest run tests\"",
     "compress-art": "node scripts/compress-art.ts",
-    "review-shots": "node scripts/review-shots.ts"
+    "review-shots": "node scripts/review-shots.ts",
+    "measure-sounds": "node scripts/measure-sounds.ts"
   },
   "dependencies": {
     "canvas-confetti": "^1.9.4",
