@@ -600,6 +600,14 @@
       }
     }
   },
+  "perf": {
+    "_note": "Performance checks (proposed; easy to tune). sampler: rolling window for average fps and 1% lows; a gap longer than gapResetMs between frames is idle time (the map renders on demand), not a slow frame; stats need at least minFrames frames in the window.",
+    "sampler": {
+      "windowSec": 3,
+      "gapResetMs": 250,
+      "minFrames": 30
+    }
+  },
   "darkness": {
     "_note": "Magical darkness volumes at each palette Magical darkness object the DM drops (proposed; easy to tune). Height in squares; colour sRGB 0 to 1.",
     "objectId": "darkness",
