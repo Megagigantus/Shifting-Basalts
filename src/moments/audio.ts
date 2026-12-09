@@ -320,6 +320,31 @@ function preferMediaPlayback(): void {
 }
 preferMediaPlayback()
 
+/**
+ * Howler puts the audio context to sleep after 30 s of silence and only wakes
+ * it for its own MP3s. Synth cues that arrive from another device (no touch on
+ * this one) cannot wake it on iPhones, so keep it awake, and wake it on the
+ * next touch if the phone suspended it (screen lock, app switch).
+ */
+try {
+  Howler.autoSuspend = false
+} catch {
+  // Ignore environments without Howler's global.
+}
+function wakeOnTouch(): void {
+  try {
+    const ctx = Howler.ctx
+    if (unlocked && ctx && ctx.state !== 'running') void ctx.resume().catch(() => {})
+  } catch {
+    // Ignore environments without Web Audio.
+  }
+}
+if (typeof window !== 'undefined') {
+  for (const type of ['pointerdown', 'touchend', 'keydown']) {
+    window.addEventListener(type, wakeOnTouch, { capture: true, passive: true })
+  }
+}
+
 /** Unlock browser audio from a user gesture and notify subscribers. */
 export function unlockAudio(): void {
   preferMediaPlayback()
