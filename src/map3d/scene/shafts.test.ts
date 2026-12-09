@@ -433,6 +433,44 @@ describe('boss arena hard shaft', () => {
     shafts.dispose()
   })
 
+  it('fades the hard shaft out before the wall faces, is brighter at the floor, and carries more dust', () => {
+    const { look } = reviewArena({ bossId: 'sun-eaters-husk', seed: 606 })
+    const plan = makePlan(look)
+    const layout = shaftLayoutFor(plan, look, look.seed, 2)
+    const hard = layout[0]
+    // The edge the fade works from is the inner face of the wall ring.
+    expect(hard.hard).toBe(true)
+    expect(hard.roomHalf).toBe(plan.n / 2 - 1)
+    expect(layout.slice(1).every((sh) => sh.roomHalf === undefined)).toBe(true)
+
+    const shafts = new LightShafts(layout, new THREE.Vector3(-5, 18, -3.5).normalize(), SHAFTS, { value: 0 }, look.seed)
+    const beams = shafts.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry)
+    const hardMat = beams[0].material as THREE.ShaderMaterial
+    expect(hardMat.uniforms.uWallFade.value).toBe(SHAFTS.boss.wallFade)
+    expect(hardMat.uniforms.uWallFade.value).toBeGreaterThan(0)
+    expect(hardMat.uniforms.uRoomHalf.value).toBe(plan.n / 2 - 1)
+    expect(hardMat.uniforms.uFloorBoost.value).toBe(SHAFTS.boss.floorBoost)
+    expect(hardMat.uniforms.uFloorBoost.value).toBeGreaterThan(0)
+    expect(hardMat.uniforms.uFootFade.value).toBe(SHAFTS.boss.footFade)
+    expect(hardMat.fragmentShader).toContain('uWallFade')
+    expect(hardMat.fragmentShader).toContain('uFloorBoost')
+    // The dust fades before the wall too.
+    const dust = shafts.group.children.find((c): c is THREE.Points => c instanceof THREE.Points)!
+    const dustMat = dust.material as THREE.ShaderMaterial
+    expect(dustMat.uniforms.uWallFade.value).toBe(SHAFTS.boss.wallFade)
+    expect(dustMat.vertexShader).toContain('uWallFade')
+    // More motes than the ordinary shaft's, and ordinary shafts keep no wall fade and an even beam.
+    expect(SHAFTS.boss.dust.perShaft).toBeGreaterThan(SHAFTS.dust.perShaft * 3)
+    if (beams.length > 1) {
+      const ordinary = beams[1].material as THREE.ShaderMaterial
+      expect(ordinary.uniforms.uWallFade.value).toBe(0)
+      expect(ordinary.uniforms.uFloorBoost.value).toBe(0)
+    }
+    // The foot of the beam stays fully lit: the shaft starts clear of the wall, so its foot is not already faded out.
+    expect(plan.n / 2 - 1 - Math.max(Math.abs(hard.x), Math.abs(hard.z))).toBeGreaterThanOrEqual(SHAFTS.boss.wallFade * 0.8)
+    shafts.dispose()
+  })
+
   it('can be switched off in data', () => {
     const { look } = reviewArena({ bossId: 'sun-eaters-husk', seed: 606 })
     const plan = makePlan(look)

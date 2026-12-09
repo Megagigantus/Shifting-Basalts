@@ -15,6 +15,8 @@ export type RgbColor = [number, number, number]
 export interface ZoneStyle {
   outline?: RgbColor
   outlineOpacity?: number
+  /** Width of this kind's outline ribbon in squares; the top-level outlineWidth when absent (raised sections use a thin gold line). */
+  outlineWidth?: number
   fill?: RgbColor
   fillOpacity?: number
   art?: true
@@ -1083,7 +1085,7 @@ export class Zones {
           const minPoints = path.closed ? 3 : 2
           if (path.points.length < minPoints) continue
           const draped = drapeClosedOutline(path.points, path.closed, plan, surface)
-          const ribbonGeom = buildRibbonGeometry(draped, ZONES.outlineWidth, path.closed, plan, surface)
+          const ribbonGeom = buildRibbonGeometry(draped, spec.style.outlineWidth ?? ZONES.outlineWidth, path.closed, plan, surface)
           if (!ribbonGeom) continue
           this.geometries.push(ribbonGeom)
           const outlineOpacity = spec.style.outlineOpacity!

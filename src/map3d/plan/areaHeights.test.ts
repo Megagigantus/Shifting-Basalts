@@ -4,6 +4,7 @@ import type { RoomLook } from '../../rules/map3dLook'
 import { reviewLook } from '../review/room'
 import { applyAreaHeights } from './areaHeights'
 import { buildStone } from './build'
+import { sizeLimit } from './heights'
 import { makePlan } from './layout'
 
 function smallFlatLook(seed = 1): RoomLook {
@@ -176,5 +177,29 @@ describe('buildStone with area heights', () => {
       }
     }
     expect(chasmTops.length).toBeGreaterThan(0)
+  })
+
+  it('keeps the columns of a raised section as small as the floor ones, and only for raised areas', () => {
+    const look = reviewLook({ seed: 1, floor: 1, shape: 'switchback', size: 'large', elevation: 1, lighting: 'dim-seam-light', terrain: [] })
+    const raised = makePlan(look)
+    const ledge = makePlan(look)
+    const n = raised.n
+    // Open the whole room up as plain floor so a 3 x 3 area sits well away from anything else.
+    for (const plan of [raised, ledge]) {
+      for (let i = 0; i < plan.sq.length; i++) {
+        const gx = i % n
+        const gy = Math.floor(i / n)
+        if (gx > 0 && gy > 0 && gx < n - 1 && gy < n - 1) plan.sq[i] = { kind: 'floor', h: 0, top: 0, arch: false }
+      }
+    }
+    const x = 4
+    const y = 4
+    applyAreaHeights(raised, [{ kind: 'raised', x, y, w: 3, h: 3 }])
+    applyAreaHeights(ledge, [{ kind: 'ledge', x, y, w: 3, h: 3 }])
+    const centre = (plan: typeof raised) => sizeLimit(plan)(x + 1.5 - n / 2, y + 1.5 - n / 2)
+    expect(raised.sq[(y + 1) * n + x + 1].raised).toBe(true)
+    expect(centre(raised)).toBeLessThanOrEqual(map3dData.heights.raisedLimit)
+    expect(ledge.sq[(y + 1) * n + x + 1].raised).toBeUndefined()
+    expect(centre(ledge)).toBe(map3dData.heights.noLimit)
   })
 })

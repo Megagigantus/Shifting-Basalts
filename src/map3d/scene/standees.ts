@@ -657,9 +657,11 @@ export class Standees {
     if (ctx) {
       const half = SHADOW_TEX_SIZE * 0.5
       const grad = ctx.createRadialGradient(half, half, 0, half, half, half)
+      // A long soft tail that reaches zero at the edge, so a pool never ends in a hard rim.
       grad.addColorStop(0, 'rgba(255, 255, 255, 1)')
-      grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.55)')
-      grad.addColorStop(0.7, 'rgba(255, 255, 255, 0.15)')
+      grad.addColorStop(0.25, 'rgba(255, 255, 255, 0.5)')
+      grad.addColorStop(0.5, 'rgba(255, 255, 255, 0.17)')
+      grad.addColorStop(0.75, 'rgba(255, 255, 255, 0.04)')
       grad.addColorStop(1, 'rgba(255, 255, 255, 0)')
       ctx.fillStyle = grad
       ctx.fillRect(0, 0, SHADOW_TEX_SIZE, SHADOW_TEX_SIZE)

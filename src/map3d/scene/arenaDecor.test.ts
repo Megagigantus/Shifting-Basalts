@@ -10,6 +10,7 @@ import {
   buildArenaDecor,
   craterShards,
   decorBlockedRects,
+  type AntlerRootsDecorConfig,
   type BouldersDecorConfig,
   type CraterDecorConfig,
   type StoneRingDecorConfig,
@@ -20,6 +21,7 @@ const huskEntries = ARENA_DECOR['sun-eaters-husk']
 const husk = huskEntries.find((c) => c.kind === 'crater') as CraterDecorConfig
 const ring = huskEntries.find((c) => c.kind === 'stone-ring') as StoneRingDecorConfig
 const boulderCfg = huskEntries.find((c) => c.kind === 'boulders') as BouldersDecorConfig
+const rootCfg = huskEntries.find((c) => c.kind === 'antler-roots') as AntlerRootsDecorConfig
 
 const phase1Look = reviewArena({ bossId: 'sun-eaters-husk', seed: 606 }).look
 const bloodiedLook = reviewArena({ bossId: 'sun-eaters-husk', bloodied: true }).look
@@ -219,17 +221,17 @@ describe('buildArenaDecor painted cover (phase 1)', () => {
     phase2.dispose()
   })
 
-  it('has the painted counts: 22 to 28 standing stones, 8 to 10 boulders and 6 antler roots', () => {
+  it('has the painted counts: 36 to 44 standing shards, 8 to 10 boulders and 6 antler roots', () => {
     const decor = buildArenaDecor(phase1Look, plan)!
-    expect(decor.stones.length).toBeGreaterThanOrEqual(22)
-    expect(decor.stones.length).toBeLessThanOrEqual(28)
+    expect(decor.stones.length).toBeGreaterThanOrEqual(36)
+    expect(decor.stones.length).toBeLessThanOrEqual(44)
     expect(decor.boulders.length).toBeGreaterThanOrEqual(8)
     expect(decor.boulders.length).toBeLessThanOrEqual(10)
     expect(decor.roots).toHaveLength(6)
     decor.dispose()
   })
 
-  it('stands the stones as chunky slabs 0.5 to 0.9 squares tall on a ring of radius about 3.5 with a gap facing south', () => {
+  it('stands the stones as tall narrow shards 0.8 to 1.3 squares tall on a tight ring of radius about 3.5 with a gap facing south', () => {
     const decor = buildArenaDecor(phase1Look, plan)!
     let southStones = 0
     for (const s of decor.stones) {
@@ -250,6 +252,117 @@ describe('buildArenaDecor painted cover (phase 1)', () => {
     expect(Math.abs(ring.center[1] - 7)).toBeLessThanOrEqual(1)
     expect(ring.radius).toBeGreaterThan(3.2)
     expect(ring.radius).toBeLessThan(4)
+    // Tall and narrow: 0.8 to 1.3 squares tall (more for the two beside the gap), each narrower than it is tall.
+    expect(ring.height[0]).toBeGreaterThanOrEqual(0.8)
+    expect(ring.height[1]).toBeLessThanOrEqual(1.3)
+    for (const s of decor.stones) expect(s.width).toBeLessThan(s.height)
+    decor.dispose()
+  })
+
+  it('packs the shards edge to edge so the ring reads as a wall, with a rubble skirt on both sides', () => {
+    const decor = buildArenaDecor(phase1Look, plan)!
+    // Neighbouring shards along the ring are never further apart than about one shard wide.
+    const stones = decor.stones
+    const maxWidth = ring.width[1] * ring.gapStoneScale
+    let tight = 0
+    let pairs = 0
+    for (let i = 1; i < stones.length; i++) {
+      const gap = Math.hypot(stones[i].x - stones[i - 1].x, stones[i].y - stones[i - 1].y)
+      // A larger gap is only where a blocked square removed a shard.
+      if (gap > maxWidth * 2.2) continue
+      pairs++
+      if (gap <= maxWidth * 1.1) tight++
+    }
+    expect(pairs).toBeGreaterThan(stones.length * 0.6)
+    expect(tight / pairs).toBeGreaterThan(0.9)
+    // Rubble chips lie on both the outside and the inside of the ring.
+    const away = (c: { x: number; y: number }) => Math.hypot(c.x - ring.center[0], c.y - ring.center[1]) - ring.radius
+    const ringChips = decor.rubble.filter(
+      (c) => Math.abs(away(c)) < ring.rubbleSpread + 0.4 && !decor.boulders.some((b) => Math.hypot(c.x - b.x, c.y - b.y) < b.radius * 1.7),
+    )
+    expect(ringChips.length).toBeGreaterThanOrEqual(stones.length * ring.rubble[0] * 0.8)
+    expect(ringChips.some((c) => away(c) > 0.2)).toBe(true)
+    expect(ringChips.some((c) => away(c) < -0.2)).toBe(true)
+    for (const c of ringChips) {
+      expect(c.size).toBeGreaterThanOrEqual(ring.rubbleSize[0] - 1e-9)
+      expect(c.size).toBeLessThanOrEqual(ring.rubbleSize[1] + 1e-9)
+    }
+    expect(decor.group.getObjectByName('decor-stones-rubble')).toBeDefined()
+    decor.dispose()
+  })
+
+  it('builds the boulders as matte fractured basalt: faceted, gold-cracked, with a contact shadow and a rubble skirt', () => {
+    const decor = buildArenaDecor(phase1Look, plan)!
+    const rock = decor.group.getObjectByName('decor-boulders-mesh') as THREE.Mesh
+    const mat = rock.material as THREE.MeshStandardMaterial
+    // Matte stone: fully rough, no metal, flat-shaded facets.
+    expect(mat.roughness).toBe(1)
+    expect(mat.metalness).toBe(0)
+    expect(mat.flatShading).toBe(true)
+    // Many flat breaks per boulder (a smooth icosphere of detail 1 has only 80 faces).
+    const trianglesPerBoulder = rock.geometry.getAttribute('position').count / 3 / decor.boulders.length
+    expect(trianglesPerBoulder).toBeGreaterThanOrEqual(boulderCfg.facets)
+    // Each face has its own tone: the colours are not smooth across a triangle's neighbours.
+    const colors = rock.geometry.getAttribute('color')
+    const distinctFaces = new Set<string>()
+    for (let t = 0; t < colors.count; t += 3) distinctFaces.add(colors.getX(t).toFixed(4))
+    expect(distinctFaces.size).toBeGreaterThan(colors.count / 3 / 3)
+    // A few thin gold crack lines, in the gold of the palette.
+    const cracks = decor.group.getObjectByName('decor-boulders-cracks') as THREE.Mesh
+    expect(cracks).toBeDefined()
+    const crackMat = cracks.material as THREE.MeshBasicMaterial
+    expect(crackMat.color.r).toBeGreaterThan(crackMat.color.b)
+    const strips = cracks.geometry.getAttribute('position').count / 6
+    expect(strips).toBeGreaterThanOrEqual(boulderCfg.cracks[0] * decor.boulders.length)
+    expect(strips).toBeLessThanOrEqual(boulderCfg.cracks[1] * decor.boulders.length * 3)
+    expect(boulderCfg.crackWidth).toBeLessThanOrEqual(0.03)
+    // A dark soft contact shadow under every boulder, flat on the floor.
+    const shadow = decor.group.getObjectByName('decor-boulders-shadows') as THREE.Mesh
+    expect(shadow).toBeDefined()
+    expect(shadow.castShadow).toBe(false)
+    const shadowMat = shadow.material as THREE.MeshBasicMaterial
+    expect(shadowMat.opacity).toBeCloseTo(boulderCfg.contactShadow.opacity, 6)
+    expect(Math.max(shadowMat.color.r, shadowMat.color.g, shadowMat.color.b)).toBeLessThan(0.05)
+    expect(shadow.geometry.getAttribute('position').count).toBeGreaterThan(decor.boulders.length * 3)
+    // A skirt of rubble chips round the base of the boulders.
+    const chips = decor.rubble.filter((c) => decor.boulders.some((b) => Math.hypot(c.x - b.x, c.y - b.y) < b.radius * 1.6))
+    expect(chips.length).toBeGreaterThanOrEqual(decor.boulders.length * boulderCfg.rubble[0] * 0.7)
+    expect(decor.group.getObjectByName('decor-boulders-rubble')).toBeDefined()
+    // The shadow fades with the decor.
+    decor.setOpacity(0.5)
+    expect(shadowMat.opacity).toBeCloseTo(boulderCfg.contactShadow.opacity * 0.5, 6)
+    decor.dispose()
+  })
+
+  it('grows the antler roots as pale bone tines 0.6 to 0.9 squares tall with roots spreading on the floor', () => {
+    const decor = buildArenaDecor(phase1Look, plan)!
+    const mesh = decor.group.getObjectByName('decor-roots-mesh') as THREE.Mesh
+    const pos = mesh.geometry.getAttribute('position')
+    const colors = mesh.geometry.getAttribute('color')
+    // Pale bone: every colour is light and warm-neutral, brighter than the stone.
+    let sum = 0
+    for (let i = 0; i < colors.count; i++) sum += (colors.getX(i) + colors.getY(i) + colors.getZ(i)) / 3
+    expect(sum / colors.count).toBeGreaterThan(0.3)
+    // Tines rise well above their root (0.6 to 0.9 squares and more where they fork) and the roots reach out sideways.
+    const floor = Math.min(...Array.from({ length: pos.count }, (_, i) => pos.getY(i)))
+    let highest = -Infinity
+    for (let i = 0; i < pos.count; i++) highest = Math.max(highest, pos.getY(i))
+    expect(highest - floor).toBeGreaterThanOrEqual(rootCfg.height[0] * 0.8)
+    expect(highest - floor).toBeLessThanOrEqual(rootCfg.height[1] * 2)
+    expect(rootCfg.height[0]).toBeGreaterThanOrEqual(0.6)
+    expect(rootCfg.height[1]).toBeLessThanOrEqual(0.9)
+    const root = decor.roots[0]
+    let reach = 0
+    for (let i = 0; i < pos.count; i++) {
+      // The mesh is in plan squares from the map's top-left; its group does the centring.
+      const x = pos.getX(i)
+      const z = pos.getZ(i)
+      if (Math.hypot(x - root.x, z - root.y) < 1.2 && pos.getY(i) - floor < 0.15) reach = Math.max(reach, Math.hypot(x - root.x, z - root.y))
+    }
+    expect(reach).toBeGreaterThanOrEqual(rootCfg.reach[0] * 0.8)
+    // It forks: far more triangles than the plain prongs and tendrils would have.
+    const limbs = (rootCfg.prongs[0] + rootCfg.tendrils) * decor.roots.length
+    expect(pos.count / 3).toBeGreaterThan(limbs * 8 * (1 + rootCfg.branches))
     decor.dispose()
   })
 
@@ -274,10 +387,11 @@ describe('buildArenaDecor painted cover (phase 1)', () => {
   it('drops a stone that would stand on a blocked square', () => {
     const free = buildArenaDecor(phase1Look, plan)!
     const stone = free.stones[3]
+    const freeCount = free.stones.length
     free.dispose()
     const blocked = { ...phase1Look, structure: [...phase1Look.structure, { kind: 'object' as const, id: 'brazier', x: Math.floor(stone.x), y: Math.floor(stone.y), w: 1, h: 1 }] }
     const decor = buildArenaDecor(blocked, plan)!
-    expect(decor.stones.length).toBeLessThan(25)
+    expect(decor.stones.length).toBeLessThan(freeCount)
     expect(decor.stones.some((s) => s.x === stone.x && s.y === stone.y)).toBe(false)
     decor.dispose()
   })
@@ -319,8 +433,13 @@ describe('buildArenaDecor painted cover (phase 1)', () => {
     expect(ray.intersectObject(decor.group, true)).toHaveLength(0)
     decor.group.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return
-      expect(obj.castShadow).toBe(true)
       const mat = obj.material as THREE.MeshStandardMaterial
+      // Gold cracks and contact shadows are flat, unlit decals; every stone piece casts a shadow.
+      if (!(mat instanceof THREE.MeshStandardMaterial)) {
+        expect(obj.castShadow).toBe(false)
+        return
+      }
+      expect(obj.castShadow).toBe(true)
       expect(mat.vertexColors).toBe(true)
       const colors = obj.geometry.getAttribute('color')
       expect(colors.count).toBe(obj.geometry.getAttribute('position').count)
@@ -360,13 +479,14 @@ describe('buildArenaDecor painted cover (phase 1)', () => {
         materials.add(obj.material as THREE.Material)
       }
     })
-    expect(geometries.size).toBe(3)
-    expect(materials.size).toBe(3)
+    // Stones (shards, rubble), boulders (rock, rubble, cracks, shadows) and roots; five materials share them.
+    expect(geometries.size).toBe(7)
+    expect(materials.size).toBe(5)
     const freed: unknown[] = []
     for (const g of geometries) g.addEventListener('dispose', () => freed.push(g))
     for (const m of materials) m.addEventListener('dispose', () => freed.push(m))
     decor.dispose()
-    expect(freed).toHaveLength(6)
+    expect(freed).toHaveLength(12)
     expect(decor.group.children).toHaveLength(0)
   })
 })

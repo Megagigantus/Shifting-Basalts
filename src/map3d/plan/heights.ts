@@ -19,7 +19,7 @@ type ProfileConfig =
   | { profile: 'groove'; halfWidth: number; depth: number; wobbleScale: number; wobbleAmp: number; limit?: number }
   | { profile: 'alcove'; inner: number; height: number; jitter: number; limit?: number }
   | { profile: 'sides'; edge: number; height: number; jitter: number; limit?: number }
-  | { profile: 'pillar'; radius: number; topJitter: number; baseJitter: number; limit?: number }
+  | { profile: 'pillar'; radius: number; topJitter: number; baseJitter: number; limit?: number; hexAcross?: number }
   | { profile: 'disc-over-void'; radius: number; height: number; jitter: number; limit?: number }
   | {
       profile: 'causeway'
@@ -301,6 +301,25 @@ function addStairTreadSeams(plan: Plan, seams: { x0: number; z0: number; x1: num
   }
 }
 
+/**
+ * Centres of the single-square raised columns (tall-column, pillar, low-column squares with a pillar profile that sets
+ * `hexAcross`), in world units from the room centre, so the lattice can make each one a single hex column.
+ */
+export function pillarColumns(plan: Plan): { x: number; z: number; across: number }[] {
+  const half = plan.n / 2
+  const out: { x: number; z: number; across: number }[] = []
+  for (let y = 0; y < plan.n; y++) {
+    for (let x = 0; x < plan.n; x++) {
+      const s = plan.sq[y * plan.n + x]
+      if (s.kind !== 'block' || s.wallish || !s.feature) continue
+      const prof = PROFILES[s.feature]
+      if (prof?.profile !== 'pillar' || prof.hexAcross === undefined) continue
+      out.push({ x: x - half + 0.5, z: y - half + 0.5, across: prof.hexAcross })
+    }
+  }
+  return out
+}
+
 /** Column width limit at a world point so large columns never hide height edges or features. */
 export function sizeLimit(plan: Plan): (x: number, z: number) => number {
   const n = plan.n
@@ -320,6 +339,8 @@ export function sizeLimit(plan: Plan): (x: number, z: number) => number {
     if (s.kind === 'void' && nearestFloorFace(plan, x, z, sx, sy).dist < CHASM_WALL.width) {
       lim = Math.min(lim, CHASM_WALL.across)
     }
+    // A raised section's top keeps the floor's small hex size instead of a few big flat plates.
+    if (s.raised) lim = Math.min(lim, HEIGHTS.raisedLimit)
     if (s.kind === 'drop') {
       // Small pit floor columns keep each square centre flat (clearRadius) and the wall band continuous.
       lim = Math.min(lim, DROP_WALL.floorAcross)

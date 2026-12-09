@@ -47,6 +47,7 @@ export function applyAreaHeights(
           holes.add(`${gx},${gy}`)
         } else if (entry.raise !== undefined) {
           s.h += entry.raise
+          if (area.kind === 'raised') s.raised = true
           if (entry.drop) {
             s.kind = 'drop'
             s.top = s.h

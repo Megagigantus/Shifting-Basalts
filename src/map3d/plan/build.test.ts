@@ -144,4 +144,44 @@ describe('buildStone', () => {
     expect(withExit.plan.unreachable).toEqual([])
     expect(withExit.plan.routes[1]?.length).toBeGreaterThan(0)
   })
+
+  it("builds each of the Warden's four 1 x 1 tall columns as one hexagonal column inside its own square", () => {
+    const { arenaLook, stone } = arenaStone('tessellated-warden', 707)
+    const n = stone.plan.n
+    const columns = arenaLook.structure.filter((p) => p.id === 'tall-column')
+    expect(columns.map((p) => [p.x, p.y, p.w, p.h])).toEqual([
+      [3, 3, 1, 1],
+      [10, 3, 1, 1],
+      [3, 9, 1, 1],
+      [10, 9, 1, 1],
+    ])
+    for (const p of columns) {
+      // The column occupies exactly one square of the plan.
+      const blocks = stone.plan.sq.filter((s) => s.kind === 'block' && s.feature === 'tall-column')
+      expect(blocks).toHaveLength(4)
+      const sq = stone.plan.sq[p.y * n + p.x]
+      expect(sq.kind).toBe('block')
+      const inSquare = stone.cells
+        .map((c, i) => ({ c, top: stone.tops[i] }))
+        .filter(({ c }) => c.sx === p.x && c.sy === p.y)
+      // One raised cell, not a pad of four cubes; anything else in the square is a sliver at floor level.
+      const raised = inSquare.filter(({ top }) => top > sq.h + 1)
+      expect(raised, `column at ${p.x},${p.y}`).toHaveLength(1)
+      for (const { top } of inSquare) if (!raised.some((r) => r.top === top)) expect(top).toBeLessThan(sq.h + 0.5)
+      const { c, top } = raised[0]
+      expect(top).toBeGreaterThan(sq.h + 2)
+      // A six-sided cell that stays inside its square.
+      const x0 = p.x - n / 2
+      const z0 = p.y - n / 2
+      for (const [x, z] of c.poly) {
+        expect(x).toBeGreaterThanOrEqual(x0 - 0.02)
+        expect(x).toBeLessThanOrEqual(x0 + 1.02)
+        expect(z).toBeGreaterThanOrEqual(z0 - 0.02)
+        expect(z).toBeLessThanOrEqual(z0 + 1.02)
+      }
+      const area = Math.abs(c.poly.reduce((a, [x, z], i) => a + x * c.poly[(i + 1) % c.poly.length][1] - c.poly[(i + 1) % c.poly.length][0] * z, 0)) / 2
+      expect(area).toBeGreaterThan(0.45)
+      expect(area).toBeLessThan(0.75)
+    }
+  })
 })

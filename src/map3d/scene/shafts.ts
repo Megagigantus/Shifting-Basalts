@@ -28,6 +28,11 @@ export interface ShaftsBossConfig {
   opacity: number
   edgeSoftness: number
   floorPool: number
+  /** Squares over which the shaft fades out as it nears the room's wall faces, so it never paints a flat patch on the wall. */
+  wallFade: number
+  /** The beam is this much brighter at its foot than at its top (0 = even); the foot fade is boss.footFade. */
+  floorBoost: number
+  footFade: number
   dust: ShaftsDustConfig
 }
 
@@ -42,6 +47,9 @@ export interface ShaftsConfig {
   footFade: number
   topFade: number
   floorPool: number
+  /** Ordinary shafts: no wall fade and an even beam (0); a boss's hard shaft sets both in shafts.boss. */
+  wallFade: number
+  floorBoost: number
   minSpacing: number
   wallClearance: number
   stairBias: boolean
@@ -58,6 +66,8 @@ export interface ShaftPlacement {
   radius: number
   /** A boss arena's hard shaft: drawn with the shafts.boss settings (sharper edge, brighter, more dust). */
   hard?: boolean
+  /** Hard shaft only: world distance from the room's centre to the inner face of the wall ring, the edge its wallFade works from. */
+  roomHalf?: number
 }
 
 const SHAFT_LAYOUT_SALT = 0x51a7f3c9
@@ -203,6 +213,9 @@ export function hardShaftData(data: ShaftsConfig = SHAFTS): ShaftsConfig {
     opacity: boss.opacity,
     edgeSoftness: boss.edgeSoftness,
     floorPool: boss.floorPool,
+    wallFade: boss.wallFade,
+    floorBoost: boss.floorBoost,
+    footFade: boss.footFade,
     dust: boss.dust,
   }
 }
@@ -258,7 +271,14 @@ export function bossShaftPlacement(
 
   const rand = seeded((seed ^ BOSS_SHAFT_SALT) >>> 0)
   const [rMin, rMax] = data.boss.radius
-  return { x: best.gx - half + 0.5, z: best.gy - half + 0.5, floor: best.h, radius: rMin + rand() * (rMax - rMin), hard: true }
+  return {
+    x: best.gx - half + 0.5,
+    z: best.gy - half + 0.5,
+    floor: best.h,
+    radius: rMin + rand() * (rMax - rMin),
+    hard: true,
+    roomHalf: half - 1,
+  }
 }
 
 /**
@@ -288,6 +308,7 @@ function makeBeamMaterial(
   color: THREE.Vector3,
   data: ShaftsConfig,
   uStrength: THREE.IUniform<number>,
+  roomHalf: number,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -303,18 +324,23 @@ function makeBeamMaterial(
       uFootFade: { value: data.footFade },
       uTopFade: { value: data.topFade },
       uLength: { value: data.length },
+      uWallFade: { value: data.wallFade ?? 0 },
+      uRoomHalf: { value: roomHalf },
+      uFloorBoost: { value: data.floorBoost ?? 0 },
     },
     vertexShader: /* glsl */ `
       uniform float uLength;
       varying vec3 vNormalView;
       varying vec3 vViewDir;
       varying float vHeightFrac;
+      varying vec2 vWorldXz;
 
       void main() {
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         vNormalView = normalize(normalMatrix * normal);
         vViewDir = normalize(-mvPosition.xyz);
         vHeightFrac = position.y / max(uLength, 1e-4);
+        vWorldXz = (modelMatrix * vec4(position, 1.0)).xz;
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
@@ -325,9 +351,13 @@ function makeBeamMaterial(
       uniform float uEdgeSoftness;
       uniform float uFootFade;
       uniform float uTopFade;
+      uniform float uWallFade;
+      uniform float uRoomHalf;
+      uniform float uFloorBoost;
       varying vec3 vNormalView;
       varying vec3 vViewDir;
       varying float vHeightFrac;
+      varying vec2 vWorldXz;
 
       void main() {
         float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
@@ -339,6 +369,11 @@ function makeBeamMaterial(
         float topStart = 1.0 - clamp(uTopFade, 0.001, 1.0);
         float topFade = 1.0 - smoothstep(topStart, 1.0, vHeightFrac);
         float fade = footFade * topFade;
+        // Brighter at the floor, easing off up the beam.
+        fade *= 1.0 + uFloorBoost * pow(1.0 - clamp(vHeightFrac, 0.0, 1.0), 1.5);
+        // Fade out before reaching the wall faces: it stays a shaft on the floor, not a patch on the wall.
+        float toWall = uRoomHalf - max(abs(vWorldXz.x), abs(vWorldXz.y));
+        fade *= uWallFade > 0.0 ? smoothstep(0.0, uWallFade, toWall) : 1.0;
         vec3 col = uColor * (uOpacity * uStrength * profile * fade);
         gl_FragColor = vec4(col, 1.0);
       }
@@ -393,6 +428,7 @@ function makeDustMaterial(
   uStrength: THREE.IUniform<number>,
   uTime: THREE.IUniform<number>,
   uPixelScale: THREE.IUniform<number>,
+  roomHalf: number,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -412,6 +448,8 @@ function makeDustMaterial(
       uSway: { value: data.dust.sway },
       uSize: { value: data.dust.size },
       uPixelScale,
+      uWallFade: { value: data.wallFade ?? 0 },
+      uRoomHalf: { value: roomHalf },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
@@ -423,6 +461,8 @@ function makeDustMaterial(
       uniform float uSway;
       uniform float uSize;
       uniform float uPixelScale;
+      uniform float uWallFade;
+      uniform float uRoomHalf;
       attribute vec3 aStart;
       attribute vec2 aPhase;
       varying float vFade;
@@ -446,6 +486,9 @@ function makeDustMaterial(
         float topStart = 1.0 - clamp(uTopFade, 0.001, 1.0);
         float topFade = 1.0 - smoothstep(topStart, 1.0, t);
         vFade = bottomFade * topFade;
+        vec2 worldXz = (modelMatrix * vec4(localPos, 1.0)).xz;
+        float toWall = uRoomHalf - max(abs(worldXz.x), abs(worldXz.y));
+        vFade *= uWallFade > 0.0 ? smoothstep(0.0, uWallFade, toWall) : 1.0;
 
         vec4 mvPosition = modelViewMatrix * vec4(localPos, 1.0);
         gl_Position = projectionMatrix * mvPosition;
@@ -557,6 +600,7 @@ export class LightShafts {
       poolMat: THREE.ShaderMaterial
     }
     const sets = new Map<boolean, ShaftSet>()
+    const roomHalf = layout.find((s) => s.roomHalf !== undefined)?.roomHalf ?? 0
     const setFor = (hard: boolean): ShaftSet => {
       const existing = sets.get(hard)
       if (existing) return existing
@@ -566,7 +610,7 @@ export class LightShafts {
         data: d,
         quat: new THREE.Quaternion().setFromUnitVectors(UP, shaftAxis(keyDir, d.tiltDeg, seed)),
         color,
-        beamMat: makeBeamMaterial(color, d, this.uStrength),
+        beamMat: makeBeamMaterial(color, d, this.uStrength, roomHalf),
         poolMat: makeFloorPoolMaterial(color, d, this.uStrength),
       }
       this.materials.push(set.beamMat, set.poolMat)
@@ -603,7 +647,7 @@ export class LightShafts {
       if (dustCount > 0) {
         const dustSeed = (seed ^ SHAFT_DUST_SALT ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0
         const dustGeom = buildDustGeometry(dustCount, rBottom, rTop, d.length, dustSeed)
-        const dustMat = makeDustMaterial(color, d, rBottom, rTop, this.uStrength, uTime, this.uPixelScale)
+        const dustMat = makeDustMaterial(color, d, rBottom, rTop, this.uStrength, uTime, this.uPixelScale, roomHalf)
         this.geometries.push(dustGeom)
         this.materials.push(dustMat)
 

@@ -258,6 +258,23 @@ describe('makeCells', () => {
     }
   })
 
+  it('makes each opts.columns entry one regular hexagon cell, deterministically, and leaves cells without it unchanged', () => {
+    const column = { x: 1.5, z: -0.5, across: 0.84 }
+    const a = makeCells(10, 42, { columns: [column] })
+    expect(makeCells(10, 42, { columns: [column] })).toEqual(a)
+    expect(makeCells(10, 42, { columns: [] })).toEqual(makeCells(10, 42))
+    for (const seed of SEEDS.slice(0, 3)) {
+      const cells = makeCells(10, seed, { columns: [column] })
+      const near = cells.filter((c) => Math.abs(c.x - column.x) < 0.45 && Math.abs(c.z - column.z) < 0.45)
+      expect(near, `seed=${seed}`).toHaveLength(1)
+      const area = polyArea(near[0].poly)
+      // A regular hexagon 0.84 across the flats has an area of about 0.61.
+      expect(Math.abs(area)).toBeGreaterThan(0.5)
+      expect(Math.abs(area)).toBeLessThan(0.7)
+      expect(near[0].poly.length).toBeGreaterThanOrEqual(6)
+    }
+  })
+
   it('keeps floor paver sites unchanged when opts.pillar is added', () => {
     const paver = (x: number, z: number) => x >= -5 && x <= 0 && Math.abs(z) <= 4
     const pillar = (x: number, z: number) => x >= 2 && x <= 5 && Math.abs(z) <= 2

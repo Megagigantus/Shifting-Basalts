@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
+import map3dData from '../../data/map-3d.json'
 import { buildStone } from '../plan/build'
 import { columnFaces, FACES } from '../plan/faces'
 import type { Plan, Sq } from '../plan/layout'
@@ -333,6 +334,27 @@ describe('basalt column drum geometry', () => {
     } finally {
       field.dispose()
     }
+  })
+
+  it('makes gold wider, brighter and more side-veined in a boss arena only', () => {
+    const detail = { surface: true, chips: true, grout: true, gold: true, maxDrums: 4 }
+    const uniformsOf = (st: typeof stone) => {
+      const f = new ColumnField(st, {}, detail)
+      const shader = compileMaterial(f.mesh.material as THREE.MeshStandardMaterial, true)
+      const out = {
+        width: shader.uniforms.uGoldWidth.value as number,
+        rest: shader.uniforms.uGoldRestGlow.value as number,
+        grout: shader.uniforms.uGoldGroutGlow.value as number,
+      }
+      f.dispose()
+      return out
+    }
+    const ordinary = uniformsOf({ ...stone, boss: false })
+    const boss = uniformsOf({ ...stone, boss: true })
+    expect(ordinary.width).toBeCloseTo(map3dData.gold.width, 9)
+    expect(boss.width).toBeCloseTo(map3dData.gold.width * map3dData.gold.boss.widthMult, 9)
+    expect(boss.rest).toBeGreaterThan(ordinary.rest)
+    expect(boss.grout).toBeGreaterThan(ordinary.grout)
   })
 
   it('returns null from stairDownDir for non-stair cells and consistent unit downhill vectors on R3 stair cells', () => {

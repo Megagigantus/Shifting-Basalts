@@ -568,8 +568,11 @@ describe('Standees glow (braziers)', () => {
     expect(glow.color[0]).toBeGreaterThan(0.9)
     expect(glow.color[1]).toBeGreaterThan(0.75)
     expect(glow.color[2]).toBeLessThan(glow.color[1])
+    // A small, faint accent with a soft falloff, so the gold veins stay the loudest warm.
     expect(glow.poolRadius).toBeGreaterThan(1)
+    expect(glow.poolRadius).toBeLessThanOrEqual(1.5)
     expect(glow.poolOpacity).toBeGreaterThan(0)
+    expect(glow.poolOpacity).toBeLessThanOrEqual(0.2)
     expect(glow.flameOpacity).toBeGreaterThan(0)
   })
 

@@ -710,6 +710,28 @@ describe('Zones raised sections and pits read from above', () => {
     expect(zones.group.children).toHaveLength(0)
   })
 
+  it('draws a raised section outline as a thin gold line, thinner than the default ribbon, and keeps other kinds at the default width', () => {
+    const thin = (map3dData.zones.kinds.raised as { outlineWidth?: number }).outlineWidth!
+    expect(thin).toBeGreaterThan(0)
+    expect(thin).toBeLessThan(ZONES.outlineWidth)
+    const ribbonWidth = (kind: string): number => {
+      const look: RoomLook = { ...makeFlatLook(3, 'medium'), areas: [{ kind, x: 4, y: 4, w: 2, h: 2 }] }
+      const stone = buildStone(look)
+      const zones = new Zones(zoneLayout(stone.plan, stone.holes, look.areas), stone.plan, {})
+      const outline = zones.group.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.renderOrder === ZONES.renderOrder + 1)!
+      const pos = outline.geometry.getAttribute('position')
+      // Vertices come in pairs either side of the line: the narrowest pair is the ribbon width.
+      let min = Infinity
+      for (let i = 0; i + 1 < pos.count; i += 2) {
+        min = Math.min(min, Math.hypot(pos.getX(i) - pos.getX(i + 1), pos.getZ(i) - pos.getZ(i + 1)))
+      }
+      zones.dispose()
+      return min
+    }
+    expect(ribbonWidth('raised')).toBeCloseTo(thin, 4)
+    expect(ribbonWidth('pit')).toBeCloseTo(ZONES.outlineWidth, 4)
+  })
+
   it('paints the dropped squares of a pit with a dark fill at their lowered height, and softens its outline', () => {
     expect(pit.sunk).toBe(true)
     expect(pit.outlineOpacity).toBeLessThanOrEqual(0.5)

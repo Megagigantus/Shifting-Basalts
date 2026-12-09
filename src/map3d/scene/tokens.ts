@@ -128,9 +128,14 @@ export interface TokensConfig {
   wallFusedLeanDeg: number
   /** Squares of open air kept between the top of a wall-fused card and the wall stone. */
   wallFusedClearance: number
-  /** Soft contact shadow under a wall-fused card's ring: opacity 0 to 1 and radius as a share of the base radius. */
+  /** Soft contact shadow under a wall-fused card's ring: opacity 0 to 1 and radius as a share of the ring's radius. */
   wallFusedShadowOpacity: number
   wallFusedShadowRadius: number
+  /** A wall-fused card stands on a wide, shallow ring: its half-width as a share of the card's half-width, and its depth (front to back radius) as a share of that half-width. */
+  wallFusedRingWidth: number
+  wallFusedRingDepth: number
+  /** A soft additive floor glow in the token's family colour under these kinds of token (off at Low quality when lowOff). */
+  floorGlow: { kinds: TokenKind[]; radius: number; maxRadius: number; opacity: number; lowOff: boolean }
   markerSize: number
   markerMinPx: number
 }
@@ -340,6 +345,9 @@ const LIFT_SHADOW_RADIUS_SHARE = 1.05
 const LIFT_SHADOW_OPACITY = 0.38
 const LIFT_SHADOW_LIFT = 0.006
 const WALL_FUSED_CARD_LIFT = 0.02
+const FLOOR_GLOW_NAME = 'token-floor-glow'
+const FLOOR_GLOW_LIFT = 0.004
+const ELLIPSE_RING_SEGMENTS = 64
 const SWAP_FLASH_WIDTH_SHARE = 0.16
 const SWAP_FLASH_LIFT = 0.016
 const SWAP_MIN_SCALE = 0.02
@@ -449,6 +457,13 @@ function wallFusedSetback(
     setback = Math.min(setback, face - reach - TOKENS.wallFusedClearance)
   }
   return { dx: best.dx * setback, dz: best.dz * setback }
+}
+
+/** The wide, shallow ring a wall-fused card stands on: x radius (along the wall) and z radius (front to back), in squares. */
+export function wallFusedRingRadii(spec: Pick<TokenSpec, 'baseRadius'>): { rx: number; rz: number } {
+  const cardSize = TOKENS.cardHeight * (spec.baseRadius / TOKENS.baseRadius)
+  const rx = cardSize * 0.5 * TOKENS.wallFusedRingWidth
+  return { rx, rz: rx * TOKENS.wallFusedRingDepth }
 }
 
 function footprintHasStair(plan: Plan, x: number, y: number, w: number, h: number): boolean {
@@ -1049,6 +1064,7 @@ export class Tokens {
   private stemMat: THREE.MeshStandardMaterial | null = null
   private hiddenStemMat: THREE.MeshStandardMaterial | null = null
   private haloTex: THREE.Texture | null = null
+  private floorGlowTex: THREE.Texture | null = null
   private liftKey: string | null = null
   private liftHeight = 0
   private readonly groundOffsets = new Map<string, number>()
@@ -1066,7 +1082,8 @@ export class Tokens {
     this.qualityLevel = level
     for (const entry of this.entries.values()) {
       const wantBody = builtCreatureFor(entry.spec.art, this.qualityLevel) !== null
-      if (wantBody !== Boolean(entry.body)) {
+      const wantGlow = this.wantsFloorGlow(entry.spec)
+      if (wantBody !== Boolean(entry.body) || wantGlow !== Boolean(entry.group.getObjectByName(FLOOR_GLOW_NAME))) {
         this.rebuildEntryVisuals(entry, entry.spec)
       }
     }
@@ -1477,6 +1494,10 @@ export class Tokens {
 
     for (const t of this.textures.values()) t.dispose()
     this.textures.clear()
+    if (this.floorGlowTex) {
+      this.floorGlowTex.dispose()
+      this.floorGlowTex = null
+    }
     if (this.haloTex) {
       this.haloTex.dispose()
       this.haloTex = null
@@ -1656,7 +1677,7 @@ export class Tokens {
 
     if (fused) {
       // The ring and a soft contact shadow sit directly under the card's foot, not the footprint centre.
-      this.buildFlushRing(entry, spec, 'wall-fused-ring', fused)
+      this.buildFlushRing(entry, spec, 'wall-fused-ring', fused, wallFusedRingRadii(spec))
       this.buildWallFusedShadow(entry, spec, fused)
     } else if (lift === 0) {
       const base = new THREE.Mesh(this.getBaseGeom(), baseMat)
@@ -1675,6 +1696,8 @@ export class Tokens {
     } else {
       this.buildLiftFloor(entry, spec)
     }
+
+    this.buildFloorGlow(entry, spec, fused)
 
     const fam = familyConfigFor(spec)
     const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
@@ -2008,8 +2031,11 @@ export class Tokens {
       side: THREE.DoubleSide,
     })
     entry.materials.push(shadowMat)
-    const shadow = new THREE.Mesh(this.getRingGeomDisc(spec.baseRadius * TOKENS.wallFusedShadowRadius), shadowMat)
+    // The shadow follows the wide, shallow ring: a disc stretched along the wall.
+    const radii = wallFusedRingRadii(spec)
+    const shadow = new THREE.Mesh(this.getRingGeomDisc(radii.rx * TOKENS.wallFusedShadowRadius), shadowMat)
     shadow.name = 'wall-fused-shadow'
+    shadow.scale.set(1, 1, radii.rz / radii.rx)
     shadow.position.set(at.dx, LIFT_SHADOW_LIFT, at.dz)
     shadow.userData.noGBuffer = true
     shadow.castShadow = false
@@ -2017,8 +2043,48 @@ export class Tokens {
     entry.group.add(shadow)
   }
 
+  /** Whether this token gets the soft family-colour floor glow (data: tokens.floorGlow; off at Low quality when lowOff). */
+  private wantsFloorGlow(spec: TokenSpec): boolean {
+    const cfg = TOKENS.floorGlow
+    if (!cfg || cfg.opacity <= 0 || cfg.radius <= 0) return false
+    if (cfg.lowOff && this.qualityLevel === 'low') return false
+    return cfg.kinds.includes(spec.kind)
+  }
+
+  /** A soft additive pool of the token's family colour on the floor round its base, so the base reads as lighting the stone near it. */
+  private buildFloorGlow(entry: TokenEntry, spec: TokenSpec, at: { dx: number; dz: number } | null): void {
+    if (!this.wantsFloorGlow(spec)) return
+    const cfg = TOKENS.floorGlow
+    const tex = this.getFloorGlowTexture()
+    const mat = new THREE.MeshBasicMaterial({
+      color: srgbColor(cardRimColor(spec)),
+      ...(tex ? { map: tex } : {}),
+      transparent: true,
+      opacity: cfg.opacity * (spec.hidden ? TOKENS.ghostOpacity : 1),
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    })
+    entry.materials.push(mat)
+    const glow = new THREE.Mesh(this.getFloorDiscGeom(Math.min(spec.baseRadius * cfg.radius, cfg.maxRadius)), mat)
+    glow.name = FLOOR_GLOW_NAME
+    glow.position.set(at?.dx ?? 0, FLOOR_GLOW_LIFT, at?.dz ?? 0)
+    glow.userData.noGBuffer = true
+    glow.raycast = () => {}
+    glow.castShadow = false
+    glow.receiveShadow = false
+    entry.group.add(glow)
+  }
+
   /** A thin faint ring lying flush on the floor where a token's base would be (no stone drum). */
-  private buildFlushRing(entry: TokenEntry, spec: TokenSpec, name: string, at?: { dx: number; dz: number }): void {
+  private buildFlushRing(
+    entry: TokenEntry,
+    spec: TokenSpec,
+    name: string,
+    at?: { dx: number; dz: number },
+    ellipse?: { rx: number; rz: number },
+  ): void {
     const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
 
     const ringMat = new THREE.MeshBasicMaterial({
@@ -2030,7 +2096,9 @@ export class Tokens {
     })
     entry.materials.push(ringMat)
     const ring = new THREE.Mesh(
-      this.getRingGeom(spec.baseRadius * (BASE_BEVEL - LIFT_RING_WIDTH_SHARE), spec.baseRadius * BASE_BEVEL),
+      ellipse
+        ? this.getEllipseRingGeom(ellipse.rx, ellipse.rz, spec.baseRadius * LIFT_RING_WIDTH_SHARE)
+        : this.getRingGeom(spec.baseRadius * (BASE_BEVEL - LIFT_RING_WIDTH_SHARE), spec.baseRadius * BASE_BEVEL),
       ringMat,
     )
     ring.name = name
@@ -2650,6 +2718,69 @@ uniform float uGhost;`,
     geom.rotateX(-Math.PI * 0.5)
     this.ringGeometries.set(key, geom)
     return geom
+  }
+
+  /** A flat ring of constant width along an ellipse (x radius `rx`, z radius `rz` at the outer edge), lying on the floor. */
+  private getEllipseRingGeom(rx: number, rz: number, width: number): THREE.BufferGeometry {
+    const key = `ell:${rx.toFixed(4)}:${rz.toFixed(4)}:${width.toFixed(4)}`
+    const existing = this.ringGeometries.get(key)
+    if (existing) return existing
+    const positions: number[] = []
+    const indices: number[] = []
+    const innerX = Math.max(0, rx - width)
+    const innerZ = Math.max(0, rz - width)
+    for (let i = 0; i < ELLIPSE_RING_SEGMENTS; i++) {
+      const a = (i / ELLIPSE_RING_SEGMENTS) * Math.PI * 2
+      const c = Math.cos(a)
+      const s = Math.sin(a)
+      positions.push(c * rx, 0, s * rz, c * innerX, 0, s * innerZ)
+    }
+    for (let i = 0; i < ELLIPSE_RING_SEGMENTS; i++) {
+      const j = (i + 1) % ELLIPSE_RING_SEGMENTS
+      indices.push(2 * i, 2 * i + 1, 2 * j, 2 * i + 1, 2 * j + 1, 2 * j)
+    }
+    const geom = new THREE.BufferGeometry()
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geom.setIndex(indices)
+    geom.computeVertexNormals()
+    this.ringGeometries.set(key, geom)
+    return geom
+  }
+
+  /** A flat disc lying on the floor (a circle, not a ring, so it never reads as a token ring). */
+  private getFloorDiscGeom(radius: number): THREE.BufferGeometry {
+    const key = `disc:${radius.toFixed(4)}`
+    const existing = this.ringGeometries.get(key)
+    if (existing) return existing
+    const geom = new THREE.CircleGeometry(radius, RING_RADIAL_SEGMENTS)
+    geom.rotateX(-Math.PI * 0.5)
+    this.ringGeometries.set(key, geom)
+    return geom
+  }
+
+  private getFloorGlowTexture(): THREE.Texture | null {
+    if (this.floorGlowTex) return this.floorGlowTex
+    if (typeof document === 'undefined') return null
+    const canvas = document.createElement('canvas')
+    canvas.width = HALO_TEX_SIZE
+    canvas.height = HALO_TEX_SIZE
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      const half = HALO_TEX_SIZE * 0.5
+      const grad = ctx.createRadialGradient(half, half, 0, half, half, half)
+      grad.addColorStop(0, 'rgba(255, 255, 255, 1)')
+      grad.addColorStop(0.3, 'rgba(255, 255, 255, 0.55)')
+      grad.addColorStop(0.6, 'rgba(255, 255, 255, 0.16)')
+      grad.addColorStop(0.85, 'rgba(255, 255, 255, 0.03)')
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, HALO_TEX_SIZE, HALO_TEX_SIZE)
+    }
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.needsUpdate = true
+    this.floorGlowTex = tex
+    return tex
   }
 
   private getRingGeomDisc(radius: number): THREE.BufferGeometry {

@@ -445,6 +445,97 @@ describe('tokenSpecs family effects', () => {
   })
 })
 
+describe('Tokens floor glow', () => {
+  const glowCfg = map3dData.tokens.floorGlow
+  const toLinear = (rgb: number[]) => new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace)
+  const glowOf = (tokens: Tokens, idx: number) =>
+    tokens.group.children[idx].children.find((c): c is THREE.Mesh => c.name === 'token-floor-glow')
+
+  it('gives creature and boss tokens a soft additive floor glow in their family colour, and players none', () => {
+    expect(glowCfg.kinds).toEqual(['enemy', 'boss'])
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    tokens.setQualityLevel('medium')
+    tokens.setSpecs(
+      tokenSpecs(
+        [
+          makePiece({ key: 'boss:0', kind: 'boss' }),
+          makePiece({ key: 'enemy:ward', kind: 'enemy', creature: 'hexling', family: 'wardstones' }),
+          makePiece({ key: 'enemy:plain', kind: 'enemy' }),
+          makePiece({ key: 'pc:0', kind: 'player' }),
+        ],
+        plan,
+        { dm: false },
+      ),
+      0,
+    )
+    // Sorted keys: boss:0, enemy:plain, enemy:ward, pc:0.
+    const ward = glowOf(tokens, 2)!
+    expect(ward).toBeDefined()
+    const mat = ward.material as THREE.MeshBasicMaterial
+    expect(mat.blending).toBe(THREE.AdditiveBlending)
+    expect(mat.transparent).toBe(true)
+    expect(mat.depthWrite).toBe(false)
+    expect(mat.opacity).toBeCloseTo(glowCfg.opacity, 6)
+    const family = toLinear(map3dData.tokens.families.wardstones.color)
+    expect(mat.color.r).toBeCloseTo(family.r, 6)
+    expect(mat.color.g).toBeCloseTo(family.g, 6)
+    expect(mat.color.b).toBeCloseTo(family.b, 6)
+    // A small pool lying flat on the floor round the base, nothing can pick it.
+    ward.geometry.computeBoundingBox()
+    expect(ward.geometry.boundingBox!.max.x).toBeCloseTo(Math.min(cfg.baseRadius * glowCfg.radius, glowCfg.maxRadius), 4)
+    expect(ward.geometry.boundingBox!.max.x).toBeLessThanOrEqual(glowCfg.maxRadius)
+    expect(ward.position.y).toBeLessThan(0.05)
+    expect(ward.castShadow).toBe(false)
+    expect(ward.raycast).not.toBe(THREE.Mesh.prototype.raycast)
+    // A creature with no family takes its kind colour; the boss has one too; a player has none.
+    const plainMat = glowOf(tokens, 1)!.material as THREE.MeshBasicMaterial
+    const enemyRim = toLinear(cfg.kindRim.enemy)
+    expect(plainMat.color.r).toBeCloseTo(enemyRim.r, 6)
+    expect(glowOf(tokens, 0)).toBeDefined()
+    expect(glowOf(tokens, 3)).toBeUndefined()
+    tokens.dispose()
+  })
+
+  it('is off at Low quality and comes back above it', () => {
+    expect(glowCfg.lowOff).toBe(true)
+    const plan = makeFlatPlan(10)
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs(tokenSpecs([makePiece({ key: 'enemy:0', kind: 'enemy' })], plan, { dm: false }), 0)
+    expect(glowOf(tokens, 0)).toBeUndefined()
+    tokens.setQualityLevel('high')
+    expect(glowOf(tokens, 0)).toBeDefined()
+    tokens.setQualityLevel('low')
+    expect(glowOf(tokens, 0)).toBeUndefined()
+    tokens.dispose()
+  })
+
+  it('puts the Husk glow under its card foot, not the footprint centre, and frees what it made', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    const tokens = new Tokens()
+    tokens.setQualityLevel('high')
+    tokens.setSpecs(tokenSpecs([boss], plan, { dm: false }), 0)
+    const group = tokens.group.children[0]
+    const card = group.children.find(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry && c.name === '',
+    )!
+    const glow = glowOf(tokens, 0)!
+    expect(glow.position.x).toBeCloseTo(card.position.x, 6)
+    expect(glow.position.z).toBeCloseTo(card.position.z, 6)
+    // Capped, so a four-square boss does not light the whole room.
+    glow.geometry.computeBoundingBox()
+    expect(glow.geometry.boundingBox!.max.x).toBeLessThanOrEqual(glowCfg.maxRadius + 1e-6)
+    const mat = glow.material as THREE.Material
+    let freed = 0
+    mat.addEventListener('dispose', () => freed++)
+    tokens.dispose()
+    expect(freed).toBe(1)
+  })
+})
+
 describe('Tokens family effects', () => {
   it('adds base glow rings for enemy families only and adds a pulsing rune ring for echo', () => {
     const plan = makeFlatPlan(10)
@@ -2152,6 +2243,38 @@ describe('Tokens wall-fused bosses (tokenWallFused)', () => {
     expect(mat.transparent).toBe(true)
     expect(mat.opacity).toBeCloseTo(map3dData.tokens.wallFusedShadowOpacity, 6)
     expect(mat.opacity).toBeLessThan(1)
+    tokens.dispose()
+  })
+
+  it('stands the Husk card on a wide, shallow ring as wide as the card, kept in front of the wall', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs(tokenSpecs([boss], plan, { dm: false }), 0)
+    const group = tokens.group.children[0]
+    const card = cardOf(group)
+    const ring = group.children.find((c) => c.name === 'wall-fused-ring') as THREE.Mesh
+    const shadow = group.children.find((c) => c.name === 'wall-fused-shadow') as THREE.Mesh
+    ring.geometry.computeBoundingBox()
+    const box = ring.geometry.boundingBox!
+    const halfCard = card.scale.x * 0.5
+    // The ring is nearly as wide as the card and shallow (its depth is a share of its width), so the card's foot sits on it.
+    expect(box.max.x).toBeCloseTo(halfCard * map3dData.tokens.wallFusedRingWidth, 4)
+    expect(box.max.x).toBeGreaterThanOrEqual(halfCard * 0.9)
+    expect(box.max.z / box.max.x).toBeCloseTo(map3dData.tokens.wallFusedRingDepth, 4)
+    expect(box.max.z).toBeLessThan(1)
+    // The contact shadow follows it: wide and shallow too, a little bigger than the ring.
+    shadow.geometry.computeBoundingBox()
+    const shadowBox = shadow.geometry.boundingBox!
+    expect(shadowBox.max.x).toBeGreaterThan(box.max.x)
+    expect(shadow.scale.z * shadowBox.max.z / (shadowBox.max.x * shadow.scale.x)).toBeCloseTo(map3dData.tokens.wallFusedRingDepth, 4)
+    // Its back edge stays in front of the wall's inner face, so no wall stone covers it.
+    const wallFace = -plan.n / 2 + 1
+    expect(group.position.z + ring.position.z - box.max.z).toBeGreaterThan(wallFace - 0.02)
+    // The card stands on the middle of it (see the foot test): card and ring touch.
+    expect(ring.position.z).toBeCloseTo(card.position.z, 6)
     tokens.dispose()
   })
 

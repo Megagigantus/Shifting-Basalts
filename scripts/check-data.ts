@@ -830,6 +830,7 @@ if (!map3d.heights || typeof map3d.heights !== 'object') {
     'outsideWaveScale',
     'edgeBand',
     'edgeLimit',
+    'raisedLimit',
     'noLimit',
   ]) {
     const val = map3d.heights[key]
@@ -887,6 +888,9 @@ if (!map3d.profiles || typeof map3d.profiles !== 'object') {
       if (k === 'profile') continue
       if (!isFiniteNum(v)) fail(`${where}.${k}: must be a number`)
       if (k === 'limit' && isFiniteNum(v) && v <= 0) fail(`${where}.limit: must be > 0`)
+      if (k === 'hexAcross' && isFiniteNum(v) && (cfg.profile !== 'pillar' || v <= 0.4 || v > 1.4)) {
+        fail(`${where}.hexAcross: only for the pillar profile, a number above 0.4 and at most 1.4`)
+      }
     }
     if (cfg.profile === 'causeway') {
       for (const k of ['raise', 'parapetWidth', 'parapetHeight', 'postSize', 'postHeight']) {
@@ -1157,6 +1161,21 @@ if (!extra.gold || typeof extra.gold !== 'object') {
     fail('map-3d.json gold.minPixelWidth: must be a number from 0 to 4')
   }
   checkColor('map-3d.json gold.color', g.color)
+  if (g.boss !== undefined) {
+    const gb = g.boss as Record<string, unknown>
+    const bossGoldKeys = ['densityMult', 'floorRunsMult', 'widthMult', 'sideChanceMult', 'glowMult', 'groutGlowMult']
+    if (!gb || typeof gb !== 'object' || Array.isArray(gb)) {
+      fail('map-3d.json gold.boss: must be an object')
+    } else {
+      for (const k of Object.keys(gb)) {
+        if (k !== '_note' && !bossGoldKeys.includes(k)) fail(`map-3d.json gold.boss: unknown key "${k}"`)
+      }
+      for (const k of bossGoldKeys) {
+        const v = gb[k]
+        if (!isFiniteNum(v) || v < 1 || v > 10) fail(`map-3d.json gold.boss.${k}: must be a number from 1 to 10 (a boss arena is never sparser than an ordinary room)`)
+      }
+    }
+  }
   if (g.floor !== undefined) {
     const fl = g.floor as Record<string, unknown>
     if (!fl || typeof fl !== 'object' || Array.isArray(fl)) {
@@ -1520,7 +1539,7 @@ if (!extra.shafts || typeof extra.shafts !== 'object' || Array.isArray(extra.sha
   if (typeof s.stairBias !== 'boolean') {
     fail('map-3d.json shafts.stairBias: must be true or false')
   }
-  for (const key of ['opacity', 'floorPool']) {
+  for (const key of ['opacity', 'floorPool', 'wallFade', 'floorBoost']) {
     const val = s[key]
     if (!isFiniteNum(val) || val < 0) fail(`map-3d.json shafts.${key}: must be a number >= 0`)
   }
@@ -1541,7 +1560,7 @@ if (!extra.shafts || typeof extra.shafts !== 'object' || Array.isArray(extra.sha
   if (!boss || typeof boss !== 'object' || Array.isArray(boss)) {
     fail('map-3d.json shafts: missing boss object')
   } else {
-    const bossKeys = new Set(['_note', 'enabled', 'frontDistance', 'radius', 'length', 'tiltDeg', 'color', 'opacity', 'edgeSoftness', 'floorPool', 'dust'])
+    const bossKeys = new Set(['_note', 'enabled', 'frontDistance', 'radius', 'length', 'tiltDeg', 'color', 'opacity', 'edgeSoftness', 'floorPool', 'footFade', 'floorBoost', 'wallFade', 'dust'])
     for (const key of Object.keys(boss)) {
       if (!bossKeys.has(key)) fail(`map-3d.json shafts.boss: unknown key "${key}"`)
     }
@@ -1561,7 +1580,10 @@ if (!extra.shafts || typeof extra.shafts !== 'object' || Array.isArray(extra.sha
     if (!isFiniteNum(boss.tiltDeg) || boss.tiltDeg < 0 || boss.tiltDeg >= 90) {
       fail('map-3d.json shafts.boss.tiltDeg: must be a number from 0 to < 90')
     }
-    for (const key of ['opacity', 'floorPool']) {
+    if (!isFiniteNum(boss.footFade) || boss.footFade <= 0 || boss.footFade > 1) {
+      fail('map-3d.json shafts.boss.footFade: must be a number > 0 and <= 1')
+    }
+    for (const key of ['opacity', 'floorPool', 'floorBoost', 'wallFade']) {
       const val = boss[key]
       if (!isFiniteNum(val) || val < 0) fail(`map-3d.json shafts.boss.${key}: must be a number >= 0`)
     }
@@ -2170,6 +2192,9 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     'wallFusedClearance',
     'wallFusedShadowOpacity',
     'wallFusedShadowRadius',
+    'wallFusedRingWidth',
+    'wallFusedRingDepth',
+    'floorGlow',
     'markerSize',
     'markerMinPx',
   ]
@@ -2394,6 +2419,29 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   checkScalar('wallFusedClearance', 0, 1, true, true)
   checkScalar('wallFusedShadowOpacity', 0, 1, true, true)
   checkScalar('wallFusedShadowRadius', 0.2, 3, false, true)
+  checkScalar('wallFusedRingWidth', 0.2, 1.5, false, true)
+  checkScalar('wallFusedRingDepth', 0.05, 1, false, true)
+  if ('floorGlow' in t) {
+    const fg = t.floorGlow as Record<string, unknown> | undefined
+    const where = 'map-3d.json tokens.floorGlow'
+    const glowKinds = ['player', 'summon', 'enemy', 'boss']
+    if (!fg || typeof fg !== 'object' || Array.isArray(fg)) {
+      fail(`${where}: must be an object { kinds, radius, maxRadius, opacity, lowOff }`)
+    } else {
+      for (const key of Object.keys(fg)) {
+        if (!['kinds', 'radius', 'maxRadius', 'opacity', 'lowOff'].includes(key)) fail(`${where}: unknown key "${key}"`)
+      }
+      if (!Array.isArray(fg.kinds) || !fg.kinds.every((k) => typeof k === 'string' && glowKinds.includes(k))) {
+        fail(`${where}.kinds: must be a list of token kinds (${glowKinds.join(', ')})`)
+      }
+      if (!isFiniteNum(fg.radius) || fg.radius <= 0 || fg.radius > 6) fail(`${where}.radius: must be a number above 0 and at most 6`)
+      if (!isFiniteNum(fg.maxRadius) || fg.maxRadius <= 0 || fg.maxRadius > 4) {
+        fail(`${where}.maxRadius: must be a number above 0 and at most 4`)
+      }
+      if (!isFiniteNum(fg.opacity) || fg.opacity < 0 || fg.opacity > 1) fail(`${where}.opacity: must be a number from 0 to 1`)
+      if (typeof fg.lowOff !== 'boolean') fail(`${where}.lowOff: must be true or false`)
+    }
+  }
   if ('portraitSwap' in t) {
     const ps = t.portraitSwap as Record<string, unknown> | undefined
     if (!ps || typeof ps !== 'object' || Array.isArray(ps)) {
@@ -3135,7 +3183,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   const zones = (map3d as unknown as { zones?: Record<string, unknown> }).zones
   const ZONE_NUM_KEYS = ['lift', 'outlineWidth', 'softEdge', 'fadeSeconds', 'renderOrder'] as const
   const ZONE_ALLOWED_KEYS = ['_note', ...ZONE_NUM_KEYS, 'default', 'kinds']
-  const ZONE_STYLE_KEYS = ['outline', 'outlineOpacity', 'fill', 'fillOpacity', 'art', 'soft', 'outside', 'shape', 'sunk', 'baseShadow']
+  const ZONE_STYLE_KEYS = ['outline', 'outlineOpacity', 'outlineWidth', 'fill', 'fillOpacity', 'art', 'soft', 'outside', 'shape', 'sunk', 'baseShadow']
   const ZONE_FLAG_KEYS = ['art', 'soft', 'outside', 'sunk'] as const
 
   const checkZoneStyle = (where: string, raw: unknown, kindName?: string) => {
@@ -3158,6 +3206,9 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
           fail(`${where}.${opKey}: must be a number from 0 to 1`)
         }
       }
+    }
+    if ('outlineWidth' in style && (!isFiniteNum(style.outlineWidth) || style.outlineWidth <= 0 || style.outlineWidth > 0.5)) {
+      fail(`${where}.outlineWidth: must be a number above 0 and at most 0.5`)
     }
     if ('shape' in style && style.shape !== 'rect' && style.shape !== 'ellipse') {
       fail(`${where}.shape: must be "rect" or "ellipse"`)
@@ -3424,11 +3475,16 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       ],
       'stone-ring': [
         'phase', 'kind', 'center', 'radius', 'count', 'gapDeg', 'gapAngleDeg', 'height', 'width', 'depth', 'radialJitter',
-        'tiltDeg', 'gapStoneScale', 'tone', 'toneJitter', 'fadeSeconds',
+        'tiltDeg', 'gapStoneScale', 'shardSides', 'taper', 'slant', 'rubble', 'rubbleSize', 'rubbleSpread', 'tone', 'toneJitter',
+        'fadeSeconds',
       ],
-      boulders: ['phase', 'kind', 'spots', 'squash', 'lumpiness', 'tone', 'toneJitter', 'fadeSeconds'],
+      boulders: [
+        'phase', 'kind', 'spots', 'squash', 'lumpiness', 'facets', 'faceJitter', 'cracks', 'crackWidth', 'contactShadow', 'rubble',
+        'rubbleSize', 'tone', 'toneJitter', 'fadeSeconds',
+      ],
       'antler-roots': [
-        'phase', 'kind', 'spots', 'prongs', 'height', 'radius', 'tendrils', 'reach', 'color', 'fadeSeconds',
+        'phase', 'kind', 'spots', 'prongs', 'height', 'radius', 'tendrils', 'reach', 'branches', 'branchScale', 'branchAngleDeg',
+        'color', 'glow', 'fadeSeconds',
       ],
     }
     const checkPair = (where: string, v: unknown): void => {
@@ -3452,6 +3508,13 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
           break
         }
       }
+    }
+    const checkRubble = (where: string, d: Record<string, unknown>): void => {
+      const rub = d.rubble
+      if (!Array.isArray(rub) || rub.length !== 2 || !rub.every((x) => Number.isInteger(x) && x >= 0 && x <= 20) || rub[0] > rub[1]) {
+        fail(`${where}.rubble: must be [min, max] whole numbers from 0 to 20 with min <= max`)
+      }
+      checkPair(`${where}.rubbleSize`, d.rubbleSize)
     }
     for (const [arenaId, rawList] of Object.entries(arenaDecor)) {
       if (arenaId === '_note') continue
@@ -3524,11 +3587,41 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
           if (!isFiniteNum(d.gapStoneScale) || d.gapStoneScale < 1 || d.gapStoneScale > 3) {
             fail(`${where}.gapStoneScale: must be a number from 1 to 3`)
           }
+          if (!Number.isInteger(d.shardSides) || (d.shardSides as number) < 3 || (d.shardSides as number) > 12) {
+            fail(`${where}.shardSides: must be a whole number from 3 to 12`)
+          }
+          if (!isFiniteNum(d.taper) || d.taper < 0 || d.taper >= 1) fail(`${where}.taper: must be a number from 0 to under 1`)
+          if (!isFiniteNum(d.slant) || d.slant < 0 || d.slant > 0.5) fail(`${where}.slant: must be a number from 0 to 0.5`)
+          checkRubble(where, d)
+          if (!isFiniteNum(d.rubbleSpread) || d.rubbleSpread < 0 || d.rubbleSpread > 2) {
+            fail(`${where}.rubbleSpread: must be a number from 0 to 2`)
+          }
         } else if (kind === 'boulders') {
           checkSpots(`${where}.spots`, d.spots, 3)
           if (!isFiniteNum(d.squash) || d.squash <= 0 || d.squash > 2) fail(`${where}.squash: must be a number above 0 and at most 2`)
           if (!isFiniteNum(d.lumpiness) || d.lumpiness < 0 || d.lumpiness > 0.5) {
             fail(`${where}.lumpiness: must be a number from 0 to 0.5`)
+          }
+          if (!Number.isInteger(d.facets) || (d.facets as number) < 8 || (d.facets as number) > 80) {
+            fail(`${where}.facets: must be a whole number from 8 to 80`)
+          }
+          if (!isFiniteNum(d.faceJitter) || d.faceJitter < 0 || d.faceJitter > 0.6) {
+            fail(`${where}.faceJitter: must be a number from 0 to 0.6`)
+          }
+          checkRubble(where, d)
+          if (!Array.isArray(d.cracks) || d.cracks.length !== 2 || !d.cracks.every((x) => Number.isInteger(x) && x >= 0) || d.cracks[0] > d.cracks[1]) {
+            fail(`${where}.cracks: must be [min, max] whole numbers with 0 <= min <= max`)
+          }
+          if (!isFiniteNum(d.crackWidth) || d.crackWidth <= 0 || d.crackWidth > 0.1) {
+            fail(`${where}.crackWidth: must be a number above 0 and at most 0.1`)
+          }
+          const cs = d.contactShadow as Record<string, unknown> | undefined
+          if (!cs || typeof cs !== 'object' || Array.isArray(cs)) {
+            fail(`${where}.contactShadow: must be an object { radius, opacity }`)
+          } else {
+            for (const k of Object.keys(cs)) if (k !== 'radius' && k !== 'opacity') fail(`${where}.contactShadow: unknown key "${k}"`)
+            if (!isFiniteNum(cs.radius) || cs.radius <= 0 || cs.radius > 4) fail(`${where}.contactShadow.radius: must be a number above 0 and at most 4`)
+            if (!isFiniteNum(cs.opacity) || cs.opacity < 0 || cs.opacity > 1) fail(`${where}.contactShadow.opacity: must be a number from 0 to 1`)
           }
         } else if (kind === 'antler-roots') {
           checkSpots(`${where}.spots`, d.spots, 2)
@@ -3537,6 +3630,16 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
             fail(`${where}.tendrils: must be a whole number from 0 to 12`)
           }
           checkColor(`${where}.color`, d.color)
+          if (!Number.isInteger(d.branches) || (d.branches as number) < 0 || (d.branches as number) > 5) {
+            fail(`${where}.branches: must be a whole number from 0 to 5`)
+          }
+          if (!isFiniteNum(d.branchScale) || d.branchScale <= 0 || d.branchScale >= 1) {
+            fail(`${where}.branchScale: must be a number above 0 and under 1`)
+          }
+          if (!isFiniteNum(d.branchAngleDeg) || d.branchAngleDeg <= 0 || d.branchAngleDeg >= 90) {
+            fail(`${where}.branchAngleDeg: must be a number above 0 and under 90`)
+          }
+          if (!isFiniteNum(d.glow) || d.glow < 0 || d.glow > 1) fail(`${where}.glow: must be a number from 0 to 1`)
         }
         if (kind === 'stone-ring' || kind === 'boulders') {
           if (!isFiniteNum(d.tone) || d.tone <= 0 || d.tone > 3) fail(`${where}.tone: must be a number above 0 and at most 3`)

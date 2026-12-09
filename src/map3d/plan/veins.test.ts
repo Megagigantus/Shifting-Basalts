@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { reviewLook } from '../review/room'
+import { reviewArena, reviewLook } from '../review/room'
 import { REVIEW_SHOTS, shotLook } from '../review/shots'
 import { buildStone, type Stone } from './build'
 import { GAP } from './faces'
 import type { Cell } from './lattice'
-import { floorGoldShare, GOLD, groutGold, veinDistanceField, veinNetwork, type GroutEdge, type VeinSegment } from './veins'
+import { floorGoldShare, GOLD, GOLD_BOSS, goldConfigFor, groutGold, veinDistanceField, veinNetwork, type GroutEdge, type VeinSegment } from './veins'
 import veinsText from './veins.ts?raw'
 
 function makeStone(
@@ -517,5 +517,39 @@ describe('grout gold', () => {
   it('returns an empty result when cfg.floor is removed', () => {
     expect(groutGold(mediumForest, { ...GOLD, floor: undefined })).toEqual([])
     expect(floorGoldShare(mediumForest, [], [])).toBe(0)
+  })
+
+  describe('boss arenas', () => {
+    const bossStone = buildStone(reviewArena({ bossId: 'sun-eaters-husk', seed: 606 }).look)
+
+    it('flags only boss arenas, and applies the gold.boss multipliers only to them', () => {
+      expect(bossStone.boss).toBe(true)
+      expect(mediumForest.boss).toBe(false)
+      expect(GOLD_BOSS).not.toBeNull()
+      // Ordinary rooms keep the plain settings exactly.
+      expect(goldConfigFor(mediumForest)).toBe(GOLD)
+      expect(veinNetwork(mediumForest)).toEqual(veinNetwork(mediumForest, GOLD))
+      expect(groutGold(mediumForest)).toEqual(groutGold(mediumForest, GOLD))
+      // A boss arena is denser, wider and brighter, all by data.
+      const boss = goldConfigFor(bossStone)
+      expect(boss.density).toBeCloseTo(GOLD.density * GOLD_BOSS!.densityMult, 9)
+      expect(boss.width).toBeCloseTo(GOLD.width * GOLD_BOSS!.widthMult, 9)
+      expect(boss.restGlow).toBeCloseTo(GOLD.restGlow * GOLD_BOSS!.glowMult, 9)
+      expect(boss.floor!.runsPer100).toBeCloseTo(GOLD.floor!.runsPer100 * GOLD_BOSS!.floorRunsMult, 9)
+      expect(GOLD_BOSS!.densityMult).toBeGreaterThan(1)
+      expect(GOLD_BOSS!.floorRunsMult).toBeGreaterThan(1)
+    })
+
+    it('grows more vein networks and more floor grout gold in a boss arena than the same stone as an ordinary room', () => {
+      const ordinary: Stone = { ...bossStone, boss: false }
+      const bossSegs = veinNetwork(bossStone)
+      const plainSegs = veinNetwork(ordinary)
+      expect(bossSegs.length).toBeGreaterThan(plainSegs.length)
+      expect(plainSegs).toEqual(veinNetwork(ordinary, GOLD))
+      expect(groutGold(bossStone).length).toBeGreaterThan(groutGold(ordinary).length)
+      // Bigger networks, never fewer than the ordinary count.
+      const n = bossStone.plan.n
+      expect(Math.round((goldConfigFor(bossStone).density * n * n) / 100)).toBeGreaterThan(Math.round((GOLD.density * n * n) / 100))
+    })
   })
 })
