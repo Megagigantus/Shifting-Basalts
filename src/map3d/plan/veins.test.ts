@@ -551,5 +551,34 @@ describe('grout gold', () => {
       const n = bossStone.plan.n
       expect(Math.round((goldConfigFor(bossStone).density * n * n) / 100)).toBeGreaterThan(Math.round((GOLD.density * n * n) / 100))
     })
+
+    it('keeps boss veins thin, soft and seam-following, and none run onto a wall square or off the floor', () => {
+      const cfg = goldConfigFor(bossStone)
+      // Thin: at most a hair wider than an ordinary vein; seam-following is raised; side branches and floor runs stay few.
+      expect(GOLD_BOSS!.widthMult).toBeLessThanOrEqual(1.25)
+      expect(GOLD_BOSS!.glowMult).toBeLessThanOrEqual(1.5)
+      expect(GOLD_BOSS!.sideChanceMult).toBeLessThanOrEqual(2)
+      expect(GOLD_BOSS!.floorRunsMult).toBeLessThanOrEqual(1.6)
+      expect(cfg.seamShare).toBe(GOLD_BOSS!.seamShare)
+      expect(cfg.seamShare).toBeGreaterThan(GOLD.seamShare)
+      expect(cfg.keepToFloor).toBe(true)
+      expect(goldConfigFor({ ...bossStone, boss: false }).keepToFloor).toBeUndefined()
+
+      const { n, sq } = bossStone.plan
+      const half = n / 2
+      const segs = veinNetwork(bossStone)
+      expect(segs.length).toBeGreaterThan(0)
+      const onWallOrOutside = (x: number, z: number): boolean => {
+        if (Math.abs(x) > half || Math.abs(z) > half) return true
+        const sx = Math.min(n - 1, Math.floor(x + half))
+        const sy = Math.min(n - 1, Math.floor(z + half))
+        return sq[sy * n + sx].kind === 'wall'
+      }
+      for (const s of segs) {
+        expect(onWallOrOutside(s.x0, s.z0)).toBe(false)
+        expect(onWallOrOutside(s.x1, s.z1)).toBe(false)
+        expect(onWallOrOutside((s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2)).toBe(false)
+      }
+    })
   })
 })

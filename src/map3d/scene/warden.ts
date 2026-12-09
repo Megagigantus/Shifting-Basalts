@@ -149,6 +149,14 @@ export interface WardenConfig {
   lensGlowColor: Vec3Tuple
   lensGlowOpacity: number
   lensGlowScale: number
+  /** Opacity of the lens's soft halo at rest (it grows with a flare), so the meadow reads as a bright spot at play distance. */
+  lensRestHalo: number
+  /** Multiplier on the stone colour: a slightly lighter body that separates from the dark wall. */
+  bodyTone: number
+  /** Cool rim light on the body's silhouette edges: linear colour, strength, and the fresnel power (higher = thinner rim). */
+  rimColor: Vec3Tuple
+  rimStrength: number
+  rimPower: number
   bloodiedCrackWidth: number
   bloodiedFlareSeconds: number
   bloodiedFlarePeak: number
@@ -1136,7 +1144,7 @@ varying vec2 vCrackUv;
     map: glowTex,
     color: linearColor(cfg.lensGlowColor),
     transparent: true,
-    opacity: 0,
+    opacity: cfg.lensRestHalo,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: true,
@@ -1148,7 +1156,7 @@ varying vec2 vCrackUv;
   glowSprite.name = 'chest-lens-glow'
   glowSprite.position.set(0, socketLocalY, lensZ + cfg.lensBulge + GLOW_Z_OFFSET)
   glowSprite.scale.set(baseGlowScale, baseGlowScale, 1)
-  glowSprite.visible = false
+  glowSprite.visible = cfg.lensRestHalo > 0
   glowSprite.userData.noGBuffer = true
   torso.add(glowSprite)
 
@@ -1197,12 +1205,12 @@ varying vec2 vCrackUv;
       crackUniforms.uCrackGlow.value = cfg.lensCrackGlow + s * cfg.lensCrackFlareGlow
       if (s > 0) {
         glowSprite.visible = true
-        glowMat.opacity = Math.min(1, s * cfg.lensGlowOpacity)
+        glowMat.opacity = Math.min(1, cfg.lensRestHalo + s * cfg.lensGlowOpacity)
         const sc = baseGlowScale * (0.85 + 0.3 * Math.min(2, s))
         glowSprite.scale.set(sc, sc, 1)
       } else {
-        glowSprite.visible = false
-        glowMat.opacity = 0
+        glowSprite.visible = cfg.lensRestHalo > 0
+        glowMat.opacity = cfg.lensRestHalo
         glowSprite.scale.set(baseGlowScale, baseGlowScale, 1)
       }
     },
@@ -1234,6 +1242,32 @@ export function buildWarden(seed: number, cfg: WardenConfig = WARDEN, opts?: War
   material.vertexColors = true
   material.roughness = 0.86
   material.metalness = 0.05
+  material.color.multiplyScalar(cfg.bodyTone)
+  // A cool fresnel rim on the silhouette edges, added to the basalt shader, so the dark body separates from the dark wall.
+  const basaltCompile = material.onBeforeCompile
+  const rimUniforms = {
+    uWardenRimColor: { value: new THREE.Vector3(cfg.rimColor[0], cfg.rimColor[1], cfg.rimColor[2]) },
+    uWardenRimStrength: { value: cfg.rimStrength },
+    uWardenRimPower: { value: cfg.rimPower },
+  }
+  material.userData.uniforms = rimUniforms
+  material.customProgramCacheKey = () => 'basalt-lintel-stone-v1-warden-rim'
+  material.onBeforeCompile = (shader, renderer) => {
+    basaltCompile.call(material, shader, renderer)
+    Object.assign(shader.uniforms, rimUniforms)
+    shader.fragmentShader =
+      /* glsl */ `uniform vec3 uWardenRimColor;
+uniform float uWardenRimStrength;
+uniform float uWardenRimPower;
+` +
+      shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        /* glsl */ `#include <emissivemap_fragment>
+  float wardenRim = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), uWardenRimPower);
+  totalEmissiveRadiance += uWardenRimColor * uWardenRimStrength * wardenRim;
+`,
+      )
+  }
   materials.push(material)
 
   const group = new THREE.Group()

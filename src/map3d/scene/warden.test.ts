@@ -297,8 +297,10 @@ describe('buildWarden', () => {
 
     expect(restEmissive).toBeGreaterThan(0)
     expect(restEmissive).toBeLessThan(0.9)
-    expect(restGlowVisible).toBe(false)
-    expect(restGlowOpacity).toBe(0)
+    // Round 3: the lens keeps a soft halo at rest (it used to be hidden until a flare), so the meadow reads as a bright spot.
+    expect(restGlowVisible).toBe(true)
+    expect(restGlowOpacity).toBe(WARDEN.lensRestHalo)
+    expect(WARDEN.lensRestHalo).toBeGreaterThan(0)
 
     body.lens.setCrackWidth(2.4)
     expect(crackUniforms.uCrackWidth.value).toBeCloseTo(2.4, 5)
@@ -318,6 +320,62 @@ describe('buildWarden', () => {
     expect(glowSprite.visible).toBe(restGlowVisible)
     expect(glowMat.opacity).toBeCloseTo(restGlowOpacity, 5)
 
+    body.dispose()
+  })
+
+  it('reads in the play view: strongly emissive gold bands, a warm gold-green lens with a rest halo, and a cool rim light, all from data', () => {
+    // Above the values before round 3 (bandGlow [0.45, 1.25], lensRestGlow 0.38, lens hidden halo, no rim).
+    expect(WARDEN.bandGlow[0]).toBeGreaterThan(1.25 - 1e-9)
+    expect(WARDEN.bandGlow[1]).toBeGreaterThan(1.25)
+    expect(WARDEN.lensRestGlow).toBeGreaterThan(0.38)
+    expect(WARDEN.lensRestHalo).toBeGreaterThan(0)
+    expect(WARDEN.rimStrength).toBeGreaterThan(0)
+    expect(WARDEN.bodyTone).toBeGreaterThanOrEqual(1)
+    // The rim is cool (blue above red), the lens is warm gold-green (red and green above blue, green high).
+    expect(WARDEN.rimColor[2]).toBeGreaterThan(WARDEN.rimColor[0])
+    const [lr, lg, lb] = WARDEN.lensEmissiveColor
+    expect(lr).toBeGreaterThan(lb)
+    expect(lg).toBeGreaterThan(lb)
+    expect(lg).toBeGreaterThanOrEqual(lr)
+    // The rune colour is palette gold: warm, red over green over blue.
+    const [br, bg, bb] = WARDEN.bandRuneColor
+    expect(br).toBeGreaterThan(bg)
+    expect(bg).toBeGreaterThan(bb)
+
+    const body = buildWarden(321)
+    const bandMesh = collectMeshes(body.group).find((m) => m.name === 'rune-bands')!
+    const bandUniforms = (bandMesh.material as THREE.MeshStandardMaterial).userData.uniforms as { uGlowMid: { value: number } }
+    expect(bandUniforms.uGlowMid.value).toBeCloseTo((WARDEN.bandGlow[0] + WARDEN.bandGlow[1]) * 0.5, 5)
+    expect(bandUniforms.uGlowMid.value).toBeGreaterThan(0.85)
+
+    const lensMesh = body.parts.torso.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.name === 'chest-lens')!
+    const lensMat = lensMesh.material as THREE.MeshStandardMaterial
+    expect(lensMat.emissiveIntensity).toBeCloseTo(WARDEN.lensRestGlow, 6)
+    expect(lensMat.emissive.r).toBeCloseTo(lr, 6)
+    expect(lensMat.emissive.g).toBeCloseTo(lg, 6)
+
+    // The stone shader carries the cool rim, and the stone itself is lightened by bodyTone.
+    const stoneMesh = collectMeshes(body.group).find((m) => m.name === 'torso-mesh')!
+    const stoneMat = stoneMesh.material as THREE.MeshStandardMaterial
+    const rim = stoneMat.userData.uniforms as { uWardenRimColor: { value: THREE.Vector3 }; uWardenRimStrength: { value: number } }
+    expect(rim.uWardenRimStrength.value).toBe(WARDEN.rimStrength)
+    expect(rim.uWardenRimColor.value.z).toBeCloseTo(WARDEN.rimColor[2], 6)
+    const shader = { vertexShader: '#include <begin_vertex>', fragmentShader: '#include <color_fragment>\n#include <emissivemap_fragment>', uniforms: {} as Record<string, unknown> }
+    stoneMat.onBeforeCompile(shader as never, null as never)
+    expect(shader.fragmentShader).toContain('uWardenRimColor')
+    expect(shader.fragmentShader).toContain('totalEmissiveRadiance += uWardenRimColor')
+    expect(shader.uniforms.uWardenRimStrength).toBeDefined()
+    body.dispose()
+  })
+
+  it('stands taller than before round 3 yet inside its 2x2 footprint', () => {
+    expect(WARDEN.height).toBeGreaterThan(2.6)
+    const body = buildWarden(42)
+    body.group.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(body.group)
+    expect(box.max.y - box.min.y).toBeGreaterThan(2.6)
+    expect(box.max.x).toBeLessThanOrEqual(1.25)
+    expect(box.min.x).toBeGreaterThanOrEqual(-1.25)
     body.dispose()
   })
 

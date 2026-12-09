@@ -1168,11 +1168,19 @@ if (!extra.gold || typeof extra.gold !== 'object') {
       fail('map-3d.json gold.boss: must be an object')
     } else {
       for (const k of Object.keys(gb)) {
-        if (k !== '_note' && !bossGoldKeys.includes(k)) fail(`map-3d.json gold.boss: unknown key "${k}"`)
+        if (k !== '_note' && k !== 'seamShare' && !bossGoldKeys.includes(k)) fail(`map-3d.json gold.boss: unknown key "${k}"`)
       }
       for (const k of bossGoldKeys) {
         const v = gb[k]
         if (!isFiniteNum(v) || v < 1 || v > 10) fail(`map-3d.json gold.boss.${k}: must be a number from 1 to 10 (a boss arena is never sparser than an ordinary room)`)
+      }
+      // Round-3 review: boss veins stay thin and soft (loud scribbles read as twigs), and follow the paver seams.
+      if (isFiniteNum(gb.widthMult) && gb.widthMult > 1.25) fail('map-3d.json gold.boss.widthMult: must be at most 1.25 so boss veins stay thin')
+      if (isFiniteNum(gb.glowMult) && gb.glowMult > 1.5) fail('map-3d.json gold.boss.glowMult: must be at most 1.5 so boss veins stay soft')
+      if (isFiniteNum(gb.sideChanceMult) && gb.sideChanceMult > 2) fail('map-3d.json gold.boss.sideChanceMult: must be at most 2 (few side branches)')
+      if (isFiniteNum(gb.floorRunsMult) && gb.floorRunsMult > 1.6) fail('map-3d.json gold.boss.floorRunsMult: must be at most 1.6 (few floor runs)')
+      if (!isFiniteNum(gb.seamShare) || gb.seamShare < 0.5 || gb.seamShare > 1 || gb.seamShare < (g.seamShare as number)) {
+        fail('map-3d.json gold.boss.seamShare: must be a number from 0.5 to 1, at least gold.seamShare (boss veins follow the paver seams)')
       }
     }
   }
@@ -1560,7 +1568,7 @@ if (!extra.shafts || typeof extra.shafts !== 'object' || Array.isArray(extra.sha
   if (!boss || typeof boss !== 'object' || Array.isArray(boss)) {
     fail('map-3d.json shafts: missing boss object')
   } else {
-    const bossKeys = new Set(['_note', 'enabled', 'frontDistance', 'radius', 'length', 'tiltDeg', 'color', 'opacity', 'edgeSoftness', 'floorPool', 'footFade', 'floorBoost', 'wallFade', 'dust'])
+    const bossKeys = new Set(['_note', 'enabled', 'frontDistance', 'radius', 'length', 'tiltDeg', 'color', 'opacity', 'edgeSoftness', 'floorPool', 'footFade', 'floorBoost', 'wallFade', 'floorFade', 'poolStretch', 'poolFalloff', 'dust'])
     for (const key of Object.keys(boss)) {
       if (!bossKeys.has(key)) fail(`map-3d.json shafts.boss: unknown key "${key}"`)
     }
@@ -1587,6 +1595,18 @@ if (!extra.shafts || typeof extra.shafts !== 'object' || Array.isArray(extra.sha
       const val = boss[key]
       if (!isFiniteNum(val) || val < 0) fail(`map-3d.json shafts.boss.${key}: must be a number >= 0`)
     }
+    if (!isFiniteNum(boss.floorFade) || boss.floorFade < 0 || boss.floorFade > 3) {
+      fail('map-3d.json shafts.boss.floorFade: must be a number from 0 to 3')
+    }
+    if (!isFiniteNum(boss.poolStretch) || boss.poolStretch < 1 || boss.poolStretch > 4) {
+      fail('map-3d.json shafts.boss.poolStretch: must be a number from 1 to 4')
+    }
+    if (!isFiniteNum(boss.poolFalloff) || boss.poolFalloff < 1 || boss.poolFalloff > 6) {
+      fail('map-3d.json shafts.boss.poolFalloff: must be a number from 1 to 6')
+    }
+    // A boss beam stays soft and see-through so floor seams read through it (round-3 review): opacity and pool are capped.
+    if (isFiniteNum(boss.opacity) && boss.opacity > 0.3) fail('map-3d.json shafts.boss.opacity: must be at most 0.3 so floor seams stay readable through the beam')
+    if (isFiniteNum(boss.floorPool) && boss.floorPool > 0.2) fail('map-3d.json shafts.boss.floorPool: must be at most 0.2 (a soft pool, not a bright disc)')
     checkColor('map-3d.json shafts.boss.color', boss.color)
     const bossDust = boss.dust as Record<string, unknown> | undefined
     if (!bossDust || typeof bossDust !== 'object' || Array.isArray(bossDust)) {
@@ -2192,8 +2212,6 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     'wallFusedClearance',
     'wallFusedShadowOpacity',
     'wallFusedShadowRadius',
-    'wallFusedRingWidth',
-    'wallFusedRingDepth',
     'floorGlow',
     'markerSize',
     'markerMinPx',
@@ -2419,8 +2437,6 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   checkScalar('wallFusedClearance', 0, 1, true, true)
   checkScalar('wallFusedShadowOpacity', 0, 1, true, true)
   checkScalar('wallFusedShadowRadius', 0.2, 3, false, true)
-  checkScalar('wallFusedRingWidth', 0.2, 1.5, false, true)
-  checkScalar('wallFusedRingDepth', 0.05, 1, false, true)
   if ('floorGlow' in t) {
     const fg = t.floorGlow as Record<string, unknown> | undefined
     const where = 'map-3d.json tokens.floorGlow'
@@ -3698,12 +3714,14 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       'lensBulge',
       'lensFlareGlow',
       'lensGlowScale',
+      'bodyTone',
+      'rimPower',
       'bloodiedCrackWidth',
       'bloodiedFlareSeconds',
       'bloodiedFlarePeak',
       'reducedMoveGlowBoost',
     ]
-    const nonNegKeys = ['bandPulseStagger', 'lensRestGlow', 'lensCrackGlow', 'lensCrackFlareGlow']
+    const nonNegKeys = ['bandPulseStagger', 'lensRestGlow', 'lensCrackGlow', 'lensCrackFlareGlow', 'lensRestHalo', 'rimStrength']
     const unitKeys = ['bandMetalness', 'bandRoughness', 'lensRadiusScale', 'lensSheenStrength', 'lensGlowOpacity', 'bloodiedFlareRiseShare']
     const colorKeys = [
       'bandMetalColor',
@@ -3713,6 +3731,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       'lensEmissiveColor',
       'lensCrackColor',
       'lensGlowColor',
+      'rimColor',
     ]
     const extraKeys = ['bandTexture', 'bandGlow', 'lensCrop', 'lensDepthOffset', 'lensCrackTextureSize', 'moves', 'motions']
     const allRequired = [...intKeys, ...rangeKeys, ...scalarKeys, ...nonNegKeys, ...unitKeys, ...colorKeys, ...extraKeys]
@@ -3771,6 +3790,15 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     if (Array.isArray(bg) && bg.length === 2 && isFiniteNum(bg[0]) && isFiniteNum(bg[1]) && (bg[0] < 0 || bg[1] <= 0)) {
       fail('map-3d.json warden.bandGlow: values must have min >= 0 and max > 0')
     }
+    // Round 3 (play-view read): the bands and lens must stay clearly emissive, with a rest halo and a rim light, so the dark body reads.
+    if (Array.isArray(bg) && bg.length === 2 && isFiniteNum(bg[0]) && bg[0] < 1) {
+      fail('map-3d.json warden.bandGlow: the minimum must be at least 1 so the gold rune bands read clearly at play distance')
+    }
+    if (isFiniteNum(warden.lensRestGlow) && warden.lensRestGlow < 0.6) fail('map-3d.json warden.lensRestGlow: must be at least 0.6 so the meadow lens reads as a bright spot')
+    if (isFiniteNum(warden.lensRestHalo) && (warden.lensRestHalo <= 0 || warden.lensRestHalo > 1)) fail('map-3d.json warden.lensRestHalo: must be above 0 and at most 1')
+    if (isFiniteNum(warden.bodyTone) && (warden.bodyTone < 1 || warden.bodyTone > 2)) fail('map-3d.json warden.bodyTone: must be a number from 1 to 2')
+    if (isFiniteNum(warden.rimStrength) && warden.rimStrength <= 0) fail('map-3d.json warden.rimStrength: must be above 0 (the rim light is what separates the body from the wall)')
+    if (isFiniteNum(warden.height) && (warden.height < 2.6 || warden.height > 3.6)) fail('map-3d.json warden.height: must be a number from 2.6 to 3.6')
     const lc = warden.lensCrop as number[]
     if (
       !Array.isArray(lc) ||

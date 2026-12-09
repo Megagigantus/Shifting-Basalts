@@ -33,6 +33,12 @@ export interface ShaftsBossConfig {
   /** The beam is this much brighter at its foot than at its top (0 = even); the foot fade is boss.footFade. */
   floorBoost: number
   footFade: number
+  /** World height in squares over which the beam fades in from the floor, so it has no hard cut where it meets the floor (0 = off). */
+  floorFade: number
+  /** The floor pool is stretched along the beam's lean by this factor (1 = round), into a soft ellipse. */
+  poolStretch: number
+  /** Exponent of the floor pool's falloff to zero at its edge (higher = softer, tighter pool). */
+  poolFalloff: number
   dust: ShaftsDustConfig
 }
 
@@ -50,6 +56,10 @@ export interface ShaftsConfig {
   /** Ordinary shafts: no wall fade and an even beam (0); a boss's hard shaft sets both in shafts.boss. */
   wallFade: number
   floorBoost: number
+  /** Ordinary shafts keep their look: no world-height floor fade, a round pool, the original falloff. */
+  floorFade?: number
+  poolStretch?: number
+  poolFalloff?: number
   minSpacing: number
   wallClearance: number
   stairBias: boolean
@@ -216,6 +226,9 @@ export function hardShaftData(data: ShaftsConfig = SHAFTS): ShaftsConfig {
     wallFade: boss.wallFade,
     floorBoost: boss.floorBoost,
     footFade: boss.footFade,
+    floorFade: boss.floorFade,
+    poolStretch: boss.poolStretch,
+    poolFalloff: boss.poolFalloff,
     dust: boss.dust,
   }
 }
@@ -327,20 +340,24 @@ function makeBeamMaterial(
       uWallFade: { value: data.wallFade ?? 0 },
       uRoomHalf: { value: roomHalf },
       uFloorBoost: { value: data.floorBoost ?? 0 },
+      uFloorFade: { value: data.floorFade ?? 0 },
     },
     vertexShader: /* glsl */ `
       uniform float uLength;
       varying vec3 vNormalView;
       varying vec3 vViewDir;
       varying float vHeightFrac;
+      varying float vHeightAbove;
       varying vec2 vWorldXz;
 
       void main() {
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vNormalView = normalize(normalMatrix * normal);
         vViewDir = normalize(-mvPosition.xyz);
         vHeightFrac = position.y / max(uLength, 1e-4);
-        vWorldXz = (modelMatrix * vec4(position, 1.0)).xz;
+        vHeightAbove = worldPos.y - modelMatrix[3].y;
+        vWorldXz = worldPos.xz;
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
@@ -354,9 +371,11 @@ function makeBeamMaterial(
       uniform float uWallFade;
       uniform float uRoomHalf;
       uniform float uFloorBoost;
+      uniform float uFloorFade;
       varying vec3 vNormalView;
       varying vec3 vViewDir;
       varying float vHeightFrac;
+      varying float vHeightAbove;
       varying vec2 vWorldXz;
 
       void main() {
@@ -369,6 +388,8 @@ function makeBeamMaterial(
         float topStart = 1.0 - clamp(uTopFade, 0.001, 1.0);
         float topFade = 1.0 - smoothstep(topStart, 1.0, vHeightFrac);
         float fade = footFade * topFade;
+        // Fade in by height above the floor, so the beam melts into the floor with no hard cut or disc where it meets it.
+        fade *= uFloorFade > 0.0 ? smoothstep(0.0, uFloorFade, vHeightAbove) : 1.0;
         // Brighter at the floor, easing off up the beam.
         fade *= 1.0 + uFloorBoost * pow(1.0 - clamp(vHeightFrac, 0.0, 1.0), 1.5);
         // Fade out before reaching the wall faces: it stays a shaft on the floor, not a patch on the wall.
@@ -394,6 +415,7 @@ function makeFloorPoolMaterial(
     uniforms: {
       uColor: { value: color.clone() },
       uFloorPool: { value: data.floorPool },
+      uFalloff: { value: data.poolFalloff ?? 2 },
       uStrength,
     },
     vertexShader: /* glsl */ `
@@ -407,12 +429,13 @@ function makeFloorPoolMaterial(
     fragmentShader: /* glsl */ `
       uniform vec3 uColor;
       uniform float uFloorPool;
+      uniform float uFalloff;
       uniform float uStrength;
       varying float vRadial;
 
       void main() {
-        float falloff = 1.0 - smoothstep(0.0, 1.0, vRadial);
-        falloff *= falloff;
+        // Fades smoothly to exactly zero at the pool's edge: no hard rim.
+        float falloff = pow(1.0 - smoothstep(0.0, 1.0, vRadial), uFalloff);
         vec3 col = uColor * (uFloorPool * uStrength * falloff);
         gl_FragColor = vec4(col, 1.0);
       }
@@ -595,6 +618,8 @@ export class LightShafts {
     interface ShaftSet {
       data: ShaftsConfig
       quat: THREE.Quaternion
+      /** Direction (radians, about world Y) the beam leans toward, for stretching the floor pool along it. */
+      lean: number
       color: THREE.Vector3
       beamMat: THREE.ShaderMaterial
       poolMat: THREE.ShaderMaterial
@@ -606,9 +631,11 @@ export class LightShafts {
       if (existing) return existing
       const d = hard ? hardShaftData(data) : data
       const color = srgbToLinearVec3(d.color)
+      const axis = shaftAxis(keyDir, d.tiltDeg, seed)
       const set: ShaftSet = {
         data: d,
-        quat: new THREE.Quaternion().setFromUnitVectors(UP, shaftAxis(keyDir, d.tiltDeg, seed)),
+        quat: new THREE.Quaternion().setFromUnitVectors(UP, axis),
+        lean: Math.atan2(-axis.z, axis.x),
         color,
         beamMat: makeBeamMaterial(color, d, this.uStrength, roomHalf),
         poolMat: makeFloorPoolMaterial(color, d, this.uStrength),
@@ -620,7 +647,7 @@ export class LightShafts {
 
     for (let i = 0; i < layout.length; i++) {
       const s = layout[i]
-      const { data: d, quat, color, beamMat, poolMat } = setFor(Boolean(s.hard))
+      const { data: d, quat, lean, color, beamMat, poolMat } = setFor(Boolean(s.hard))
       const rBottom = s.radius
       const rTop = s.radius * SHAFT_TOP_FLARE
 
@@ -637,8 +664,11 @@ export class LightShafts {
 
       const pool = new THREE.Mesh(poolGeom, poolMat)
       pool.position.set(s.x, s.floor + FLOOR_POOL_LIFT, s.z)
-      pool.rotation.x = -Math.PI / 2
-      pool.scale.setScalar(rBottom * FLOOR_POOL_RADIUS_SCALE)
+      // A soft ellipse long in the direction the beam leans (local X, after the turn about world Y), round when poolStretch is 1.
+      pool.rotation.order = 'YXZ'
+      pool.rotation.set(-Math.PI / 2, lean, 0)
+      const poolR = rBottom * FLOOR_POOL_RADIUS_SCALE
+      pool.scale.set(poolR * Math.max(1, d.poolStretch ?? 1), poolR, 1)
       pool.renderOrder = SHAFT_RENDER_ORDER
       pool.userData.noGBuffer = true
       this.group.add(pool)

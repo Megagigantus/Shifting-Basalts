@@ -471,6 +471,46 @@ describe('boss arena hard shaft', () => {
     shafts.dispose()
   })
 
+  it('is a soft see-through beam with no hard disc: height fade, a pool fading to zero, a faint warm tint, all from data', () => {
+    const { look } = reviewArena({ bossId: 'sun-eaters-husk', seed: 606 })
+    const plan = makePlan(look)
+    const layout = shaftLayoutFor(plan, look, look.seed, 1)
+    const shafts = new LightShafts(layout, new THREE.Vector3(-5, 18, -3.5).normalize(), SHAFTS, { value: 0 }, look.seed)
+    const meshes = shafts.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
+    const hardBeam = meshes.find((m) => m.geometry instanceof THREE.CylinderGeometry)!
+    const beamMat = hardBeam.material as THREE.ShaderMaterial
+    // The beam melts into the floor by world height, and its opacity comes from data and stays low.
+    expect(beamMat.uniforms.uFloorFade.value).toBe(SHAFTS.boss.floorFade)
+    expect(SHAFTS.boss.floorFade).toBeGreaterThan(0)
+    expect(beamMat.fragmentShader).toContain('uFloorFade')
+    expect(beamMat.uniforms.uOpacity.value).toBe(SHAFTS.boss.opacity)
+    expect(SHAFTS.boss.opacity).toBeLessThanOrEqual(0.3)
+    // The foot pool is the only floor mesh: an ellipse longer along the lean, falling smoothly to zero at its rim.
+    const pool = meshes.find((m) => m.geometry instanceof THREE.CircleGeometry)!
+    const poolMat = pool.material as THREE.ShaderMaterial
+    expect(poolMat.uniforms.uFalloff.value).toBe(SHAFTS.boss.poolFalloff)
+    expect(poolMat.fragmentShader).toContain('pow(1.0 - smoothstep(0.0, 1.0, vRadial)')
+    expect(pool.scale.x).toBeCloseTo(pool.scale.y * SHAFTS.boss.poolStretch, 9)
+    expect(SHAFTS.boss.floorPool).toBeLessThanOrEqual(0.2)
+    // A faint warm gold tint: red >= green >= blue, blue well below red, but not a saturated colour.
+    const [r, g, b] = SHAFTS.boss.color
+    expect(r).toBeGreaterThanOrEqual(g)
+    expect(g).toBeGreaterThan(b)
+    expect(r - b).toBeGreaterThan(0.1)
+    expect(r - b).toBeLessThan(0.45)
+    // Feathered edges, and more visible motes inside the beam.
+    expect(SHAFTS.boss.edgeSoftness).toBeGreaterThanOrEqual(1)
+    expect(SHAFTS.boss.dust.perShaft).toBeGreaterThanOrEqual(200)
+    // Ordinary shafts keep a round pool and the original falloff (no extra softening).
+    const ordinary = new LightShafts([{ x: 0, z: 0, floor: 0, radius: 0.5 }], new THREE.Vector3(-5, 18, -3.5).normalize(), SHAFTS, { value: 0 }, 1)
+    const ordPool = ordinary.group.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CircleGeometry)!
+    expect(ordPool.scale.x).toBeCloseTo(ordPool.scale.y, 9)
+    expect((ordPool.material as THREE.ShaderMaterial).uniforms.uFalloff.value).toBe(2)
+    expect(((ordinary.group.children.find((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry) as THREE.Mesh).material as THREE.ShaderMaterial).uniforms.uFloorFade.value).toBe(0)
+    ordinary.dispose()
+    shafts.dispose()
+  })
+
   it('can be switched off in data', () => {
     const { look } = reviewArena({ bossId: 'sun-eaters-husk', seed: 606 })
     const plan = makePlan(look)

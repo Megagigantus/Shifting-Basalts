@@ -1717,7 +1717,7 @@ describe('Tokens built creature bodies (Warden)', () => {
     const before = inspectLens(tokens)
     expect(before.crackUniforms.uCrackWidth.value).toBeCloseTo(1, 5)
     expect(before.lensMat.emissiveIntensity).toBeCloseTo(wCfg.lensRestGlow, 5)
-    expect(before.glowSprite.visible).toBe(false)
+    expect(before.glowSprite.material.opacity).toBeCloseTo(wCfg.lensRestHalo, 5) // round 3: a soft halo at rest, not hidden
 
     const bloodied = tokenSpecs(
       [makePiece({ key: 'boss:warden', kind: 'boss', x: 6, y: 3, size: 2, art: wardenArt, state: 'bloodied' })],
@@ -1734,18 +1734,19 @@ describe('Tokens built creature bodies (Warden)', () => {
     expect(tokens.update(peakTime)).toBe(true)
     expect(atBloodied.lensMat.emissiveIntensity).toBeGreaterThanOrEqual(0.9)
     expect(atBloodied.glowSprite.visible).toBe(true)
+    expect(atBloodied.glowSprite.material.opacity).toBeGreaterThan(wCfg.lensRestHalo)
 
     // Fades back to rest after bloodiedFlareSeconds while keeping wide cracks.
     tokens.update(5.0 + wCfg.bloodiedFlareSeconds + 0.05)
     expect(atBloodied.lensMat.emissiveIntensity).toBeCloseTo(wCfg.lensRestGlow, 5)
-    expect(atBloodied.glowSprite.visible).toBe(false)
+    expect(atBloodied.glowSprite.material.opacity).toBeCloseTo(wCfg.lensRestHalo, 5)
     expect(atBloodied.crackUniforms.uCrackWidth.value).toBeCloseTo(wCfg.bloodiedCrackWidth, 5)
 
     // Repeat bloodied spec or transition to down does not flare again, keeps wide cracks.
     tokens.setSpecs(bloodied, 8.0)
     tokens.update(8.0 + wCfg.bloodiedFlareSeconds * wCfg.bloodiedFlareRiseShare)
     expect(atBloodied.lensMat.emissiveIntensity).toBeCloseTo(wCfg.lensRestGlow, 5)
-    expect(atBloodied.glowSprite.visible).toBe(false)
+    expect(atBloodied.glowSprite.material.opacity).toBeCloseTo(wCfg.lensRestHalo, 5)
 
     const down = tokenSpecs(
       [makePiece({ key: 'boss:warden', kind: 'boss', x: 6, y: 3, size: 2, art: wardenArt, state: 'down' })],
@@ -1754,7 +1755,7 @@ describe('Tokens built creature bodies (Warden)', () => {
     )
     tokens.setSpecs(down, 9.0)
     expect(atBloodied.crackUniforms.uCrackWidth.value).toBeCloseTo(wCfg.bloodiedCrackWidth, 5)
-    expect(atBloodied.glowSprite.visible).toBe(false)
+    expect(atBloodied.glowSprite.material.opacity).toBeCloseTo(wCfg.lensRestHalo, 5)
 
     // Healing back to not Bloodied resets crack width.
     tokens.setSpecs(healthy, 10.0)
@@ -1769,7 +1770,7 @@ describe('Tokens built creature bodies (Warden)', () => {
     expect(alreadyLens.crackUniforms.uCrackWidth.value).toBeCloseTo(wCfg.bloodiedCrackWidth, 5)
     already.update(wCfg.bloodiedFlareSeconds * wCfg.bloodiedFlareRiseShare)
     expect(alreadyLens.lensMat.emissiveIntensity).toBeCloseTo(wCfg.lensRestGlow, 5)
-    expect(alreadyLens.glowSprite.visible).toBe(false)
+    expect(alreadyLens.glowSprite.material.opacity).toBeCloseTo(wCfg.lensRestHalo, 5)
     already.dispose()
 
     // 3) Reduced motion: widens cracks without flare animation.
@@ -1783,7 +1784,7 @@ describe('Tokens built creature bodies (Warden)', () => {
       expect(rLens.crackUniforms.uCrackWidth.value).toBeCloseTo(wCfg.bloodiedCrackWidth, 5)
       expect(reducedTokens.update(1.0 + wCfg.bloodiedFlareSeconds * wCfg.bloodiedFlareRiseShare)).toBe(false)
       expect(rLens.lensMat.emissiveIntensity).toBeCloseTo(wCfg.lensRestGlow, 5)
-      expect(rLens.glowSprite.visible).toBe(false)
+      expect(rLens.glowSprite.material.opacity).toBeCloseTo(wCfg.lensRestHalo, 5)
       reducedTokens.dispose()
     } finally {
       vi.unstubAllGlobals()
@@ -2119,13 +2120,13 @@ describe('Tokens wall-fused bosses (tokenWallFused)', () => {
     tokens.setSpecs([spec], 0)
     const group = tokens.group.children[0]
     expect(group.position.y).toBe(floorH)
-    // No tall drum or stem, a thin flush ring only; the card sits on the floor, back toward the wall.
-    expect(group.children.some((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry)).toBe(false)
+    // A low round drum (round-3 change: it used to have none), no stem; the card stands on top of it, back toward the wall.
+    expect(group.children.some((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry)).toBe(true)
     const ring = group.children.find((c) => c.name === 'wall-fused-ring') as THREE.Mesh
     expect(ring).toBeDefined()
     expect(ring.position.y).toBeLessThan(0.05)
     const card = cardOf(group)
-    expect(card.position.y).toBeLessThan(map3dData.tokens.baseHeight)
+    expect(card.position.y).toBeCloseTo(map3dData.tokens.baseHeight, 6)
     expect(card.position.x).toBeCloseTo(0, 6)
     expect(card.position.z).toBeCloseTo(-setback, 6)
     expect(tokens.keyOf(card)).toBe(boss.key)
@@ -2180,35 +2181,45 @@ describe('Tokens wall-fused bosses (tokenWallFused)', () => {
     tokens.dispose()
   })
 
-  it('stands the Husk card on a wide, shallow ring as wide as the card, kept in front of the wall', () => {
+  it('stands the Husk card on a proper round basalt base: a low drum of the token footprint, flush with the floor, card foot on top', () => {
     const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
     const plan = makePlan(look)
     const boss = pieces.find((p) => p.kind === 'boss')!
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
     const tokens = new Tokens()
     tokens.setQualityLevel('low')
-    tokens.setSpecs(tokenSpecs([boss], plan, { dm: false }), 0)
+    tokens.setSpecs([spec], 0)
     const group = tokens.group.children[0]
     const card = cardOf(group)
     const ring = group.children.find((c) => c.name === 'wall-fused-ring') as THREE.Mesh
     const shadow = group.children.find((c) => c.name === 'wall-fused-shadow') as THREE.Mesh
+    const drums = group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry)
+    // A drum and its chamfered top, both round at the footprint's base radius, centred under the card's foot.
+    expect(drums).toHaveLength(2)
+    for (const d of drums) {
+      expect(d.scale.x).toBeCloseTo(spec.baseRadius, 6)
+      expect(d.scale.z).toBeCloseTo(spec.baseRadius, 6)
+      expect(d.position.x).toBeCloseTo(card.position.x, 6)
+      expect(d.position.z).toBeCloseTo(card.position.z, 6)
+    }
+    expect(spec.baseRadius).toBeCloseTo(map3dData.tokens.baseRadius * boss.size, 6)
+    // Flush with the floor (the drum starts at the group's floor), low, and the card's foot sits on its top.
+    const bottom = Math.min(...drums.map((d) => d.position.y - d.scale.y * 0.5))
+    const top = Math.max(...drums.map((d) => d.position.y + d.scale.y * 0.5))
+    expect(bottom).toBeCloseTo(0, 6)
+    expect(top).toBeCloseTo(map3dData.tokens.baseHeight, 6)
+    expect(top).toBeLessThan(0.2)
+    expect(card.position.y).toBeCloseTo(top, 6)
+    // The kind-colour rim hugs the drum's foot and the round contact shadow is a little wider, both under the card.
     ring.geometry.computeBoundingBox()
-    const box = ring.geometry.boundingBox!
-    const halfCard = card.scale.x * 0.5
-    // The ring is nearly as wide as the card and shallow (its depth is a share of its width), so the card's foot sits on it.
-    expect(box.max.x).toBeCloseTo(halfCard * map3dData.tokens.wallFusedRingWidth, 4)
-    expect(box.max.x).toBeGreaterThanOrEqual(halfCard * 0.9)
-    expect(box.max.z / box.max.x).toBeCloseTo(map3dData.tokens.wallFusedRingDepth, 4)
-    expect(box.max.z).toBeLessThan(1)
-    // The contact shadow follows it: wide and shallow too, a little bigger than the ring.
-    shadow.geometry.computeBoundingBox()
-    const shadowBox = shadow.geometry.boundingBox!
-    expect(shadowBox.max.x).toBeGreaterThan(box.max.x)
-    expect(shadow.scale.z * shadowBox.max.z / (shadowBox.max.x * shadow.scale.x)).toBeCloseTo(map3dData.tokens.wallFusedRingDepth, 4)
-    // Its back edge stays in front of the wall's inner face, so no wall stone covers it.
-    const wallFace = -plan.n / 2 + 1
-    expect(group.position.z + ring.position.z - box.max.z).toBeGreaterThan(wallFace - 0.02)
-    // The card stands on the middle of it (see the foot test): card and ring touch.
+    expect(ring.geometry.boundingBox!.max.x).toBeGreaterThan(spec.baseRadius)
+    expect(ring.position.x).toBeCloseTo(card.position.x, 6)
     expect(ring.position.z).toBeCloseTo(card.position.z, 6)
+    shadow.geometry.computeBoundingBox()
+    expect(shadow.geometry.boundingBox!.max.x).toBeCloseTo(spec.baseRadius * map3dData.tokens.wallFusedShadowRadius, 4)
+    expect(shadow.scale.z).toBeCloseTo(1, 9)
+    // The base is a real stone mesh that casts and receives shadow.
+    expect(drums[0].receiveShadow).toBe(true)
     tokens.dispose()
   })
 

@@ -128,12 +128,9 @@ export interface TokensConfig {
   wallFusedLeanDeg: number
   /** Squares of open air kept between the top of a wall-fused card and the wall stone. */
   wallFusedClearance: number
-  /** Soft contact shadow under a wall-fused card's ring: opacity 0 to 1 and radius as a share of the ring's radius. */
+  /** Soft contact shadow under a wall-fused boss's round base: opacity 0 to 1 and radius as a share of the base's radius. */
   wallFusedShadowOpacity: number
   wallFusedShadowRadius: number
-  /** A wall-fused card stands on a wide, shallow ring: its half-width as a share of the card's half-width, and its depth (front to back radius) as a share of that half-width. */
-  wallFusedRingWidth: number
-  wallFusedRingDepth: number
   /** A soft additive floor glow in the token's family colour under these kinds of token (off at Low quality when lowOff). */
   floorGlow: { kinds: TokenKind[]; radius: number; maxRadius: number; opacity: number; lowOff: boolean }
   markerSize: number
@@ -344,10 +341,11 @@ const LIFT_STEM_COLOR: RgbColor = [0.86, 0.9, 1]
 const LIFT_SHADOW_RADIUS_SHARE = 1.05
 const LIFT_SHADOW_OPACITY = 0.38
 const LIFT_SHADOW_LIFT = 0.006
-const WALL_FUSED_CARD_LIFT = 0.02
+const WALL_FUSED_RIM_OPACITY = 0.8
+const FUSED_RIM_GAP = 1.01
+const NO_OFFSET = { dx: 0, dz: 0 }
 const FLOOR_GLOW_NAME = 'token-floor-glow'
 const FLOOR_GLOW_LIFT = 0.004
-const ELLIPSE_RING_SEGMENTS = 64
 const SWAP_FLASH_WIDTH_SHARE = 0.16
 const SWAP_FLASH_LIFT = 0.016
 const SWAP_MIN_SCALE = 0.02
@@ -457,13 +455,6 @@ function wallFusedSetback(
     setback = Math.min(setback, face - reach - TOKENS.wallFusedClearance)
   }
   return { dx: best.dx * setback, dz: best.dz * setback }
-}
-
-/** The wide, shallow ring a wall-fused card stands on: x radius (along the wall) and z radius (front to back), in squares. */
-export function wallFusedRingRadii(spec: Pick<TokenSpec, 'baseRadius'>): { rx: number; rz: number } {
-  const cardSize = TOKENS.cardHeight * (spec.baseRadius / TOKENS.baseRadius)
-  const rx = cardSize * 0.5 * TOKENS.wallFusedRingWidth
-  return { rx, rz: rx * TOKENS.wallFusedRingDepth }
 }
 
 function footprintHasStair(plan: Plan, x: number, y: number, w: number, h: number): boolean {
@@ -1650,7 +1641,8 @@ export class Tokens {
         mat,
       )
       mesh.name = 'portrait-swap-flash'
-      mesh.position.set(0, SWAP_FLASH_LIFT, 0)
+      const at = this.fusedAt(spec)
+      mesh.position.set(at.dx, SWAP_FLASH_LIFT, at.dz)
       mesh.renderOrder = TOKEN_RENDER_ORDER
       mesh.userData.noGBuffer = true
       mesh.castShadow = false
@@ -1687,33 +1679,47 @@ export class Tokens {
     }
   }
 
-  private buildEntryContents(entry: TokenEntry, spec: TokenSpec): void {
-    // A hovering creature (card only) keeps just a faint ring on the floor; its card floats `lift` squares up.
-    const lift = spec.lift && spec.lift > 0 && !this.builtFor(spec.art) ? spec.lift : 0
-    // A wall-fused boss (card only) has no drum, just a thin flush ring; its card is set back toward the wall.
-    const fused = spec.wallFused && !this.builtFor(spec.art) ? spec.wallFused : null
-    const baseMat = this.getBaseMat(spec.hidden)
+  /** Where a token's base, rings and card foot stand: the footprint centre, or for a wall-fused boss the set-back spot under its card. */
+  private fusedAt(spec: TokenSpec): { dx: number; dz: number } {
+    return spec.wallFused && !this.builtFor(spec.art) ? spec.wallFused : NO_OFFSET
+  }
+
+  /** The round basalt drum (with its chamfered top) a portrait card or built body stands on, centred at `at`. */
+  private buildBaseDrum(entry: TokenEntry, spec: TokenSpec, baseMat: THREE.Material, at: { dx: number; dz: number }): void {
     const drumH = TOKENS.baseHeight * BASE_DRUM_SHARE
     const chamferH = TOKENS.baseHeight * BASE_CHAMFER_SHARE
 
+    const base = new THREE.Mesh(this.getBaseGeom(), baseMat)
+    base.position.set(at.dx, drumH * 0.5, at.dz)
+    base.scale.set(spec.baseRadius, drumH, spec.baseRadius)
+    base.castShadow = !spec.hidden
+    base.receiveShadow = true
+    entry.group.add(base)
+
+    const baseChamfer = new THREE.Mesh(this.getBaseTopGeom(), baseMat)
+    baseChamfer.position.set(at.dx, drumH + chamferH * 0.5, at.dz)
+    baseChamfer.scale.set(spec.baseRadius, chamferH, spec.baseRadius)
+    baseChamfer.castShadow = !spec.hidden
+    baseChamfer.receiveShadow = true
+    entry.group.add(baseChamfer)
+  }
+
+  private buildEntryContents(entry: TokenEntry, spec: TokenSpec): void {
+    // A hovering creature (card only) keeps just a faint ring on the floor; its card floats `lift` squares up.
+    const lift = spec.lift && spec.lift > 0 && !this.builtFor(spec.art) ? spec.lift : 0
+    // A wall-fused boss (card only) stands on a normal round basalt base, set back toward the wall under its card.
+    const fused = spec.wallFused && !this.builtFor(spec.art) ? spec.wallFused : null
+    const at = this.fusedAt(spec)
+    const baseMat = this.getBaseMat(spec.hidden)
+
     if (fused) {
-      // The ring and a soft contact shadow sit directly under the card's foot, not the footprint centre.
-      this.buildFlushRing(entry, spec, 'wall-fused-ring', fused, wallFusedRingRadii(spec))
+      // The drum, its kind-colour rim and a soft contact shadow sit directly under the card's foot, not the footprint centre.
+      // The drum is not cut where it meets the wall: its back part is inside the wall stone, out of sight.
+      this.buildBaseDrum(entry, spec, baseMat, fused)
+      this.buildFusedRim(entry, spec, fused)
       this.buildWallFusedShadow(entry, spec, fused)
     } else if (lift === 0) {
-      const base = new THREE.Mesh(this.getBaseGeom(), baseMat)
-      base.position.set(0, drumH * 0.5, 0)
-      base.scale.set(spec.baseRadius, drumH, spec.baseRadius)
-      base.castShadow = !spec.hidden
-      base.receiveShadow = true
-      entry.group.add(base)
-
-      const baseChamfer = new THREE.Mesh(this.getBaseTopGeom(), baseMat)
-      baseChamfer.position.set(0, drumH + chamferH * 0.5, 0)
-      baseChamfer.scale.set(spec.baseRadius, chamferH, spec.baseRadius)
-      baseChamfer.castShadow = !spec.hidden
-      baseChamfer.receiveShadow = true
-      entry.group.add(baseChamfer)
+      this.buildBaseDrum(entry, spec, baseMat, NO_OFFSET)
     } else {
       this.buildLiftFloor(entry, spec)
     }
@@ -1739,7 +1745,7 @@ export class Tokens {
 
       const band = new THREE.Mesh(this.getSideBandGeom(), bandMat)
       band.name = 'family-band'
-      band.position.set(0, TOKENS.baseHeight * SIDE_BAND_Y_SHARE, 0)
+      band.position.set(at.dx, TOKENS.baseHeight * SIDE_BAND_Y_SHARE, at.dz)
       band.scale.set(
         spec.baseRadius * SIDE_BAND_RADIUS_MULT,
         TOKENS.baseHeight * SIDE_BAND_HEIGHT_SHARE,
@@ -1751,7 +1757,7 @@ export class Tokens {
       entry.group.add(band)
     }
 
-    this.buildBaseRings(entry, spec)
+    this.buildBaseRings(entry, spec, at)
 
     const scaleFactor = spec.baseRadius / TOKENS.baseRadius
     const cardSize = TOKENS.cardHeight * scaleFactor
@@ -1802,7 +1808,7 @@ export class Tokens {
       entry.builtBossId = null
       entry.lensFlare = null
       if (fused) {
-        // No stem: the card stands straight on the floor.
+        // No stem: the card stands straight on top of its base.
       } else if (lift > 0) {
         this.buildLiftStem(entry, spec, lift)
       } else if (TOKENS.cardLift > 0) {
@@ -1819,7 +1825,7 @@ export class Tokens {
       const { mat: cardMat, uniforms: cardUniforms } = this.makeCardMaterial(spec, fam)
       entry.materials.push(cardMat)
 
-      const baseCardY = fused ? WALL_FUSED_CARD_LIFT : TOKENS.baseHeight + TOKENS.cardLift + lift
+      const baseCardY = fused ? TOKENS.baseHeight : TOKENS.baseHeight + TOKENS.cardLift + lift
       entry.baseCardY = baseCardY
 
       const card = new THREE.Mesh(this.getCardGeom(), cardMat)
@@ -1911,7 +1917,7 @@ export class Tokens {
       entry.materials.push(ghostRingMat)
       const ghostRing = new THREE.Mesh(this.getGhostRingGeom(ghostRingInner, ghostRingOuter), ghostRingMat)
       ghostRing.name = 'ghost-ring'
-      ghostRing.position.set(0, TOKENS.baseHeight + GHOST_RING_LIFT, 0)
+      ghostRing.position.set(at.dx, TOKENS.baseHeight + GHOST_RING_LIFT, at.dz)
       ghostRing.userData.noGBuffer = true
       ghostRing.castShadow = false
       ghostRing.receiveShadow = false
@@ -2038,7 +2044,27 @@ export class Tokens {
     return group
   }
 
-  /** A soft dark contact shadow on the floor under a wall-fused card's foot, so the card reads as standing on its ring. */
+  /** A thin kind-colour rim lying on the floor right round a wall-fused boss's drum, like the glowing rim of other portrait tokens' bases. */
+  private buildFusedRim(entry: TokenEntry, spec: TokenSpec, at: { dx: number; dz: number }): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: srgbColor(cardRimColor(spec)),
+      transparent: true,
+      opacity: WALL_FUSED_RIM_OPACITY * (spec.hidden ? TOKENS.ghostOpacity : 1),
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    entry.materials.push(mat)
+    const inner = spec.baseRadius * FUSED_RIM_GAP
+    const rim = new THREE.Mesh(this.getRingGeom(inner, inner + spec.baseRadius * LIFT_RING_WIDTH_SHARE), mat)
+    rim.name = 'wall-fused-ring'
+    rim.position.set(at.dx, RING_LIFT, at.dz)
+    rim.userData.noGBuffer = true
+    rim.castShadow = false
+    rim.receiveShadow = false
+    entry.group.add(rim)
+  }
+
+  /** A soft dark contact shadow on the floor under a wall-fused card's foot, so the card reads as standing on its base. */
   private buildWallFusedShadow(entry: TokenEntry, spec: TokenSpec, at: { dx: number; dz: number }): void {
     const opacity = TOKENS.wallFusedShadowOpacity * (spec.hidden ? TOKENS.ghostOpacity : 1)
     if (opacity <= 0) return
@@ -2052,11 +2078,9 @@ export class Tokens {
       side: THREE.DoubleSide,
     })
     entry.materials.push(shadowMat)
-    // The shadow follows the wide, shallow ring: a disc stretched along the wall.
-    const radii = wallFusedRingRadii(spec)
-    const shadow = new THREE.Mesh(this.getRingGeomDisc(radii.rx * TOKENS.wallFusedShadowRadius), shadowMat)
+    // A round contact shadow a little wider than the base.
+    const shadow = new THREE.Mesh(this.getRingGeomDisc(spec.baseRadius * TOKENS.wallFusedShadowRadius), shadowMat)
     shadow.name = 'wall-fused-shadow'
-    shadow.scale.set(1, 1, radii.rz / radii.rx)
     shadow.position.set(at.dx, LIFT_SHADOW_LIFT, at.dz)
     shadow.userData.noGBuffer = true
     shadow.castShadow = false
@@ -2099,13 +2123,7 @@ export class Tokens {
   }
 
   /** A thin faint ring lying flush on the floor where a token's base would be (no stone drum). */
-  private buildFlushRing(
-    entry: TokenEntry,
-    spec: TokenSpec,
-    name: string,
-    at?: { dx: number; dz: number },
-    ellipse?: { rx: number; rz: number },
-  ): void {
+  private buildFlushRing(entry: TokenEntry, spec: TokenSpec, name: string): void {
     const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
 
     const ringMat = new THREE.MeshBasicMaterial({
@@ -2117,13 +2135,11 @@ export class Tokens {
     })
     entry.materials.push(ringMat)
     const ring = new THREE.Mesh(
-      ellipse
-        ? this.getEllipseRingGeom(ellipse.rx, ellipse.rz, spec.baseRadius * LIFT_RING_WIDTH_SHARE)
-        : this.getRingGeom(spec.baseRadius * (BASE_BEVEL - LIFT_RING_WIDTH_SHARE), spec.baseRadius * BASE_BEVEL),
+      this.getRingGeom(spec.baseRadius * (BASE_BEVEL - LIFT_RING_WIDTH_SHARE), spec.baseRadius * BASE_BEVEL),
       ringMat,
     )
     ring.name = name
-    ring.position.set(at?.dx ?? 0, RING_LIFT, at?.dz ?? 0)
+    ring.position.set(0, RING_LIFT, 0)
     ring.userData.noGBuffer = true
     ring.castShadow = false
     ring.receiveShadow = false
@@ -2188,7 +2204,8 @@ export class Tokens {
     entry.hpMaterials.push(trackMat)
     const track = new THREE.Mesh(this.getRingGeom(inner, outer), trackMat)
     track.name = 'hp-track'
-    track.position.set(0, TOKENS.baseHeight + HP_TRACK_LIFT, 0)
+    const at = this.fusedAt(spec)
+    track.position.set(at.dx, TOKENS.baseHeight + HP_TRACK_LIFT, at.dz)
     track.userData.noGBuffer = true
     track.castShadow = false
     track.receiveShadow = false
@@ -2210,7 +2227,7 @@ export class Tokens {
       const arcGeom = hpFraction >= 1 ? this.getRingGeom(inner, outer) : this.getHpArcGeom(inner, outer, hpFraction)
       const arc = new THREE.Mesh(arcGeom, arcMat)
       arc.name = 'hp-arc'
-      arc.position.set(0, TOKENS.baseHeight + HP_ARC_LIFT, 0)
+      arc.position.set(at.dx, TOKENS.baseHeight + HP_ARC_LIFT, at.dz)
       arc.userData.noGBuffer = true
       arc.castShadow = false
       arc.receiveShadow = false
@@ -2220,7 +2237,7 @@ export class Tokens {
     }
   }
 
-  private buildBaseRings(entry: TokenEntry, spec: TokenSpec): void {
+  private buildBaseRings(entry: TokenEntry, spec: TokenSpec, at: { dx: number; dz: number }): void {
     const opacityMult = spec.hidden ? TOKENS.ghostOpacity : 1
     let r = spec.baseRadius * 1.01
 
@@ -2249,7 +2266,7 @@ export class Tokens {
       entry.materials.push(mat)
 
       const ring = new THREE.Mesh(this.getRingGeom(inner, outer), mat)
-      ring.position.set(0, RING_LIFT, 0)
+      ring.position.set(at.dx, RING_LIFT, at.dz)
       ring.userData.noGBuffer = true
       entry.group.add(ring)
       return mat
@@ -2737,33 +2754,6 @@ uniform float uGhost;`,
     if (existing) return existing
     const geom = new THREE.RingGeometry(inner, outer, RING_RADIAL_SEGMENTS)
     geom.rotateX(-Math.PI * 0.5)
-    this.ringGeometries.set(key, geom)
-    return geom
-  }
-
-  /** A flat ring of constant width along an ellipse (x radius `rx`, z radius `rz` at the outer edge), lying on the floor. */
-  private getEllipseRingGeom(rx: number, rz: number, width: number): THREE.BufferGeometry {
-    const key = `ell:${rx.toFixed(4)}:${rz.toFixed(4)}:${width.toFixed(4)}`
-    const existing = this.ringGeometries.get(key)
-    if (existing) return existing
-    const positions: number[] = []
-    const indices: number[] = []
-    const innerX = Math.max(0, rx - width)
-    const innerZ = Math.max(0, rz - width)
-    for (let i = 0; i < ELLIPSE_RING_SEGMENTS; i++) {
-      const a = (i / ELLIPSE_RING_SEGMENTS) * Math.PI * 2
-      const c = Math.cos(a)
-      const s = Math.sin(a)
-      positions.push(c * rx, 0, s * rz, c * innerX, 0, s * innerZ)
-    }
-    for (let i = 0; i < ELLIPSE_RING_SEGMENTS; i++) {
-      const j = (i + 1) % ELLIPSE_RING_SEGMENTS
-      indices.push(2 * i, 2 * i + 1, 2 * j, 2 * i + 1, 2 * j + 1, 2 * j)
-    }
-    const geom = new THREE.BufferGeometry()
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-    geom.setIndex(indices)
-    geom.computeVertexNormals()
     this.ringGeometries.set(key, geom)
     return geom
   }

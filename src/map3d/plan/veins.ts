@@ -37,6 +37,8 @@ export interface GoldConfig {
   textureSize: number
   margin: number
   floor?: GoldFloorConfig
+  /** Boss arenas: no vein may start on, cross or end on a wall square or outside the room, so none overshoots the floor edge into the walls. */
+  keepToFloor?: boolean
 }
 
 /** One straight segment of a gold vein with its half-width in squares. */
@@ -68,6 +70,8 @@ export interface GoldBossConfig {
   /** Resting glow of veins, and the glow of grout gold on the floor. */
   glowMult: number
   groutGlowMult: number
+  /** Chance each step follows a paver seam (replaces gold.seamShare in a boss arena), so veins trace the paving instead of scribbling across it. */
+  seamShare: number
 }
 
 /** The boss multipliers from src/data/map-3d.json, or null when the data has none. */
@@ -83,6 +87,8 @@ export function goldConfigFor(stone: Pick<Stone, 'boss'>): GoldConfig {
     width: GOLD.width * boost.widthMult,
     branchWidth: GOLD.branchWidth * boost.widthMult,
     restGlow: GOLD.restGlow * boost.glowMult,
+    seamShare: boost.seamShare,
+    keepToFloor: true,
     ...(GOLD.floor ? { floor: { ...GOLD.floor, runsPer100: GOLD.floor.runsPer100 * boost.floorRunsMult } } : {}),
   }
 }
@@ -241,10 +247,12 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = goldConfigFor(stone)
   const extent = halfN + cfg.margin
   const rnd = seeded((stone.seed ^ 0x5eed601d) | 0)
 
-  const isBlockedKind = (kind: Sq['kind']): boolean => kind === 'void' || kind === 'drop'
+  const keepToFloor = cfg.keepToFloor === true
+  const isBlockedKind = (kind: Sq['kind']): boolean => kind === 'void' || kind === 'drop' || (keepToFloor && kind === 'wall')
 
   const isValidPoint = (x: number, z: number): boolean => {
     if (Math.abs(x) > extent || Math.abs(z) > extent) return false
+    if (keepToFloor && (Math.abs(x) > halfN || Math.abs(z) > halfN)) return false
     const sx = Math.floor(x + halfN)
     const sy = Math.floor(z + halfN)
     if (sx >= 0 && sy >= 0 && sx < n && sy < n && isBlockedKind(plan.sq[sy * n + sx].kind)) {
