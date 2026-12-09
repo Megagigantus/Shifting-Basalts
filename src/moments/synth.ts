@@ -84,6 +84,12 @@ interface SoundLevels {
 
 const SOUND_LEVELS = soundLevelsData as SoundLevels
 
+interface ContextBuffers {
+  noise: AudioBuffer
+  grit: AudioBuffer
+  sat: Float32Array<ArrayBuffer>
+}
+
 interface Bus {
   sfx: GainNode
   rev: GainNode
@@ -112,15 +118,20 @@ export interface Voice {
   flavor?: string
   duckUntil?: number
   nodes: AudioNode[]
+  onStop?: (when: number) => void
 }
 
 export type Recipe = (v: Voice, t: number, k: number, span: number) => void
 
 const buses = new WeakMap<BaseAudioContext, Bus>()
+const contextBuffers = new WeakMap<BaseAudioContext, ContextBuffers>()
 const broken = new Set<string>()
 const liveVoices = new Set<Voice>()
 let liveRoom: RoomSize = SOUND_DESIGN.defaultRoom
 let ac: BaseAudioContext
+
+const STEM_TRIM_THRESHOLD = Math.pow(10, -80 / 20)
+const STEM_TRIM_PAD_SECONDS = 0.02
 
 const mtof = (n: number) => 440 * Math.pow(2, (n - 69) / 12)
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
@@ -200,12 +211,141 @@ export function scheduleSynth(
   key: string,
   opts: SynthOptions = {},
 ): boolean {
+  return scheduleRecipe(ctx, dest, key, opts, false)
+}
+
+function scheduleRecipe(
+  ctx: BaseAudioContext,
+  dest: AudioNode,
+  key: string,
+  opts: SynthOptions = {},
+  stems = false,
+): boolean {
   if (!hasSynth(key) || broken.has(key)) return false
   const recipe = RECIPES[key as SynthKey]
   try {
     ac = ctx
+    const live = !stems && isLiveContext(ctx)
+    const requestedRoom =
+      !stems && opts.room && Object.hasOwn(SOUND_DESIGN.rooms, opts.room) ? opts.room : undefined
+    const bus = stems
+      ? null
+      : busFor(ctx, dest, requestedRoom ?? (live ? liveRoom : SOUND_DESIGN.defaultRoom))
+    if (bus && requestedRoom && bus.room !== requestedRoom) {
+      switchBusRoom(ctx, bus, requestedRoom)
+    }
+    if (live && requestedRoom) {
+      liveRoom = requestedRoom
+    }
+    if (stems) {
+      buffersFor(ctx)
+    }
+    const group: SoundGroup = opts.group ?? 'dungeon'
+    const vary = !stems && opts.vary !== false
+    const delay = stems ? 0 : Math.max(0, opts.delay ?? 0)
+    const timeJitter = vary ? Math.random() * (SOUND_DESIGN.jitter.timeMs / 1000) : 0
+    const t = ctx.currentTime + 0.01 + delay + timeJitter
+    const trim =
+      typeof opts.trim === 'number' && Number.isFinite(opts.trim)
+        ? opts.trim
+        : trimFor(key, opts.flavor)
+    const vol = stems ? trim : Math.max(0, Math.min(1, opts.volume ?? 1)) * trim
+    const span = Math.max(0.3, opts.span ?? 1.2)
+    const isLead = key === 'fuseLead' || key === 'evolveLead'
+    const recipeLen = LENGTH[key as SynthKey] ?? 4
+    const life = delay + timeJitter + recipeLen + (isLead ? span : 0) + 3
+    const voiceOpts: SynthOptions = stems
+      ? { variant: opts.variant, flavor: opts.flavor }
+      : opts
+    const v = makeVoice(bus, group, vol, live ? life : 0, key, voiceOpts, stems ? dest : undefined)
+    const pitchJitter = SOUND_DESIGN.jitter.pitch
+    recipe(v, t, vary ? rand(1 - pitchJitter, 1 + pitchJitter) : 1, span)
+    if (live && bus && opts.duck) {
+      v.duckUntil = duckOthers(ctx, bus, group, delay + recipeLen, opts.duckDb ?? -6)
+    }
+    return true
+  } catch (err) {
+    broken.add(key)
+    console.warn(`[synth] "${key}" failed and is now off`, err)
+    return false
+  }
+}
+
+/**
+ * Render a cue offline into 4-channel stems (`[dryL, dryR, revL, revR]`),
+ * trimmed after the last active sample above -80 dBFS plus 20 ms. Returns null
+ * if offline rendering is unavailable, the key has no recipe, or rendering fails.
+ */
+export async function renderSynthStems(
+  key: string,
+  opts: { variant?: number; flavor?: string } = {},
+  sampleRate = 48000,
+): Promise<AudioBuffer | null> {
+  if (typeof OfflineAudioContext !== 'function') return null
+  if (!hasSynth(key) || broken.has(key)) return null
+  if (!Number.isFinite(sampleRate) || sampleRate <= 0) return null
+  const length = Math.ceil(synthLength(key) * sampleRate)
+  if (!Number.isFinite(length) || length <= 0) return null
+
+  try {
+    const ctx = new OfflineAudioContext(4, length, sampleRate)
+    ctx.destination.channelCount = 4
+    ctx.destination.channelInterpretation = 'discrete'
+    if (!scheduleRecipe(ctx, ctx.destination, key, opts, true)) return null
+    const rendered = await ctx.startRendering()
+
+    let lastActive = -1
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch)
+      for (let i = data.length - 1; i > lastActive; i--) {
+        if (Math.abs(data[i]) > STEM_TRIM_THRESHOLD) {
+          lastActive = i
+          break
+        }
+      }
+    }
+
+    const padSamples = Math.ceil(STEM_TRIM_PAD_SECONDS * rendered.sampleRate)
+    const trimmedLength =
+      lastActive < 0 ? 1 : Math.min(rendered.length, lastActive + 1 + padSamples)
+    if (trimmedLength >= rendered.length) return rendered
+
+    const out = ctx.createBuffer(rendered.numberOfChannels, trimmedLength, rendered.sampleRate)
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      out.getChannelData(ch).set(rendered.getChannelData(ch).subarray(0, trimmedLength))
+    }
+    return out
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Play pre-rendered 4-channel stems (`[dryL, dryR, revL, revR]`) through
+ * Howler's live mixer, matching live room, pan, gainDb, phone, delay and ducking.
+ * Never throws; returns false on failure.
+ */
+export function playSynthStems(
+  buffer: AudioBuffer,
+  key: string,
+  opts: SynthOptions = {},
+): boolean {
+  if (!buffer) return false
+  let ctx: AudioContext | null = null
+  let dest: AudioNode | null = null
+  try {
+    ctx = Howler.ctx ?? null
+    dest = Howler.masterGain ?? ctx?.destination ?? null
+  } catch {
+    return false
+  }
+  if (!ctx || !dest) return false
+  try {
     const live = isLiveContext(ctx)
-    const requestedRoom = opts.room && Object.hasOwn(SOUND_DESIGN.rooms, opts.room) ? opts.room : undefined
+    if (live && ctx.state === 'suspended') void ctx.resume().catch(() => {})
+    ac = ctx
+    const requestedRoom =
+      opts.room && Object.hasOwn(SOUND_DESIGN.rooms, opts.room) ? opts.room : undefined
     const bus = busFor(ctx, dest, requestedRoom ?? (live ? liveRoom : SOUND_DESIGN.defaultRoom))
     if (requestedRoom && bus.room !== requestedRoom) {
       switchBusRoom(ctx, bus, requestedRoom)
@@ -213,30 +353,46 @@ export function scheduleSynth(
     if (live && requestedRoom) {
       liveRoom = requestedRoom
     }
+
     const group: SoundGroup = opts.group ?? 'dungeon'
-    const vary = opts.vary !== false
     const delay = Math.max(0, opts.delay ?? 0)
-    const timeJitter = vary ? Math.random() * (SOUND_DESIGN.jitter.timeMs / 1000) : 0
-    const t = ctx.currentTime + 0.01 + delay + timeJitter
-    const trim =
-      typeof opts.trim === 'number' && Number.isFinite(opts.trim)
-        ? opts.trim
-        : trimFor(key, opts.flavor)
-    const vol = Math.max(0, Math.min(1, opts.volume ?? 1)) * trim
-    const span = Math.max(0.3, opts.span ?? 1.2)
-    const isLead = key === 'fuseLead' || key === 'evolveLead'
-    const recipeLen = LENGTH[key as SynthKey] ?? 4
-    const life = delay + timeJitter + recipeLen + (isLead ? span : 0) + 3
+    const vol = Math.max(0, Math.min(1, opts.volume ?? 1))
+    const duration =
+      typeof buffer.duration === 'number' && Number.isFinite(buffer.duration)
+        ? Math.max(0, buffer.duration)
+        : buffer.sampleRate > 0 && buffer.length > 0
+          ? buffer.length / buffer.sampleRate
+          : 0
+    const life = delay + duration + 3
     const v = makeVoice(bus, group, vol, live ? life : 0, key, opts)
-    const pitchJitter = SOUND_DESIGN.jitter.pitch
-    recipe(v, t, vary ? rand(1 - pitchJitter, 1 + pitchJitter) : 1, span)
+
+    const src = ctx.createBufferSource()
+    src.buffer = buffer
+    const split = ctx.createChannelSplitter(4)
+    const sfxMerge = ctx.createChannelMerger(2)
+    const revMerge = ctx.createChannelMerger(2)
+
+    src.connect(split)
+    split.connect(sfxMerge, 0, 0)
+    split.connect(sfxMerge, 1, 1)
+    split.connect(revMerge, 2, 0)
+    split.connect(revMerge, 3, 1)
+    sfxMerge.connect(v.sfx)
+    revMerge.connect(v.rev)
+
+    v.nodes.push(src, split, sfxMerge, revMerge)
+    v.onStop = (when: number) => {
+      try { src.stop(when) } catch { /* already stopped */ }
+    }
+
+    src.start(ctx.currentTime + delay)
+
     if (live && opts.duck) {
+      const recipeLen = LENGTH[key as SynthKey] ?? 4
       v.duckUntil = duckOthers(ctx, bus, group, delay + recipeLen, opts.duckDb ?? -6)
     }
     return true
-  } catch (err) {
-    broken.add(key)
-    console.warn(`[synth] "${key}" failed and is now off`, err)
+  } catch {
     return false
   }
 }
@@ -252,6 +408,21 @@ export function synthLength(key: string): number {
 
 function isLiveContext(ctx: BaseAudioContext): boolean {
   return !(typeof OfflineAudioContext === 'function' && ctx instanceof OfflineAudioContext)
+}
+
+function buffersFor(ctx: BaseAudioContext): ContextBuffers {
+  const known = contextBuffers.get(ctx)
+  if (known) return known
+  const len = Math.floor(ctx.sampleRate * 2)
+  const noise = ctx.createBuffer(1, len, ctx.sampleRate)
+  const d = noise.getChannelData(0)
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1
+  const grit = buildGritBuffer(ctx)
+  const sat = new Float32Array(1024)
+  for (let i = 0; i < 1024; i++) sat[i] = Math.tanh((i / 511.5 - 1) * 2.2) / Math.tanh(2.2)
+  const buffers: ContextBuffers = { noise, grit, sat }
+  contextBuffers.set(ctx, buffers)
+  return buffers
 }
 
 function busFor(ctx: BaseAudioContext, dest: AudioNode, initialRoom: RoomSize): Bus {
@@ -289,13 +460,7 @@ function busFor(ctx: BaseAudioContext, dest: AudioNode, initialRoom: RoomSize): 
   const duckUntil: Record<SoundGroup, number> = { cinematic: 0, dungeon: 0, ui: 0 }
   const duckLevel: Record<SoundGroup, number> = { cinematic: 1, dungeon: 1, ui: 1 }
 
-  const len = Math.floor(ctx.sampleRate * 2)
-  const noise = ctx.createBuffer(1, len, ctx.sampleRate)
-  const d = noise.getChannelData(0)
-  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1
-  const grit = buildGritBuffer(ctx)
-  const sat = new Float32Array(1024)
-  for (let i = 0; i < 1024; i++) sat[i] = Math.tanh((i / 511.5 - 1) * 2.2) / Math.tanh(2.2)
+  const { noise, grit, sat } = buffersFor(ctx)
 
   const bus: Bus = {
     sfx, rev, comp, conv, revOut, room: initialRoom, irs,
@@ -400,54 +565,75 @@ function hallIR(ctx: BaseAudioContext, seconds: number): AudioBuffer {
 
 /** `life` > 0 disconnects the voice after that many seconds (live playback only). */
 function makeVoice(
-  bus: Bus,
+  bus: Bus | null,
   group: SoundGroup,
   vol: number,
   life: number,
   key: string,
   opts: SynthOptions,
+  stemsDest?: AudioNode,
 ): Voice {
   const variant =
     typeof opts.variant === 'number' && Number.isFinite(opts.variant)
       ? Math.max(0, Math.floor(opts.variant))
       : 0
-  const gainDb = typeof opts.gainDb === 'number' && Number.isFinite(opts.gainDb) ? opts.gainDb : 0
+  const gainDb =
+    !stemsDest && typeof opts.gainDb === 'number' && Number.isFinite(opts.gainDb) ? opts.gainDb : 0
   const voiceVol = gainDb === 0 ? vol : vol * Math.pow(10, gainDb / 20)
   const pan =
-    typeof opts.pan === 'number' && Number.isFinite(opts.pan)
+    !stemsDest && typeof opts.pan === 'number' && Number.isFinite(opts.pan)
       ? Math.max(-1, Math.min(1, opts.pan))
       : 0
-  const phone = opts.phone === true
+  const phone = !stemsDest && opts.phone === true
 
   const sfx = ac.createGain(); sfx.gain.value = voiceVol
   const rev = ac.createGain(); rev.gain.value = voiceVol
   const nodes: AudioNode[] = [sfx, rev]
 
-  let dryTail: AudioNode = sfx
-  if (pan !== 0) {
-    const p = ac.createStereoPanner(); p.pan.value = pan
-    dryTail.connect(p); dryTail = p; nodes.push(p)
-  }
-  if (phone) {
-    const hp = F('highpass', SOUND_DESIGN.phone.lowCutHz, 0.7)
-    const peak = F('peaking', SOUND_DESIGN.phone.punchHz, SOUND_DESIGN.phone.punchQ)
-    peak.gain.value = SOUND_DESIGN.phone.punchDb
-    dryTail.connect(hp); hp.connect(peak); dryTail = peak; nodes.push(hp, peak)
-  }
-  dryTail.connect(bus.groupSfx[group])
-
-  let wetTail: AudioNode = rev
-  if (pan !== 0 && SOUND_DESIGN.placement.width !== 0 && SOUND_DESIGN.placement.wetWidth !== 0) {
-    const wetPan = Math.max(
-      -1,
-      Math.min(1, (pan * SOUND_DESIGN.placement.wetWidth) / SOUND_DESIGN.placement.width),
-    )
-    if (wetPan !== 0) {
-      const wp = ac.createStereoPanner(); wp.pan.value = wetPan
-      wetTail.connect(wp); wetTail = wp; nodes.push(wp)
+  if (stemsDest) {
+    const merger = ac.createChannelMerger(4)
+    const sfxSplit = ac.createChannelSplitter(2)
+    const revSplit = ac.createChannelSplitter(2)
+    for (const node of [sfx, rev]) {
+      node.channelCount = 2
+      node.channelCountMode = 'explicit'
+      node.channelInterpretation = 'speakers'
     }
+    sfx.connect(sfxSplit)
+    sfxSplit.connect(merger, 0, 0)
+    sfxSplit.connect(merger, 1, 1)
+    rev.connect(revSplit)
+    revSplit.connect(merger, 0, 2)
+    revSplit.connect(merger, 1, 3)
+    merger.connect(stemsDest)
+    nodes.push(sfxSplit, revSplit, merger)
+  } else if (bus) {
+    let dryTail: AudioNode = sfx
+    if (pan !== 0) {
+      const p = ac.createStereoPanner(); p.pan.value = pan
+      dryTail.connect(p); dryTail = p; nodes.push(p)
+    }
+    if (phone) {
+      const hp = F('highpass', SOUND_DESIGN.phone.lowCutHz, 0.7)
+      const peak = F('peaking', SOUND_DESIGN.phone.punchHz, SOUND_DESIGN.phone.punchQ)
+      peak.gain.value = SOUND_DESIGN.phone.punchDb
+      dryTail.connect(hp); hp.connect(peak); dryTail = peak; nodes.push(hp, peak)
+    }
+    dryTail.connect(bus.groupSfx[group])
+
+    let wetTail: AudioNode = rev
+    if (pan !== 0 && SOUND_DESIGN.placement.width !== 0 && SOUND_DESIGN.placement.wetWidth !== 0) {
+      const wetPan = Math.max(
+        -1,
+        Math.min(1, (pan * SOUND_DESIGN.placement.wetWidth) / SOUND_DESIGN.placement.width),
+      )
+      if (wetPan !== 0) {
+        const wp = ac.createStereoPanner(); wp.pan.value = wetPan
+        wetTail.connect(wp); wetTail = wp; nodes.push(wp)
+      }
+    }
+    wetTail.connect(bus.groupRev[group])
   }
-  wetTail.connect(bus.groupRev[group])
 
   const v: Voice = {
     sfx,
@@ -459,7 +645,7 @@ function makeVoice(
     flavor: opts.flavor,
     nodes,
   }
-  if (life > 0) {
+  if (life > 0 && !stemsDest) {
     liveVoices.add(v)
     setTimeout(() => {
       liveVoices.delete(v)
@@ -572,6 +758,7 @@ export function stopSynth(group?: SoundGroup): void {
         g.setValueAtTime(g.value, now)
         g.linearRampToValueAtTime(0, now + 0.06)
       }
+      v.onStop?.(now + 0.07)
       setTimeout(() => {
         for (const n of v.nodes) {
           try { n.disconnect() } catch { /* already gone */ }
@@ -599,7 +786,7 @@ function O(type: OscillatorType, f: number, t0: number, t1: number): OscillatorN
 
 function N(t0: number, t1: number): AudioBufferSourceNode {
   const s = ac.createBufferSource()
-  s.buffer = buses.get(ac)!.noise; s.loop = true
+  s.buffer = buffersFor(ac).noise; s.loop = true
   s.start(t0, Math.random() * 1.5); s.stop(t1)
   return s
 }
@@ -718,7 +905,7 @@ function slide(
   const rough = Math.max(0, Math.min(1, opts?.rough ?? 0.5))
 
   const gritSrc = ac.createBufferSource()
-  gritSrc.buffer = buses.get(ac)!.grit
+  gritSrc.buffer = buffersFor(ac).grit
   gritSrc.loop = true
   gritSrc.start(t, v.rnd() * 1.8)
   gritSrc.stop(end)
@@ -856,7 +1043,7 @@ function boom(v: Voice, t: number, vol: number, dur: number, k: number, f0 = 72)
   lp.frequency.setValueAtTime(1800, t)
   lp.frequency.exponentialRampToValueAtTime(260, t + 1.8) // ending higher avoids a fluttering low tail
   const g2 = G(0); perc(g2.gain, t, vol * 0.8, dur * 0.8); n.connect(lp); lp.connect(g2)
-  const sh = ac.createWaveShaper(); sh.curve = buses.get(ac)!.sat
+  const sh = ac.createWaveShaper(); sh.curve = buffersFor(ac).sat
   const m = G(1); g.connect(m); g2.connect(m); m.connect(sh)
   out(sh, v, 0.9, 0.6)
 }

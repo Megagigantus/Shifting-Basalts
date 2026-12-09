@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { RunState } from '../model/run'
 import { stageOf } from '../rules/tableStage'
-import { playSound, preloadSounds } from './audio'
+import { playSound, preloadSounds, startSoundBank } from './audio'
 import { playFx } from './fx'
 import { SOUND_CUES, cuePlaysOn, cueSynthOptions, cuesFromChange, type CueEvent } from './soundCues'
 import type { MomentViewer } from './types'
@@ -25,6 +25,11 @@ export function useSoundCues(state: RunState | null, viewer: MomentViewer): void
   // Depend on the inner objects: TableDisplay rebuilds the wrapper on every render.
   const run = state?.run ?? null
   const players = state?.players ?? null
+  const bossId = run?.roomView?.bossId ?? null
+
+  useEffect(() => {
+    startSoundBank({ bossId })
+  }, [bossId])
 
   useEffect(() => {
     const current: RunState | null = run && players ? { run, players } : null
