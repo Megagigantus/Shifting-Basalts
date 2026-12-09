@@ -1,0 +1,13 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`buildGeometry golden output > r1 drums 0 1`] = `"index:none aCell:1x221250:cfcdaccd aCtr:2x221250:8bece2c9 aDy:1x221250:f349e8b3 aFace:1x221250:56812ccd aGoldEdge:1x221250:a4012ccd aK:1x221250:de012ccd aLean:2x221250:409d46ad aNose:1x221250:a4012ccd aRimDy:1x221250:f349e8b3 aSide:2x221250:127850bd aTone:1x221250:88c60e47 aWear:3x221250:df59f203 normal:3x221250:afa796e8 position:3x221250:abb18b2a"`;
+
+exports[`buildGeometry golden output > r1 drums 4 gold 1`] = `"index:none aCell:1x475050:966eb4ed aCtr:2x475050:24c7f499 aDy:1x475050:26d578c7 aFace:1x475050:8543f4ed aGoldEdge:1x475050:c3f4ed aK:1x475050:b2c3f4ed aLean:2x475050:ee2a75bd aNose:1x475050:41c3f4ed aRimDy:1x475050:d4316995 aSide:2x475050:46d38fbb aTone:1x475050:1b79d25f aWear:3x475050:7f770bfb normal:3x475050:2a8dc968 position:3x475050:b4d7d4c0"`;
+
+exports[`buildGeometry golden output > r5 drums 4 gold 1`] = `"index:none aCell:1x832776:ff36f565 aCtr:2x832776:3ab78ff1 aDy:1x832776:b6590355 aFace:1x832776:aa93b565 aGoldEdge:1x832776:a893b565 aK:1x832776:2113b565 aLean:2x832776:62a37031 aNose:1x832776:fd93b565 aRimDy:1x832776:d2a9c0b7 aSide:2x832776:ac75c3f8 aTone:1x832776:1a563583 aWear:3x832776:b71a53f3 normal:3x832776:7efd237f position:3x832776:f6620146"`;
+
+exports[`buildGeometry golden output > warden drums 4 gold 1`] = `"index:none aCell:1x696246:35ee115d aCtr:2x696246:17fd9fa9 aDy:1x696246:ccab0d24 aFace:1x696246:e079115d aGoldEdge:1x696246:b5f9115d aK:1x696246:5ef9115d aLean:2x696246:caff4785 aNose:1x696246:80f9115d aRimDy:1x696246:b9d87322 aSide:2x696246:f177e949 aTone:1x696246:6836edc5 aWear:3x696246:4185a2e8 normal:3x696246:3ee24a22 position:3x696246:58d73f70"`;
+
+exports[`buildGeometry golden output > warden shifted drums 2 1`] = `"index:none aCell:1x627768:69db25 aCtr:2x627768:11fff491 aDy:1x627768:2e33dfc aFace:1x627768:15a15b25 aGoldEdge:1x627768:1aa15b25 aK:1x627768:73215b25 aLean:2x627768:f9ed5039 aNose:1x627768:1aa15b25 aRimDy:1x627768:fad31866 aSide:2x627768:df1b132b aTone:1x627768:b0cbd7b1 aWear:3x627768:9864682b normal:3x627768:5e2a2018 position:3x627768:f4b3358b"`;
+
+exports[`buildGeometry golden output > warden shifted drums 4 gold 1`] = `"index:none aCell:1x725712:ee84e805 aCtr:2x725712:35a6a981 aDy:1x725712:5e36e22a aFace:1x725712:7830e805 aGoldEdge:1x725712:a730e805 aK:1x725712:53b0e805 aLean:2x725712:4ad58369 aNose:1x725712:d730e805 aRimDy:1x725712:9808c08a aSide:2x725712:8b7dd3b7 aTone:1x725712:d25da441 aWear:3x725712:ab66c773 normal:3x725712:e48e704c position:3x725712:3aed111e"`;
