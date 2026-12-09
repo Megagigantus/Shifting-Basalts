@@ -49,6 +49,7 @@ export type LazyMap3DProps = BattleBoardProps & {
   shiftStamp?: ShiftStamp | null
   sprung?: readonly { id: string; count: number }[]
   dm?: boolean
+  onFallback2d?: () => void
 }
 
 const Map3DLazy = lazy(() => import('./Map3D'))

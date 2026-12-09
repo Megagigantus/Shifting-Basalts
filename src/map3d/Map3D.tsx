@@ -14,10 +14,10 @@ import { Stage, type CameraMode, type ExitState } from './scene/stage'
 import { TOKEN_KINDS } from './scene/tokens'
 import { shiftParamsFor } from './shiftParams'
 import type { QualityLevel } from './scene/quality'
-import { defaultQuality } from './scene/quality'
 import { FrameSampler } from './perf/frameStats'
 import { usePerfFlag } from './perf/perfFlag'
 import { PerfOverlay } from './perf/PerfOverlay'
+import { useAdaptiveQuality } from './perf/useAdaptiveQuality'
 
 export type Map3DProps = BattleBoardProps & {
   look: RoomLook | null
@@ -34,6 +34,8 @@ export type Map3DProps = BattleBoardProps & {
   sprung?: readonly { id: string; count: number }[]
   /** DM view enables DM-only overlays (hidden tokens, HP markers). */
   dm?: boolean
+  /** Called when even the Low tier is too slow, so the caller can switch the device to the 2D map. */
+  onFallback2d?: () => void
 }
 
 interface ActiveDrag {
@@ -99,6 +101,7 @@ export default function Map3D({
   onTemplateMove,
   sprung = [],
   dm = false,
+  onFallback2d,
   style,
 }: Map3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -124,10 +127,8 @@ export default function Map3D({
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null)
   const [rulerLabel, setRulerLabel] = useState<(FloatingLabel & { feet: number }) | null>(null)
   const [inspectTip, setInspectTip] = useState<(FloatingLabel & { key: string; text: string }) | null>(null)
-  const [autoTier] = useState<QualityLevel>(() => defaultQuality())
   const [qualityOverride, setQualityOverride] = useState<'auto' | QualityLevel>('auto')
 
-  const effectiveTier = qualityOverride === 'auto' ? autoTier : qualityOverride
   const perfOn = usePerfFlag()
 
   const isControlled = camera !== undefined
@@ -641,6 +642,16 @@ export default function Map3D({
     }
   }, [hasLook])
 
+  // Declared after the stage effect so the stage exists when the probe and the tier apply run.
+  const { autoTier, source: tierSource } = useAdaptiveQuality({
+    stageRef,
+    samplerRef,
+    ready: hasLook && !failed,
+    override: qualityOverride,
+    onFallback2d,
+  })
+  const effectiveTier = qualityOverride === 'auto' ? autoTier : qualityOverride
+
   useEffect(() => {
     stageRef.current?.setTokens(stablePieces, dm)
   }, [hasLook, stablePieces, dm])
@@ -935,7 +946,7 @@ export default function Map3D({
         <PerfOverlay
           getStage={() => stageRef.current}
           getSampler={() => samplerRef.current}
-          tierSource={qualityOverride === 'auto' ? 'default' : 'override'}
+          tierSource={tierSource}
           roomReadyMs={null}
           override={qualityOverride}
           onOverride={setQualityOverride}
