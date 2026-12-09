@@ -610,6 +610,21 @@
     "stress": {
       "_note": "Dev-only stress choices for the ?perf=1 overlay: extra CPU ms burned per frame, to see the 2D fallback on a fast device.",
       "stepsMs": [0, 10, 25, 50]
+    },
+    "probe": {
+      "_note": "First 3D visit on a device: start at the highest tier the hints allow (phone-sized screens cap at phoneCap; devices reporting deviceMemory at or below lowMemoryGb cap at lowMemoryCap), render continuously for warmupMs (ignoring the first settleMs), then keep that tier if average fps is at least downgrade.belowFps for it, else start one tier lower. phoneMaxShortSidePx compares the screen's shorter side in CSS px.",
+      "warmupMs": 2500,
+      "settleMs": 600,
+      "phoneMaxShortSidePx": 600,
+      "phoneCap": "medium",
+      "lowMemoryGb": 4,
+      "lowMemoryCap": "low"
+    },
+    "downgrade": {
+      "_note": "During a visit: average fps under belowFps for the current tier for sustainSec drops one tier (only ever down). Under belowFps on low switches the device to 2D. After any tier change, wait cooldownSec before judging again. Targets: 60 fps on High (laptop, Table), 30+ on Medium/Low (phones).",
+      "belowFps": { "high": 50, "medium": 30, "low": 30 },
+      "sustainSec": 4,
+      "cooldownSec": 5
     }
   },
   "darkness": {
