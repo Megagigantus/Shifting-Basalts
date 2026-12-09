@@ -36,29 +36,29 @@ export const TRICK_TRIM: Record<TrickKey, number> = {
   magneticFloor: 1,
 }
 
-function clampPan(pan: number): number {
+export function clampPan(pan: number): number {
   return Math.max(-1, Math.min(1, pan))
 }
 
-function clampFreq(kit: SynthKit, hz: number): number {
+export function clampFreq(kit: SynthKit, hz: number): number {
   const nyq = kit.ctx().sampleRate * 0.45
   return Math.max(20, Math.min(nyq, hz))
 }
 
-function rndRange(v: Voice, range: readonly number[]): number {
+export function rndRange(v: Voice, range: readonly number[]): number {
   return range[0] + v.rnd() * (range[1] - range[0])
 }
 
-function rndInt(v: Voice, range: readonly number[]): number {
+export function rndInt(v: Voice, range: readonly number[]): number {
   return Math.min(range[1], Math.floor(range[0] + v.rnd() * (range[1] - range[0] + 1)))
 }
 
-function pickOne<T>(v: Voice, items: readonly T[]): T {
+export function pickOne<T>(v: Voice, items: readonly T[]): T {
   return items[Math.min(items.length - 1, Math.floor(v.rnd() * items.length))]
 }
 
 /** Generate `count` irregular times inside `[start, start + span]` respecting `minGap`. */
-function spacedTimes(v: Voice, start: number, span: number, count: number, minGap: number): number[] {
+export function spacedTimes(v: Voice, start: number, span: number, count: number, minGap: number): number[] {
   if (count <= 0) return []
   if (count === 1) return [start]
   const gapCount = count - 1
@@ -86,7 +86,7 @@ function spacedTimes(v: Voice, start: number, span: number, count: number, minGa
  * Generate `count` irregular event times whose gaps each stay inside `[minGap, maxGap]`
  * while keeping total span within `[minSpan, maxSpan]`.
  */
-function boundedGappedTimes(
+export function boundedGappedTimes(
   v: Voice,
   start: number,
   count: number,
@@ -147,7 +147,7 @@ function boundedGappedTimes(
 }
 
 /** Short low-mid stone knock paired with a crisp bandpass tick. */
-function makeStoneKnock(
+export function makeStoneKnock(
   kit: SynthKit,
   v: Voice,
   t: number,
@@ -187,7 +187,7 @@ function makeStoneKnock(
 }
 
 /** Low sine/triangle sub thump (no low-passed noise rumble). */
-function makeSubThump(
+export function makeSubThump(
   kit: SynthKit,
   v: Voice,
   t: number,
@@ -210,7 +210,7 @@ function makeSubThump(
 }
 
 /** Enveloped frequency-gliding oscillator for chirps, zaps and whines. */
-function makeChirp(
+export function makeChirp(
   kit: SynthKit,
   v: Voice,
   t: number,
@@ -235,7 +235,7 @@ function makeChirp(
 }
 
 /** Additive bell-like tone with slightly uneven inharmonic partials. */
-function makeInharmonicTone(
+export function makeInharmonicTone(
   kit: SynthKit,
   v: Voice,
   t: number,

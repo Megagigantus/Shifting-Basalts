@@ -17,6 +17,7 @@ import {
 } from './soundDesign'
 import { STONE_LENGTH, STONE_TRIM, stoneRecipes } from './synthStone'
 import { TRICK_LENGTH, TRICK_TRIM, trickRecipes } from './synthTricks'
+import { DEEP_TRICK_LENGTH, DEEP_TRICK_TRIM, deepTrickRecipes } from './synthTricksDeep'
 
 export type { RoomSize }
 
@@ -26,6 +27,7 @@ export const SYNTH_KEYS = [
   'accentThils', 'claimed', 'conditionMet',
   'roomOpen', 'bossReveal', 'bossPhase2', 'bossDefeated', 'shift', 'columnRise', 'columnSink', 'trap',
   'snapPillar', 'staticVent', 'shatterStep', 'crushingColumns', 'ricochetMonolith', 'magneticFloor',
+  'gateShear', 'strideVent', 'gravityInversionTile', 'unseenAperture', 'loopingCorridor', 'memoryDrain',
   'playerDown', 'playerVanished', 'partyWipe', 'loot',
   'lootCommon', 'lootUncommon', 'lootRare', 'lootVeryRare', 'lootLegendary',
   'fusionDone', 'evolutionDone', 'lore', 'spendBasalts', 'spendDevotions',
@@ -1014,6 +1016,7 @@ const D_MAJ = [62, 66, 69, 74]
 const RECIPES: Record<SynthKey, Recipe> = {
   ...stoneRecipes(KIT),
   ...trickRecipes(KIT),
+  ...deepTrickRecipes(KIT),
 
   // ---- Boon reveal ----
 
@@ -1589,6 +1592,7 @@ const RECIPES: Record<SynthKey, Recipe> = {
 const LENGTH: Partial<Record<SynthKey, number>> = {
   ...STONE_LENGTH,
   ...TRICK_LENGTH,
+  ...DEEP_TRICK_LENGTH,
   deal: 0.8, dim: 1.2, flipNew: 1, flipDeepened: 1.3, flipHidden: 2.4, fuseLead: 0.4, flipFused: 2.3, evolveLead: 0.4, flipEvolved: 2.6,
   accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, bossPhase2: 3.2, bossDefeated: 3.5,
   playerDown: 3, playerVanished: 2.5, partyWipe: 4.5,
@@ -1607,6 +1611,7 @@ const LENGTH: Partial<Record<SynthKey, number>> = {
 const TRIM: Partial<Record<SynthKey, number>> = {
   ...STONE_TRIM,
   ...TRICK_TRIM,
+  ...DEEP_TRICK_TRIM,
   deal: 1.74, dim: 0.36, flipNew: 2.88, flipDeepened: 2.72, flipHidden: 0.67, fuseLead: 1, flipFused: 0.85, evolveLead: 0.85, flipEvolved: 0.5,
   accentThils: 1.33, claimed: 2.75, conditionMet: 0.87, roomOpen: 0.45, bossReveal: 0.7,
   bossPhase2: 0.7, // estimate (not measured; matched to bossReveal)
