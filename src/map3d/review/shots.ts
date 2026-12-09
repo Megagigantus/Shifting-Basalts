@@ -107,6 +107,18 @@ export const REVIEW_SHOTS: ReviewShot[] = [
     },
     camera: 'top',
   },
+  {
+    // The top camera shows the Warden's portrait (its body only reads from the side), so the body is judged here.
+    id: 'r7p',
+    title: 'R7 Warden body (play view)',
+    refs: ['bosses/tessellated-warden.webp', 'arenas/tessellated-warden.webp'],
+    arena: {
+      bossId: 'tessellated-warden',
+      seed: 707,
+      shift: true,
+    },
+    camera: 'play',
+  },
 ]
 
 export const shotById = (id: string): ReviewShot | undefined => REVIEW_SHOTS.find((s) => s.id === id)
