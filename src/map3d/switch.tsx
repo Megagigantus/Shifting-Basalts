@@ -40,6 +40,28 @@ export function MapViewSwitch({ view, onChange }: { view: MapView; onChange: (v:
   )
 }
 
+/** Small note shown when a slow device was switched to 2D, with a way to try 3D again. */
+export function Fallback2dNote({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-400"
+    >
+      <span>Switched to 2D to keep things smooth</span>
+      <button
+        type="button"
+        onClick={onRetry}
+        className={cx(
+          SMALL_BUTTON,
+          'rounded-md border border-amber-500/40 bg-amber-500/20 px-2 py-0.5 text-amber-200 hover:bg-amber-500/30',
+        )}
+      >
+        Try 3D again
+      </button>
+    </div>
+  )
+}
+
 export type LazyMap3DProps = BattleBoardProps & {
   look: RoomLook | null
   camera?: 'play' | 'top'

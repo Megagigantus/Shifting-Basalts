@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { map3dEnabled, readView } from './mapView'
+import { effectiveView, map3dEnabled, readView } from './mapView'
 
 describe('map3dEnabled', () => {
   it('turns off by default when nothing is set outside dev', () => {
@@ -61,5 +61,23 @@ describe('readView', () => {
     expect(readView('')).toBe('2d')
     expect(readView('3D')).toBe('2d')
     expect(readView('other')).toBe('2d')
+  })
+})
+
+describe('effectiveView', () => {
+  it('is 2d whenever 3D is not enabled', () => {
+    expect(effectiveView({ enabled: false, view: '3d', fallback2d: false })).toBe('2d')
+    expect(effectiveView({ enabled: false, view: '3d', fallback2d: true })).toBe('2d')
+    expect(effectiveView({ enabled: false, view: '2d', fallback2d: false })).toBe('2d')
+  })
+
+  it('is 2d when enabled and the fallback is on, even if the view is 3d', () => {
+    expect(effectiveView({ enabled: true, view: '3d', fallback2d: true })).toBe('2d')
+    expect(effectiveView({ enabled: true, view: '2d', fallback2d: true })).toBe('2d')
+  })
+
+  it('follows the chosen view when enabled and no fallback', () => {
+    expect(effectiveView({ enabled: true, view: '3d', fallback2d: false })).toBe('3d')
+    expect(effectiveView({ enabled: true, view: '2d', fallback2d: false })).toBe('2d')
   })
 })

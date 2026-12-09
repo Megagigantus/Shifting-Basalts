@@ -1,5 +1,6 @@
 // 2D/3D battle map view state: the dev / ?map3d=1 gate and the per-device choice.
 import { useCallback, useEffect, useState } from 'react'
+import { readFallback2d, writeFallback2d, writeStoredTier } from './perf/perfStore'
 
 export type MapView = '2d' | '3d'
 
@@ -44,8 +45,21 @@ function safeSet(key: string, value: string | null) {
   }
 }
 
+/** The view actually shown: 2D unless 3D is enabled, and 2D while the slow-device fallback is on. */
+export function effectiveView(opts: { enabled: boolean; view: MapView; fallback2d: boolean }): MapView {
+  if (!opts.enabled || opts.fallback2d) return '2d'
+  return opts.view
+}
+
 /** Per-device 2D/3D map view state, gated by local dev or `?map3d=1`. */
-export function useMapView(): { enabled: boolean; view: MapView; setView: (v: MapView) => void } {
+export function useMapView(): {
+  enabled: boolean
+  view: MapView
+  setView: (v: MapView) => void
+  fallback2d: boolean
+  fallBackTo2d: () => void
+  retry3d: () => void
+} {
   const [{ enabled, store }] = useState(() =>
     map3dEnabled({
       dev: import.meta.env.DEV,
@@ -59,17 +73,38 @@ export function useMapView(): { enabled: boolean; view: MapView; setView: (v: Ma
   }, [store])
 
   const [rawView, setRawView] = useState<MapView>(() => readView(safeGet(VIEW_KEY)))
-  const view: MapView = enabled ? rawView : '2d'
+  const [rawFallback2d, setFallback2d] = useState<boolean>(() => readFallback2d())
+  const fallback2d = enabled && rawFallback2d
+  const view = effectiveView({ enabled, view: rawView, fallback2d })
+
+  const fallBackTo2d = useCallback(() => {
+    if (!enabled) return
+    writeFallback2d(true)
+    setFallback2d(true)
+  }, [enabled])
+
+  const retry3d = useCallback(() => {
+    if (!enabled) return
+    writeFallback2d(false)
+    writeStoredTier(null)
+    setFallback2d(false)
+    setRawView('3d')
+    safeSet(VIEW_KEY, '3d')
+  }, [enabled])
 
   const setView = useCallback(
     (next: MapView) => {
       if (!enabled) return
+      if (next === '3d' && fallback2d) {
+        retry3d()
+        return
+      }
       setRawView(next)
       safeSet(VIEW_KEY, next)
     },
-    [enabled],
+    [enabled, fallback2d, retry3d],
   )
 
-  return { enabled, view, setView }
+  return { enabled, view, setView, fallback2d, fallBackTo2d, retry3d }
 }
 

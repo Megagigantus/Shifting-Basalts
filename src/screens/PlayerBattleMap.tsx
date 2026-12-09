@@ -9,7 +9,7 @@ import { playSound } from '../moments/audio'
 import { roomSizeOf } from '../moments/soundDesign'
 import { inPhase, mapPhase } from '../rules/battleMap'
 import { falseWallSquare, roomLook } from '../rules/map3dLook'
-import { LazyMap3D, MapViewSwitch } from '../map3d/switch'
+import { Fallback2dNote, LazyMap3D, MapViewSwitch } from '../map3d/switch'
 import { useMapView } from '../map3d/mapView'
 import { BattleBoard, type BattleBoardProps } from './BattleBoard'
 import { playerBoardPieces, spotAfterMove, tokenOwner, useLooks } from './mapPieces'
@@ -100,10 +100,12 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
           round={view.round ?? null}
           shiftStamp={view.shiftStamp ?? null}
           sprung={view.sprung ?? []}
+          onFallback2d={mapView.fallBackTo2d}
         />
       ) : (
         <BattleBoard {...boardProps} />
       )}
+      {mapView.fallback2d && <Fallback2dNote onRetry={mapView.retry3d} />}
       {showNote && (
         <p className="m-0 text-[0.6875rem] text-stone-500">
           {readOnly
