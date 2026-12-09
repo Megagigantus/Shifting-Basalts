@@ -4,7 +4,7 @@ import map3dData from '../../data/map-3d.json'
 /** Configuration for the rolling frame-time sampler. */
 export interface SamplerConfig {
   windowSec: number
-  gapResetMs: number
+  maxFrameMs: number
   minFrames: number
 }
 

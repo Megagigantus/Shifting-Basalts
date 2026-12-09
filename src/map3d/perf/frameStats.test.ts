@@ -4,7 +4,7 @@ import { samplerConfig, type SamplerConfig } from './perfConfig'
 
 const TEST_CFG: SamplerConfig = {
   windowSec: 3,
-  gapResetMs: 250,
+  maxFrameMs: 250,
   minFrames: 30,
 }
 
@@ -12,7 +12,7 @@ describe('samplerConfig', () => {
   it('returns positive numbers from map-3d.json', () => {
     const cfg = samplerConfig()
     expect(cfg.windowSec).toBeGreaterThan(0)
-    expect(cfg.gapResetMs).toBeGreaterThan(0)
+    expect(cfg.maxFrameMs).toBeGreaterThan(0)
     expect(cfg.minFrames).toBeGreaterThan(0)
   })
 })
@@ -63,7 +63,7 @@ describe('FrameSampler', () => {
     }
 
     t += 2000
-    sampler.frame(t)
+    sampler.frame(t, false)
     for (let i = 0; i < 30; i++) {
       t += 16.667
       sampler.frame(t)
@@ -123,7 +123,7 @@ describe('FrameSampler', () => {
   })
 
   it('ignores non-finite and non-positive intervals', () => {
-    const sampler = new FrameSampler({ windowSec: 3, gapResetMs: 250, minFrames: 2 })
+    const sampler = new FrameSampler({ windowSec: 3, maxFrameMs: 250, minFrames: 2 })
     sampler.frame(Number.NaN)
     sampler.frame(100)
     sampler.frame(100)
@@ -136,5 +136,94 @@ describe('FrameSampler', () => {
     expect(stats).not.toBeNull()
     expect(stats!.frames).toBe(2)
     expect(stats!.avgFps).toBeCloseTo(60, 1)
+  })
+
+  it('does not record non-consecutive frames, so a 2 s idle pause does not lower avgFps', () => {
+    const sampler = new FrameSampler(TEST_CFG)
+    let t = 0
+    sampler.frame(t)
+    for (let i = 0; i < 30; i++) {
+      t += 16.667
+      sampler.frame(t)
+    }
+
+    // A 2 s pause ended by a non-consecutive frame: timestamp refreshes, nothing is recorded.
+    t += 2000
+    sampler.frame(t, false)
+    const stats = sampler.stats()
+    expect(stats).not.toBeNull()
+    expect(stats!.frames).toBe(30)
+    expect(stats!.avgFps).toBeCloseTo(60, 1)
+    expect(stats!.low1Fps).toBeCloseTo(60, 1)
+
+    // The next consecutive frame measures only the short interval since the pause frame.
+    t += 16.667
+    sampler.frame(t)
+    const stats2 = sampler.stats()
+    expect(stats2).not.toBeNull()
+    expect(stats2!.frames).toBe(31)
+    expect(stats2!.avgFps).toBeGreaterThan(59)
+    expect(stats2!.avgFps).toBeLessThan(61)
+  })
+
+  it('reports about 1 avgFps for steady 1000 ms consecutive frames at 1 fps past windowSec', () => {
+    const sampler = new FrameSampler({ windowSec: 3, maxFrameMs: 2000, minFrames: 20 })
+    let t = 0
+    sampler.frame(t)
+    for (let i = 0; i < 24; i++) {
+      t += 1000
+      sampler.frame(t)
+    }
+
+    const stats = sampler.stats()
+    expect(stats).not.toBeNull()
+    // 24 intervals, all older than the 3 s window except the newest few, so the window keeps the newest minFrames (20).
+    expect(stats!.frames).toBe(20)
+    expect(stats!.avgFps).toBeCloseTo(1, 6)
+    expect(stats!.low1Fps).toBeCloseTo(1, 6)
+    expect(stats!.spanSec).toBeCloseTo(20, 6)
+  })
+
+  it('drops consecutive intervals above maxFrameMs as stalls', () => {
+    const sampler = new FrameSampler({ windowSec: 30, maxFrameMs: 2000, minFrames: 2 })
+    let t = 0
+    sampler.frame(t)
+    t += 5000
+    sampler.frame(t)
+    t += 16.667
+    sampler.frame(t)
+    t += 16.667
+    sampler.frame(t)
+
+    const stats = sampler.stats()
+    expect(stats).not.toBeNull()
+    expect(stats!.frames).toBe(2)
+    expect(stats!.avgFps).toBeCloseTo(60, 1)
+  })
+
+  it('drops intervals older than windowSec once more than minFrames newer ones exist', () => {
+    const sampler = new FrameSampler({ windowSec: 1, maxFrameMs: 250, minFrames: 2 })
+    let t = 0
+    sampler.frame(t)
+    for (let i = 0; i < 5; i++) {
+      t += 200
+      sampler.frame(t)
+    }
+    expect(sampler.stats()!.frames).toBe(5)
+
+    for (let i = 0; i < 70; i++) {
+      t += 16.667
+      sampler.frame(t)
+    }
+
+    // The slow early frames are outside the 1 s window with more than minFrames newer
+    // frames on record, so they are pruned even though the window would otherwise stretch.
+    const stats = sampler.stats()
+    expect(stats).not.toBeNull()
+    // 70 fast frames span about 1.17 s, so the 200 ms frames and the oldest fast ones fall outside the 1 s window.
+    expect(stats!.frames).toBeLessThanOrEqual(61)
+    expect(stats!.frames).toBeGreaterThanOrEqual(59)
+    expect(stats!.avgFps).toBeCloseTo(60, 1)
+    expect(stats!.low1Fps).toBeCloseTo(60, 1)
   })
 })

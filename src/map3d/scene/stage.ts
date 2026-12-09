@@ -528,7 +528,9 @@ export class Stage {
   private lastFrameMs: number | null = null
   private needsRender = false
   private rafId: number | null = null
-  private frameListener: ((nowMs: number) => void) | null = null
+  /** True when the previous tick scheduled its own next frame, so the next frame is consecutive with it. */
+  private continuing = false
+  private frameListener: ((nowMs: number, consecutive: boolean) => void) | null = null
   /** Dev-only artificial per-frame CPU burn (ms); > 0 also forces continuous frames. */
   private stressMs = 0
   private readonly gpuName: string | null = null
@@ -1400,12 +1402,18 @@ export class Stage {
     this.live = on
     this.lastFrameMs = null
     if (on) {
+      // The next frame follows an idle pause, so its interval is not render time.
+      this.continuing = false
       this.scheduleFrame()
     }
   }
 
-  /** Register a per-frame callback fired with the rAF timestamp after each rendered frame (null clears). */
-  setFrameListener(cb: ((nowMs: number) => void) | null): void {
+  /**
+   * Register a per-frame callback fired with the rAF timestamp after each rendered frame (null clears).
+   * `consecutive` is true when this frame was scheduled by the previous tick's own continue-animating
+   * step, so the interval since the previous frame is real render time, not idle time.
+   */
+  setFrameListener(cb: ((nowMs: number, consecutive: boolean) => void) | null): void {
     if (this.disposed) return
     this.frameListener = cb
   }
@@ -2985,6 +2993,8 @@ export class Stage {
   private onVisibilityChange = (): void => {
     if (document.hidden) {
       this.lastFrameMs = null
+      // The next frame spans the hidden pause, so it is not consecutive.
+      this.continuing = false
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId)
         this.rafId = null
@@ -3046,6 +3056,7 @@ export class Stage {
     this.rafId = null
     if (this.disposed || document.hidden) return
 
+    const consecutive = this.continuing
     const advancingClock = this.live || (this.hasClockAnimation() && this.clockScale > 0)
     if (advancingClock) {
       if (this.lastFrameMs !== null && this.clockScale !== 0) {
@@ -3162,11 +3173,14 @@ export class Stage {
 
     if (this.needsRender) {
       this.renderFrame()
-      this.frameListener?.(nowMs)
+      this.frameListener?.(nowMs, consecutive)
     }
 
     if (animating || this.live) {
+      this.continuing = true
       this.scheduleFrame()
+    } else {
+      this.continuing = false
     }
   }
 }

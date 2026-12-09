@@ -608,7 +608,7 @@ export default function Map3D({
     stageRef.current = stage
     const sampler = new FrameSampler()
     samplerRef.current = sampler
-    stage.setFrameListener((t) => sampler.frame(t))
+    stage.setFrameListener((t, consecutive) => sampler.frame(t, consecutive))
     controlsRef.current = controls
     appliedLookRef.current = null
     appliedCameraRef.current = null
