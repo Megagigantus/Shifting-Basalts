@@ -203,20 +203,87 @@ export function buildGeometry(
   maxDrums = DEFAULT_DETAIL.maxDrums,
   groutEdges?: GroutEdge[],
 ): THREE.BufferGeometry {
-  const pos: number[] = []
-  const nor: number[] = []
-  const kind: number[] = []
-  const cid: number[] = []
-  const ctr: number[] = []
-  const dyAttr: number[] = []
-  const rimDyAttr: number[] = []
-  const leanAttr: number[] = []
-  const toneAttr: number[] = []
-  const wearAttr: number[] = []
-  const sideAttr: number[] = []
-  const faceAttr: number[] = []
-  const goldEdgeAttr: number[] = []
-  const noseAttr: number[] = []
+  // Typed-array writer: every shift rebuilds this geometry (up to ~2.6M vertices), and growing 14
+  // number[] lists with push() then copying them into Float32BufferAttribute froze the main thread.
+  // Writing straight into doubling Float32Arrays (trimmed with subarray at the end) avoids both costs.
+  let cap = 1 << 16
+  let count = 0
+  let pos = new Float32Array(cap * 3)
+  let nor = new Float32Array(cap * 3)
+  let kind = new Float32Array(cap)
+  let cid = new Float32Array(cap)
+  let ctr = new Float32Array(cap * 2)
+  let dyAttr = new Float32Array(cap)
+  let rimDyAttr = new Float32Array(cap)
+  let leanAttr = new Float32Array(cap * 2)
+  let toneAttr = new Float32Array(cap)
+  let wearAttr = new Float32Array(cap * 3)
+  let sideAttr = new Float32Array(cap * 2)
+  let faceAttr = new Float32Array(cap)
+  let goldEdgeAttr = new Float32Array(cap)
+  let noseAttr = new Float32Array(cap)
+  const growTo = (a: Float32Array, itemSize: number): Float32Array<ArrayBuffer> => {
+    const out = new Float32Array(cap * itemSize)
+    out.set(a)
+    return out
+  }
+  const ensureRoom = (extra: number) => {
+    if (count + extra <= cap) return
+    while (count + extra > cap) cap *= 2
+    pos = growTo(pos, 3)
+    nor = growTo(nor, 3)
+    kind = growTo(kind, 1)
+    cid = growTo(cid, 1)
+    ctr = growTo(ctr, 2)
+    dyAttr = growTo(dyAttr, 1)
+    rimDyAttr = growTo(rimDyAttr, 1)
+    leanAttr = growTo(leanAttr, 2)
+    toneAttr = growTo(toneAttr, 1)
+    wearAttr = growTo(wearAttr, 3)
+    sideAttr = growTo(sideAttr, 2)
+    faceAttr = growTo(faceAttr, 1)
+    goldEdgeAttr = growTo(goldEdgeAttr, 1)
+    noseAttr = growTo(noseAttr, 1)
+  }
+  const writeVertex = (
+    v: VertexSpec,
+    nx: number,
+    ny: number,
+    nz: number,
+    lx: number,
+    lz: number,
+    c: Cell,
+    face: ColumnFace,
+    faceKind: number,
+    goldEdge: number,
+  ) => {
+    const i = count++
+    const i2 = i * 2
+    const i3 = i * 3
+    pos[i3] = v.x
+    pos[i3 + 1] = 0
+    pos[i3 + 2] = v.z
+    nor[i3] = nx
+    nor[i3 + 1] = ny
+    nor[i3 + 2] = nz
+    kind[i] = v.k
+    cid[i] = c.i
+    ctr[i2] = c.x
+    ctr[i2 + 1] = c.z
+    dyAttr[i] = v.dy
+    rimDyAttr[i] = v.rimDy
+    leanAttr[i2] = lx
+    leanAttr[i2 + 1] = lz
+    toneAttr[i] = face.tone
+    wearAttr[i3] = v.rim
+    wearAttr[i3 + 1] = v.chip
+    wearAttr[i3 + 2] = face.wear
+    sideAttr[i2] = v.sideU
+    sideAttr[i2 + 1] = v.sideW
+    faceAttr[i] = faceKind
+    goldEdgeAttr[i] = goldEdge
+    noseAttr[i] = v.nose
+  }
   const drumCap = Math.max(0, Math.floor(maxDrums))
   const goldByCell = new Map<number, Set<number>>()
   if (groutEdges) {
@@ -246,20 +313,22 @@ export function buildGeometry(
   ) => {
     const lx = face.lean[0]
     const lz = face.lean[1]
-    const pts = [v0, v1, v2]
-    const minNonBot = pts.reduce((acc, v) => (v.k !== 2 && v.dy < acc ? v.dy : acc), 0)
+    let minNonBot = 0
+    if (v0.k !== 2 && v0.dy < minNonBot) minNonBot = v0.dy
+    if (v1.k !== 2 && v1.dy < minNonBot) minNonBot = v1.dy
+    if (v2.k !== 2 && v2.dy < minNonBot) minNonBot = v2.dy
     const botOff = minNonBot < -0.5 ? minNonBot - 1 : -1
-    const local = pts.map((v) => {
-      const off = v.k === 2 ? botOff : v.dy
-      return [v.x - lx * off, off, v.z - lz * off] as const
-    })
-    const [a, b, d] = local
-    const ux = b[0] - a[0]
-    const uy = b[1] - a[1]
-    const uz = b[2] - a[2]
-    const vx = d[0] - a[0]
-    const vy = d[1] - a[1]
-    const vz = d[2] - a[2]
+    const off0 = v0.k === 2 ? botOff : v0.dy
+    const off1 = v1.k === 2 ? botOff : v1.dy
+    const off2 = v2.k === 2 ? botOff : v2.dy
+    const ax = v0.x - lx * off0
+    const az = v0.z - lz * off0
+    const ux = v1.x - lx * off1 - ax
+    const uy = off1 - off0
+    const uz = v1.z - lz * off1 - az
+    const vx = v2.x - lx * off2 - ax
+    const vy = off2 - off0
+    const vz = v2.z - lz * off2 - az
     let nx = uy * vz - uz * vy
     let ny = uz * vx - ux * vz
     let nz = ux * vy - uy * vx
@@ -280,23 +349,14 @@ export function buildGeometry(
       ny = hy / hLen
       nz = hz / hLen
     }
-    const order = flip ? [0, 2, 1] : [0, 1, 2]
-    for (const o of order) {
-      const v = pts[o]
-      pos.push(v.x, 0, v.z)
-      nor.push(nx, ny, nz)
-      kind.push(v.k)
-      cid.push(c.i)
-      ctr.push(c.x, c.z)
-      dyAttr.push(v.dy)
-      rimDyAttr.push(v.rimDy)
-      leanAttr.push(lx, lz)
-      toneAttr.push(face.tone)
-      wearAttr.push(v.rim, v.chip, face.wear)
-      sideAttr.push(v.sideU, v.sideW)
-      faceAttr.push(faceKind)
-      goldEdgeAttr.push(goldEdge)
-      noseAttr.push(v.nose)
+    ensureRoom(3)
+    writeVertex(v0, nx, ny, nz, lx, lz, c, face, faceKind, goldEdge)
+    if (flip) {
+      writeVertex(v2, nx, ny, nz, lx, lz, c, face, faceKind, goldEdge)
+      writeVertex(v1, nx, ny, nz, lx, lz, c, face, faceKind, goldEdge)
+    } else {
+      writeVertex(v1, nx, ny, nz, lx, lz, c, face, faceKind, goldEdge)
+      writeVertex(v2, nx, ny, nz, lx, lz, c, face, faceKind, goldEdge)
     }
   }
 
@@ -631,20 +691,20 @@ export function buildGeometry(
   }
 
   const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3))
-  g.setAttribute('aK', new THREE.Float32BufferAttribute(kind, 1))
-  g.setAttribute('aCell', new THREE.Float32BufferAttribute(cid, 1))
-  g.setAttribute('aCtr', new THREE.Float32BufferAttribute(ctr, 2))
-  g.setAttribute('aDy', new THREE.Float32BufferAttribute(dyAttr, 1))
-  g.setAttribute('aRimDy', new THREE.Float32BufferAttribute(rimDyAttr, 1))
-  g.setAttribute('aLean', new THREE.Float32BufferAttribute(leanAttr, 2))
-  g.setAttribute('aTone', new THREE.Float32BufferAttribute(toneAttr, 1))
-  g.setAttribute('aWear', new THREE.Float32BufferAttribute(wearAttr, 3))
-  g.setAttribute('aSide', new THREE.Float32BufferAttribute(sideAttr, 2))
-  g.setAttribute('aFace', new THREE.Float32BufferAttribute(faceAttr, 1))
-  g.setAttribute('aGoldEdge', new THREE.Float32BufferAttribute(goldEdgeAttr, 1))
-  g.setAttribute('aNose', new THREE.Float32BufferAttribute(noseAttr, 1))
+  g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, count * 3), 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(nor.subarray(0, count * 3), 3))
+  g.setAttribute('aK', new THREE.BufferAttribute(kind.subarray(0, count * 1), 1))
+  g.setAttribute('aCell', new THREE.BufferAttribute(cid.subarray(0, count * 1), 1))
+  g.setAttribute('aCtr', new THREE.BufferAttribute(ctr.subarray(0, count * 2), 2))
+  g.setAttribute('aDy', new THREE.BufferAttribute(dyAttr.subarray(0, count * 1), 1))
+  g.setAttribute('aRimDy', new THREE.BufferAttribute(rimDyAttr.subarray(0, count * 1), 1))
+  g.setAttribute('aLean', new THREE.BufferAttribute(leanAttr.subarray(0, count * 2), 2))
+  g.setAttribute('aTone', new THREE.BufferAttribute(toneAttr.subarray(0, count * 1), 1))
+  g.setAttribute('aWear', new THREE.BufferAttribute(wearAttr.subarray(0, count * 3), 3))
+  g.setAttribute('aSide', new THREE.BufferAttribute(sideAttr.subarray(0, count * 2), 2))
+  g.setAttribute('aFace', new THREE.BufferAttribute(faceAttr.subarray(0, count * 1), 1))
+  g.setAttribute('aGoldEdge', new THREE.BufferAttribute(goldEdgeAttr.subarray(0, count * 1), 1))
+  g.setAttribute('aNose', new THREE.BufferAttribute(noseAttr.subarray(0, count * 1), 1))
   return g
 }
 
