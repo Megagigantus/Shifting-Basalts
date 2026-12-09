@@ -463,6 +463,13 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 6. **Arena pass, part 2 (Hydrogen):** the second half, plus phase 2 swaps (for example the Sun-Eater's Husk crater arena) and Kaelen and Vyr's form swaps on the DM's command.
 7. **Review and ship:** review shots R6 (boss arena) and R7 (the Warden top-down with Piston Floor sections up and down) judged against the reference art and the Warden's portrait, reviewer rounds, a live check with the DM and a player in two browsers on the `local` emulator, the **Final Gate** and the PR.
 
+#### P4 progress (Dec 9, 2026)
+
+- Tasks 1 to 6 built and committed, then five review rounds (two reviewers each, fixing only what both raised). The rounds added the Husk's painted stone ring, boulders, antler roots and braziers, a soft gold boss light shaft, seam-following gold veins, a lit base under wall-fused bosses, raised-section edge glow and shadow, and the Warden's charcoal body with wide gold rune bands and a larger lens.
+- **Top view:** Brian chose to show the Warden's portrait card in the top camera; the built body shows in the play camera.
+- **Live check passed** (DM on `localhost`, player on `[::1]`, `local` emulator): Raise Pillar, Columnar Slam, Magnetic Pull and Piston Floor reached the player through the shift stamp; Bloodied showed on the player's token with no HP numbers; the player could not read the DM-only room; the Sun-Eater's Husk swapped to its crater arena and phase 2 portrait at Bloodied.
+- **R6 and R7 did not pass after the five rounds.** Brian chose to carry the leftovers to P7 (below) and finish P4.
+
 ### P5. Production sound
 
 - The cue list below, layered, varied, placed and normalized, added to `src/moments/synth.ts` and keyed in `src/data/sound-cues.json` and `moment-theme.json` like every other cue (so a recorded MP3 can replace any of them, and "No TV tonight" routing still works).
@@ -477,6 +484,7 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 ### P7. Polish and the remaining creatures
 
 - Wardstones, Gate-Glass Golem, Glass Hydra, Choir pipes, Lattice Spinner, Stride Core and the Gatewright's portals, each only if it beats its portrait.
+- **Carried from P4 review:** the Husk's portrait card still reads as a sticker over its base; the Warden's body is small at play distance (2 × 2 footprint) and its meadow lens does not read from there; raised sections look tan from above; boulders read as clay; the base floor and walls lack the paintings' teal and paver variety, and the square grid competes with the hex grout; dust motes sparkle in the top view. Also remove the unused Warden `topViewAids` code.
 
 ## Sound design
 
