@@ -81,6 +81,7 @@ interface Bus {
   duckUntil: Record<SoundGroup, number>
   duckLevel: Record<SoundGroup, number>
   noise: AudioBuffer
+  grit: AudioBuffer
   sat: Float32Array<ArrayBuffer>
 }
 
@@ -261,15 +262,52 @@ function busFor(ctx: BaseAudioContext, dest: AudioNode, initialRoom: RoomSize): 
   const noise = ctx.createBuffer(1, len, ctx.sampleRate)
   const d = noise.getChannelData(0)
   for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1
+  const grit = buildGritBuffer(ctx)
   const sat = new Float32Array(1024)
   for (let i = 0; i < 1024; i++) sat[i] = Math.tanh((i / 511.5 - 1) * 2.2) / Math.tanh(2.2)
 
   const bus: Bus = {
     sfx, rev, comp, conv, revOut, room: initialRoom, irs,
-    groupSfx, groupRev, duckUntil, duckLevel, noise, sat,
+    groupSfx, groupRev, duckUntil, duckLevel, noise, grit, sat,
   }
   buses.set(ctx, bus)
   return bus
+}
+
+function buildGritBuffer(ctx: BaseAudioContext): AudioBuffer {
+  const sr = ctx.sampleRate
+  const len = Math.floor(sr * 2)
+  const buf = ctx.createBuffer(1, len, sr)
+  const data = buf.getChannelData(0)
+  for (let i = 0; i < len; i++) {
+    data[i] = (Math.random() * 2 - 1) * 0.12
+  }
+  let pos = Math.floor(rand(0.002, 0.018) * sr)
+  while (pos < len) {
+    const attSamples = Math.max(1, Math.round(rand(0.0003, 0.001) * sr))
+    const decSamples = Math.max(1, Math.round(rand(0.002, 0.012) * sr))
+    const grainLen = attSamples + decSamples
+    const amp = Math.random() < 1 / 12 ? rand(1.0, 1.6) : rand(0.25, 1.0)
+    for (let j = 0; j < grainLen; j++) {
+      const env =
+        j < attSamples
+          ? (j + 1) / attSamples
+          : Math.pow(1 - (j - attSamples) / decSamples, 1.8)
+      data[(pos + j) % len] += (Math.random() * 2 - 1) * amp * env
+    }
+    const gapSec = Math.min(0.04, 0.002 + -0.007 * Math.log(Math.max(1e-6, Math.random())))
+    pos += Math.max(1, Math.round(gapSec * sr))
+  }
+  let peak = 0
+  for (let i = 0; i < len; i++) {
+    const a = Math.abs(data[i])
+    if (a > peak) peak = a
+  }
+  if (peak > 0) {
+    const scale = 0.9 / peak
+    for (let i = 0; i < len; i++) data[i] *= scale
+  }
+  return buf
 }
 
 function switchBusRoom(ctx: BaseAudioContext, bus: Bus, room: RoomSize): void {
@@ -617,21 +655,145 @@ function thud(v: Voice, t: number, f0: number, f1: number, vol: number, dur: num
   noiseBurst(v, t, 'lowpass', 900, 0.7, vol * 0.35, 0.06, 0.15)
 }
 
-/** Stone on stone: a sweeping band of noise, chopped by a fast sawtooth for grit. */
-function grind(v: Voice, t: number, dur: number, vol: number, f0: number, f1: number, pan = 0): void {
+export interface SlideStutter {
+  at: number
+  dur: number
+  dip: number
+}
+
+export interface SlideOptions {
+  rough?: number
+  dark?: number
+  panEnd?: number
+  wet?: number
+  stutters?: readonly SlideStutter[]
+}
+
+/** Stone dragging on stone: stick-slip grit through parallel bandpasses plus low body. */
+function slide(
+  v: Voice,
+  t: number,
+  dur: number,
+  vol: number,
+  f0: number,
+  f1: number,
+  pan = 0,
+  opts?: SlideOptions,
+): void {
   const end = t + dur + 0.1
-  const n = N(t, end), bp = F('bandpass', f0, 1.6)
-  bp.frequency.setValueAtTime(f0, t)
-  bp.frequency.exponentialRampToValueAtTime(f1, t + dur)
-  const chatter = G(0.55), lfo = O('sawtooth', rand(16, 24), t, end), lg = G(0.45)
-  lfo.connect(lg); lg.connect(chatter.gain)
-  const g = G(0); swell(g.gain, t, 0.12, vol, Math.max(0, dur - 0.4), 0.28)
-  n.connect(bp); bp.connect(chatter); chatter.connect(g)
-  out(g, v, 0.85, 0.3, pan)
-  const n2 = N(t, end), lp = F('lowpass', 160, 0.8), g2 = G(0)
-  swell(g2.gain, t, 0.15, vol * 0.8, Math.max(0, dur - 0.4), 0.25)
-  n2.connect(lp); lp.connect(g2)
-  out(g2, v, 0.9, 0.2, pan)
+  const nyq = ac.sampleRate * 0.45
+  const safeF0 = Math.max(40, Math.min(nyq, f0))
+  const safeF1 = Math.max(40, Math.min(nyq, f1))
+  const rough = Math.max(0, Math.min(1, opts?.rough ?? 0.5))
+
+  const gritSrc = ac.createBufferSource()
+  gritSrc.buffer = buses.get(ac)!.grit
+  gritSrc.loop = true
+  gritSrc.start(t, v.rnd() * 1.8)
+  gritSrc.stop(end)
+
+  // Gentle peak expansion so higher `rough` brings out stick-slip catches.
+  const curve = new Float32Array(257)
+  const norm = 1 + 0.25 * rough
+  for (let i = 0; i < 257; i++) {
+    const x = i / 128 - 1
+    curve[i] = ((1 - 0.3 * rough) * x + 0.55 * rough * x * Math.abs(x)) / norm
+  }
+  const gritShape = ac.createWaveShaper()
+  gritShape.curve = curve
+  gritSrc.connect(gritShape)
+
+  const bp1 = F('bandpass', safeF0, 3.0)
+  bp1.frequency.setValueAtTime(safeF0, t)
+  bp1.frequency.exponentialRampToValueAtTime(safeF1, t + dur)
+
+  const f2Start = Math.min(nyq, safeF0 * 2.3)
+  const f2End = Math.min(nyq, safeF1 * 2.3)
+  const bp2 = F('bandpass', f2Start, 2.0)
+  bp2.frequency.setValueAtTime(f2Start, t)
+  bp2.frequency.exponentialRampToValueAtTime(f2End, t + dur)
+
+  const hp = F('highpass', Math.min(nyq, 2500), 0.7)
+
+  const gritScale = 0.55 + rough * 0.9
+  const gBp1 = G(2.7 * gritScale)
+  const gBp2 = G(1.45 * gritScale)
+  const gHp = G(0.08 + rough * 0.34)
+  gritShape.connect(bp1); bp1.connect(gBp1)
+  gritShape.connect(bp2); bp2.connect(gBp2)
+  gritShape.connect(hp); hp.connect(gHp)
+
+  const bodyNoise = N(t, end)
+  const lowCut = Math.min(nyq, Math.max(90, safeF0 * 0.35))
+  const lp = F('lowpass', lowCut, 0.8)
+  const gBody = G(0.78)
+  bodyNoise.connect(lp); lp.connect(gBody)
+
+  const mix = G(1)
+  gBp1.connect(mix)
+  gBp2.connect(mix)
+  gHp.connect(mix)
+  gBody.connect(mix)
+
+  const att = Math.min(0.06 + v.rnd() * 0.04, dur * 0.35)
+  const rel = Math.min(0.15 + v.rnd() * 0.1, dur * 0.45)
+  const hold = Math.max(0, dur - att - rel)
+  const env = G(0)
+  swell(env.gain, t, att, vol, hold, rel)
+
+  let shaped: AudioNode = mix
+  if (opts?.dark && opts.dark > 0) {
+    const darkLp = F('lowpass', Math.min(nyq, opts.dark), 0.8)
+    mix.connect(darkLp)
+    shaped = darkLp
+  }
+  shaped.connect(env)
+
+  const move = G(1)
+  move.gain.setValueAtTime(1, t)
+  let cursor = t
+  while (cursor < t + dur) {
+    cursor = Math.min(t + dur, cursor + 0.08 + v.rnd() * 0.12)
+    move.gain.linearRampToValueAtTime(0.75 + v.rnd() * 0.5, cursor)
+  }
+  env.connect(move)
+
+  let tail: AudioNode = move
+  if (opts?.stutters?.length) {
+    const stutterGain = G(1)
+    stutterGain.gain.setValueAtTime(1, t)
+    let prevEnd = t
+    for (const s of opts.stutters) {
+      const st = Math.max(prevEnd + 0.005, t + s.at * dur)
+      const sEnd = Math.min(t + dur, st + s.dur)
+      if (sEnd <= st + 0.015) continue
+      const ramp = Math.min(0.01, (sEnd - st) * 0.25)
+      const dip = Math.max(0.05, s.dip)
+      stutterGain.gain.setValueAtTime(1, st)
+      stutterGain.gain.linearRampToValueAtTime(dip, st + ramp)
+      stutterGain.gain.setValueAtTime(dip, sEnd - ramp)
+      stutterGain.gain.linearRampToValueAtTime(1, sEnd)
+      prevEnd = sEnd
+    }
+    move.connect(stutterGain)
+    tail = stutterGain
+  }
+
+  const wet = opts?.wet ?? 0.3
+  if (opts?.panEnd !== undefined && opts.panEnd !== pan) {
+    const p = ac.createStereoPanner()
+    p.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), t)
+    p.pan.linearRampToValueAtTime(Math.max(-1, Math.min(1, opts.panEnd)), t + dur)
+    tail.connect(p)
+    out(p, v, 0.85, wet)
+  } else {
+    out(tail, v, 0.85, wet, pan)
+  }
+}
+
+/** Stone on stone: delegates to `slide` at default roughness. */
+function grind(v: Voice, t: number, dur: number, vol: number, f0: number, f1: number, pan = 0): void {
+  slide(v, t, dur, vol, f0, f1, pan, { rough: 0.5 })
 }
 
 /** Sparse grains of falling grit after stone moves. */
@@ -825,7 +987,7 @@ function thunder(v: Voice, t: number, vol: number): void {
 }
 
 const KIT = {
-  G, O, N, F, perc, swell, out, bell, ping, noiseBurst, breath, thud, grind,
+  G, O, N, F, perc, swell, out, bell, ping, noiseBurst, breath, thud, grind, slide,
   dust, boom, riser, crackle, shimmer, hum, mtof, ctx: () => ac,
 }
 

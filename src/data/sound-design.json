@@ -12,12 +12,12 @@
   "jitter": { "pitch": 0.015, "timeMs": 18 },
   "variants": {
     "shift": 4,
-    "columnRise": 3,
-    "columnSink": 3,
+    "columnRise": 4,
+    "columnSink": 4,
     "trap": 3
   },
   "shiftFlavors": {
-    "_note": "Per-boss shift flavor for the shift cue (proposed; easy to tune). sweep: stereo pan path of the body grind (lr, rl, out, in, circle, none). seconds: body grind length (0.6..1.6). pitch: frequency multiplier (0.7..1.3). chime: settling gold bell MIDI note in D, or null for no bell. extra: extra layer (none, sub, glass, shimmer, reverse, rattle, dark).",
+    "_note": "Per-boss shift flavor for the shift cue (proposed; easy to tune). sweep: stereo pan path of the body slide (lr, rl, out, in, circle, none). seconds: body slide length (0.6..1.6). pitch: frequency multiplier (0.7..1.3). chime: settling gold bell MIDI note in D, or null for no bell. extra: extra layer (none, sub, glass, shimmer, reverse, rattle, dark, implode, fire).",
     "default":   { "sweep": "lr",     "seconds": 1.0,  "pitch": 1.0,  "chime": 57,   "extra": "none" },
     "sections":  { "sweep": "out",    "seconds": 1.15, "pitch": 0.9,  "chime": 50,   "extra": "sub" },
     "push":      { "sweep": "in",     "seconds": 0.95, "pitch": 0.96, "chime": 57,   "extra": "none" },
@@ -29,18 +29,18 @@
     "march":     { "sweep": "rl",     "seconds": 0.9,  "pitch": 0.88, "chime": null, "extra": "rattle" },
     "highlight": { "sweep": "none",   "seconds": 0.85, "pitch": 1.22, "chime": 69,   "extra": "shimmer" },
     "mirror":    { "sweep": "out",    "seconds": 1.0,  "pitch": 1.18, "chime": 66,   "extra": "glass" },
-    "gravity":   { "sweep": "in",     "seconds": 1.1,  "pitch": 0.84, "chime": 57,   "extra": "reverse" },
+    "gravity":   { "sweep": "in",     "seconds": 1.15, "pitch": 0.8,  "chime": 57,   "extra": "implode" },
     "chasms":    { "sweep": "out",    "seconds": 1.4,  "pitch": 0.72, "chime": 50,   "extra": "sub" },
     "halves":    { "sweep": "out",    "seconds": 1.2,  "pitch": 0.95, "chime": 62,   "extra": "none" },
-    "eclipse":   { "sweep": "rl",     "seconds": 1.25, "pitch": 0.78, "chime": 53,   "extra": "dark" },
+    "eclipse":   { "sweep": "rl",     "seconds": 1.25, "pitch": 0.78, "chime": 53,   "extra": "fire" },
     "place":     { "sweep": "none",   "seconds": 0.75, "pitch": 1.1,  "chime": 62,   "extra": "glass" }
   },
   "stone": {
-    "_note": "Proposed tunables for the stone cues (shift, columnRise, columnSink, trap); easy to tune. lengths are ring times in seconds including the reverb tail.",
+    "_note": "Proposed tunables for the stone cues (shift, columnRise, columnSink, trap); easy to tune. lengths are ring times in seconds including the reverb tail. shift includes implode (gravity sub swell + centred boom) and fire (eclipse flame bed + crackle pops) ranges. column defines short/medium/tall sizes, surfaceRough (smooth/worn/rough), catch stutters, start scrape/groan durations, and overshoot bounce timing.",
     "lengths": {
       "shift": 3.5,
-      "columnRise": 2.2,
-      "columnSink": 2.2,
+      "columnRise": 2.5,
+      "columnSink": 2.5,
       "trap": 3.0
     },
     "shift": {
@@ -57,16 +57,33 @@
       "glassCount": [3, 5],
       "rattleCount": [5, 8],
       "shimmerNotes": [86, 88, 90, 93, 98],
-      "shimmerCount": 12
+      "shimmerCount": 12,
+      "implodeSubHz": [38, 55],
+      "implodeNoiseHz": 140,
+      "implodeBoomVol": 0.42,
+      "fireBandHz": [400, 900],
+      "fireRumbleHz": 150,
+      "fireCrackleCount": [10, 20],
+      "fireCrackleHz": [3000, 7000]
     },
     "column": {
       "scrapeDur": [0.05, 0.08],
-      "bodyDur": [0.5, 0.9],
+      "groanDur": [0.09, 0.14],
+      "sizes": {
+        "short":  { "bodyDur": [0.35, 0.5],  "pitch": [1.16, 1.3],  "weight": 0.78 },
+        "medium": { "bodyDur": [0.55, 0.78], "pitch": [0.94, 1.06], "weight": 1.0 },
+        "tall":   { "bodyDur": [0.85, 1.2],  "pitch": [0.72, 0.84], "weight": 1.24 }
+      },
+      "surfaceRough": [0.2, 0.5, 0.85],
+      "stutterCount": [0, 2],
+      "stutterDur": [0.04, 0.09],
+      "stutterDip": 0.3,
       "riseF0": [190, 245],
       "riseF1": [460, 600],
       "sinkF0": [440, 560],
       "sinkF1": [140, 190],
-      "overshootDelay": [0.08, 0.14]
+      "overshootDelay": [0.08, 0.14],
+      "overshootBounceDelay": [0.055, 0.09]
     },
     "trap": {
       "knockCount": [3, 5],
