@@ -601,11 +601,11 @@
     }
   },
   "perf": {
-    "_note": "Performance checks (proposed; easy to tune). sampler: rolling window for average fps and 1% lows; a gap longer than gapResetMs between frames is idle time (the map renders on demand), not a slow frame; stats need at least minFrames frames in the window.",
+    "_note": "Performance checks (proposed; easy to tune). sampler: rolling window for average fps and 1% lows. Only frames drawn straight after the previous one count (the map renders on demand, so a pause while nothing moves is idle, not slow). An interval longer than maxFrameMs is dropped as a stall (tab switch, debugger). The window keeps the last windowSec of frames, but never fewer than the newest minFrames, so very slow devices still get numbers; stats need minFrames frames.",
     "sampler": {
       "windowSec": 3,
-      "gapResetMs": 250,
-      "minFrames": 30
+      "maxFrameMs": 2000,
+      "minFrames": 20
     },
     "stress": {
       "_note": "Dev-only stress choices for the ?perf=1 overlay: extra CPU ms burned per frame, to see the 2D fallback on a fast device.",
