@@ -1510,13 +1510,10 @@ describe('Tokens built creature bodies (Warden)', () => {
     tokens.dispose()
   })
 
-  describe('read from straight above (topViewAids)', () => {
+  describe('top camera shows the portrait card in place of a built body', () => {
     const arena = reviewArena({ bossId: 'tessellated-warden', seed: 707, shift: true })
     const arenaPlan = makePlan(arena.look)
     const arenaSpecs = tokenSpecs(arena.pieces, arenaPlan, { dm: false })
-    const aid = (map3dData as unknown as { topViewAids: Record<string, { bandRings: unknown[] }> }).topViewAids[
-      'bosses:tessellated-warden'
-    ]
 
     const topCamera = (): THREE.PerspectiveCamera => {
       const cam = new THREE.PerspectiveCamera(map3dData.camera.topFov, 16 / 9, 0.1, 200)
@@ -1533,84 +1530,21 @@ describe('Tokens built creature bodies (Warden)', () => {
       return cam
     }
 
-    it('keeps the body over its 2 x 2 token at (6, 3), not shifted toward the north wall, in the top view', () => {
+    it('swaps the Warden body for its portrait from straight above and back in the play camera', () => {
       expect(arenaSpecs).toHaveLength(1)
-      const spec = arenaSpecs[0]
-      expect(spec.square).toEqual({ x: 6, y: 3 })
-      const tokens = new Tokens()
-      tokens.setQualityLevel('high')
-      tokens.setSpecs(arenaSpecs, 0)
-      tokens.faceCamera(topCamera())
-      tokens.update(0.1)
-      tokens.group.updateMatrixWorld(true)
-      const group = tokens.group.children[0]
-      const body = group.getObjectByName('warden')!
-      const box = new THREE.Box3().setFromObject(body)
-      const centre = box.getCenter(new THREE.Vector3())
-      // The body's footprint is centred on the token's centre (world 0, -3) and stays inside its 2 x 2 squares.
-      expect(centre.x).toBeCloseTo(spec.centre[0], 0)
-      expect(centre.z).toBeCloseTo(spec.centre[2], 0)
-      expect(box.min.z).toBeGreaterThan(spec.centre[2] - 1)
-      expect(box.max.z).toBeLessThan(spec.centre[2] + 1)
-      expect(box.min.x).toBeGreaterThan(spec.centre[0] - 1.3)
-      expect(box.max.x).toBeLessThan(spec.centre[0] + 1.3)
-      tokens.dispose()
-    })
-
-    it('adds a footprint ring, contact shadow, band rings and a lens glow that show only from the top camera', () => {
       const tokens = new Tokens()
       tokens.setQualityLevel('high')
       tokens.setSpecs(arenaSpecs, 0)
       const group = tokens.group.children[0]
-      const marks = group.getObjectByName('top-view-aid')!
-      expect(marks).toBeDefined()
-      const names = marks.children.map((c) => c.name).sort()
-      expect(names).toEqual([
-        'top-view-band-0',
-        'top-view-band-1',
-        'top-view-band-2',
-        'top-view-lens-glow',
-        'top-view-ring',
-        'top-view-shadow',
-      ])
-      expect(aid.bandRings).toHaveLength(3)
-
-      // Hidden from the play camera, so its look is unchanged; shown from straight above.
       tokens.faceCamera(playCamera())
-      expect(marks.visible).toBe(false)
+      expect(group.getObjectByName('warden')).toBeDefined()
+
       tokens.faceCamera(topCamera())
-      expect(marks.visible).toBe(true)
+      expect(group.getObjectByName('warden')).toBeUndefined()
+      expect(group.children.some((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry && c.name === '')).toBe(true)
+
       tokens.faceCamera(playCamera())
-      expect(marks.visible).toBe(false)
-
-      // Footprint-sized ring in the gold of the palette, dark shadow, additive gold glow; nothing is pickable.
-      const ring = marks.getObjectByName('top-view-ring') as THREE.Mesh
-      const ringGeom = ring.geometry as THREE.RingGeometry
-      expect(ringGeom.parameters.outerRadius).toBeLessThanOrEqual(1)
-      expect(ringGeom.parameters.outerRadius).toBeGreaterThan(0.85)
-      const ringMat = ring.material as THREE.MeshBasicMaterial
-      expect(ringMat.blending).toBe(THREE.AdditiveBlending)
-      expect(ringMat.color.r).toBeGreaterThan(ringMat.color.b)
-      const shadow = marks.getObjectByName('top-view-shadow') as THREE.Mesh
-      expect((shadow.material as THREE.MeshBasicMaterial).color.getHex()).toBe(0)
-      const glow = marks.getObjectByName('top-view-lens-glow') as THREE.Sprite
-      expect((glow.material as THREE.SpriteMaterial).blending).toBe(THREE.AdditiveBlending)
-      marks.updateMatrixWorld(true)
-      const ray = new THREE.Raycaster(new THREE.Vector3(0, 10, -3), new THREE.Vector3(0, -1, 0))
-      expect(ray.intersectObject(marks, true)).toHaveLength(0)
-      tokens.dispose()
-    })
-
-    it('has no top-view marks on the low-quality portrait card or on other bosses, and drops them with the body', () => {
-      const tokens = new Tokens()
-      tokens.setQualityLevel('low')
-      tokens.setSpecs(arenaSpecs, 0)
-      const group = tokens.group.children[0]
-      expect(group.getObjectByName('top-view-aid')).toBeUndefined()
-      tokens.setQualityLevel('high')
-      expect(group.getObjectByName('top-view-aid')).toBeDefined()
-      tokens.setQualityLevel('low')
-      expect(group.getObjectByName('top-view-aid')).toBeUndefined()
+      expect(group.getObjectByName('warden')).toBeDefined()
       tokens.dispose()
     })
   })

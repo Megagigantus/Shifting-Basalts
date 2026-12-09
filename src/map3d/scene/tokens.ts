@@ -1069,6 +1069,7 @@ export class Tokens {
   private liftHeight = 0
   private readonly groundOffsets = new Map<string, number>()
   private qualityLevel: QualityLevel = defaultQuality()
+  private topView = false
   private lastUpdateSec: number | null = null
   private disposed = false
 
@@ -1080,8 +1081,27 @@ export class Tokens {
   setQualityLevel(level: QualityLevel): void {
     if (this.disposed || this.qualityLevel === level) return
     this.qualityLevel = level
+    this.refreshBodies()
+  }
+
+  /**
+   * Top camera: a built body only shows its head and shoulders from straight above,
+   * so the portrait card stands in for it there (the body stays in the play camera).
+   */
+  setTopView(top: boolean): void {
+    if (this.disposed || this.topView === top) return
+    this.topView = top
+    this.refreshBodies()
+  }
+
+  /** Built 3D body config for this art at the current quality and camera, or null for a portrait card. */
+  private builtFor(art: string | null): BuiltCreatureConfig | null {
+    return this.topView ? null : builtCreatureFor(art, this.qualityLevel)
+  }
+
+  private refreshBodies(): void {
     for (const entry of this.entries.values()) {
-      const wantBody = builtCreatureFor(entry.spec.art, this.qualityLevel) !== null
+      const wantBody = this.builtFor(entry.spec.art) !== null
       const wantGlow = this.wantsFloorGlow(entry.spec)
       if (wantBody !== Boolean(entry.body) || wantGlow !== Boolean(entry.group.getObjectByName(FLOOR_GLOW_NAME))) {
         this.rebuildEntryVisuals(entry, entry.spec)
@@ -1173,7 +1193,7 @@ export class Tokens {
       if (!sameNonHpVisuals(prevSpec, spec)) {
         const keepBuiltBody =
           existing.body !== null &&
-          builtCreatureFor(spec.art, this.qualityLevel) !== null &&
+          this.builtFor(spec.art) !== null &&
           sameNonStateVisuals(prevSpec, spec)
         if (keepBuiltBody) {
           this.updateBuiltBodyState(existing, prevSpec, spec, nowSec)
@@ -1417,6 +1437,7 @@ export class Tokens {
 
     const yaw = Math.atan2(dirX, dirZ)
     const topView = pitchDeg > STANDEES_LEAN.topPitchDeg
+    this.setTopView(topView)
     const uprightLeanDeg = topView ? STANDEES_LEAN.flatLean : STANDEES_LEAN.cardLean
     const fusedLeanRad = THREE.MathUtils.degToRad(TOKENS.wallFusedLeanDeg)
     const uprightLeanRad = THREE.MathUtils.degToRad(uprightLeanDeg)
@@ -1668,9 +1689,9 @@ export class Tokens {
 
   private buildEntryContents(entry: TokenEntry, spec: TokenSpec): void {
     // A hovering creature (card only) keeps just a faint ring on the floor; its card floats `lift` squares up.
-    const lift = spec.lift && spec.lift > 0 && !builtCreatureFor(spec.art, this.qualityLevel) ? spec.lift : 0
+    const lift = spec.lift && spec.lift > 0 && !this.builtFor(spec.art) ? spec.lift : 0
     // A wall-fused boss (card only) has no drum, just a thin flush ring; its card is set back toward the wall.
-    const fused = spec.wallFused && !builtCreatureFor(spec.art, this.qualityLevel) ? spec.wallFused : null
+    const fused = spec.wallFused && !this.builtFor(spec.art) ? spec.wallFused : null
     const baseMat = this.getBaseMat(spec.hidden)
     const drumH = TOKENS.baseHeight * BASE_DRUM_SHARE
     const chamferH = TOKENS.baseHeight * BASE_CHAMFER_SHARE
@@ -1735,7 +1756,7 @@ export class Tokens {
     const scaleFactor = spec.baseRadius / TOKENS.baseRadius
     const cardSize = TOKENS.cardHeight * scaleFactor
     const renderOrder = spec.hidden ? GHOST_RENDER_ORDER : TOKEN_RENDER_ORDER
-    const builtCfg = builtCreatureFor(spec.art, this.qualityLevel)
+    const builtCfg = this.builtFor(spec.art)
 
     if (builtCfg) {
       const body = buildWarden(hashKey(spec.key))

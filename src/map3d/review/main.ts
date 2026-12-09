@@ -198,6 +198,8 @@ const hook: Map3DReviewHook = {
       const { look, pieces } = reviewArena(s.arena)
       currentLook = look
       stage.setRoom(look)
+      // Clear first: tokens keep their keys across shots (boss:0), so they would hop from the last shot's squares.
+      stage.setTokens([], false)
       stage.setTokens(pieces, false)
     } else if (s.room) {
       const look = reviewLook(s.room)
@@ -212,6 +214,8 @@ const hook: Map3DReviewHook = {
       stage.setCameraPose(s.pose)
     }
     stage.setTime(s.time ?? 0)
+    // Two frames: the first lets camera-dependent swaps (a built body becoming its portrait in the top view) settle.
+    await hook.frame()
     await hook.frame()
   },
 }
