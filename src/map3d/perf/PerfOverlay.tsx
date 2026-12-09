@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Stage } from '../scene/stage'
 import { QUALITY_LEVELS, type QualityLevel } from '../scene/quality'
 import { stressConfig } from './perfConfig'
+import { writeFallback2d, writeStoredTier } from './perfStore'
 import { buildPerfReport, readDeviceInfo } from './report'
 import type { FrameStats, FrameSampler } from './frameStats'
 import type { RenderStats } from './renderStats'
@@ -178,6 +179,18 @@ export function PerfOverlay(props: {
               className="min-h-[24px] rounded-sm border border-stone-700 bg-stone-800/80 px-1.5 font-mono text-[0.65rem] text-stone-200 hover:bg-stone-700"
             >
               {copied ? 'Copied' : 'Copy report'}
+            </button>
+            <button
+              type="button"
+              title="Forget this device's tier and 2D switch, then reload so the first-visit check runs again"
+              onClick={() => {
+                writeStoredTier(null)
+                writeFallback2d(false)
+                window.location.reload()
+              }}
+              className="min-h-[24px] rounded-sm border border-stone-700 bg-stone-800/80 px-1.5 font-mono text-[0.65rem] text-stone-200 hover:bg-stone-700"
+            >
+              Re-run speed check
             </button>
           </div>
           {report !== null && (

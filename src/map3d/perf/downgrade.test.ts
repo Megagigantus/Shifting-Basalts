@@ -11,7 +11,7 @@ const DOWN: DowngradeConfig = {
 }
 
 function stats(avgFps: number): FrameStats {
-  return { avgFps, low1Fps: avgFps, frames: 60, spanSec: 1 }
+  return { avgFps, medianFps: avgFps, low1Fps: avgFps, frames: 60, spanSec: 1 }
 }
 
 describe('DowngradeController', () => {
@@ -131,5 +131,13 @@ describe('DowngradeController', () => {
     expect(c.update(5_000, stats(49))).toEqual({ kind: 'none' })
     expect(c.update(8_999, stats(49))).toEqual({ kind: 'none' })
     expect(c.update(9_000, stats(49))).toEqual({ kind: 'downgrade', to: 'medium' })
+  })
+  it('judges by the median frame, so one-off hitches that drag the average down do not downgrade', () => {
+    const c = new DowngradeController('high', 0, DOWN)
+    const hitchy: FrameStats = { avgFps: 20, medianFps: 110, low1Fps: 4, frames: 200, spanSec: 3 }
+    for (let t = 5_000; t <= 20_000; t += 500) {
+      expect(c.update(t, hitchy)).toEqual({ kind: 'none' })
+    }
+    expect(c.tier()).toBe('high')
   })
 })

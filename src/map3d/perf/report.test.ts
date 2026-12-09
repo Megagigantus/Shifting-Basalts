@@ -5,6 +5,7 @@ import type { RenderStats } from './renderStats'
 
 const FRAME: FrameStats = {
   avgFps: 59.987,
+  medianFps: 60.02,
   low1Fps: 11.25,
   frames: 1234,
   spanSec: 20.571326,
@@ -84,6 +85,7 @@ describe('buildPerfReport', () => {
     expect(report).toContain('Time: 2026-12-09T18:30:00.000Z')
     expect(report).toContain('Tier: medium (probe)')
     expect(report).toContain('Avg fps: 60.0')
+    expect(report).toContain('Median fps: 60.0')
     expect(report).toContain('1% low fps: 11.3')
     expect(report).toContain('Frames: 1234 over 20.6 s')
     expect(report).toContain('Room ready: 187.4 ms')
@@ -102,6 +104,7 @@ describe('buildPerfReport', () => {
       'Time: ',
       'Tier: ',
       'Avg fps: ',
+      'Median fps: ',
       '1% low fps: ',
       'Frames: ',
       'Room ready: ',

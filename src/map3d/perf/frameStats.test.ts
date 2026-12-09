@@ -35,6 +35,21 @@ describe('summarizeIntervals', () => {
   })
 })
 
+describe('summarizeIntervals median', () => {
+  it('keeps the median at the typical frame when a few long hitches drag the average down', () => {
+    // 90 frames of 10 ms plus 10 hitches of 400 ms: average about 20.4 fps, median 100 fps.
+    const intervals = [...Array(90).fill(10), ...Array(10).fill(400)]
+    const s = summarizeIntervals(intervals)!
+    expect(s.avgFps).toBeCloseTo(100 / 4.9, 3)
+    expect(s.medianFps).toBeCloseTo(100, 6)
+  })
+
+  it('drops the median when most frames are slow', () => {
+    const s = summarizeIntervals([...Array(70).fill(50), ...Array(30).fill(10)])!
+    expect(s.medianFps).toBeCloseTo(20, 6)
+  })
+})
+
 describe('FrameSampler', () => {
   it('reports about 60 avgFps and 60 low1Fps for steady 16.667 ms frames over 3 s', () => {
     const sampler = new FrameSampler(TEST_CFG)

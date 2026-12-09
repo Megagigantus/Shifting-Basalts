@@ -67,7 +67,7 @@ export function useAdaptiveQuality(opts: {
 
     const warmupTimer = window.setTimeout(() => {
       const stats = samplerRef.current?.stats() ?? null
-      const tier = pickStartTier({ tried: autoTierRef.current, avgFps: stats?.avgFps ?? null })
+      const tier = pickStartTier({ tried: autoTierRef.current, avgFps: stats?.medianFps ?? null })
       writeStoredTier(tier)
       setAutoTier(tier)
       setSource('probe')

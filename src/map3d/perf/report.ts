@@ -59,6 +59,7 @@ export function buildPerfReport(input: PerfReportInput): string {
   lines.push(`Time: ${at.toISOString()}`)
   lines.push(`Tier: ${tier} (${tierSource})`)
   lines.push(`Avg fps: ${frame !== null ? fmtFps(frame.avgFps) : 'n/a'}`)
+  lines.push(`Median fps: ${frame !== null ? fmtFps(frame.medianFps) : 'n/a'}`)
   lines.push(`1% low fps: ${frame !== null ? fmtFps(frame.low1Fps) : 'n/a'}`)
   lines.push(
     `Frames: ${frame !== null ? frame.frames : 'n/a'} over ${frame !== null ? frame.spanSec.toFixed(1) : 'n/a'} s`,

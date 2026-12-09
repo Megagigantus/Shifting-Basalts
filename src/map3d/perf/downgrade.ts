@@ -56,7 +56,7 @@ export class DowngradeController {
       return { kind: 'none' }
     }
 
-    if (stats.avgFps >= this.cfg.belowFps[this.current]) {
+    if (stats.medianFps >= this.cfg.belowFps[this.current]) {
       this.streakStartMs = null
       return { kind: 'none' }
     }

@@ -7,6 +7,8 @@ const LOW_PERCENTILE = 0.01
 /** Rolling frame-rate summary over a window of rendered frame intervals. */
 export interface FrameStats {
   avgFps: number
+  /** fps of the median frame; a few one-off hitches (shader compile, asset load) barely move it. */
+  medianFps: number
   low1Fps: number
   frames: number
   spanSec: number
@@ -17,7 +19,7 @@ interface IntervalSample {
   dtMs: number
 }
 
-/** Compute average FPS and 1% low FPS from a list of frame intervals in milliseconds. */
+/** Compute average, median and 1% low FPS from a list of frame intervals in milliseconds. */
 export function summarizeIntervals(intervalsMs: readonly number[]): FrameStats | null {
   const frames = intervalsMs.length
   if (frames === 0) return null
@@ -41,7 +43,10 @@ export function summarizeIntervals(intervalsMs: readonly number[]): FrameStats |
   if (slowMean <= 0 || !Number.isFinite(slowMean)) return null
 
   const low1Fps = 1000 / slowMean
-  return { avgFps, low1Fps, frames, spanSec }
+  // sorted is slowest first; the middle element (upper median for even counts) is the median frame time.
+  const medianMs = sorted[Math.floor(frames / 2)]
+  const medianFps = medianMs > 0 ? 1000 / medianMs : avgFps
+  return { avgFps, medianFps, low1Fps, frames, spanSec }
 }
 
 /**
