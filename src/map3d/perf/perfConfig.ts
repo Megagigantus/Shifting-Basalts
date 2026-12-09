@@ -46,6 +46,7 @@ export interface PerfData {
   stress: StressConfig
   probe: ProbeConfig
   downgrade: DowngradeConfig
+  roomReady: { compileTimeoutMs: number }
 }
 
 const perfData = map3dData.perf as unknown as PerfData
@@ -68,4 +69,9 @@ export function probeConfig(): ProbeConfig {
 /** Return the in-visit downgrade configuration from map-3d.json. */
 export function downgradeConfig(): DowngradeConfig {
   return perfData.downgrade
+}
+
+/** Longest wait (ms) for the background shader compile before a room's first frame is drawn anyway. */
+export function compileTimeoutMs(): number {
+  return perfData.roomReady.compileTimeoutMs
 }

@@ -14,8 +14,10 @@ import { Stage, type CameraMode, type ExitState } from './scene/stage'
 import { TOKEN_KINDS } from './scene/tokens'
 import { shiftParamsFor } from './shiftParams'
 import type { QualityLevel } from './scene/quality'
+import { holdSoundBank } from '../moments/audio'
 import { FrameSampler } from './perf/frameStats'
 import { usePerfFlag } from './perf/perfFlag'
+import { COMPILE_TIMEOUT_MS } from './perf/roomReady'
 import { PerfOverlay } from './perf/PerfOverlay'
 import { useAdaptiveQuality } from './perf/useAdaptiveQuality'
 
@@ -82,6 +84,29 @@ interface FloatingLabel {
 const CREATURE_KINDS = new Set<string>(TOKEN_KINDS)
 const TEMPLATE_LABEL_BY_ID = new Map(TEMPLATE_SHAPES.map((s) => [s.id, s.label.toLowerCase()]))
 
+/**
+ * Controller that pauses the background sound bank (room build to room ready). It releases on
+ * `set(false)`, after a safety timeout if the room never becomes ready (hidden tab, zero-size
+ * host), and is balanced so a repeated `set(true)` or `set(false)` never double-counts.
+ */
+function createBankHold(): { set: (on: boolean) => void } {
+  let held = false
+  let timer: number | null = null
+  const set = (on: boolean): void => {
+    if (timer !== null) {
+      window.clearTimeout(timer)
+      timer = null
+    }
+    if (held === on) return
+    held = on
+    holdSoundBank(on)
+    if (on) {
+      timer = window.setTimeout(() => set(false), COMPILE_TIMEOUT_MS * 2)
+    }
+  }
+  return { set }
+}
+
 function templateShapeLabel(shape: string): string {
   return TEMPLATE_LABEL_BY_ID.get(shape) ?? shape.toLowerCase()
 }
@@ -130,6 +155,16 @@ export default function Map3D({
   const [qualityOverride, setQualityOverride] = useState<'auto' | QualityLevel>('auto')
 
   const perfOn = usePerfFlag()
+  const perfOnRef = useRef(perfOn)
+  useEffect(() => {
+    perfOnRef.current = perfOn
+  }, [perfOn])
+  // Room-ready time (ms) of the latest room, from the Stage; null until its first full frame.
+  const [roomReadyMs, setRoomReadyMs] = useState<number | null>(null)
+  // True once any room has been drawn; the first-visit probe waits for it so shader compile is not measured as slowness.
+  const [everReady, setEverReady] = useState(false)
+  // Holds the background sound bank from room build until room ready; one stable controller per map.
+  const [bankHold] = useState(createBankHold)
 
   const isControlled = camera !== undefined
   const activeCamera: CameraMode = camera ?? localCamera
@@ -261,6 +296,13 @@ export default function Map3D({
     applyTemplatesRef.current = applyTemplatesToStage
 
     stage.setOnRender(syncTemplateLabels)
+    stage.setOnRoomReady((ms) => {
+      bankHold.set(false)
+      const whole = Math.round(ms)
+      setRoomReadyMs(whole)
+      setEverReady(true)
+      if (perfOnRef.current) console.info('[map3d] room ready', whole, 'ms')
+    })
 
     const cancelDrag = () => {
       const tDrag = templateDragRef.current
@@ -629,6 +671,8 @@ export default function Map3D({
       stage.setOnRender(null)
       tapRef.current = null
       stage.setFrameListener(null)
+      stage.setOnRoomReady(null)
+      bankHold.set(false)
       samplerRef.current = null
       controls.dispose()
       controlsRef.current = null
@@ -640,13 +684,13 @@ export default function Map3D({
       handledSprungRef.current.clear()
       sprungRoomKeyRef.current = null
     }
-  }, [hasLook])
+  }, [hasLook, bankHold])
 
   // Declared after the stage effect so the stage exists when the probe and the tier apply run.
   const { autoTier, source: tierSource } = useAdaptiveQuality({
     stageRef,
     samplerRef,
-    ready: hasLook && !failed,
+    ready: hasLook && !failed && everReady,
     override: qualityOverride,
     onFallback2d,
   })
@@ -728,6 +772,9 @@ export default function Map3D({
       if (!sameRoom) {
         // First look applied for this room (mount or room change): record stamp without playing.
         handledStampNRef.current = nextStampN
+        // Pause background sound-bank jobs until the room's first full frame (released by onRoomReady).
+        bankHold.set(true)
+        setRoomReadyMs(null)
         stage.setRoom(stableLook)
       } else if (hasNewStamp) {
         handledStampNRef.current = nextStampN
@@ -762,7 +809,7 @@ export default function Map3D({
       appliedCameraRef.current = activeCamera
       stage.setCamera(activeCamera)
     }
-  }, [stableLook, activeCamera, stableStamp])
+  }, [stableLook, activeCamera, stableStamp, bankHold])
 
   useEffect(() => {
     if (!hasLook || roomKey === null) return
@@ -947,7 +994,7 @@ export default function Map3D({
           getStage={() => stageRef.current}
           getSampler={() => samplerRef.current}
           tierSource={tierSource}
-          roomReadyMs={null}
+          roomReadyMs={roomReadyMs}
           override={qualityOverride}
           onOverride={setQualityOverride}
         />

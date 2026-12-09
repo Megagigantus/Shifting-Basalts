@@ -625,6 +625,10 @@
       "belowFps": { "high": 50, "medium": 30, "low": 30 },
       "sustainSec": 4,
       "cooldownSec": 5
+    },
+    "roomReady": {
+      "_note": "Room ready = room build start to the first full frame. Shaders compile in the background first; after compileTimeoutMs the room is drawn anyway. The sound bank is paused until ready, released at the latest after twice this.",
+      "compileTimeoutMs": 8000
     }
   },
   "darkness": {

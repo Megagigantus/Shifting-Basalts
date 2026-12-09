@@ -65,8 +65,41 @@ function getSoundBank(): SoundBank<AudioBuffer> | null {
       return renderSynthStems(job.key, { variant: job.variant, flavor: job.flavor }, sampleRate)
     },
     budgetBytes: maxMB * 1024 * 1024,
+    schedule: scheduleBankJob,
   })
   return soundBank
+}
+
+// While anything holds the bank (the 3D map building a room), new bank jobs wait instead of
+// starting, so they cannot take main-thread time from the room's first frame.
+let bankHolds = 0
+let heldBankJobs: (() => void)[] = []
+
+function scheduleBankJob(fn: () => void): void {
+  if (bankHolds > 0) {
+    heldBankJobs.push(fn)
+    return
+  }
+  setTimeout(fn, 0)
+}
+
+/**
+ * Pause (`true`) or resume (`false`) starting new background bank jobs. Holds are counted, so each
+ * `true` needs one matching `false`; extra releases are ignored. A job already rendering is not
+ * interrupted. Jobs that waited resume once the last hold is released.
+ */
+export function holdSoundBank(on: boolean): void {
+  if (on) {
+    bankHolds += 1
+    return
+  }
+  if (bankHolds === 0) return
+  bankHolds -= 1
+  if (bankHolds === 0 && heldBankJobs.length > 0) {
+    const jobs = heldBankJobs
+    heldBankJobs = []
+    for (const job of jobs) setTimeout(job, 0)
+  }
 }
 
 function runWhenIdle(fn: () => void): void {
