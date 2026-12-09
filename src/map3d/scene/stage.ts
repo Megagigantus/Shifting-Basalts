@@ -11,6 +11,7 @@ import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
 import type { ShiftStamp, SpellTemplate } from '../../rules/rooms'
 import type { BoardPiece } from '../../screens/BattleBoard'
+import { burnCpu, readGpuName, type RenderStats } from '../perf/renderStats'
 import { buildStone, type Stone } from '../plan/build'
 import type { Plan } from '../plan/layout'
 import { ArenaDecor, buildArenaDecor } from './arenaDecor'
@@ -527,6 +528,10 @@ export class Stage {
   private lastFrameMs: number | null = null
   private needsRender = false
   private rafId: number | null = null
+  private frameListener: ((nowMs: number) => void) | null = null
+  /** Dev-only artificial per-frame CPU burn (ms); > 0 also forces continuous frames. */
+  private stressMs = 0
+  private readonly gpuName: string | null = null
   private disposed = false
 
   constructor(container: HTMLElement, opts: { quality?: QualityLevel } = {}) {
@@ -542,6 +547,10 @@ export class Stage {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.AgXToneMapping
     this.renderer.shadowMap.type = THREE.PCFShadowMap
+    // renderer.info auto-resets per renderer.render() call, so accumulate across passes and
+    // reset once per frame in renderFrame() instead (see getRenderStats).
+    this.renderer.info.autoReset = false
+    this.gpuName = readGpuName(renderer.getContext())
 
     const canvas = this.renderer.domElement
     canvas.style.display = 'block'
@@ -1395,6 +1404,40 @@ export class Stage {
     }
   }
 
+  /** Register a per-frame callback fired with the rAF timestamp after each rendered frame (null clears). */
+  setFrameListener(cb: ((nowMs: number) => void) | null): void {
+    if (this.disposed) return
+    this.frameListener = cb
+  }
+
+  /**
+   * Set a dev-only artificial CPU burn per rendered frame (ms), for proving the fallback
+   * path works on slow devices; > 0 keeps the stage live, 0 returns it to on-demand rendering.
+   */
+  setStressMs(ms: number): void {
+    if (this.disposed) return
+    const next = Number.isFinite(ms) ? Math.max(0, ms) : 0
+    if (next === this.stressMs) return
+    const wasOn = this.stressMs > 0
+    this.stressMs = next
+    if (wasOn !== next > 0) {
+      this.setLive(next > 0)
+    }
+  }
+
+  /** Return whole-frame render stats (draw calls, triangles, pixel ratio, drawing buffer size, GPU), or null when disposed. */
+  getRenderStats(): RenderStats | null {
+    if (this.disposed) return null
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      pixelRatio: this.renderer.getPixelRatio(),
+      width: this.drawingSize.x,
+      height: this.drawingSize.y,
+      gpu: this.gpuName,
+    }
+  }
+
   /** Finish any active camera transition and render one frame synchronously. */
   renderNow(): void {
     if (this.disposed) return
@@ -1449,6 +1492,7 @@ export class Stage {
     this.tokenCellIndex.clear()
     this.tokenGroundOffsets.clear()
     this.onRender = null
+    this.frameListener = null
     this.templateList = []
     this.templatesEditable = false
     this.selectedTemplateId = null
@@ -2970,6 +3014,7 @@ export class Stage {
   private renderFrame(): void {
     if (this.width <= 0 || this.height <= 0 || !this.composer) return
     this.needsRender = false
+    this.renderer.info.reset()
     const shake = this.currentShakeOffset()
     const savedX = this.camera.position.x
     const savedY = this.camera.position.y
@@ -2991,6 +3036,9 @@ export class Stage {
       if (shake) {
         this.camera.position.set(savedX, savedY, savedZ)
       }
+    }
+    if (this.stressMs > 0) {
+      burnCpu(this.stressMs)
     }
   }
 
@@ -3114,6 +3162,7 @@ export class Stage {
 
     if (this.needsRender) {
       this.renderFrame()
+      this.frameListener?.(nowMs)
     }
 
     if (animating || this.live) {
