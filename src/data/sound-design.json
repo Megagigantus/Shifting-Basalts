@@ -965,5 +965,20 @@
       "dustWet": 0.3,
       "dustPanOffset": [-0.12, 0.12]
     }
+  },
+  "bank": {
+    "_note": "Background offline sound bank settings (proposed; easy to tune). enabled turns background pre-rendering on or off. startDelayMs waits this long after opening the app before starting the queue so first paint stays fast. maxMB and maxMBPhone cap total decoded PCM memory on desktop and phone devices. tiers lists cue groups in priority order: keys are cue names, flavors expands a key for the current room's boss effect kinds ('room') or every configured flavor ('all'), variantsPerFlavor caps variants per flavor/default set, and bossOnly limits a tier to one boss arena id.",
+    "enabled": true,
+    "startDelayMs": 2500,
+    "maxMB": 96,
+    "maxMBPhone": 32,
+    "tiers": [
+      { "keys": ["tokenStep", "trap", "columnRise", "columnSink", "doorReveal"] },
+      { "keys": ["shift"], "flavors": "room" },
+      { "keys": ["wardenPiston", "wardenSlam", "wardenBloodied"], "bossOnly": "tessellated-warden" },
+      { "keys": ["snapPillar", "staticVent", "shatterStep", "crushingColumns", "ricochetMonolith", "magneticFloor", "gateShear", "strideVent", "gravityInversionTile", "unseenAperture", "loopingCorridor", "memoryDrain"] },
+      { "keys": ["enemyReveal"], "flavors": "all", "variantsPerFlavor": 1 },
+      { "keys": ["roomOpen", "bossReveal", "bossPhase2"] }
+    ]
   }
 }
