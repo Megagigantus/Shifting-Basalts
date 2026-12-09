@@ -606,6 +606,10 @@
       "windowSec": 3,
       "gapResetMs": 250,
       "minFrames": 30
+    },
+    "stress": {
+      "_note": "Dev-only stress choices for the ?perf=1 overlay: extra CPU ms burned per frame, to see the 2D fallback on a fast device.",
+      "stepsMs": [0, 10, 25, 50]
     }
   },
   "darkness": {
