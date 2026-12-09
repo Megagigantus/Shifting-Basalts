@@ -19,6 +19,7 @@ import {
 import { STONE_LENGTH, stoneRecipes } from './synthStone'
 import { TRICK_LENGTH, trickRecipes } from './synthTricks'
 import { DEEP_TRICK_LENGTH, deepTrickRecipes } from './synthTricksDeep'
+import { MAP_LENGTH, mapRecipes } from './synthMap'
 
 export type { RoomSize }
 
@@ -29,6 +30,7 @@ export const SYNTH_KEYS = [
   'roomOpen', 'bossReveal', 'bossPhase2', 'bossDefeated', 'shift', 'columnRise', 'columnSink', 'trap',
   'snapPillar', 'staticVent', 'shatterStep', 'crushingColumns', 'ricochetMonolith', 'magneticFloor',
   'gateShear', 'strideVent', 'gravityInversionTile', 'unseenAperture', 'loopingCorridor', 'memoryDrain',
+  'wardenPiston', 'wardenSlam', 'wardenBloodied', 'doorReveal', 'enemyReveal', 'tokenStep',
   'playerDown', 'playerVanished', 'partyWipe', 'loot',
   'lootCommon', 'lootUncommon', 'lootRare', 'lootVeryRare', 'lootLegendary',
   'fusionDone', 'evolutionDone', 'lore', 'spendBasalts', 'spendDevotions',
@@ -1042,6 +1044,7 @@ const RECIPES: Record<SynthKey, Recipe> = {
   ...stoneRecipes(KIT),
   ...trickRecipes(KIT),
   ...deepTrickRecipes(KIT),
+  ...mapRecipes(KIT),
 
   // ---- Boon reveal ----
 
@@ -1618,6 +1621,7 @@ const LENGTH: Partial<Record<SynthKey, number>> = {
   ...STONE_LENGTH,
   ...TRICK_LENGTH,
   ...DEEP_TRICK_LENGTH,
+  ...MAP_LENGTH,
   deal: 0.8, dim: 1.2, flipNew: 1, flipDeepened: 1.3, flipHidden: 2.4, fuseLead: 0.4, flipFused: 2.3, evolveLead: 0.4, flipEvolved: 2.6,
   accentThils: 2.6, claimed: 1, conditionMet: 1.6, roomOpen: 2.2, bossReveal: 3.6, bossPhase2: 3.2, bossDefeated: 3.5,
   playerDown: 3, playerVanished: 2.5, partyWipe: 4.5,

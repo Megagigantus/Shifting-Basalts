@@ -69,7 +69,13 @@
     "fullClear": 0.85,
     "reprieve": 2.563,
     "ringAdvance": 1.655,
-    "fortuneDie": 2.503
+    "fortuneDie": 2.503,
+    "wardenPiston": 2.239,
+    "wardenSlam": 2.19,
+    "wardenBloodied": 4.178,
+    "doorReveal": 1.162,
+    "enemyReveal": 6.726,
+    "tokenStep": 8.455
   },
   "flavorTrims": {
     "shift": {
@@ -88,6 +94,14 @@
       "halves": 0.659,
       "eclipse": 0.975,
       "place": 0.627
+    },
+    "enemyReveal": {
+      "wardstones": 0.708,
+      "mazework": 0.423,
+      "the-lost": 0.5,
+      "absorbed-echoes": 1.319,
+      "gate-born": 0.325,
+      "inverted-paradise": 1.644
     }
   },
   "targets": {
@@ -144,7 +158,13 @@
     "fullClear": -13.2,
     "reprieve": -21.2,
     "ringAdvance": -16.7,
-    "fortuneDie": -21.1
+    "fortuneDie": -21.1,
+    "wardenPiston": -14,
+    "wardenSlam": -12,
+    "wardenBloodied": -12,
+    "doorReveal": -17,
+    "enemyReveal": -17,
+    "tokenStep": -28
   },
   "measured": {
     "deal": {
@@ -400,6 +420,68 @@
       "minLufs": -17.9,
       "maxLufs": -16.2,
       "peakDb": -9
+    },
+    "wardenPiston": {
+      "lufs": -14.1,
+      "minLufs": -14.5,
+      "maxLufs": -13.9,
+      "peakDb": -5.2
+    },
+    "wardenSlam": {
+      "lufs": -12.6,
+      "minLufs": -12.8,
+      "maxLufs": -12.4,
+      "peakDb": -1.8
+    },
+    "wardenBloodied": {
+      "lufs": -12.8,
+      "minLufs": -13.2,
+      "maxLufs": -12.2,
+      "peakDb": -1.2
+    },
+    "doorReveal": {
+      "lufs": -17.2,
+      "minLufs": -17.5,
+      "maxLufs": -17,
+      "peakDb": -10.9
+    },
+    "enemyReveal": {
+      "lufs": -16.9,
+      "minLufs": -17.9,
+      "maxLufs": -16.5,
+      "peakDb": -7.9,
+      "flavors": {
+        "wardstones": {
+          "lufs": -17,
+          "peakDb": -5.7
+        },
+        "mazework": {
+          "lufs": -16.8,
+          "peakDb": -4.8
+        },
+        "the-lost": {
+          "lufs": -17,
+          "peakDb": -8.6
+        },
+        "absorbed-echoes": {
+          "lufs": -17.1,
+          "peakDb": -4.1
+        },
+        "gate-born": {
+          "lufs": -17,
+          "peakDb": -8.8
+        },
+        "inverted-paradise": {
+          "lufs": -17.1,
+          "peakDb": -5
+        }
+      }
+    },
+    "tokenStep": {
+      "lufs": -28.2,
+      "minLufs": -28.8,
+      "maxLufs": -27.3,
+      "peakDb": -8.7
     },
     "playerDown": {
       "lufs": -18.9,
