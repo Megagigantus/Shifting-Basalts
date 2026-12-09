@@ -285,9 +285,9 @@ function buildGritBuffer(ctx: BaseAudioContext): AudioBuffer {
   let pos = Math.floor(rand(0.002, 0.018) * sr)
   while (pos < len) {
     const attSamples = Math.max(1, Math.round(rand(0.0003, 0.001) * sr))
-    const decSamples = Math.max(1, Math.round(rand(0.002, 0.012) * sr))
+    const decSamples = Math.max(1, Math.round(rand(0.003, 0.015) * sr))
     const grainLen = attSamples + decSamples
-    const amp = Math.random() < 1 / 12 ? rand(1.0, 1.6) : rand(0.25, 1.0)
+    const amp = Math.random() < 1 / 60 ? rand(1.0, 1.25) : rand(0.3, 0.8)
     for (let j = 0; j < grainLen; j++) {
       const env =
         j < attSamples
@@ -295,7 +295,7 @@ function buildGritBuffer(ctx: BaseAudioContext): AudioBuffer {
           : Math.pow(1 - (j - attSamples) / decSamples, 1.8)
       data[(pos + j) % len] += (Math.random() * 2 - 1) * amp * env
     }
-    const gapSec = Math.min(0.04, 0.002 + -0.007 * Math.log(Math.max(1e-6, Math.random())))
+    const gapSec = Math.min(0.01, 0.0008 + -0.0018 * Math.log(Math.max(1e-6, Math.random())))
     pos += Math.max(1, Math.round(gapSec * sr))
   }
   let peak = 0
@@ -703,13 +703,13 @@ function slide(
   gritShape.curve = curve
   gritSrc.connect(gritShape)
 
-  const bp1 = F('bandpass', safeF0, 3.0)
+  const bp1 = F('bandpass', safeF0, 1.4)
   bp1.frequency.setValueAtTime(safeF0, t)
   bp1.frequency.exponentialRampToValueAtTime(safeF1, t + dur)
 
   const f2Start = Math.min(nyq, safeF0 * 2.3)
   const f2End = Math.min(nyq, safeF1 * 2.3)
-  const bp2 = F('bandpass', f2Start, 2.0)
+  const bp2 = F('bandpass', f2Start, 1.1)
   bp2.frequency.setValueAtTime(f2Start, t)
   bp2.frequency.exponentialRampToValueAtTime(f2End, t + dur)
 
@@ -723,11 +723,21 @@ function slide(
   gritShape.connect(bp2); bp2.connect(gBp2)
   gritShape.connect(hp); hp.connect(gHp)
 
+  // Low body: a smooth stone groan (two slightly detuned low tones gliding with
+  // the slide) instead of low-passed noise, which wobbles like a drum roll.
+  const gBody = G(1)
+  const lowA = Math.max(40, Math.min(120, safeF0 * 0.18))
+  const lowB = Math.max(36, Math.min(120, safeF1 * 0.18))
+  for (const det of [1, 1.017]) {
+    const o = O('triangle', lowA * det, t, end)
+    o.frequency.setValueAtTime(lowA * det, t)
+    o.frequency.exponentialRampToValueAtTime(lowB * det, t + dur)
+    const og = G(0.05); o.connect(og); og.connect(gBody)
+  }
   const bodyNoise = N(t, end)
-  const lowCut = Math.min(nyq, Math.max(90, safeF0 * 0.35))
-  const lp = F('lowpass', lowCut, 0.8)
-  const gBody = G(0.78)
-  bodyNoise.connect(lp); lp.connect(gBody)
+  const lp = F('lowpass', Math.min(nyq, 450), 0.6)
+  const gNoise = G(0.3)
+  bodyNoise.connect(lp); lp.connect(gNoise); gNoise.connect(gBody)
 
   const mix = G(1)
   gBp1.connect(mix)
@@ -753,8 +763,8 @@ function slide(
   move.gain.setValueAtTime(1, t)
   let cursor = t
   while (cursor < t + dur) {
-    cursor = Math.min(t + dur, cursor + 0.08 + v.rnd() * 0.12)
-    move.gain.linearRampToValueAtTime(0.75 + v.rnd() * 0.5, cursor)
+    cursor = Math.min(t + dur, cursor + 0.18 + v.rnd() * 0.24)
+    move.gain.linearRampToValueAtTime(0.85 + v.rnd() * 0.3, cursor)
   }
   env.connect(move)
 
@@ -813,7 +823,7 @@ function boom(v: Voice, t: number, vol: number, dur: number, k: number, f0 = 72)
   const g = G(0); perc(g.gain, t, vol, dur); o.connect(g)
   const n = N(t, end), lp = F('lowpass', 1800, 0.8)
   lp.frequency.setValueAtTime(1800, t)
-  lp.frequency.exponentialRampToValueAtTime(80, t + 1.8)
+  lp.frequency.exponentialRampToValueAtTime(260, t + 1.8) // ending higher avoids a fluttering low tail
   const g2 = G(0); perc(g2.gain, t, vol * 0.8, dur * 0.8); n.connect(lp); lp.connect(g2)
   const sh = ac.createWaveShaper(); sh.curve = buses.get(ac)!.sat
   const m = G(1); g.connect(m); g2.connect(m); m.connect(sh)

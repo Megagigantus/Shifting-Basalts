@@ -6,7 +6,18 @@ import type { Recipe, SlideStutter, SynthKit, Voice } from './synth'
 export type StoneKey = 'shift' | 'columnRise' | 'columnSink' | 'trap'
 
 type ShiftSweep = 'lr' | 'rl' | 'out' | 'in' | 'circle' | 'none'
-type ShiftExtra = 'none' | 'sub' | 'glass' | 'shimmer' | 'reverse' | 'rattle' | 'dark' | 'implode' | 'fire'
+type ShiftExtra =
+  | 'none'
+  | 'sub'
+  | 'glass'
+  | 'shimmer'
+  | 'reverse'
+  | 'tip'
+  | 'stomp'
+  | 'roll'
+  | 'dark'
+  | 'implode'
+  | 'fire'
 
 interface ShiftFlavor {
   sweep: ShiftSweep
@@ -116,25 +127,38 @@ function clackPanForSweep(sweep: ShiftSweep, progress: number, index: number, v:
   return clampPan((v.rnd() - 0.5) * 0.6)
 }
 
-/** Stone slide voice using kit.slide (no periodic chop), keeping pan path and low rumble. */
-function makeStoneGrind(kit: SynthKit, v: Voice, opts: GrindOptions): void {
-  const { t, dur, vol, panPoints } = opts
-  const fStart = Math.max(40, opts.f0)
-  const fEnd = Math.max(40, opts.f1)
+function playSlideAlongPath(
+  kit: SynthKit,
+  v: Voice,
+  t: number,
+  dur: number,
+  vol: number,
+  f0: number,
+  f1: number,
+  panPoints: readonly [number, number][],
+  opts: {
+    rough?: number
+    dark?: number
+    wet?: number
+    stutters?: readonly SlideStutter[]
+  },
+): void {
+  const fStart = Math.max(40, f0)
+  const fEnd = Math.max(40, f1)
   const rough = opts.rough ?? 0.5
   const wet = opts.wet ?? 0.3
 
   if (panPoints.length <= 1) {
     kit.slide(v, t, dur, vol, fStart, fEnd, clampPan(panPoints[0]?.[1] ?? 0), {
       rough,
-      dark: opts.darkCutoffHz,
+      dark: opts.dark,
       wet,
       stutters: opts.stutters,
     })
   } else if (panPoints.length === 2) {
     kit.slide(v, t, dur, vol, fStart, fEnd, clampPan(panPoints[0][1]), {
       rough,
-      dark: opts.darkCutoffHz,
+      dark: opts.dark,
       panEnd: clampPan(panPoints[1][1]),
       wet,
       stutters: opts.stutters,
@@ -150,22 +174,35 @@ function makeStoneGrind(kit: SynthKit, v: Voice, opts: GrindOptions): void {
       const sf1 = fStart * Math.pow(fEnd / fStart, p1)
       kit.slide(v, segStart, segDur, vol, sf0, sf1, clampPan(panPoints[i][1]), {
         rough,
-        dark: opts.darkCutoffHz,
+        dark: opts.dark,
         panEnd: clampPan(panPoints[i + 1][1]),
         wet,
       })
     }
   }
+}
 
-  // Low basalt rumble bed supporting the slide.
+/** Stone slide voice using kit.slide (no periodic chop), keeping pan path and low rumble. */
+function makeStoneGrind(kit: SynthKit, v: Voice, opts: GrindOptions): void {
+  const { t, dur, vol, panPoints } = opts
+  const wet = opts.wet ?? 0.3
+
+  playSlideAlongPath(kit, v, t, dur, vol, opts.f0, opts.f1, panPoints, {
+    rough: opts.rough,
+    dark: opts.darkCutoffHz,
+    wet,
+    stutters: opts.stutters,
+  })
+
+  // Low basalt drone supporting the slide (a steady tone, not low-passed noise, which flutters).
   const end = t + dur + 0.1
   const att = Math.min(0.15, dur * 0.25)
   const rel = Math.min(0.26, dur * 0.35)
   const hold = Math.max(0, dur - att - rel)
-  const n2 = kit.N(t, end)
+  const n2 = kit.O('triangle', (opts.rumbleHz ?? 170) * 0.45, t, end)
   const lp = kit.F('lowpass', opts.rumbleHz ?? 170, 0.8)
   const g2 = kit.G(0)
-  kit.swell(g2.gain, t, att, vol * 0.42, hold, rel)
+  kit.swell(g2.gain, t, att, vol * 0.06, hold, rel)
   n2.connect(lp)
   lp.connect(g2)
 
@@ -321,14 +358,16 @@ function playShiftExtra(
   t: number,
   bodyStart: number,
   bodyDur: number,
+  baseF0: number,
+  baseF1: number,
   leadPan: number,
   k: number,
-): void {
+): number | undefined {
   const cfg = soundDesignData.stone.shift
   const pitch = flavor.pitch
   if (flavor.extra === 'sub') {
     kit.boom(v, t + 0.02, 0.44, 1.25, k, 56)
-    return
+    return undefined
   }
   if (flavor.extra === 'glass') {
     const count = rndInt(v, cfg.glassCount)
@@ -337,7 +376,7 @@ function playShiftExtra(
       const freq = (1550 + v.rnd() * 1700) * pitch * k
       kit.ping(v, tt, freq, 0.055 + v.rnd() * 0.03, (v.rnd() - 0.5) * 1.4, 0.45)
     }
-    return
+    return undefined
   }
   if (flavor.extra === 'shimmer') {
     makeStoneShimmer(
@@ -350,7 +389,7 @@ function playShiftExtra(
       cfg.shimmerCount,
       cfg.shimmerNotes,
     )
-    return
+    return undefined
   }
   if (flavor.extra === 'reverse') {
     const dur = Math.min(0.46, bodyDur * 0.45 + 0.06)
@@ -365,29 +404,90 @@ function playShiftExtra(
       2100 * pitch * k,
       leadPan,
     )
-    return
+    return undefined
   }
-  if (flavor.extra === 'rattle') {
-    const count = rndInt(v, cfg.rattleCount)
-    const span = Math.max(0.2, bodyDur - 0.14)
-    for (let i = 0; i < count; i++) {
-      const tt = bodyStart + 0.07 + ((i + v.rnd() * 0.45) / count) * span
-      const pan = (v.rnd() - 0.5) * 1.2
-      makeStoneKnock(
-        kit,
-        v,
-        tt,
-        (170 + v.rnd() * 70) * pitch * k,
-        (65 + v.rnd() * 25) * pitch * k,
-        0.065,
-        0.2 + v.rnd() * 0.08,
-        (1700 + v.rnd() * 1100) * k,
-        0.13,
-        pan,
-        0.18,
-      )
+  if (flavor.extra === 'tip') {
+    const tipDur = bodyDur * cfg.tipDurShare
+    const tipEnd = bodyStart + tipDur
+    const tipPanPoints = sweepPanPoints(flavor.sweep, 0, 1, v).map(([pos, pan]): [number, number] => [
+      pos,
+      clampPan(pan * 0.5),
+    ])
+    playSlideAlongPath(
+      kit,
+      v,
+      bodyStart,
+      tipDur,
+      cfg.tipSlideVol,
+      rndRange(v, cfg.tipSlideF0) * pitch * k,
+      rndRange(v, cfg.tipSlideF1) * pitch * k,
+      tipPanPoints,
+      { rough: cfg.tipRough, wet: 0.28 },
+    )
+
+    const g0 = Math.max(45, cfg.tipGroanHz[0] * pitch * k)
+    const g1 = Math.max(40, cfg.tipGroanHz[1] * pitch * k)
+    // A gliding low tone, not low-passed noise (which flutters like a drum roll).
+    const groanN = kit.O('sawtooth', g0 * 0.32, bodyStart, tipEnd + 0.05)
+    groanN.frequency.setValueAtTime(g0 * 0.32, bodyStart)
+    groanN.frequency.exponentialRampToValueAtTime(g1 * 0.45, tipEnd)
+    const groanLp = kit.F('lowpass', g0, 1.0)
+    groanLp.frequency.setValueAtTime(g0, bodyStart)
+    groanLp.frequency.exponentialRampToValueAtTime(g1, tipEnd)
+    const groanG = kit.G(0)
+    const gAtt = tipDur * 0.3
+    const gRel = tipDur * 0.45
+    const gHold = Math.max(0, tipDur - gAtt - gRel)
+    kit.swell(groanG.gain, bodyStart, gAtt, cfg.tipGroanVol * 0.25, gHold, gRel)
+    groanN.connect(groanLp)
+    groanLp.connect(groanG)
+    kit.out(groanG, v, 0.82, 0.28, clampPan(leadPan * 0.4))
+
+    kit.thud(
+      v,
+      tipEnd,
+      cfg.tipThudHz[0] * pitch * k,
+      cfg.tipThudHz[1] * pitch * k,
+      cfg.tipThudVol,
+      cfg.tipThudDur,
+    )
+    return tipEnd
+  }
+  if (flavor.extra === 'stomp') {
+    const stompCount = rndInt(v, cfg.stompCount)
+    let stompTime = Math.max(t + 0.2, bodyStart + 0.09 + v.rnd() * 0.06)
+    let lastStompTime = stompTime
+    for (let i = 0; i < stompCount; i++) {
+      const weightScale = 0.88 + v.rnd() * 0.24
+      const f0 = rndRange(v, cfg.stompF0) * pitch * k * (0.94 + v.rnd() * 0.12)
+      const f1 = rndRange(v, cfg.stompF1) * pitch * k * (0.94 + v.rnd() * 0.12)
+      const vol = Math.min(0.5, rndRange(v, cfg.stompVol) * weightScale)
+      const dur = rndRange(v, cfg.stompDur)
+      kit.thud(v, stompTime, f0, f1, vol, dur)
+      const dustPan = clampPan((i % 2 === 0 ? -1 : 1) * (0.2 + v.rnd() * 0.2))
+      makeStoneDust(kit, v, stompTime + 0.025, 0.16, cfg.stompDustVol, cfg.stompDustCount, dustPan, 0.3)
+      lastStompTime = stompTime
+      stompTime += rndRange(v, cfg.stompGap)
     }
-    return
+    return lastStompTime
+  }
+  if (flavor.extra === 'roll') {
+    const rollPanPoints = sweepPanPoints(flavor.sweep, 0, 1, v).map(([pos, pan]): [number, number] => [
+      pos,
+      clampPan(pan * cfg.rollPanScale),
+    ])
+    playSlideAlongPath(
+      kit,
+      v,
+      bodyStart,
+      bodyDur,
+      cfg.rollVol,
+      baseF0 * cfg.rollOctave,
+      baseF1 * cfg.rollOctave,
+      rollPanPoints,
+      { rough: cfg.rollRough, wet: 0.28 },
+    )
+    return undefined
   }
   if (flavor.extra === 'implode') {
     const meetTime = bodyStart + bodyDur
@@ -405,12 +505,12 @@ function playShiftExtra(
     sub.connect(subG)
     kit.out(subG, v, 0.9, 0.25)
 
-    const lowNoise = kit.N(bodyStart, meetTime + 0.06)
+    const lowNoise = kit.O('triangle', cfg.implodeNoiseHz * 0.35, bodyStart, meetTime + 0.06) // a low tone, not low-passed noise, which flutters
     const lowLp = kit.F('lowpass', cfg.implodeNoiseHz, 0.9)
     const lowG = kit.G(0)
     lowG.gain.setValueAtTime(0.0001, bodyStart)
-    lowG.gain.linearRampToValueAtTime(0.08, bodyStart + bodyDur * 0.45)
-    lowG.gain.exponentialRampToValueAtTime(0.28, meetTime)
+    lowG.gain.linearRampToValueAtTime(0.025, bodyStart + bodyDur * 0.45)
+    lowG.gain.exponentialRampToValueAtTime(0.09, meetTime)
     lowG.gain.linearRampToValueAtTime(0, meetTime + 0.04)
     lowNoise.connect(lowLp)
     lowLp.connect(lowG)
@@ -428,8 +528,9 @@ function playShiftExtra(
       1500 * pitch * k,
       0,
     )
-    kit.boom(v, Math.max(t + 0.1, meetTime - 0.02), cfg.implodeBoomVol, 1.3, k, 56)
-    return
+    const boomTime = Math.max(t + 0.1, meetTime - 0.02)
+    kit.boom(v, boomTime, cfg.implodeBoomVol, 1.3, k, 56)
+    return boomTime
   }
   if (flavor.extra === 'fire') {
     const fireDur = Math.max(0.4, bodyDur * 0.92)
@@ -487,6 +588,7 @@ function playShiftExtra(
       kit.noiseBurst(v, tt, 'highpass', freq, 0.9, amp, burstDur, 0.22, pan)
     }
   }
+  return undefined
 }
 
 function playColumnMotion(kit: SynthKit, v: Voice, t: number, k: number, rising: boolean): void {
@@ -509,7 +611,7 @@ function playColumnMotion(kit: SynthKit, v: Voice, t: number, k: number, rising:
   const roughIdx = Math.floor(v.rnd() * cfg.surfaceRough.length)
   const rough = cfg.surfaceRough[roughIdx]
 
-  // Start scrape: short high scrape (0), low groan (1), or two-step jolt (2).
+  // Start scrape: short high scrape (0), low groan (1), or single break-free knock (2).
   const scrapeKind = Math.floor(v.rnd() * 3)
   let bodyStart = t + 0.045 + v.rnd() * 0.02
   if (scrapeKind === 0) {
@@ -553,52 +655,52 @@ function playColumnMotion(kit: SynthKit, v: Voice, t: number, k: number, rising:
     kit.out(gog, v, 0.85, 0.2)
     bodyStart = t + 0.06 + v.rnd() * 0.025
   } else {
-    const gap = 0.045 + v.rnd() * 0.02
     makeStoneKnock(
       kit,
       v,
       t,
-      140 * sizePitch * k,
-      62 * sizePitch * k,
-      0.045,
-      0.2 * weight,
-      1500 * sizePitch * k,
-      0.11 * weight,
-      -0.12,
-      0.14,
-    )
-    makeStoneKnock(
-      kit,
-      v,
-      t + gap,
-      165 * sizePitch * k,
-      68 * sizePitch * k,
-      0.055,
-      0.26 * weight,
-      1750 * sizePitch * k,
-      0.14 * weight,
-      0.12,
+      155 * sizePitch * k,
+      64 * sizePitch * k,
+      0.06 * durScale,
+      Math.min(0.32, 0.25 * weight),
+      1650 * sizePitch * k,
+      0.13 * weight,
+      (v.rnd() - 0.5) * 0.2,
       0.16,
     )
-    kit.noiseBurst(v, t + gap, 'bandpass', (rising ? 950 : 1200) * sizePitch * k, 1.8, 0.14, 0.03, 0.15)
-    bodyStart = t + gap + 0.045
+    kit.noiseBurst(v, t, 'bandpass', (rising ? 950 : 1200) * sizePitch * k, 1.8, 0.14, 0.035, 0.15)
+    bodyStart = t + 0.055 + v.rnd() * 0.02
   }
 
-  // 0 to 2 catch stutters partway through the slide.
-  const maxStutters = bodyDur < 0.52 ? 1 : cfg.stutterCount[1]
-  const stutterCount = Math.min(maxStutters, rndInt(v, cfg.stutterCount))
+  // 0 to 2 catch stutters partway through the slide, spaced at least 140 ms from start, each other, and seat.
+  const seatTime = bodyStart + bodyDur - 0.02
+  const minKnockGap = cfg.minStutterGap
+  const earliestStutter = Math.max(bodyStart + 0.08, t + minKnockGap)
+  const latestStutter = seatTime - minKnockGap
+  const stutterWindow = latestStutter - earliestStutter
+  const rawStutterCount =
+    bodyDur < 0.52 ? Math.min(1, rndInt(v, cfg.stutterCount)) : rndInt(v, cfg.stutterCount)
+  const stutterCount =
+    stutterWindow < 0.01
+      ? 0
+      : rawStutterCount >= 2 && stutterWindow < minKnockGap + 0.04
+        ? 1
+        : rawStutterCount
   const stutters: SlideStutter[] = []
+  let prevCatchTime = t
   for (let i = 0; i < stutterCount; i++) {
-    const at =
-      stutterCount === 1
-        ? 0.3 + v.rnd() * 0.36
-        : i === 0
-          ? 0.24 + v.rnd() * 0.14
-          : 0.58 + v.rnd() * 0.14
+    const low = i === 0 ? earliestStutter : Math.max(earliestStutter, prevCatchTime + minKnockGap)
+    const high =
+      stutterCount === 2 && i === 0
+        ? Math.min(latestStutter - minKnockGap, earliestStutter + (stutterWindow - minKnockGap) * 0.5)
+        : latestStutter
+    if (high < low) continue
+    const catchTime = low + v.rnd() * (high - low)
+    const at = (catchTime - bodyStart) / bodyDur
     const sDur = Math.min(bodyDur * 0.2, rndRange(v, cfg.stutterDur))
     if (sDur < 0.025) continue
     stutters.push({ at, dur: sDur, dip: cfg.stutterDip })
-    const catchTime = bodyStart + at * bodyDur
+    prevCatchTime = catchTime
     makeStoneKnock(
       kit,
       v,
@@ -648,7 +750,6 @@ function playColumnMotion(kit: SynthKit, v: Voice, t: number, k: number, rising:
   clp.connect(cg)
   kit.out(cg, v, 0.85, 0.2)
 
-  const seatTime = bodyStart + bodyDur - 0.02
   if (rising) {
     makeStoneKnock(
       kit,
@@ -664,37 +765,21 @@ function playColumnMotion(kit: SynthKit, v: Voice, t: number, k: number, rising:
       0.24,
     )
     makeStoneDust(kit, v, seatTime + 0.02, 0.26 * durScale, 0.05 * weight, Math.max(4, Math.round(5 * weight)), 0, 0.35)
-    const overshootTime = seatTime + rndRange(v, cfg.overshootDelay)
+    const overshootTime = seatTime + Math.max(0.08, rndRange(v, cfg.overshootDelay))
     const overshootPan = (v.rnd() - 0.5) * 0.2
     makeStoneKnock(
       kit,
       v,
       overshootTime,
-      185 * sizePitch * k,
-      74 * sizePitch * k,
-      0.11 * durScale,
-      Math.min(0.28, 0.2 * weight),
+      195 * sizePitch * k,
+      78 * sizePitch * k,
+      0.095 * durScale,
+      Math.min(0.2, 0.14 * weight),
       1850 * sizePitch * k,
-      0.11 * weight,
+      0.08 * weight,
       overshootPan,
       0.2,
     )
-    if (v.rnd() < 0.5) {
-      const bounceTime = overshootTime + rndRange(v, cfg.overshootBounceDelay)
-      makeStoneKnock(
-        kit,
-        v,
-        bounceTime,
-        210 * sizePitch * k,
-        88 * sizePitch * k,
-        0.075 * durScale,
-        Math.min(0.18, 0.11 * weight),
-        2050 * sizePitch * k,
-        0.07 * weight,
-        -overshootPan,
-        0.18,
-      )
-    }
   } else {
     makeStoneKnock(
       kit,
@@ -770,39 +855,60 @@ export function stoneRecipes(kit: SynthKit): Record<StoneKey, Recipe> {
         })
       }
 
-      playShiftExtra(kit, v, flavor, t, bodyStart, bodyDur, leadPan, k)
+      const lastExtraImpact = playShiftExtra(
+        kit,
+        v,
+        flavor,
+        t,
+        bodyStart,
+        bodyDur,
+        baseF0,
+        baseF1,
+        leadPan,
+        k,
+      )
 
-      // Tail: staggered lock clacks, dust hiss, and an optional low gold chime on settle.
-      const clackCount = rndInt(v, cfg.clackCount)
-      let clackTime = bodyStart + bodyDur * 0.72
-      for (let i = 0; i < clackCount; i++) {
-        const progress = clackCount > 1 ? i / (clackCount - 1) : 1
+      // Tail: 2 or 3 well-spaced lock clacks (4 only when seconds > 1.3), dust hiss, and optional gold chime.
+      const maxLocks = flavor.seconds > 1.3 ? cfg.lockCount[1] + 1 : cfg.lockCount[1]
+      const lockCount = rndInt(v, [cfg.lockCount[0], maxLocks])
+      let clackTime =
+        lastExtraImpact !== undefined
+          ? Math.max(bodyStart + bodyDur * 0.72, lastExtraImpact + rndRange(v, cfg.lockGap))
+          : bodyStart + bodyDur * 0.72
+      let lastClackTime = clackTime
+      for (let i = 0; i < lockCount; i++) {
+        const isSettle = i === lockCount - 1
+        const progress = lockCount > 1 ? i / (lockCount - 1) : 1
         const pan = clackPanForSweep(flavor.sweep, progress, i, v)
         const tickScale = isDark ? 0.55 : 1
+        const stepPitch = isSettle
+          ? 0.76 + v.rnd() * 0.12
+          : 1.0 + (lockCount - 1 - i) * 0.09 + (v.rnd() - 0.5) * 0.14
         makeStoneKnock(
           kit,
           v,
           clackTime,
-          (165 + v.rnd() * 75) * pitch * k,
-          (52 + v.rnd() * 28) * pitch * k,
-          0.095 + v.rnd() * 0.04,
-          0.32 + v.rnd() * 0.12,
-          (2200 + v.rnd() * 1400) * tickScale * k,
-          0.18 + v.rnd() * 0.08,
+          (165 + v.rnd() * 40) * stepPitch * pitch * k,
+          (54 + v.rnd() * 16) * stepPitch * pitch * k,
+          isSettle ? 0.145 + v.rnd() * 0.03 : 0.075 + v.rnd() * 0.025,
+          isSettle ? 0.4 + v.rnd() * 0.06 : 0.19 + progress * 0.06 + v.rnd() * 0.04,
+          (isSettle ? 1500 + v.rnd() * 600 : 2100 + v.rnd() * 1300) * tickScale * k,
+          isSettle ? 0.2 + v.rnd() * 0.04 : 0.1 + v.rnd() * 0.05,
           pan,
-          0.24,
+          isSettle ? 0.26 : 0.22,
         )
-        clackTime = Math.min(t + 1.82, clackTime + rndRange(v, cfg.clackStep))
+        lastClackTime = clackTime
+        clackTime += rndRange(v, cfg.lockGap)
       }
 
-      const dustStart = bodyStart + bodyDur * 0.78
+      const dustStart = Math.max(bodyStart + bodyDur * 0.78, lastClackTime + 0.015)
       const dustPan = clackPanForSweep(flavor.sweep, 0.8, 0, v)
-      makeStoneDust(kit, v, dustStart, 0.52, 0.065, 8, dustPan, 0.55)
+      makeStoneDust(kit, v, dustStart, 0.52, 0.055, 7, dustPan, 0.55)
       kit.breath(v, dustStart, 0.46, 0.06, isDark ? 650 : 1400, 320, 0.35, 1.0, 0)
 
       if (flavor.chime !== null) {
         const chimeNote = isDark ? flavor.chime - 12 : flavor.chime
-        const settleTime = Math.min(t + 1.72, Math.max(bodyStart + bodyDur * 0.92, clackTime - 0.02))
+        const settleTime = Math.max(bodyStart + bodyDur * 0.92, lastClackTime - 0.02)
         const chimeDur = rndRange(v, cfg.chimeDur)
         const chimeRatio = rndRange(v, cfg.chimeRatio)
         kit.bell(v, settleTime, chimeNote, 0.068, chimeDur, 0.85, k, 0, 0.32, chimeRatio)
@@ -831,28 +937,42 @@ export function stoneRecipes(kit: SynthKit): Record<StoneKey, Recipe> {
       kit.out(clickGain, v, 0.9, 0.12)
       makeStoneKnock(kit, v, t, (200 + v.rnd() * 40) * k, 65 * k, 0.11, 0.36, 1900 * k, 0.22, 0, 0.15)
 
-      // Body: quick tile shudder (3..5 knocks), then a falling rush with sub drop.
-      const knockCount = rndInt(v, cfg.knockCount)
-      let knockTime = t + 0.075 + v.rnd() * 0.02
-      for (let i = 0; i < knockCount; i++) {
-        const pan = (i % 2 === 0 ? -1 : 1) * (0.18 + v.rnd() * 0.25)
-        makeStoneKnock(
-          kit,
-          v,
-          knockTime,
-          (145 + v.rnd() * 55) * k,
-          (55 + v.rnd() * 20) * k,
-          0.085,
-          0.28 + v.rnd() * 0.1,
-          (1200 + v.rnd() * 650) * k,
-          0.16,
-          pan,
-          0.18,
-        )
-        knockTime += rndRange(v, cfg.knockStep)
-      }
+      // Body: one heavy tile jolt (short low slide lurch + single tile thunk), then a falling rush with sub drop.
+      const joltStart = t + 0.06 + v.rnd() * 0.02
+      const joltDur = rndRange(v, cfg.joltDur)
+      const joltPan0 = (v.rnd() - 0.5) * 0.28
+      kit.slide(
+        v,
+        joltStart,
+        joltDur,
+        cfg.joltVol,
+        rndRange(v, cfg.joltF0) * k,
+        rndRange(v, cfg.joltF1) * k,
+        joltPan0,
+        {
+          rough: cfg.joltRough,
+          dark: cfg.joltDarkHz,
+          panEnd: -joltPan0 * 0.5,
+          wet: 0.22,
+        },
+      )
 
-      const rushStart = knockTime + 0.02
+      const thunkTime = Math.max(t + cfg.thunkMinDelay, joltStart + joltDur - 0.01)
+      makeStoneKnock(
+        kit,
+        v,
+        thunkTime,
+        rndRange(v, cfg.thunkF0) * k,
+        rndRange(v, cfg.thunkF1) * k,
+        cfg.thunkDur,
+        cfg.thunkVol,
+        cfg.thunkTickHz * k,
+        cfg.thunkTickVol,
+        -joltPan0 * 0.5,
+        0.2,
+      )
+
+      const rushStart = thunkTime + 0.02
       const rushDur = rndRange(v, cfg.rushDur)
       const rushF0 = rndRange(v, cfg.rushF0) * k
       const rushF1 = rndRange(v, cfg.rushF1) * k
@@ -876,21 +996,35 @@ export function stoneRecipes(kit: SynthKit): Record<StoneKey, Recipe> {
       sub.connect(subGain)
       kit.out(subGain, v, 0.9, 0.25)
 
-      // Tail: 6..10 far-away debris ticks getting quieter, darker, and wetter to silence.
+      // Tail: 6..10 far-away debris ticks at uneven random gaps, getting quieter, darker, and wetter to silence.
       const tickCount = rndInt(v, cfg.trickleCount)
       const trickleStart = rushStart + rushDur * 0.55
       const trickleSpan = rndRange(v, cfg.trickleSpan)
       const startHz = rndRange(v, cfg.trickleStartHz) * k
       const endHz = rndRange(v, cfg.trickleEndHz) * k
+      const gapCount = Math.max(0, tickCount - 1)
+      const minGap = cfg.trickleMinGap
+      const slack = Math.max(0, trickleSpan - gapCount * minGap)
+      const weights: number[] = []
+      let weightSum = 0
+      for (let i = 0; i < gapCount; i++) {
+        const w = 0.12 + Math.pow(v.rnd(), 1.35) * 1.8
+        weights.push(w)
+        weightSum += w
+      }
+      let tickTime = trickleStart
       for (let i = 0; i < tickCount; i++) {
-        const p = tickCount > 1 ? i / (tickCount - 1) : 1
-        const tt = Math.max(rushStart + 0.1, trickleStart + p * trickleSpan + (v.rnd() - 0.5) * 0.035)
+        const p = Math.min(1, (tickTime - trickleStart) / Math.max(0.01, trickleSpan))
         const freq = startHz * Math.pow(endHz / startHz, p)
         const vol = 0.2 * Math.pow(1 - p * 0.88, 1.6)
         const dry = 0.55 * (1 - p * 0.85)
         const wet = 0.35 + p * 0.6
         const pan = clampPan((v.rnd() - 0.5) * 0.85)
-        makeFilteredTick(kit, v, tt, freq, vol, 0.012 + v.rnd() * 0.012, dry, wet, pan)
+        makeFilteredTick(kit, v, tickTime, freq, vol, 0.012 + v.rnd() * 0.012, dry, wet, pan)
+        if (i < gapCount) {
+          const share = weightSum > 0 ? weights[i] / weightSum : 1 / gapCount
+          tickTime += minGap + slack * share
+        }
       }
     },
   }
