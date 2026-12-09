@@ -330,7 +330,12 @@ describe('buildWarden', () => {
     expect(WARDEN.lensRestGlow).toBeGreaterThan(0.38)
     expect(WARDEN.lensRestHalo).toBeGreaterThan(0)
     expect(WARDEN.rimStrength).toBeGreaterThan(0)
-    expect(WARDEN.bodyTone).toBeGreaterThanOrEqual(1)
+    // Round 4: the stone is back to dark charcoal (not lightened), with a thin cool rim only.
+    expect(WARDEN.bodyTone).toBeLessThanOrEqual(1.15)
+    expect(WARDEN.rimStrength).toBeLessThanOrEqual(0.5)
+    expect(WARDEN.bandHeight).toBeGreaterThanOrEqual(0.12)
+    expect(WARDEN.socketRadius).toBeGreaterThanOrEqual(0.26)
+    expect(WARDEN.bandBaseGlow).toBeGreaterThan(0)
     // The rim is cool (blue above red), the lens is warm gold-green (red and green above blue, green high).
     expect(WARDEN.rimColor[2]).toBeGreaterThan(WARDEN.rimColor[0])
     const [lr, lg, lb] = WARDEN.lensEmissiveColor
@@ -354,7 +359,7 @@ describe('buildWarden', () => {
     expect(lensMat.emissive.r).toBeCloseTo(lr, 6)
     expect(lensMat.emissive.g).toBeCloseTo(lg, 6)
 
-    // The stone shader carries the cool rim, and the stone itself is lightened by bodyTone.
+    // The stone shader carries the cool rim, and the stone tone comes from bodyTone.
     const stoneMesh = collectMeshes(body.group).find((m) => m.name === 'torso-mesh')!
     const stoneMat = stoneMesh.material as THREE.MeshStandardMaterial
     const rim = stoneMat.userData.uniforms as { uWardenRimColor: { value: THREE.Vector3 }; uWardenRimStrength: { value: number } }

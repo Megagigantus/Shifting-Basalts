@@ -130,6 +130,8 @@ export interface WardenConfig {
   bandRoughness: number
   bandRuneColor: Vec3Tuple
   bandGlow: [number, number]
+  /** Fraction of the rune glow shared by the whole band (not just the script), so it reads as a gold ring on dark stone. */
+  bandBaseGlow: number
   bandPulsePeriod: number
   bandPulseStagger: number
   lensRadiusScale: number
@@ -608,6 +610,7 @@ interface BandUniforms {
   uRuneTex: THREE.IUniform<THREE.DataTexture>
   uRuneColor: THREE.IUniform<THREE.Vector3>
   uGlowMid: THREE.IUniform<number>
+  uBaseGlow: THREE.IUniform<number>
   uGlowAmp: THREE.IUniform<number>
   uPulsePhase: THREE.IUniform<number>
   uPulseStagger: THREE.IUniform<number>
@@ -708,6 +711,7 @@ function buildRuneBands(
     uRuneTex: { value: bandAtlasTex },
     uRuneColor: { value: new THREE.Vector3(cfg.bandRuneColor[0], cfg.bandRuneColor[1], cfg.bandRuneColor[2]) },
     uGlowMid: { value: midGlow },
+    uBaseGlow: { value: cfg.bandBaseGlow },
     uGlowAmp: { value: 0 },
     uPulsePhase: { value: 0 },
     uPulseStagger: { value: cfg.bandPulseStagger },
@@ -740,6 +744,7 @@ varying vec2 vBandMeta;
       /* glsl */ `uniform sampler2D uRuneTex;
 uniform vec3 uRuneColor;
 uniform float uGlowMid;
+uniform float uBaseGlow;
 uniform float uGlowAmp;
 uniform float uPulsePhase;
 uniform float uPulseStagger;
@@ -776,7 +781,7 @@ varying vec2 vBandMeta;
           '#include <emissivemap_fragment>',
           /* glsl */ `#include <emissivemap_fragment>
   float bandGlow = uGlowMid + uGlowAmp * sin(uPulsePhase - vBandMeta.y * uPulseStagger);
-  totalEmissiveRadiance += uRuneColor * bandGlow * bandRuneCore;
+  totalEmissiveRadiance += uRuneColor * bandGlow * max(bandRuneCore, uBaseGlow * step(0.0, vLocal));
 `,
         )
   }

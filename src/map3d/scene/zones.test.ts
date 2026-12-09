@@ -376,8 +376,8 @@ describe('Zones', () => {
     const zones = new Zones(specs, plan, {})
 
     const meshes = zones.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh)
-    // 2 fill meshes + 2 outline meshes + the raised section's soft base shadow
-    expect(meshes).toHaveLength(5)
+    // 2 fill meshes + 2 outline meshes + the raised section's soft base shadow + its additive edge glow (round 4)
+    expect(meshes).toHaveLength(6)
     for (const mesh of meshes) {
       expect(mesh.userData.noGBuffer).toBe(true)
       expect(mesh.renderOrder).toBeLessThan(9)
@@ -650,7 +650,8 @@ describe('Zones raised sections and pits read from above', () => {
     outlineOpacity: number
     fill?: number[]
     fillOpacity?: number
-    baseShadow?: { width: number; opacity: number; color: number[] }
+    baseShadow?: { width: number; opacity: number; color: number[]; bias?: { dir: number[]; boost: number; fade: number } }
+    edgeGlow?: { width: number; opacity: number; color: number[] }
   }
   const pit = map3dData.zones.kinds.pit as { outlineOpacity: number; fill: number[]; fillOpacity: number; sunk?: boolean }
 
@@ -704,10 +705,82 @@ describe('Zones raised sections and pits read from above', () => {
     for (let i = 0; i < pos.count; i++) {
       const dx = Math.max(area.x0 - pos.getX(i), 0, pos.getX(i) - area.x1)
       const dz = Math.max(area.z0 - pos.getZ(i), 0, pos.getZ(i) - area.z1)
-      expect(Math.hypot(dx, dz)).toBeLessThanOrEqual(raised.baseShadow!.width * 1.5 + 1e-6)
+      expect(Math.hypot(dx, dz)).toBeLessThanOrEqual(raised.baseShadow!.width * (1 + (raised.baseShadow!.bias?.boost ?? 0)) * 1.5 + 1e-6)
     }
     zones.dispose()
     expect(zones.group.children).toHaveLength(0)
+  })
+
+  it('round 4: the shadow is wider and darker on the south and east sides than on the north and west, all from data', () => {
+    const bias = raised.baseShadow!.bias!
+    expect(bias).toBeDefined()
+    expect(bias.dir[0]).toBeGreaterThan(0)
+    expect(bias.dir[1]).toBeGreaterThan(0)
+    const look: RoomLook = { ...makeFlatLook(3, 'medium'), areas: [{ kind: 'raised', x: 4, y: 4, w: 2, h: 2 }] }
+    const stone = buildStone(look)
+    const zones = new Zones(zoneLayout(stone.plan, stone.holes, look.areas), stone.plan, {})
+    const shadow = zones.group.children.find((c): c is THREE.Mesh => c.name === 'zone-base-shadow')!
+    const pos = shadow.geometry.getAttribute('position')
+    const col = shadow.geometry.getAttribute('color')
+    const half = stone.plan.n / 2
+    const cx = 5 - half
+    const cz = 5 - half
+    // The strip is made of vertex pairs: a foot vertex (carrying the alpha) then its clear outer vertex.
+    const reach = (pick: (x: number, z: number) => boolean): { out: number; alpha: number } => {
+      let out = 0
+      let alpha = 0
+      for (let i = 0; i + 1 < pos.count; i += 2) {
+        const x = pos.getX(i + 1)
+        const z = pos.getZ(i + 1)
+        if (!pick(x, z)) continue
+        out = Math.max(out, Math.hypot(x - pos.getX(i), z - pos.getZ(i)))
+        alpha = Math.max(alpha, col.getW(i))
+      }
+      return { out, alpha }
+    }
+    const east = reach((x, z) => x > cx + 1 && Math.abs(z - cz) < 0.5)
+    const south = reach((x, z) => z > cz + 1 && Math.abs(x - cx) < 0.5)
+    const west = reach((x, z) => x < cx - 1 && Math.abs(z - cz) < 0.5)
+    const north = reach((x, z) => z < cz - 1 && Math.abs(x - cx) < 0.5)
+    for (const lit of [west, north]) {
+      expect(east.out).toBeGreaterThan(lit.out)
+      expect(south.out).toBeGreaterThan(lit.out)
+      expect(east.alpha).toBeGreaterThan(lit.alpha)
+      expect(south.alpha).toBeGreaterThan(lit.alpha)
+    }
+    zones.dispose()
+  })
+
+  it('round 4: a raised section gets a soft additive gold glow just inside its outline, on its top', () => {
+    const glow = raised.edgeGlow!
+    expect(glow).toBeDefined()
+    expect(glow.color[0]).toBeGreaterThan(glow.color[2])
+    const look: RoomLook = { ...makeFlatLook(3, 'medium'), areas: [{ kind: 'raised', x: 4, y: 4, w: 2, h: 2 }] }
+    const stone = buildStone(look)
+    const zones = new Zones(zoneLayout(stone.plan, stone.holes, look.areas), stone.plan, {})
+    const mesh = zones.group.children.find((c): c is THREE.Mesh => c.name === 'zone-edge-glow')!
+    expect(mesh).toBeDefined()
+    const mat = mesh.material as THREE.MeshBasicMaterial
+    expect(mat.blending).toBe(THREE.AdditiveBlending)
+    expect(mat.depthWrite).toBe(false)
+    expect(mesh.raycast).not.toBe(THREE.Mesh.prototype.raycast)
+    const pos = mesh.geometry.getAttribute('position')
+    const col = mesh.geometry.getAttribute('color')
+    const half = stone.plan.n / 2
+    const area = { x0: 4 - half, x1: 6 - half, z0: 4 - half, z1: 6 - half }
+    let maxAlpha = 0
+    for (let i = 0; i < pos.count; i++) {
+      // On the raised top (height 3), within the section's footprint.
+      expect(pos.getY(i)).toBeGreaterThan(2.9)
+      expect(pos.getX(i)).toBeGreaterThanOrEqual(area.x0 - 1e-4)
+      expect(pos.getX(i)).toBeLessThanOrEqual(area.x1 + 1e-4)
+      expect(pos.getZ(i)).toBeGreaterThanOrEqual(area.z0 - 1e-4)
+      expect(pos.getZ(i)).toBeLessThanOrEqual(area.z1 + 1e-4)
+      maxAlpha = Math.max(maxAlpha, col.getW(i))
+    }
+    expect(maxAlpha).toBeCloseTo(glow.opacity, 6)
+    expect(glow.opacity).toBeLessThanOrEqual(0.6)
+    zones.dispose()
   })
 
   it('draws a raised section outline as a thin gold line, thinner than the default ribbon, and keeps other kinds at the default width', () => {

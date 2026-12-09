@@ -66,6 +66,15 @@ export interface StoneRingDecorConfig {
   /** Multiplies propMaterials.stone; toneJitter is the seeded spread of each shard. */
   tone: number
   toneJitter: number
+  /**
+   * Round 4: how much lighter the cut top of each shard is (share of its colour, over the top `topBand` of its height) and how
+   * much lighter its outward-facing side is, so the ring catches light and reads as a clear stepped ring on the dark floor.
+   */
+  topLight: number
+  topBand: number
+  outerLight: number
+  /** A soft dark pool on the floor at each shard's foot, `radius` squares wide and pushed `inward` squares toward the ring's centre. */
+  contactShadow: { radius: number; opacity: number; inward: number }
   fadeSeconds: number
 }
 
@@ -768,6 +777,7 @@ export class ArenaDecor {
     const q = new THREE.Quaternion()
     const e = new THREE.Euler()
     const sides = Math.max(3, Math.floor(config.shardSides))
+    const shadowParts: THREE.BufferGeometry[] = []
     for (const s of layout) {
       const rnd = seeded(s.seed)
       // A tall narrow basalt shard: a prism that narrows toward its top, each corner nudged, the top cut on a slant.
@@ -800,13 +810,25 @@ export class ArenaDecor {
       )
       prism.applyMatrix4(m)
       const top = floor + s.height - STONE_SINK
+      const outX = Math.cos(s.angle)
+      const outZ = Math.sin(s.angle)
       parts.push(
-        paintGeometry(prism, (_x, y) => {
+        paintGeometry(prism, (x, y, z) => {
           const up = Math.min(1, Math.max(0, (y - floor) / (top - floor)))
           // Dark at the foot, catching light toward the top, so each shard reads as a lit, weathered column.
-          return tmp.copy(base).multiplyScalar(s.tone * (0.68 + 0.4 * up))
+          // Round 4: the cut top and the outward-facing side catch extra light so the ring stands out from the dark floor.
+          const topGlint = Math.min(1, Math.max(0, (up - (1 - config.topBand)) / Math.max(1e-3, config.topBand)))
+          const outward = Math.min(1, Math.max(0, ((x - s.x) * outX + (z - s.y) * outZ) / Math.max(1e-3, s.depth * 0.5)))
+          return tmp.copy(base).multiplyScalar(s.tone * (0.68 + 0.4 * up) * (1 + config.topLight * topGlint + config.outerLight * outward))
         }),
       )
+      if (config.contactShadow.opacity > 0 && config.contactShadow.radius > 0) {
+        // A soft pool a little inside the ring (toward its centre), so the stones read as standing on the floor, stepped.
+        const disc = new THREE.CircleGeometry(config.contactShadow.radius, SHADOW_SEGMENTS)
+        disc.rotateX(-Math.PI * 0.5)
+        disc.translate(s.x - outX * config.contactShadow.inward, floor + FLOOR_JITTER + DECOR_LIFT * 0.5, s.y - outZ * config.contactShadow.inward)
+        shadowParts.push(disc)
+      }
     }
     const merged = mergeGeometries(parts, false)
     for (const p of parts) p.dispose()
@@ -815,6 +837,29 @@ export class ArenaDecor {
     const group = this.addSolidGroup('decor-stones', plan)
     this.addSolid(group, 'decor-stones-mesh', merged, mat)
     this.addRubble(group, 'decor-stones-rubble', chips, base, mat, plan)
+
+    const shadowGeom = shadowParts.length > 0 ? mergeGeometries(shadowParts, false) : null
+    for (const p of shadowParts) p.dispose()
+    if (shadowGeom) {
+      const tex = this.makeSoftTexture()
+      const shadowMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0, 0, 0),
+        ...(tex ? { map: tex } : {}),
+        transparent: true,
+        opacity: config.contactShadow.opacity,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+      this.materials.push(shadowMat)
+      this.fades.push({ mat: shadowMat, base: config.contactShadow.opacity })
+      const mesh = this.addSolid(group, 'decor-stones-shadows', shadowGeom, shadowMat)
+      mesh.castShadow = false
+      mesh.receiveShadow = false
+      mesh.renderOrder = RENDER_ORDER
+      mesh.userData.noGBuffer = true
+    }
   }
 
   private buildBoulders(config: BouldersDecorConfig, layout: readonly Boulder[], chips: readonly RubbleChip[], plan: Plan): void {

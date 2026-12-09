@@ -2212,6 +2212,8 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     'wallFusedClearance',
     'wallFusedShadowOpacity',
     'wallFusedShadowRadius',
+    'wallFusedBaseMax',
+    'wallFusedBaseLift',
     'floorGlow',
     'markerSize',
     'markerMinPx',
@@ -2437,6 +2439,9 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   checkScalar('wallFusedClearance', 0, 1, true, true)
   checkScalar('wallFusedShadowOpacity', 0, 1, true, true)
   checkScalar('wallFusedShadowRadius', 0.2, 3, false, true)
+  // Round 4: the fused drum is never wider than the card (a share of the card's half-width) and is lit basalt, not near-black.
+  checkScalar('wallFusedBaseMax', 0.3, 1.1, true, true)
+  checkScalar('wallFusedBaseLift', 0.3, 2, true, true)
   if ('floorGlow' in t) {
     const fg = t.floorGlow as Record<string, unknown> | undefined
     const where = 'map-3d.json tokens.floorGlow'
@@ -3199,7 +3204,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   const zones = (map3d as unknown as { zones?: Record<string, unknown> }).zones
   const ZONE_NUM_KEYS = ['lift', 'outlineWidth', 'softEdge', 'fadeSeconds', 'renderOrder'] as const
   const ZONE_ALLOWED_KEYS = ['_note', ...ZONE_NUM_KEYS, 'default', 'kinds']
-  const ZONE_STYLE_KEYS = ['outline', 'outlineOpacity', 'outlineWidth', 'fill', 'fillOpacity', 'art', 'soft', 'outside', 'shape', 'sunk', 'baseShadow']
+  const ZONE_STYLE_KEYS = ['outline', 'outlineOpacity', 'outlineWidth', 'fill', 'fillOpacity', 'art', 'soft', 'outside', 'shape', 'sunk', 'baseShadow', 'edgeGlow']
   const ZONE_FLAG_KEYS = ['art', 'soft', 'outside', 'sunk'] as const
 
   const checkZoneStyle = (where: string, raw: unknown, kindName?: string) => {
@@ -3235,7 +3240,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
         fail(`${where}.baseShadow: must be an object { width, opacity, color }`)
       } else {
         for (const k of Object.keys(bs)) {
-          if (k !== 'width' && k !== 'opacity' && k !== 'color') fail(`${where}.baseShadow: unknown key "${k}"`)
+          if (k !== 'width' && k !== 'opacity' && k !== 'color' && k !== 'bias') fail(`${where}.baseShadow: unknown key "${k}"`)
         }
         if (!isFiniteNum(bs.width) || bs.width <= 0 || bs.width > 3) {
           fail(`${where}.baseShadow.width: must be a number above 0 and at most 3`)
@@ -3244,6 +3249,35 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
           fail(`${where}.baseShadow.opacity: must be a number from 0 to 1`)
         }
         checkColor(`${where}.baseShadow.color`, bs.color)
+        if ('bias' in bs) {
+          const b = bs.bias as Record<string, unknown> | null
+          if (!b || typeof b !== 'object' || Array.isArray(b)) {
+            fail(`${where}.baseShadow.bias: must be an object { dir, boost, fade }`)
+          } else {
+            for (const k of Object.keys(b)) {
+              if (k !== 'dir' && k !== 'boost' && k !== 'fade') fail(`${where}.baseShadow.bias: unknown key "${k}"`)
+            }
+            const d = b.dir
+            if (!Array.isArray(d) || d.length !== 2 || !d.every(isFiniteNum) || (d[0] === 0 && d[1] === 0)) {
+              fail(`${where}.baseShadow.bias.dir: must be [x, y] numbers, not both 0 (plan x is east, y is south)`)
+            }
+            if (!isFiniteNum(b.boost) || b.boost < 0 || b.boost > 2) fail(`${where}.baseShadow.bias.boost: must be a number from 0 to 2`)
+            if (!isFiniteNum(b.fade) || b.fade < 0 || b.fade > 0.9) fail(`${where}.baseShadow.bias.fade: must be a number from 0 to 0.9`)
+          }
+        }
+      }
+    }
+    if ('edgeGlow' in style) {
+      const eg = style.edgeGlow as Record<string, unknown> | null
+      if (!eg || typeof eg !== 'object' || Array.isArray(eg)) {
+        fail(`${where}.edgeGlow: must be an object { width, opacity, color }`)
+      } else {
+        for (const k of Object.keys(eg)) {
+          if (k !== 'width' && k !== 'opacity' && k !== 'color') fail(`${where}.edgeGlow: unknown key "${k}"`)
+        }
+        if (!isFiniteNum(eg.width) || eg.width <= 0 || eg.width > 1) fail(`${where}.edgeGlow.width: must be a number above 0 and at most 1`)
+        if (!isFiniteNum(eg.opacity) || eg.opacity < 0 || eg.opacity > 0.6) fail(`${where}.edgeGlow.opacity: must be a number from 0 to 0.6 (a soft glow, not a bar)`)
+        checkColor(`${where}.edgeGlow.color`, eg.color)
       }
     }
     for (const flagKey of ZONE_FLAG_KEYS) {
@@ -3492,7 +3526,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       'stone-ring': [
         'phase', 'kind', 'center', 'radius', 'count', 'gapDeg', 'gapAngleDeg', 'height', 'width', 'depth', 'radialJitter',
         'tiltDeg', 'gapStoneScale', 'shardSides', 'taper', 'slant', 'rubble', 'rubbleSize', 'rubbleSpread', 'tone', 'toneJitter',
-        'fadeSeconds',
+        'topLight', 'topBand', 'outerLight', 'contactShadow', 'fadeSeconds',
       ],
       boulders: [
         'phase', 'kind', 'spots', 'squash', 'lumpiness', 'facets', 'faceJitter', 'cracks', 'crackWidth', 'contactShadow', 'rubble',
@@ -3612,6 +3646,20 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
           if (!isFiniteNum(d.rubbleSpread) || d.rubbleSpread < 0 || d.rubbleSpread > 2) {
             fail(`${where}.rubbleSpread: must be a number from 0 to 2`)
           }
+          // Round 4: the ring is lit so it reads against the dark floor (lighter tone, lit top and outward face, a soft contact shadow).
+          if (!isFiniteNum(d.tone) || d.tone < 0.9) fail(`${where}.tone: a stone ring must be at least 0.9 so it reads against the dark floor`)
+          if (!isFiniteNum(d.topLight) || d.topLight < 0 || d.topLight > 1.5) fail(`${where}.topLight: must be a number from 0 to 1.5`)
+          if (!isFiniteNum(d.topBand) || d.topBand <= 0 || d.topBand > 1) fail(`${where}.topBand: must be a number above 0 and at most 1`)
+          if (!isFiniteNum(d.outerLight) || d.outerLight < 0 || d.outerLight > 1.5) fail(`${where}.outerLight: must be a number from 0 to 1.5`)
+          const rcs = d.contactShadow as Record<string, unknown> | undefined
+          if (!rcs || typeof rcs !== 'object' || Array.isArray(rcs)) {
+            fail(`${where}.contactShadow: must be an object { radius, opacity, inward }`)
+          } else {
+            for (const k of Object.keys(rcs)) if (k !== 'radius' && k !== 'opacity' && k !== 'inward') fail(`${where}.contactShadow: unknown key "${k}"`)
+            if (!isFiniteNum(rcs.radius) || rcs.radius <= 0 || rcs.radius > 2) fail(`${where}.contactShadow.radius: must be a number above 0 and at most 2`)
+            if (!isFiniteNum(rcs.opacity) || rcs.opacity < 0 || rcs.opacity > 1) fail(`${where}.contactShadow.opacity: must be a number from 0 to 1`)
+            if (!isFiniteNum(rcs.inward) || rcs.inward < 0 || rcs.inward > 1) fail(`${where}.contactShadow.inward: must be a number from 0 to 1`)
+          }
         } else if (kind === 'boulders') {
           checkSpots(`${where}.spots`, d.spots, 3)
           if (!isFiniteNum(d.squash) || d.squash <= 0 || d.squash > 2) fail(`${where}.squash: must be a number above 0 and at most 2`)
@@ -3721,7 +3769,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       'bloodiedFlarePeak',
       'reducedMoveGlowBoost',
     ]
-    const nonNegKeys = ['bandPulseStagger', 'lensRestGlow', 'lensCrackGlow', 'lensCrackFlareGlow', 'lensRestHalo', 'rimStrength']
+    const nonNegKeys = ['bandPulseStagger', 'bandBaseGlow', 'lensRestGlow', 'lensCrackGlow', 'lensCrackFlareGlow', 'lensRestHalo', 'rimStrength']
     const unitKeys = ['bandMetalness', 'bandRoughness', 'lensRadiusScale', 'lensSheenStrength', 'lensGlowOpacity', 'bloodiedFlareRiseShare']
     const colorKeys = [
       'bandMetalColor',
@@ -3796,8 +3844,14 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     }
     if (isFiniteNum(warden.lensRestGlow) && warden.lensRestGlow < 0.6) fail('map-3d.json warden.lensRestGlow: must be at least 0.6 so the meadow lens reads as a bright spot')
     if (isFiniteNum(warden.lensRestHalo) && (warden.lensRestHalo <= 0 || warden.lensRestHalo > 1)) fail('map-3d.json warden.lensRestHalo: must be above 0 and at most 1')
-    if (isFiniteNum(warden.bodyTone) && (warden.bodyTone < 1 || warden.bodyTone > 2)) fail('map-3d.json warden.bodyTone: must be a number from 1 to 2')
-    if (isFiniteNum(warden.rimStrength) && warden.rimStrength <= 0) fail('map-3d.json warden.rimStrength: must be above 0 (the rim light is what separates the body from the wall)')
+    // Round 4: the stone matches its charcoal portrait (not pale), the rim is a thin cool edge only, the bands are wide, and the chest lens is the focal point.
+    if (isFiniteNum(warden.bodyTone) && (warden.bodyTone < 0.7 || warden.bodyTone > 1.15)) fail('map-3d.json warden.bodyTone: must be a number from 0.7 to 1.15 (dark charcoal basalt like the portrait)')
+    if (isFiniteNum(warden.rimStrength) && (warden.rimStrength <= 0 || warden.rimStrength > 0.5)) fail('map-3d.json warden.rimStrength: must be above 0 and at most 0.5 (a thin cool edge, not a glow)')
+    if (isFiniteNum(warden.bandHeight) && (warden.bandHeight < 0.12 || warden.bandHeight > 0.2)) fail('map-3d.json warden.bandHeight: must be a number from 0.12 to 0.2 so the gold rings read at play distance')
+    if (isFiniteNum(warden.bandBaseGlow) && warden.bandBaseGlow > 0.6) fail('map-3d.json warden.bandBaseGlow: must be at most 0.6')
+    if (isFiniteNum(warden.socketRadius) && (warden.socketRadius < 0.26 || warden.socketRadius > 0.4)) fail('map-3d.json warden.socketRadius: must be a number from 0.26 to 0.4 so the chest lens is the focal point')
+    const brc = warden.bandRuneColor as number[]
+    if (Array.isArray(brc) && brc.length === 3 && !(brc[0] > brc[1] && brc[1] > brc[2])) fail('map-3d.json warden.bandRuneColor: must be warm gold (red above green above blue)')
     if (isFiniteNum(warden.height) && (warden.height < 2.6 || warden.height > 3.6)) fail('map-3d.json warden.height: must be a number from 2.6 to 3.6')
     const lc = warden.lensCrop as number[]
     if (

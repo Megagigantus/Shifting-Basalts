@@ -29,7 +29,21 @@ export interface ZoneStyle {
    * Raised area: a soft dark contact shadow on the floor round its base, `width` squares wide and `opacity` dark at the
    * foot, fading outward, so the height reads from above.
    */
-  baseShadow?: { width: number; opacity: number; color: RgbColor }
+  baseShadow?: {
+    width: number
+    opacity: number
+    color: RgbColor
+    /**
+     * Round 4: a drop shadow that is widest and darkest on the sides facing `dir` (plan x east, y south; e.g. [1, 1] is the south
+     * and east sides), `boost` times wider there, and `fade` (0 to 1) lighter on the sides facing away, so height reads from above.
+     */
+    bias?: { dir: [number, number]; boost: number; fade: number }
+  }
+  /**
+   * Raised area: a soft additive glow just inside its outline, `width` squares wide and `opacity` bright at the outline,
+   * fading inward, so the raised top reads as a lit plate from straight above.
+   */
+  edgeGlow?: { width: number; opacity: number; color: RgbColor }
 }
 
 export interface ZonesConfig {
@@ -735,8 +749,13 @@ function buildBaseShadowGeometry(
   color: RgbColor,
   plan: Pick<Plan, 'n' | 'sq' | 'stairRise'>,
   surface?: ColumnSurface,
+  opts?: { inside?: boolean; bias?: { dir: [number, number]; boost: number; fade: number } },
 ): THREE.BufferGeometry | null {
   if (width <= 0 || opacity <= 0) return null
+  // `inside` lays the strip just inside the outline (the area's own top) instead of outside it.
+  const sign = opts?.inside ? -1 : 1
+  const bias = opts?.inside ? undefined : opts?.bias
+  const biasLen = bias ? Math.hypot(bias.dir[0], bias.dir[1]) || 1 : 1
   const half = plan.n * 0.5
   const rgb = srgbColor(color)
   const positions: number[] = []
@@ -790,6 +809,12 @@ function buildBaseShadowGeometry(
       }
       const dot = ox * t2y + oy * -t2x
       const miter = Math.min(MAX_MITER_SCALE, 1 / Math.max(MIN_MITER_DOT, dot))
+      // How strongly this part of the outline faces the bias direction (0 to 1): wider and darker there.
+      const facing = bias ? Math.max(0, (ox * bias.dir[0] + oy * bias.dir[1]) / biasLen) : 0
+      const stripWidth = bias ? width * (1 + bias.boost * facing) : width
+      const stripAlpha = bias ? opacity * (1 - bias.fade * (1 - facing)) : opacity
+      ox *= sign
+      oy *= sign
       // Walls and blocks beside the area are not ground: the strip stays at their base, hidden in the stone.
       const groundAt = (sx: number, sy: number): number => {
         const gx = Math.min(plan.n - 1, Math.max(0, Math.floor(sx)))
@@ -797,11 +822,11 @@ function buildBaseShadowGeometry(
         return isObstacleSquare(plan, sx, sy) ? (plan.sq[gy * plan.n + gx]?.h ?? 0) : surfaceHeightAt(plan, sx, sy)
       }
       const innerY = groundAt(curr[0] + ox * BASE_SHADOW_PROBE, curr[1] + oy * BASE_SHADOW_PROBE)
-      const outerX = curr[0] + ox * width * miter
-      const outerY = curr[1] + oy * width * miter
+      const outerX = curr[0] + ox * stripWidth * miter
+      const outerY = curr[1] + oy * stripWidth * miter
       const outerH = groundAt(outerX, outerY)
       positions.push(curr[0] - half, innerY + lift, curr[1] - half, outerX - half, outerH + lift, outerY - half)
-      colors.push(rgb.r, rgb.g, rgb.b, opacity, rgb.r, rgb.g, rgb.b, 0)
+      colors.push(rgb.r, rgb.g, rgb.b, stripAlpha, rgb.r, rgb.g, rgb.b, 0)
       if (surface) {
         // The strip lies on the floor outside the area, so it rides the floor columns there.
         for (const [wx, wz] of [
@@ -1056,6 +1081,7 @@ export class Zones {
           baseShadow.color,
           plan,
           surface,
+          { bias: baseShadow.bias },
         )
         if (shadowGeom) {
           this.geometries.push(shadowGeom)
@@ -1105,6 +1131,42 @@ export class Zones {
           outlineMesh.renderOrder = ZONES.renderOrder + 1
           outlineMesh.userData.noGBuffer = true
           this.group.add(outlineMesh)
+        }
+      }
+
+      // Round 4: a soft additive gold glow just inside a raised section's outline, so it reads as a lit plate from above.
+      const edgeGlow = spec.style.edgeGlow
+      if (edgeGlow && spec.outlinePaths.length > 0) {
+        const glowGeom = buildBaseShadowGeometry(
+          spec.outlinePaths,
+          edgeGlow.width,
+          edgeGlow.opacity,
+          edgeGlow.color,
+          plan,
+          surface,
+          { inside: true },
+        )
+        if (glowGeom) {
+          this.geometries.push(glowGeom)
+          const mat = new THREE.MeshBasicMaterial({
+            color: new THREE.Color(1, 1, 1),
+            vertexColors: true,
+            transparent: true,
+            opacity: this.opacityScale,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            toneMapped: false,
+          })
+          if (surface) applyColumnRideShader(mat)
+          this.materials.push(mat)
+          this.materialEntries.push({ mat, baseOpacity: 1 })
+          const glowMesh = new THREE.Mesh(glowGeom, mat)
+          glowMesh.name = 'zone-edge-glow'
+          glowMesh.renderOrder = ZONES.renderOrder + BASE_SHADOW_RENDER_STEP + 1
+          glowMesh.userData.noGBuffer = true
+          glowMesh.raycast = () => {}
+          this.group.add(glowMesh)
         }
       }
     }

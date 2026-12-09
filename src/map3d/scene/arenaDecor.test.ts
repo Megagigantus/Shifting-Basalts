@@ -456,6 +456,40 @@ describe('buildArenaDecor painted cover (phase 1)', () => {
     decor.dispose()
   })
 
+  it('round 4: the ring is lit so it reads on the dark floor: a lighter tone, lit tops and outward faces, and a soft contact shadow, all from data', () => {
+    // Before round 4 the tone was 0.85 and there was no top or outward light and no shadow.
+    expect(ring.tone).toBeGreaterThanOrEqual(0.9)
+    expect(ring.topLight).toBeGreaterThan(0)
+    expect(ring.outerLight).toBeGreaterThan(0)
+    expect(ring.contactShadow.opacity).toBeGreaterThan(0)
+
+    const decor = buildArenaDecor(phase1Look, plan)!
+    const colors = (decor.group.getObjectByName('decor-stones-mesh') as THREE.Mesh).geometry.getAttribute('color')
+    let sum = 0
+    let brightest = 0
+    for (let i = 0; i < colors.count; i++) {
+      const l = (colors.getX(i) + colors.getY(i) + colors.getZ(i)) / 3
+      sum += l
+      brightest = Math.max(brightest, l)
+      // Still a cool stone, never warm.
+      expect(colors.getZ(i)).toBeGreaterThanOrEqual(colors.getX(i))
+    }
+    // The lit tops are clearly brighter than the average of the shard.
+    expect(brightest).toBeGreaterThan((sum / colors.count) * 1.25)
+
+    const shadow = decor.group.getObjectByName('decor-stones-shadows') as THREE.Mesh
+    expect(shadow).toBeDefined()
+    const mat = shadow.material as THREE.MeshBasicMaterial
+    expect(mat.transparent).toBe(true)
+    expect(mat.opacity).toBeCloseTo(ring.contactShadow.opacity, 6)
+    expect(mat.depthWrite).toBe(false)
+    expect(shadow.castShadow).toBe(false)
+    // One soft disc per standing shard, lying on the floor.
+    const pos = shadow.geometry.getAttribute('position')
+    expect(pos.count).toBeGreaterThanOrEqual(decor.stones.length * 3)
+    decor.dispose()
+  })
+
   it('fades in by rising from the floor, hidden at opacity 0', () => {
     const decor = buildArenaDecor(phase1Look, plan)!
     const stones = decor.group.getObjectByName('decor-stones')!
@@ -479,14 +513,14 @@ describe('buildArenaDecor painted cover (phase 1)', () => {
         materials.add(obj.material as THREE.Material)
       }
     })
-    // Stones (shards, rubble), boulders (rock, rubble, cracks, shadows) and roots; five materials share them.
-    expect(geometries.size).toBe(7)
-    expect(materials.size).toBe(5)
+    // Stones (shards, rubble, contact shadows), boulders (rock, rubble, cracks, shadows) and roots; six materials share them.
+    expect(geometries.size).toBe(8)
+    expect(materials.size).toBe(6)
     const freed: unknown[] = []
     for (const g of geometries) g.addEventListener('dispose', () => freed.push(g))
     for (const m of materials) m.addEventListener('dispose', () => freed.push(m))
     decor.dispose()
-    expect(freed).toHaveLength(12)
+    expect(freed).toHaveLength(14)
     expect(decor.group.children).toHaveLength(0)
   })
 })

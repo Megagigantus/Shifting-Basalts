@@ -131,6 +131,10 @@ export interface TokensConfig {
   /** Soft contact shadow under a wall-fused boss's round base: opacity 0 to 1 and radius as a share of the base's radius. */
   wallFusedShadowOpacity: number
   wallFusedShadowRadius: number
+  /** Widest a wall-fused boss's drum may be, as a share of its card's half-width (so card and base read as one piece). */
+  wallFusedBaseMax: number
+  /** Emissive share of the fused drum's stone colour: lifts the drum out of the wall's shadow so it reads as lit basalt. */
+  wallFusedBaseLift: number
   /** A soft additive floor glow in the token's family colour under these kinds of token (off at Low quality when lowOff). */
   floorGlow: { kinds: TokenKind[]; radius: number; maxRadius: number; opacity: number; lowOff: boolean }
   markerSize: number
@@ -1052,6 +1056,7 @@ export class Tokens {
   private petalGeom: THREE.PlaneGeometry | null = null
   private baseMat: THREE.MeshStandardMaterial | null = null
   private hiddenBaseMat: THREE.MeshStandardMaterial | null = null
+  private fusedBaseMat: THREE.MeshStandardMaterial | null = null
   private stemMat: THREE.MeshStandardMaterial | null = null
   private hiddenStemMat: THREE.MeshStandardMaterial | null = null
   private haloTex: THREE.Texture | null = null
@@ -1525,6 +1530,7 @@ export class Tokens {
     this.petalGeom = null
     this.baseMat = null
     this.hiddenBaseMat = null
+    this.fusedBaseMat = null
     this.stemMat = null
     this.hiddenStemMat = null
     this.liftKey = null
@@ -1685,23 +1691,38 @@ export class Tokens {
   }
 
   /** The round basalt drum (with its chamfered top) a portrait card or built body stands on, centred at `at`. */
-  private buildBaseDrum(entry: TokenEntry, spec: TokenSpec, baseMat: THREE.Material, at: { dx: number; dz: number }): void {
+  private buildBaseDrum(
+    entry: TokenEntry,
+    spec: TokenSpec,
+    baseMat: THREE.Material,
+    at: { dx: number; dz: number },
+    radius: number = spec.baseRadius,
+    name = '',
+  ): void {
     const drumH = TOKENS.baseHeight * BASE_DRUM_SHARE
     const chamferH = TOKENS.baseHeight * BASE_CHAMFER_SHARE
 
     const base = new THREE.Mesh(this.getBaseGeom(), baseMat)
+    base.name = name
     base.position.set(at.dx, drumH * 0.5, at.dz)
-    base.scale.set(spec.baseRadius, drumH, spec.baseRadius)
+    base.scale.set(radius, drumH, radius)
     base.castShadow = !spec.hidden
     base.receiveShadow = true
     entry.group.add(base)
 
     const baseChamfer = new THREE.Mesh(this.getBaseTopGeom(), baseMat)
+    baseChamfer.name = name ? `${name}-top` : ''
     baseChamfer.position.set(at.dx, drumH + chamferH * 0.5, at.dz)
-    baseChamfer.scale.set(spec.baseRadius, chamferH, spec.baseRadius)
+    baseChamfer.scale.set(radius, chamferH, radius)
     baseChamfer.castShadow = !spec.hidden
     baseChamfer.receiveShadow = true
     entry.group.add(baseChamfer)
+  }
+
+  /** The wall-fused drum's radius: the footprint's base radius, but never wider than the card's half-width (data: wallFusedBaseMax). */
+  private fusedDrumRadius(spec: TokenSpec): number {
+    const cardHalf = (TOKENS.cardHeight * (spec.baseRadius / TOKENS.baseRadius)) * 0.5
+    return Math.min(spec.baseRadius, cardHalf * TOKENS.wallFusedBaseMax)
   }
 
   private buildEntryContents(entry: TokenEntry, spec: TokenSpec): void {
@@ -1715,7 +1736,8 @@ export class Tokens {
     if (fused) {
       // The drum, its kind-colour rim and a soft contact shadow sit directly under the card's foot, not the footprint centre.
       // The drum is not cut where it meets the wall: its back part is inside the wall stone, out of sight.
-      this.buildBaseDrum(entry, spec, baseMat, fused)
+      // Round 4: it is lit basalt (a lifted copy of the ordinary base stone) no wider than the card, so card and base read as one piece.
+      this.buildBaseDrum(entry, spec, this.getFusedBaseMat(spec.hidden), fused, this.fusedDrumRadius(spec), 'wall-fused-drum')
       this.buildFusedRim(entry, spec, fused)
       this.buildWallFusedShadow(entry, spec, fused)
     } else if (lift === 0) {
@@ -2054,8 +2076,9 @@ export class Tokens {
       side: THREE.DoubleSide,
     })
     entry.materials.push(mat)
-    const inner = spec.baseRadius * FUSED_RIM_GAP
-    const rim = new THREE.Mesh(this.getRingGeom(inner, inner + spec.baseRadius * LIFT_RING_WIDTH_SHARE), mat)
+    const drumR = this.fusedDrumRadius(spec)
+    const inner = drumR * FUSED_RIM_GAP
+    const rim = new THREE.Mesh(this.getRingGeom(inner, inner + drumR * LIFT_RING_WIDTH_SHARE), mat)
     rim.name = 'wall-fused-ring'
     rim.position.set(at.dx, RING_LIFT, at.dz)
     rim.userData.noGBuffer = true
@@ -2079,7 +2102,7 @@ export class Tokens {
     })
     entry.materials.push(shadowMat)
     // A round contact shadow a little wider than the base.
-    const shadow = new THREE.Mesh(this.getRingGeomDisc(spec.baseRadius * TOKENS.wallFusedShadowRadius), shadowMat)
+    const shadow = new THREE.Mesh(this.getRingGeomDisc(this.fusedDrumRadius(spec) * TOKENS.wallFusedShadowRadius), shadowMat)
     shadow.name = 'wall-fused-shadow'
     shadow.position.set(at.dx, LIFT_SHADOW_LIFT, at.dz)
     shadow.userData.noGBuffer = true
@@ -2877,6 +2900,22 @@ uniform float uGhost;`,
       this.sharedMaterials.push(mat)
     }
     return this.hiddenBaseMat
+  }
+
+  /** The ordinary base stone with an emissive lift (data: wallFusedBaseLift), so a drum in the wall's shadow still reads as lit basalt. */
+  private getFusedBaseMat(hidden: boolean): THREE.MeshStandardMaterial {
+    if (hidden) return this.getBaseMat(true)
+    if (!this.fusedBaseMat) {
+      const stone = map3dData.propMaterials.stone as RgbColor
+      const color = srgbColor(stone).multiplyScalar(TOKENS.baseTone)
+      const mat = makeBasaltMaterial(color)
+      mat.roughness = BASE_ROUGHNESS
+      mat.metalness = BASE_METALNESS
+      mat.emissive.copy(color).multiplyScalar(TOKENS.wallFusedBaseLift)
+      this.fusedBaseMat = mat
+      this.sharedMaterials.push(mat)
+    }
+    return this.fusedBaseMat
   }
 
   private getStemMat(hidden: boolean): THREE.MeshStandardMaterial {

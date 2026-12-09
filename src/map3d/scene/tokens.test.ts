@@ -2223,6 +2223,48 @@ describe('Tokens wall-fused bosses (tokenWallFused)', () => {
     tokens.dispose()
   })
 
+  it('round 4: the Husk drum is lit basalt of the ordinary base tone, no wider than the card, and centred exactly under the card foot', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
+    const [plainSpec] = tokenSpecs([{ ...boss, key: 'boss:plain-drum', art: plainArt, y: 4 }], plan, { dm: false })
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs([spec, plainSpec], 0)
+    const group = tokens.group.children.find((g) => g.children.some((c) => c.name === 'wall-fused-drum'))!
+    const plainGroup = tokens.group.children.find((g) => g !== group)!
+    const card = cardOf(group)
+    const drum = group.children.find((c) => c.name === 'wall-fused-drum') as THREE.Mesh
+    const top = group.children.find((c) => c.name === 'wall-fused-drum-top') as THREE.Mesh
+    expect(drum).toBeDefined()
+    expect(top).toBeDefined()
+    // Sized to the card's width (never wider than half of it, within the data margin), and centred under the card's foot.
+    const cardHalf = (map3dData.tokens.cardHeight * (spec.baseRadius / map3dData.tokens.baseRadius)) * 0.5
+    expect(drum.scale.x).toBeLessThanOrEqual(cardHalf * map3dData.tokens.wallFusedBaseMax + 1e-9)
+    expect(drum.scale.x).toBeLessThanOrEqual(cardHalf + 0.05)
+    expect(top.scale.x).toBeCloseTo(drum.scale.x, 9)
+    for (const d of [drum, top]) {
+      expect(d.position.x).toBeCloseTo(card.position.x, 9)
+      expect(d.position.z).toBeCloseTo(card.position.z, 9)
+    }
+    // Lit basalt: the same stone colour as an ordinary token's base, lifted by emissive so it is not near-black in the wall's shadow.
+    const plainDrum = plainGroup.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry)!
+    const fusedMat = drum.material as THREE.MeshStandardMaterial
+    const plainMat = plainDrum.material as THREE.MeshStandardMaterial
+    expect(fusedMat.color.getHex()).toBe(plainMat.color.getHex())
+    expect(map3dData.tokens.wallFusedBaseLift).toBeGreaterThan(0)
+    expect(fusedMat.emissive.r).toBeCloseTo(fusedMat.color.r * map3dData.tokens.wallFusedBaseLift, 6)
+    expect(fusedMat.emissive.b).toBeGreaterThan(0)
+    expect(plainMat.emissive.getHex()).toBe(0)
+    // The rim and the contact shadow follow the drum.
+    const ring = group.children.find((c) => c.name === 'wall-fused-ring') as THREE.Mesh
+    ring.geometry.computeBoundingBox()
+    expect(ring.geometry.boundingBox!.max.x).toBeGreaterThan(drum.scale.x)
+    expect(ring.geometry.boundingBox!.max.x).toBeLessThan(cardHalf * 1.4)
+    tokens.dispose()
+  })
+
   it('stands the Husk card clear of the wall stone: its leaning top stays in front of the wall face from the play camera', () => {
     const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
     const plan = makePlan(look)
