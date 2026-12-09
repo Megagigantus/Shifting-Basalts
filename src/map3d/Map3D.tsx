@@ -13,6 +13,11 @@ import { arrowStep, snapTarget } from './scene/picking'
 import { Stage, type CameraMode, type ExitState } from './scene/stage'
 import { TOKEN_KINDS } from './scene/tokens'
 import { shiftParamsFor } from './shiftParams'
+import type { QualityLevel } from './scene/quality'
+import { defaultQuality } from './scene/quality'
+import { FrameSampler } from './perf/frameStats'
+import { usePerfFlag } from './perf/perfFlag'
+import { PerfOverlay } from './perf/PerfOverlay'
 
 export type Map3DProps = BattleBoardProps & {
   look: RoomLook | null
@@ -111,6 +116,7 @@ export default function Map3D({
   const applyTemplatesRef = useRef<() => void>(() => {})
   const syncTemplateLabelsRef = useRef<() => void>(() => {})
   const templateLabelRefs = useRef(new Map<string, HTMLSpanElement>())
+  const samplerRef = useRef<FrameSampler | null>(null)
 
   const [localCamera, setLocalCamera] = useState<CameraMode>('play')
   const [failed, setFailed] = useState(false)
@@ -118,6 +124,11 @@ export default function Map3D({
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null)
   const [rulerLabel, setRulerLabel] = useState<(FloatingLabel & { feet: number }) | null>(null)
   const [inspectTip, setInspectTip] = useState<(FloatingLabel & { key: string; text: string }) | null>(null)
+  const [autoTier] = useState<QualityLevel>(() => defaultQuality())
+  const [qualityOverride, setQualityOverride] = useState<'auto' | QualityLevel>('auto')
+
+  const effectiveTier = qualityOverride === 'auto' ? autoTier : qualityOverride
+  const perfOn = usePerfFlag()
 
   const isControlled = camera !== undefined
   const activeCamera: CameraMode = camera ?? localCamera
@@ -595,6 +606,9 @@ export default function Map3D({
     el.addEventListener('lostpointercapture', onPointerCancel)
 
     stageRef.current = stage
+    const sampler = new FrameSampler()
+    samplerRef.current = sampler
+    stage.setFrameListener((t) => sampler.frame(t))
     controlsRef.current = controls
     appliedLookRef.current = null
     appliedCameraRef.current = null
@@ -613,6 +627,8 @@ export default function Map3D({
       syncTemplateLabelsRef.current = () => {}
       stage.setOnRender(null)
       tapRef.current = null
+      stage.setFrameListener(null)
+      samplerRef.current = null
       controls.dispose()
       controlsRef.current = null
       stage.dispose()
@@ -628,6 +644,14 @@ export default function Map3D({
   useEffect(() => {
     stageRef.current?.setTokens(stablePieces, dm)
   }, [hasLook, stablePieces, dm])
+
+  useEffect(() => {
+    const stage = stageRef.current
+    if (stage && stage.getQuality() !== effectiveTier) {
+      stage.setQuality(effectiveTier)
+      samplerRef.current?.reset()
+    }
+  }, [hasLook, effectiveTier])
 
   useEffect(() => {
     stageRef.current?.setTricks(stablePieces, dm, stableSprung)
@@ -906,6 +930,16 @@ export default function Map3D({
         <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-stone-400">
           3D isn&apos;t available on this device
         </div>
+      )}
+      {perfOn && hasLook && !failed && (
+        <PerfOverlay
+          getStage={() => stageRef.current}
+          getSampler={() => samplerRef.current}
+          tierSource={qualityOverride === 'auto' ? 'default' : 'override'}
+          roomReadyMs={null}
+          override={qualityOverride}
+          onOverride={setQualityOverride}
+        />
       )}
       {hasLook && !failed && !isControlled && (
         <div
