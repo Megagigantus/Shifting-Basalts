@@ -9,15 +9,16 @@
 // layers and a wider stereo spread. Music is in D (D major for triumph, D minor
 // for dread), so cues that overlap never clash.
 import { Howler } from 'howler'
+import soundLevelsData from '../data/sound-levels.json'
 import {
   SOUND_DESIGN,
   cueSeed,
   seededRandom,
   type RoomSize,
 } from './soundDesign'
-import { STONE_LENGTH, STONE_TRIM, stoneRecipes } from './synthStone'
-import { TRICK_LENGTH, TRICK_TRIM, trickRecipes } from './synthTricks'
-import { DEEP_TRICK_LENGTH, DEEP_TRICK_TRIM, deepTrickRecipes } from './synthTricksDeep'
+import { STONE_LENGTH, stoneRecipes } from './synthStone'
+import { TRICK_LENGTH, trickRecipes } from './synthTricks'
+import { DEEP_TRICK_LENGTH, deepTrickRecipes } from './synthTricksDeep'
 
 export type { RoomSize }
 
@@ -70,7 +71,16 @@ export interface SynthOptions {
   phone?: boolean
   /** Optional recipe flavor hint (e.g. 'fire', 'stone'). */
   flavor?: string
+  /** Overrides the data trim for this play; used by the measuring script. */
+  trim?: number
 }
+
+interface SoundLevels {
+  trims: Record<string, number>
+  flavorTrims: Record<string, Record<string, number>>
+}
+
+const SOUND_LEVELS = soundLevelsData as SoundLevels
 
 interface Bus {
   sfx: GainNode
@@ -116,6 +126,17 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a)
 /* ------------------------------------------------------------------ */
 /* Public API                                                          */
 /* ------------------------------------------------------------------ */
+
+/** Effective level trim for `key` (and optional `flavor`) from sound-levels data. */
+export function trimFor(key: string, flavor?: string): number {
+  const base = Object.hasOwn(SOUND_LEVELS.trims, key) ? SOUND_LEVELS.trims[key] : 1
+  const byFlavor = Object.hasOwn(SOUND_LEVELS.flavorTrims, key)
+    ? SOUND_LEVELS.flavorTrims[key]
+    : undefined
+  const mult =
+    flavor && byFlavor && Object.hasOwn(byFlavor, flavor) ? byFlavor[flavor] : 1
+  return base * mult
+}
 
 /** True when `key` has a synthesized recipe. */
 export function hasSynth(key: string): boolean {
@@ -195,7 +216,11 @@ export function scheduleSynth(
     const delay = Math.max(0, opts.delay ?? 0)
     const timeJitter = vary ? Math.random() * (SOUND_DESIGN.jitter.timeMs / 1000) : 0
     const t = ctx.currentTime + 0.01 + delay + timeJitter
-    const vol = Math.max(0, Math.min(1, opts.volume ?? 1)) * (TRIM[key as SynthKey] ?? 1)
+    const trim =
+      typeof opts.trim === 'number' && Number.isFinite(opts.trim)
+        ? opts.trim
+        : trimFor(key, opts.flavor)
+    const vol = Math.max(0, Math.min(1, opts.volume ?? 1)) * trim
     const span = Math.max(0.3, opts.span ?? 1.2)
     const isLead = key === 'fuseLead' || key === 'evolveLead'
     const recipeLen = LENGTH[key as SynthKey] ?? 4
@@ -1600,31 +1625,4 @@ const LENGTH: Partial<Record<SynthKey, number>> = {
   fusionDone: 2.4, evolutionDone: 2.8, lore: 3.2, spendBasalts: 1.4, spendDevotions: 2.6,
   vaultOpen: 6, relicClaimed: 3, relicWake: 3.4,
   extractSuccess: 3, fullClear: 5, reprieve: 2.5, ringAdvance: 1.6, fortuneDie: 1,
-}
-
-/**
- * Per-recipe level trims, measured by rendering each recipe offline. They set a
- * loudness ladder (loudest 300 ms): small UI ticks about -28 dB, boon flips
- * rising -26 (New) to -18 (Evolution), loot -28 (common) to -14 (legendary),
- * dungeon cues -18 to -12, and the Vault opening loudest at -11.
- */
-const TRIM: Partial<Record<SynthKey, number>> = {
-  ...STONE_TRIM,
-  ...TRICK_TRIM,
-  ...DEEP_TRICK_TRIM,
-  deal: 1.74, dim: 0.36, flipNew: 2.88, flipDeepened: 2.72, flipHidden: 0.67, fuseLead: 1, flipFused: 0.85, evolveLead: 0.85, flipEvolved: 0.5,
-  accentThils: 1.33, claimed: 2.75, conditionMet: 0.87, roomOpen: 0.45, bossReveal: 0.7,
-  bossPhase2: 0.7, // estimate (not measured; matched to bossReveal)
-  bossDefeated: 0.7, // estimate (not measured; near bossReveal)
-  playerDown: 0.65, // estimate (not measured; below dungeon cues, quieter than trap)
-  playerVanished: 0.75, // estimate (not measured; light and mysterious)
-  partyWipe: 0.55, // estimate (not measured; heavy rumble near roomOpen/bossReveal)
-  loot: 1.88, lootCommon: 3.09, lootUncommon: 1.88, lootRare: 2.37, lootVeryRare: 2.88, lootLegendary: 0.87,
-  fusionDone: 0.75, evolutionDone: 1.23, lore: 1.11, spendBasalts: 0.56, spendDevotions: 0.94,
-  vaultOpen: 0.84, relicClaimed: 1.86, relicWake: 1.36,
-  extractSuccess: 1.1, // estimate (not measured; dungeon-cue range, lighter than fullClear)
-  fullClear: 0.85, // estimate (not measured; near vaultOpen, most triumphant)
-  reprieve: 2.4, // estimate (not measured; UI-chime loudness, louder than deal)
-  ringAdvance: 1.6, // estimate (not measured; mid loudness matched to shift)
-  fortuneDie: 2.4, // estimate (not measured; UI-chime loudness)
 }

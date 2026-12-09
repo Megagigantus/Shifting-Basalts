@@ -50,19 +50,6 @@ export const STONE_LENGTH: Record<StoneKey, number> = {
   trap: soundDesignData.stone.lengths.trap,
 }
 
-/**
- * Per-recipe level trims. Starts at 1 for each key; the loudness task will
- * measure and tune them.
- */
-export const STONE_TRIM: Record<StoneKey, number> = {
-  // Rough starting levels (loudest 300 ms): shift about -14 dB, columns about -17, trap about -14.
-  // The loudness task replaces these with measured values.
-  shift: 2.37,
-  columnRise: 1.58,
-  columnSink: 1.32,
-  trap: 0.75,
-}
-
 function clampPan(pan: number): number {
   return Math.max(-1, Math.min(1, pan))
 }

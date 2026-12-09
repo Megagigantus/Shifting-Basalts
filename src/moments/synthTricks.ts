@@ -21,21 +21,6 @@ export const TRICK_LENGTH: Record<TrickKey, number> = {
   magneticFloor: soundDesignData.tricks.lengths.magneticFloor,
 }
 
-/**
- * Per-recipe level trims. Starts at 1 for each key; the loudness task will
- * measure and tune them.
- */
-export const TRICK_TRIM: Record<TrickKey, number> = {
-  // Rough starting levels: loudest 300 ms raised toward about -15 dB, capped so peaks stay under 0.9.
-  // The loudness task replaces these with measured values.
-  snapPillar: 1.8,
-  staticVent: 1.66,
-  shatterStep: 2.8,
-  crushingColumns: 1.5,
-  ricochetMonolith: 1.8,
-  magneticFloor: 1,
-}
-
 export function clampPan(pan: number): number {
   return Math.max(-1, Math.min(1, pan))
 }

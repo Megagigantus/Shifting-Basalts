@@ -34,21 +34,6 @@ export const DEEP_TRICK_LENGTH: Record<DeepTrickKey, number> = {
   memoryDrain: soundDesignData.tricks.lengths.memoryDrain,
 }
 
-/**
- * Per-recipe level trims. Starts at 1 for each key; the loudness task will
- * measure and tune them.
- */
-export const DEEP_TRICK_TRIM: Record<DeepTrickKey, number> = {
-  // Rough starting levels: loudest 300 ms raised toward about -15 dB, capped so peaks stay under 0.9
-  // (Memory Drain kept a little softer). The loudness task replaces these with measured values.
-  gateShear: 1.1,
-  strideVent: 1,
-  gravityInversionTile: 4.2,
-  unseenAperture: 1.7,
-  loopingCorridor: 2.7,
-  memoryDrain: 5,
-}
-
 /** Build the six floor 3 and 4 room-trick recipes from a SynthKit without importing synth.ts at runtime. */
 export function deepTrickRecipes(kit: SynthKit): Record<DeepTrickKey, Recipe> {
   return {
