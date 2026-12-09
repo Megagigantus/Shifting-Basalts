@@ -305,8 +305,24 @@ export function playTestSound(): void {
   playSound('roomOpen')
 }
 
+/**
+ * iPhones mute Web Audio (every synth cue) when the ring/silent switch is on,
+ * while video still plays. Safari's audio session "playback" type makes Web
+ * Audio behave like media, so cues play like the reveal videos do.
+ */
+function preferMediaPlayback(): void {
+  try {
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession
+    if (session && session.type !== 'playback') session.type = 'playback'
+  } catch {
+    // Not Safari, or the setting is unavailable.
+  }
+}
+preferMediaPlayback()
+
 /** Unlock browser audio from a user gesture and notify subscribers. */
 export function unlockAudio(): void {
+  preferMediaPlayback()
   try {
     const ctx = Howler.ctx
     if (ctx && ctx.state === 'suspended') {
