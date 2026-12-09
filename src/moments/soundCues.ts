@@ -1,8 +1,10 @@
 import { artUrl, phase2ArtId } from '../art'
 import soundCuesData from '../data/sound-cues.json'
 import type { RunPlayer, RunState } from '../model/run'
+import type { MapPiece } from '../rules/battleMap'
 import type { SlotContent } from '../rules/boons'
 import { bossOf } from '../rules/bosses'
+import { CREATURES } from '../rules/encounters'
 import { relicOf, type LootItem } from '../rules/loot'
 import { conditionOf, type RoomView } from '../rules/rooms'
 import type { FxName, FxRarity } from './fx'
@@ -25,6 +27,8 @@ export interface CueEvent {
   key: string
   characterId: string | null
   fx?: CueFx
+  flavor?: string
+  at?: { x: number; y: number }
 }
 
 /** Map of sound cue key to its target screens, loaded from data config. */
@@ -33,9 +37,28 @@ export const SOUND_CUES: Record<string, CueScreens> = soundCuesData.cues as Reco
 const ALLOWED_SCREENS = new Set<string>(['table', 'tableAndOwn', 'own'])
 const RARITY_ORDER: FxRarity[] = ['common', 'uncommon', 'rare', 'very-rare', 'legendary']
 const LOOT_BY_RARITY = soundCuesData.lootByRarity as Record<FxRarity, string>
+const TRICK_CUES = soundCuesData.trickCues as Record<string, string>
+const STAMP_CUES = soundCuesData.stampCues as Record<string, Record<string, string>>
+const BOSS_BLOODIED_CUES = soundCuesData.bossBloodiedCues as Record<string, string>
+const CREATURE_FAMILY = new Map(CREATURES.map((c) => [c.id, c.family]))
 const LABELS = soundCuesData.labels
 
-type EmitCue = (key: string, characterId: string | null, fx?: CueFx) => void
+type CueExtra = { flavor?: string; at?: { x: number; y: number } }
+type EmitCue = (key: string, characterId: string | null, fx?: CueFx, extra?: CueExtra) => void
+
+function ownValue<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined
+}
+
+function pieceAt(
+  map: RoomView['map'],
+  kind: MapPiece['kind'],
+  id: string,
+): { x: number; y: number } | undefined {
+  const piece = map?.pieces?.find((p) => p.kind === kind && p.id === id)
+  if (!piece || !Number.isFinite(piece.x) || !Number.isFinite(piece.y)) return undefined
+  return { x: piece.x, y: piece.y }
+}
 
 function itemRarity(item: Pick<LootItem, 'rarity'> | undefined): FxRarity {
   const rarity = item?.rarity
@@ -107,6 +130,79 @@ export function bossPhase2Fx(bossId: string | null | undefined): CueFx | undefin
     : { name: 'bossPhase2', subtitle: LABELS.bossPhase2Subtitle }
 }
 
+function emitShiftCue(prevRoom: RoomView, nextRoom: RoomView, emit: EmitCue): void {
+  const stamp = nextRoom.shiftStamp
+  const stampGrew = (stamp?.n ?? 0) > (prevRoom.shiftStamp?.n ?? 0)
+  if (stampGrew && stamp) {
+    const mapped = ownValue(ownValue(STAMP_CUES, stamp.which), stamp.kind)
+    const key = mapped ?? 'shift'
+    const flavor =
+      !mapped && (stamp.which === 'shift' || stamp.which === 'bloodied') && stamp.kind
+        ? stamp.kind
+        : undefined
+    const at =
+      typeof stamp.x === 'number' &&
+      Number.isFinite(stamp.x) &&
+      typeof stamp.y === 'number' &&
+      Number.isFinite(stamp.y)
+        ? { x: stamp.x, y: stamp.y }
+        : undefined
+    emit(key, null, { name: 'shift' }, { flavor, at })
+    return
+  }
+  if ((nextRoom.shifts ?? []).length > (prevRoom.shifts ?? []).length) {
+    emit('shift', null, { name: 'shift' })
+  }
+}
+
+function emitTrickCues(prevRoom: RoomView, nextRoom: RoomView, emit: EmitCue): void {
+  const nextCondition = nextRoom.condition
+  if (prevRoom.condition == null && typeof nextCondition === 'number') {
+    const cond: ReturnType<typeof conditionOf> | undefined = conditionOf(nextCondition)
+    emit('trap', null, cond ? { name: 'condition', text: cond.condition } : { name: 'condition' })
+  }
+
+  const prevSprung = new Map((prevRoom.sprung ?? []).map((s) => [s.id, s.count]))
+  for (const entry of nextRoom.sprung ?? []) {
+    if (entry.count > (prevSprung.get(entry.id) ?? 0)) {
+      const key = ownValue(TRICK_CUES, entry.id) ?? 'trap'
+      const at = pieceAt(nextRoom.map, 'trick', entry.id)
+      emit(key, null, { name: 'trap' }, at ? { at } : undefined)
+    }
+  }
+}
+
+function emitDoorRevealCues(prevRoom: RoomView, nextRoom: RoomView, emit: EmitCue): void {
+  if (
+    prevRoom.trueExit == null &&
+    typeof nextRoom.trueExit === 'number' &&
+    Number.isFinite(nextRoom.trueExit)
+  ) {
+    const at = pieceAt(nextRoom.map, 'exit', String(nextRoom.trueExit))
+    emit('doorReveal', null, undefined, at ? { at } : undefined)
+  }
+  const hadFalseWall = (prevRoom.terrain ?? []).includes('false-wall')
+  const hasFalseWall = (nextRoom.terrain ?? []).includes('false-wall')
+  if (!hadFalseWall && hasFalseWall) {
+    const at = pieceAt(nextRoom.map, 'terrain', 'false-wall')
+    emit('doorReveal', null, undefined, at ? { at } : undefined)
+  }
+}
+
+function emitEnemyRevealCue(prevRoom: RoomView, nextRoom: RoomView, emit: EmitCue): void {
+  const prevCounts = new Map<string, number>()
+  for (const enemy of prevRoom.enemies ?? []) {
+    prevCounts.set(enemy.creatureId, (prevCounts.get(enemy.creatureId) ?? 0) + enemy.count)
+  }
+  for (const enemy of nextRoom.enemies ?? []) {
+    if (enemy.count > (prevCounts.get(enemy.creatureId) ?? 0)) {
+      const family = CREATURE_FAMILY.get(enemy.creatureId)
+      emit('enemyReveal', null, undefined, family ? { flavor: family } : undefined)
+      break
+    }
+  }
+}
+
 function roomCues(
   prevRoom: RoomView | null | undefined,
   nextRoom: RoomView | null | undefined,
@@ -132,24 +228,14 @@ function roomCues(
 
   // The boss turns Bloodied (its phase 2). PhaseReveal covers bosses with phase-2 art; others get a canvas effect.
   if (nextRoom.bossId && !prevRoom.bossBloodied && nextRoom.bossBloodied) {
-    emit('bossPhase2', null, bossPhase2Fx(nextRoom.bossId))
+    const key = ownValue(BOSS_BLOODIED_CUES, nextRoom.bossId) ?? 'bossPhase2'
+    emit(key, null, bossPhase2Fx(nextRoom.bossId))
   }
 
-  const stampGrew = (nextRoom.shiftStamp?.n ?? 0) > (prevRoom.shiftStamp?.n ?? 0)
-  const shiftsGrew = (nextRoom.shifts ?? []).length > (prevRoom.shifts ?? []).length
-  if (stampGrew || shiftsGrew) {
-    emit('shift', null, { name: 'shift' })
-  }
-
-  const prevSprung = new Map((prevRoom.sprung ?? []).map((s) => [s.id, s.count]))
-  const trickSprung = (nextRoom.sprung ?? []).some((s) => s.count > (prevSprung.get(s.id) ?? 0))
-  const nextCondition = nextRoom.condition
-  if (prevRoom.condition == null && typeof nextCondition === 'number') {
-    const cond: ReturnType<typeof conditionOf> | undefined = conditionOf(nextCondition)
-    emit('trap', null, cond ? { name: 'condition', text: cond.condition } : { name: 'condition' })
-  } else if (trickSprung) {
-    emit('trap', null, { name: 'trap' })
-  }
+  emitShiftCue(prevRoom, nextRoom, emit)
+  emitTrickCues(prevRoom, nextRoom, emit)
+  emitDoorRevealCues(prevRoom, nextRoom, emit)
+  emitEnemyRevealCue(prevRoom, nextRoom, emit)
 }
 
 function lootCues(prevRun: RunState['run'], nextRun: RunState['run'], emit: EmitCue): void {
@@ -277,11 +363,15 @@ export function cuesFromChange(prev: RunState | null, next: RunState): CueEvent[
 
   const events: CueEvent[] = []
   const seen = new Set<string>()
-  const emit: EmitCue = (key, characterId, fx) => {
+  const emit: EmitCue = (key, characterId, fx, extra) => {
     const dedupKey = JSON.stringify([key, characterId])
     if (seen.has(dedupKey)) return
     seen.add(dedupKey)
-    events.push(fx ? { key, characterId, fx } : { key, characterId })
+    const event: CueEvent = { key, characterId }
+    if (fx) event.fx = fx
+    if (extra?.flavor !== undefined) event.flavor = extra.flavor
+    if (extra?.at !== undefined) event.at = extra.at
+    events.push(event)
   }
 
   roomCues(prev.run.roomView, next.run.roomView, emit)
