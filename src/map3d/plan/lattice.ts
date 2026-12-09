@@ -58,6 +58,25 @@ const PAVER_SALT = 0x517cc1b7
 const PILLAR_SALT = 0x3c6ef372
 const SQRT3 = Math.sqrt(3)
 const DEGENERATE_AREA = 1e-9
+/** Unit directions to the six neighbours of a hexagonal column (no trig needed). */
+const HEX_RING: readonly (readonly [number, number])[] = [
+  [1, 0],
+  [0.5, SQRT3 * 0.5],
+  [-0.5, SQRT3 * 0.5],
+  [-1, 0],
+  [-0.5, -SQRT3 * 0.5],
+  [0.5, -SQRT3 * 0.5],
+]
+/** True when the offset (dx, dz) is shorter than `r`. */
+function within(dx: number, dz: number, r: number): boolean {
+  return dx * dx + dz * dz < r * r
+}
+/** Other fixed points within this share of a column's width of its centre are dropped. */
+const COLUMN_CLEAR = 0.95
+/** Spacing radius of a column's fixed points, as a share of its width. */
+const COLUMN_SPACING = 1
+/** A ring point this close (share of the width) to another column's centre is left to that column. */
+const COLUMN_NEIGHBOUR = 0.6
 
 /**
  * Generates a seeded Voronoi column lattice spanning [-n/2 - margin, n/2 + margin]^2.
@@ -68,6 +87,8 @@ const DEGENERATE_AREA = 1e-9
  * Optional `opts.paver` seeds a jittered hex lattice as fixed points inside walkable floor areas.
  * Optional `opts.lowEdge` marks pit and chasm squares: seams facing them keep the plain seam treatment.
  * Optional `opts.pillar` seeds a jittered hex lattice as fixed points inside plain obstacle block areas.
+ * Optional `opts.columns` makes each listed single-square column one hexagonal cell: a fixed point at its centre ringed by
+ * six at `across`, with other fixed points near it dropped, so its Voronoi cell is a regular hexagon of about `across` wide.
  */
 export function makeCells(
   n: number,
@@ -79,6 +100,7 @@ export function makeCells(
     paver?: (x: number, z: number) => boolean
     pillar?: (x: number, z: number) => boolean
     lowEdge?: (x: number, z: number) => boolean
+    columns?: { x: number; z: number; across: number }[]
   },
 ): Cell[] {
   const rnd = seeded(seed ^ 0x9e3779b9)
@@ -147,6 +169,26 @@ export function makeCells(
       ? (x: number, z: number): boolean => insideBase(x, z) || nearPaverSeamGuard(x, z)
       : nearPaverSeamGuard
     : insideBase
+  const columns = opts?.columns ?? []
+  if (columns.length > 0) {
+    // Clear the other fixed points off each column, then seed its hexagon.
+    const kept = fixedPts.filter((p) => !columns.some((c) => within(p.x - c.x, p.z - c.z, c.across * COLUMN_CLEAR)))
+    fixedPts.length = 0
+    fixedPts.push(...kept)
+    const hex: FixedPoint[] = []
+    for (const c of columns) {
+      const r = c.across * COLUMN_SPACING
+      hex.push({ x: c.x, z: c.z, r })
+      for (const [ux, uz] of HEX_RING) {
+        const x = c.x + ux * c.across
+        const z = c.z + uz * c.across
+        // Beside another column, the ring point would sit on its centre: leave it to that column.
+        if (columns.some((o) => o !== c && within(x - o.x, z - o.z, c.across * COLUMN_NEIGHBOUR))) continue
+        hex.push({ x, z, r })
+      }
+    }
+    fixedPts.unshift(...hex)
+  }
   const sampled = samplePoissonDisk(bound, targetRadius, rnd, fixedPts, insideFixed)
   let xy = sampled.pts
   const fixedCount = sampled.fixedCount

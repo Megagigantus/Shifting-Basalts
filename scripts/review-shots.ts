@@ -1,4 +1,4 @@
-// Captures R1..R5 review shots (High and Low quality) from the dev review page.
+// Captures R1..R7 review shots (High and Low quality) from the dev review page.
 // Run with: npm run review-shots [-- --only r1,r3] [--out <dir>] [--gpu]
 import { mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'

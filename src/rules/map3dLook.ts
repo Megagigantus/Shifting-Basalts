@@ -1,7 +1,7 @@
 // Public "room look" builder for the 3D battle map.
 // The DM side calls `roomLook(playerView(room), runId)` so the DM and every
 // player get the identical look by construction, with no hidden information.
-import type { Side } from './battleMap'
+import { inPhase, mapPhase, type Side } from './battleMap'
 import { TERRAIN, type RoomView } from './rooms'
 
 export interface RoomLook {
@@ -21,8 +21,11 @@ export interface RoomLook {
   flipped?: boolean
   exits: { exit: number; x: number; y: number }[]
   structure: { kind: 'terrain' | 'object'; id: string; x: number; y: number; w: number; h: number }[]
+  /** Only the areas of the current arena phase; `phase` is never set by roomLook (kept optional so old looks still type-check). */
   areas: { kind: string; x: number; y: number; w: number; h: number; phase?: number }[]
   flavor: number[]
+  /** Set to 2 only when a boss arena is in its second phase (Bloodied); absent in phase 1. */
+  phase?: 2
 }
 
 const HIDDEN_TERRAIN = new Set(TERRAIN.filter((t) => t.hidden).map((t) => t.id))
@@ -45,6 +48,9 @@ export function roomLook(view: RoomView, runId: string): RoomLook | null {
   const map = view.map
   if (!map) return null
 
+  // Boss arenas switch pieces at Bloodied (public); other rooms have no arena, so this is 1.
+  const phase = mapPhase(map, Boolean(view.bossBloodied))
+
   const exits = map.pieces
     .filter((p) => p.kind === 'exit')
     .map((p) => ({ exit: Number(p.id), x: p.x, y: p.y }))
@@ -52,6 +58,7 @@ export function roomLook(view: RoomView, runId: string): RoomLook | null {
 
   const structure = map.pieces
     .filter((p) => (p.kind === 'terrain' && !HIDDEN_TERRAIN.has(p.id)) || p.kind === 'object')
+    .filter((p) => inPhase(p, phase))
     .map((p) => {
       const span = Math.max(1, Math.ceil(p.size))
       return {
@@ -72,15 +79,8 @@ export function roomLook(view: RoomView, runId: string): RoomLook | null {
     )
 
   const areas = (map.areas ?? [])
-    .filter((a) => !a.secret)
-    .map((a) => ({
-      kind: a.kind,
-      x: a.x,
-      y: a.y,
-      w: a.w,
-      h: a.h,
-      ...(a.phase !== undefined ? { phase: a.phase } : {}),
-    }))
+    .filter((a) => !a.secret && inPhase(a, phase))
+    .map((a) => ({ kind: a.kind, x: a.x, y: a.y, w: a.w, h: a.h }))
 
   const look: RoomLook = {
     seed: roomSeed(runId, view.floor, view.room),
@@ -103,6 +103,7 @@ export function roomLook(view: RoomView, runId: string): RoomLook | null {
   if (map.door) look.door = { x: map.door.x, y: map.door.y, w: map.door.w, h: map.door.h }
   if (map.arena) look.arena = map.arena
   if (map.flipped) look.flipped = true
+  if (phase === 2) look.phase = 2
 
   return look
 }

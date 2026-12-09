@@ -214,4 +214,26 @@ describe('shiftParamsFor', () => {
     )
     expect(params).toEqual({ kind: 'halves' })
   })
+
+  it('maps action stamps to kind and target square coordinates', () => {
+    expect(
+      shiftParamsFor(
+        { n: 1, bossId: 'tessellated-warden', kind: 'columnar-slam', which: 'action', x: 5, y: 6 },
+        [],
+      ),
+    ).toEqual({
+      kind: 'columnar-slam',
+      target: { x: 5, y: 6 },
+    })
+
+    expect(
+      shiftParamsFor(
+        { n: 2, bossId: 'tessellated-warden', kind: 'raise-pillar', which: 'action', x: 8, y: 3 },
+        [],
+      ),
+    ).toEqual({
+      kind: 'raise-pillar',
+      target: { x: 8, y: 3 },
+    })
+  })
 })

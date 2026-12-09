@@ -9,10 +9,11 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
-import type { SpellTemplate } from '../../rules/rooms'
+import type { ShiftStamp, SpellTemplate } from '../../rules/rooms'
 import type { BoardPiece } from '../../screens/BattleBoard'
 import { buildStone, type Stone } from '../plan/build'
 import type { Plan } from '../plan/layout'
+import { ArenaDecor, buildArenaDecor } from './arenaDecor'
 import { CAMERA_CONFIG, cameraPose, clampPan, clampZoom, normalizeTurn, type CameraMode } from './cameraRig'
 import { COLUMN_RIDE_UNIFORMS, ColumnRide } from './columnRide'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
@@ -35,7 +36,7 @@ import { defaultQuality, qualityTier, type QualityLevel, type QualitySettings } 
 import { MOTION } from './motion'
 import { changedCells, changedSquares, keepChangedOnly, nearestCellIndex, remapTops, waveOrigin } from './remap'
 import { RuneBands } from './runeBands'
-import { LightShafts, SHAFTS, shaftLayout } from './shafts'
+import { LightShafts, SHAFTS, shaftLayoutFor } from './shafts'
 import { recipeFor, shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
 import { standeeLayout, Standees } from './standees'
 import { surfaceHeightAt, TEMPLATES, Templates, type ColumnSurface } from './templates'
@@ -100,6 +101,8 @@ export interface RoomLighting {
   stairFill: number
   stairFillColor: RgbColor
   stairFillElevation: number
+  /** How dark the key light's shadows are from the top camera (0 none, 1 full); the play and low cameras always use 1. */
+  topShadowIntensity: number
   flicker?: FlickerConfig
 }
 
@@ -462,6 +465,12 @@ export class Stage {
   private falseWall: TerrainProps | null = null
   private falseWallSquare: { x: number; y: number } | null = null
   private standees: Standees | null = null
+  /** Standees of the room before a phase change, still fading out and sinking. */
+  private readonly leavingStandees: Standees[] = []
+  private standeesAnimating = false
+  private decor: ArenaDecor | null = null
+  private decorFade: { startSec: number; durationSec: number } | null = null
+  private decorAnimating = false
   private zones: Zones | null = null
   private zonesFade: { startSec: number; durationSec: number } | null = null
   /** The areas the current zones were built from, so a shift that leaves them alone does not fade them. */
@@ -506,6 +515,7 @@ export class Stage {
   private baseFogDensity = 0.03
   private floor: number | null = null
   private lighting: RoomLighting = lightingFor('')
+  private shadowFromTop = false
   private round: number | null = null
   private currentMultiplier = 1
   private flickerEase: FlickerEase | null = null
@@ -655,6 +665,11 @@ export class Stage {
 
     this.rebuildComposer(tier, dpr)
 
+    if (this.tokens) {
+      this.tokens.setQualityLevel(level)
+      this.tokensAnimating = this.tokens.update(this.clockSeconds)
+    }
+
     if (this.stone) {
       this.rebuildField(this.stone, tier.detail)
       this.fieldAnimating = false
@@ -776,7 +791,8 @@ export class Stage {
     this.rebuildShafts(stone, look)
     this.rebuildProps(stone, look)
     this.rebuildFalseWall(stone.plan, this.falseWallSquare)
-    this.rebuildStandees(stone, look)
+    this.rebuildStandees(stone, look, canAnimate && !reduced)
+    this.rebuildDecor(stone, look, canAnimate, waveDur)
     const zonesAreasKey = JSON.stringify(look.areas ?? [])
     const zonesChanged = zonesAreasKey !== this.zonesAreasKey
     this.zonesAreasKey = zonesAreasKey
@@ -853,6 +869,17 @@ export class Stage {
       this.syncTokenGroundOffsets()
       this.syncColumnRide()
     }
+    this.requestRender()
+  }
+
+  /** Play a boss creature body motion for a public ShiftStamp on any matching built body. */
+  playCreatureMove(stamp: ShiftStamp): void {
+    if (this.disposed || !this.stone || !this.tokens) return
+    this.tokens.faceCamera(this.camera)
+    const target =
+      stamp.x !== undefined && stamp.y !== undefined ? this.squareCenterWorld(stamp.x, stamp.y, 1, 1) : null
+    this.tokens.playCreatureMove(stamp, target, this.clockSeconds)
+    this.tokensAnimating = this.tokens.update(this.clockSeconds)
     this.requestRender()
   }
 
@@ -1457,6 +1484,15 @@ export class Stage {
       this.standees.dispose()
       this.standees = null
     }
+    this.disposeLeavingStandees()
+    this.standeesAnimating = false
+    if (this.decor) {
+      this.scene.remove(this.decor.group)
+      this.decor.dispose()
+      this.decor = null
+    }
+    this.decorFade = null
+    this.decorAnimating = false
     if (this.falseWall) {
       this.scene.remove(this.falseWall.group)
       this.falseWall.dispose()
@@ -1570,7 +1606,7 @@ export class Stage {
       this.shafts = null
     }
     const lighting = lightingFor(flavorLighting(look) ?? look.lighting, look.floor)
-    const layout = shaftLayout(stone.plan, stone.seed, lighting.shaftCount)
+    const layout = shaftLayoutFor(stone.plan, look, stone.seed, lighting.shaftCount)
     if (layout.length === 0) return
     const keyDir = new THREE.Vector3(
       lighting.keyPosition[0],
@@ -1620,17 +1656,60 @@ export class Stage {
     this.scene.add(falseWall.group)
   }
 
-  private rebuildStandees(stone: Stone, look: RoomLook): void {
-    if (this.standees) {
-      this.scene.remove(this.standees.group)
-      this.standees.dispose()
-      this.standees = null
-    }
+  private rebuildStandees(stone: Stone, look: RoomLook, fade: boolean): void {
+    this.disposeLeavingStandees()
+    const old = this.standees
+    this.standees = null
     const specs = standeeLayout(stone.plan, look)
-    if (specs.length === 0) return
-    const standees = new Standees(specs, { onLoad: () => this.requestRender() })
-    this.standees = standees
-    this.scene.add(standees.group)
+    const next = specs.length > 0 ? new Standees(specs, { onLoad: () => this.requestRender() }) : null
+    if (next) {
+      this.standees = next
+      this.scene.add(next.group)
+    }
+    if (old) {
+      // At a phase change, objects that left the look fade out and sink while new ones fade in and rise.
+      const oldKeys = old.keys()
+      if (fade) old.fadeOut(this.clockSeconds, next ? next.keys() : new Set<string>())
+      if (fade && old.hasActiveFades()) {
+        this.leavingStandees.push(old)
+      } else {
+        this.scene.remove(old.group)
+        old.dispose()
+      }
+      if (fade) next?.fadeIn(this.clockSeconds, oldKeys)
+    }
+    this.standeesAnimating = this.updateStandees()
+  }
+
+  private disposeLeavingStandees(): void {
+    for (const leaving of this.leavingStandees) {
+      this.scene.remove(leaving.group)
+      leaving.dispose()
+    }
+    this.leavingStandees.length = 0
+  }
+
+  private rebuildDecor(stone: Stone, look: RoomLook, canAnimate: boolean, delaySec: number): void {
+    const hadKey = this.decor?.key ?? null
+    if (this.decor) {
+      this.scene.remove(this.decor.group)
+      this.decor.dispose()
+      this.decor = null
+    }
+    this.decorFade = null
+    const decor = buildArenaDecor(look, stone.plan)
+    if (!decor) {
+      this.decorAnimating = false
+      return
+    }
+    this.decor = decor
+    this.scene.add(decor.group)
+    // Fade in over the room animation when it appears (a phase change), not on every rebuild.
+    if (canAnimate && hadKey !== decor.key && !prefersReducedMotion() && decor.fadeSeconds > 0) {
+      this.decorFade = { startSec: this.clockSeconds + delaySec, durationSec: decor.fadeSeconds }
+      decor.setOpacity(0)
+    }
+    this.decorAnimating = this.updateDecor()
   }
 
   private rebuildZones(stone: Stone, look: RoomLook): void {
@@ -1652,6 +1731,7 @@ export class Stage {
     if (!this.tokens) {
       this.tokens = new Tokens({ onLoad: () => this.requestRender() })
       this.tokens.setViewportHeight(this.height)
+      this.tokens.setQualityLevel(this.quality)
       this.scene.add(this.tokens.group)
     }
     const specs = tokenSpecs(this.tokenPieces, this.stone.plan, { dm: this.tokenDm })
@@ -2117,7 +2197,13 @@ export class Stage {
     this.applyLightingMultiplier(mult)
   }
 
+  /** Shadows are fainter from straight above, where a long wall shadow with no caster in view reads as an error. */
+  private applyShadowIntensity(): void {
+    this.key.shadow.intensity = this.shadowFromTop ? Math.min(1, Math.max(0, this.lighting.topShadowIntensity)) : 1
+  }
+
   private applyLightingMultiplier(mult: number): void {
+    this.applyShadowIntensity()
     this.key.intensity = this.lighting.keyIntensity * mult
     this.hemi.intensity = this.lighting.hemiIntensity * mult
     this.rim.intensity = this.lighting.rimIntensity * mult
@@ -2157,6 +2243,54 @@ export class Stage {
     }
     this.propsAnimating = this.props.update(this.clockSeconds)
     return this.propsAnimating
+  }
+
+  private updateStandees(): boolean {
+    let animating = false
+    if (this.standees?.update(this.clockSeconds)) animating = true
+    for (let i = this.leavingStandees.length - 1; i >= 0; i--) {
+      const leaving = this.leavingStandees[i]
+      leaving.update(this.clockSeconds)
+      if (leaving.hasActiveFades()) {
+        animating = true
+      } else {
+        this.scene.remove(leaving.group)
+        leaving.dispose()
+        this.leavingStandees.splice(i, 1)
+      }
+    }
+    this.standeesAnimating = animating
+    return animating
+  }
+
+  private updateDecor(): boolean {
+    const decor = this.decor
+    if (!decor) {
+      this.decorFade = null
+      this.decorAnimating = false
+      return false
+    }
+    let animating = false
+    if (this.decorFade) {
+      if (prefersReducedMotion()) {
+        decor.setOpacity(1)
+        this.decorFade = null
+      } else {
+        const { startSec, durationSec } = this.decorFade
+        if (this.clockSeconds < startSec) {
+          decor.setOpacity(0)
+          animating = true
+        } else {
+          const raw = durationSec > 0 ? Math.min(1, (this.clockSeconds - startSec) / durationSec) : 1
+          decor.setOpacity(raw * raw * (3 - 2 * raw))
+          if (raw >= 1) this.decorFade = null
+          else animating = true
+        }
+      }
+    }
+    if (decor.update(this.clockSeconds)) animating = true
+    this.decorAnimating = animating
+    return animating
   }
 
   private updateTokens(): boolean {
@@ -2642,16 +2776,17 @@ export class Stage {
   }
 
   private hasClockAnimation(): boolean {
-    if (this.flickerEase !== null || this.fieldAnimating) return true
+    if (this.flickerEase !== null || this.fieldAnimating || this.tokensAnimating) return true
     if (
       !prefersReducedMotion() &&
       (this.propsAnimating ||
-        this.tokensAnimating ||
         this.dustAnimating ||
         this.zonesFade !== null ||
         this.cameraShake !== null ||
         this.trickSpringAnims.size > 0 ||
-        this.trickFxAnimating)
+        this.trickFxAnimating ||
+        this.standeesAnimating ||
+        this.decorAnimating)
     ) {
       return true
     }
@@ -2702,6 +2837,8 @@ export class Stage {
   }
 
   private applyCameraPose(mode: CameraMode, instant: boolean): void {
+    this.shadowFromTop = mode === 'top'
+    this.applyShadowIntensity()
     if (this.manualPose) {
       this.applyDirectPose(this.manualPose)
       return
@@ -2843,6 +2980,7 @@ export class Stage {
     try {
       this.updateCameraUniforms()
       this.standees?.faceCamera(this.camera)
+      for (const leaving of this.leavingStandees) leaving.faceCamera(this.camera)
       this.tokens?.faceCamera(this.camera)
       if (this.gbufferTarget) {
         this.renderGBuffer()
@@ -2921,6 +3059,20 @@ export class Stage {
     if (this.updateProps()) {
       this.needsRender = true
       if (this.clockScale > 0) {
+        animating = true
+      }
+    }
+    const wasStandeesAnimating = this.standeesAnimating
+    if (this.updateStandees() || wasStandeesAnimating) {
+      this.needsRender = true
+      if (this.standeesAnimating && this.clockScale > 0) {
+        animating = true
+      }
+    }
+    const wasDecorAnimating = this.decorAnimating
+    if (this.updateDecor() || wasDecorAnimating) {
+      this.needsRender = true
+      if (this.decorAnimating && this.clockScale > 0) {
         animating = true
       }
     }

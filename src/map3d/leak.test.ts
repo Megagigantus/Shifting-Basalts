@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { emptyDungeonLayer, emptyProfile, type Character } from '../model/character'
 import type { RunState } from '../model/run'
-import { mapPhase, type MapPiece } from '../rules/battleMap'
+import { arenaOf, mapPhase, placeArena, type MapPiece } from '../rules/battleMap'
 import { bossBloodied, hpTrackers } from '../rules/hp'
-import { changeHp, layOutMap, reveal, startFloor } from '../rules/roomFlow'
+import { roomLook } from '../rules/map3dLook'
+import { changeHp, enterRoom, layOutMap, playBossMove, raiseSquareAction, reveal, startFloor } from '../rules/roomFlow'
 import { newRunState } from '../rules/runFlow'
+import { generateRoom, playerView, type Room } from '../rules/rooms'
 import { roomKeyOf } from '../runStore'
 import type { BoardPiece } from '../screens/BattleBoard'
 import { playerBoardPieces, playerPieces, roomPieces } from '../screens/mapPieces'
 import type { Plan, Sq } from './plan/layout'
 import { tokenSpecs, type TokenSpec } from './scene/tokens'
 import { trickTileSpecs } from './scene/trickTiles'
+import { shiftParamsFor } from './shiftParams'
 
 function seeded(seed: number) {
   let s = seed >>> 0
@@ -248,5 +251,127 @@ describe('3D map player & Table leak protection', () => {
     const shown = specsAfter.find((s) => s.id === unrevealedId)
     expect(shown).toBeDefined()
     expect(shown!.state).toBe('revealed')
+  })
+
+  it('carries nothing hidden in player look or scene inputs when a pillar and action stamp are present', () => {
+    let state = startFloor(newRunState('r', 'X', [char('a'), char('b')], []), seeded(41))
+    state = enterRoom(
+      {
+        ...state,
+        run: { ...state.run, floor: 1, room: 5 },
+        dm: { floorPlan: [], room: null, bossId: 'tessellated-warden' },
+      },
+      seeded(42),
+    )
+    state = raiseSquareAction(state, 'columnar-slam', 5, 5)
+
+    const view = state.run.roomView!
+    const look = roomLook(view, state.run.id)!
+    expect(view.shifts).toEqual([])
+    expect(state.dm!.room!.shifts).toEqual([{ bossId: 'tessellated-warden', revealed: false }])
+    expect(look.structure).toContainEqual({ kind: 'object', id: 'pillar', x: 5, y: 5, w: 1, h: 1 })
+    expect(view.shiftStamp).toEqual({
+      n: 1,
+      bossId: 'tessellated-warden',
+      kind: 'columnar-slam',
+      which: 'action',
+      x: 5,
+      y: 5,
+    })
+
+    const plan = makeFlatPlan(look.squares)
+    const playerPiecesList = playerBoardPieces({ state, myIds: ['a'], readOnly: false, tokens: {}, looks: {} })
+    const playerSpecs = tokenSpecs(playerPiecesList, plan, { dm: false })
+    const playerTricks = trickTileSpecs(playerPiecesList, plan, { dm: false, sprung: view.sprung ?? [] })
+    const tablePiecesList = playerBoardPieces({ state, myIds: [], readOnly: true, tokens: {}, looks: {} })
+    const tableSpecs = tokenSpecs(tablePiecesList, plan, { dm: false })
+
+    expect(shiftParamsFor(view.shiftStamp!, playerPiecesList)).toEqual({
+      kind: 'columnar-slam',
+      target: { x: 5, y: 5 },
+    })
+
+    // The room view's boss pieces name their HP tracker (hp: "boss"), never a number.
+    for (const p of view.map?.pieces ?? []) {
+      expect(typeof (p as { hp?: unknown }).hp === 'number').toBe(false)
+    }
+    const serialized = JSON.stringify({ look, shiftStamp: view.shiftStamp, playerPiecesList, playerSpecs, playerTricks, tablePiecesList, tableSpecs })
+    expect(serialized).not.toMatch(/"hp"|"damage"|"marks"|"actionsUsed"|"resistancesUsed"|"secret"|hpPct/)
+    expect(serialized).not.toContain('"hidden":true')
+  })
+
+  it('carries nothing hidden in player room view or scene inputs for Magnetic Pull stamp', () => {
+    let state = startFloor(newRunState('r', 'X', [char('a'), char('b')], []), seeded(41))
+    state = enterRoom(
+      {
+        ...state,
+        run: { ...state.run, floor: 1, room: 5 },
+        dm: { floorPlan: [], room: null, bossId: 'tessellated-warden' },
+      },
+      seeded(42),
+    )
+    const lookBefore = roomLook(state.run.roomView!, state.run.id)!
+    state = playBossMove(state, 'magnetic-pull')
+
+    const view = state.run.roomView!
+    const look = roomLook(view, state.run.id)!
+    expect(look).toEqual(lookBefore)
+    expect(view.shifts).toEqual([])
+    expect(state.dm!.room!.shifts).toEqual([{ bossId: 'tessellated-warden', revealed: false }])
+    expect(view.shiftStamp).toEqual({
+      n: 1,
+      bossId: 'tessellated-warden',
+      kind: 'magnetic-pull',
+      which: 'action',
+    })
+    expect('x' in view.shiftStamp!).toBe(false)
+    expect('y' in view.shiftStamp!).toBe(false)
+
+    const plan = makeFlatPlan(look.squares)
+    const playerPiecesList = playerBoardPieces({ state, myIds: ['a'], readOnly: false, tokens: {}, looks: {} })
+    const playerSpecs = tokenSpecs(playerPiecesList, plan, { dm: false })
+    const tablePiecesList = playerBoardPieces({ state, myIds: [], readOnly: true, tokens: {}, looks: {} })
+    const tableSpecs = tokenSpecs(tablePiecesList, plan, { dm: false })
+
+    // The room view's boss pieces name their HP tracker (hp: "boss"), never a number.
+    for (const p of view.map?.pieces ?? []) {
+      expect(typeof (p as { hp?: unknown }).hp === 'number').toBe(false)
+    }
+    const serialized = JSON.stringify({ look, shiftStamp: view.shiftStamp, playerPiecesList, playerSpecs, tablePiecesList, tableSpecs })
+    expect(serialized).not.toMatch(/"hp"|"damage"|"marks"|"actionsUsed"|"resistancesUsed"|"secret"|hpPct/)
+    expect(serialized).not.toContain('"hidden":true')
+  })
+
+  it('a Bloodied boss room player look holds only phase 2 public pieces and no secret areas', () => {
+    const base = generateRoom(2, 3, 'boss', seeded(303))
+    const bloodiedLook = (bossId: string) => {
+      const room: Room = { ...base, boss: { id: bossId, partySize: 4 }, hpShown: { enemyBloodied: {}, boss: true } }
+      room.map = placeArena(room)
+      return roomLook(playerView(room), 'run-leak')!
+    }
+
+    const gate = bloodiedLook('gatewright')
+    expect(gate.phase).toBe(2)
+    // Phase 1 gate core is gone; only the phase 2 portals remain.
+    expect(gate.structure.some((p) => p.id === 'gate-core')).toBe(false)
+    expect(gate.areas.length).toBeGreaterThan(0)
+    expect(gate.areas.every((a) => a.kind === 'portal')).toBe(true)
+
+    const husk = bloodiedLook('sun-eaters-husk')
+    expect(husk.phase).toBe(2)
+    expect(husk.structure.some((p) => p.id === 'brazier')).toBe(false)
+
+    for (const bossId of ['gatewright', 'sun-eaters-husk', 'general-vane', 'kaelen-and-vyr']) {
+      const look = bloodiedLook(bossId)
+      const arena = arenaOf(bossId)!
+      expect(look.structure).toHaveLength(arena.objects.filter((o) => o.phase !== 1).length)
+      expect(look.areas).toHaveLength(arena.areas.filter((a) => a.phase !== 1 && !a.secret).length)
+      const json = JSON.stringify(look)
+      expect(json).not.toContain('"secret"')
+      expect(json).not.toContain('"phase":1')
+      expect(look.areas.some((a) => 'phase' in a)).toBe(false)
+    }
+    // General Vane's secret column markers never reach the player look.
+    expect(bloodiedLook('general-vane').areas.some((a) => a.kind === 'line')).toBe(false)
   })
 })

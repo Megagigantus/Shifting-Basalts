@@ -1,11 +1,12 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
+import map3dData from '../../data/map-3d.json'
 import { buildStone } from '../plan/build'
 import { columnFaces, FACES } from '../plan/faces'
 import type { Plan, Sq } from '../plan/layout'
 import { GOLD, groutGold } from '../plan/veins'
 import { reviewLook } from '../review/room'
-import { shotById } from '../review/shots'
+import { shotById, shotLook } from '../review/shots'
 import { buildGeometry, ColumnField, drumKind, stairDownDir } from './field'
 import { MOTION, waveDuration, waveStart } from './motion'
 
@@ -335,8 +336,29 @@ describe('basalt column drum geometry', () => {
     }
   })
 
+  it('makes gold wider, brighter and more side-veined in a boss arena only', () => {
+    const detail = { surface: true, chips: true, grout: true, gold: true, maxDrums: 4 }
+    const uniformsOf = (st: typeof stone) => {
+      const f = new ColumnField(st, {}, detail)
+      const shader = compileMaterial(f.mesh.material as THREE.MeshStandardMaterial, true)
+      const out = {
+        width: shader.uniforms.uGoldWidth.value as number,
+        rest: shader.uniforms.uGoldRestGlow.value as number,
+        grout: shader.uniforms.uGoldGroutGlow.value as number,
+      }
+      f.dispose()
+      return out
+    }
+    const ordinary = uniformsOf({ ...stone, boss: false })
+    const boss = uniformsOf({ ...stone, boss: true })
+    expect(ordinary.width).toBeCloseTo(map3dData.gold.width, 9)
+    expect(boss.width).toBeCloseTo(map3dData.gold.width * map3dData.gold.boss.widthMult, 9)
+    expect(boss.rest).toBeGreaterThan(ordinary.rest)
+    expect(boss.grout).toBeGreaterThan(ordinary.grout)
+  })
+
   it('returns null from stairDownDir for non-stair cells and consistent unit downhill vectors on R3 stair cells', () => {
-    const r3Stone = buildStone(reviewLook(shotById('r3')!.room))
+    const r3Stone = buildStone(shotLook(shotById('r3')!))
     const { n, sq } = r3Stone.plan
     const dirs: [number, number][] = []
     let nonStairChecked = 0
@@ -393,7 +415,7 @@ describe('basalt column drum geometry', () => {
   })
 
   it('keeps stair tread top vertices flat (same dy plane as without nosing) and passes aNose and uTreadNoseLighten to shader', () => {
-    const r3Stone = buildStone(reviewLook(shotById('r3')!.room))
+    const r3Stone = buildStone(shotLook(shotById('r3')!))
     const r3Kind = (c: (typeof r3Stone.cells)[number]) => drumKind(c, r3Stone.plan)
     const r3Walk = (c: (typeof r3Stone.cells)[number]) => r3Kind(c) === 'walk'
     const stairCellIds = new Set<number>()

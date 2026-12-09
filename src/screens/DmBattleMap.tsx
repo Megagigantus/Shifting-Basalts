@@ -9,14 +9,15 @@ import { playerView, type Room } from '../rules/rooms'
 import { falseWallSquare, roomLook } from '../rules/map3dLook'
 import { bossBloodied, hpTrackers } from '../rules/hp'
 import { ringOf } from '../rules/closingRing'
-import { arenaOf, currentForm, inPhase, mapPhase, PALETTE, type MapPiece } from '../rules/battleMap'
-import { dropMapObject, layOutMap, moveMapPiece, removeMapObject, swapBossForm } from '../rules/roomFlow'
+import { arenaOf, bossMovesOf, currentForm, inPhase, mapPhase, PALETTE, squareActionsOf, type MapPiece, type SquareAction } from '../rules/battleMap'
+import { dropMapObject, layOutMap, moveMapPiece, playBossMove, raiseSquareAction, removeMapObject, swapBossForm } from '../rules/roomFlow'
 import { addTemplate, clearTemplates, moveTemplate, removeTemplate, rotateTemplate } from '../rules/templates'
 import { moveToken, roomKeyOf, useTokens } from '../runStore'
 import { artUrl } from '../art'
 import { LazyMap3D, MapViewSwitch } from '../map3d/switch'
 import { useMapView } from '../map3d/mapView'
 import { BattleBoard, type BattleBoardProps } from './BattleBoard'
+import { SquarePicker } from './SquarePicker'
 import { TemplateTool } from './TemplateTool'
 import { playerPieces, roomPieces, spotAfterMove, tokenOwner, useLooks } from './mapPieces'
 import { useMapEffect, useShiftMap } from './useShiftMap'
@@ -42,6 +43,7 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
   const shift = useShiftMap(state, room, act)
   const bloodiedEffect = useMapEffect(state, room, act, 'bloodied')
   const [toDrop, setToDrop] = useState(PALETTE[0]?.art ?? '')
+  const [pickingAction, setPickingAction] = useState<SquareAction | null>(null)
   const mapView = useMapView()
   const map = room.map ?? null
 
@@ -71,6 +73,8 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
   const phase = mapPhase(map, bloodied)
   const roomKey = roomKeyOf(room)
   const arena = map.arena ? arenaOf(map.arena) : undefined
+  const squareActions = squareActionsOf(room.boss?.id ?? map.arena)
+  const bossMoves = bossMovesOf(room.boss?.id ?? map.arena)
   const form = currentForm(map)
   const ring = ringOf(room, state.run.pressures)
   const mapArt = map.arena ? (phase === 2 ? artUrl('arenas', `${map.arena}-phase-2`) : null) ?? artUrl('arenas', map.arena) : artUrl('maps', room.shape)
@@ -179,6 +183,29 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
               {bloodiedEffect.label}
             </button>
           )}
+          {squareActions.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className={SMALL_BUTTON}
+              disabled={busy}
+              onClick={() => setPickingAction(action)}
+            >
+              {action.label}
+            </button>
+          ))}
+          {bossMoves.map((move) => (
+            <button
+              key={move.id}
+              type="button"
+              className={SMALL_BUTTON}
+              disabled={busy}
+              title={move.note}
+              onClick={() => act((s) => playBossMove(s, move.id))}
+            >
+              {move.label}
+            </button>
+          ))}
           <ConfirmButton
             tone="amber"
             disabled={busy}
@@ -235,6 +262,20 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
       {arena?.notes && <p className="m-0 text-[0.6875rem] text-stone-400">Arena: {arena.notes}</p>}
       {shift?.picker}
       {bloodiedEffect?.picker}
+      {pickingAction && (
+        <SquarePicker
+          action={pickingAction}
+          map={map}
+          pieces={pieces}
+          busy={busy}
+          onConfirm={(x, y) => {
+            const actionId = pickingAction.id
+            setPickingAction(null)
+            act((s) => raiseSquareAction(s, actionId, x, y))
+          }}
+          onCancel={() => setPickingAction(null)}
+        />
+      )}
     </Panel>
   )
 }

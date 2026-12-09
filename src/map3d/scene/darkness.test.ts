@@ -2,8 +2,7 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
-import { reviewLook } from '../review/room'
-import { shotById } from '../review/shots'
+import { shotById, shotLook } from '../review/shots'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import darknessText from './darkness.ts?raw'
 
@@ -94,7 +93,7 @@ describe('darknessRects', () => {
   it('maps the R5 review shot darkness objects to the expected world rects', () => {
     const r5 = shotById('r5')
     expect(r5).toBeDefined()
-    const look = reviewLook(r5!.room)
+    const look = shotLook(r5!)
     expect(look.squares).toBe(14)
     expect(darknessRects(look)).toEqual([
       { x0: -4, z0: -3, x1: -2, z1: -1 },

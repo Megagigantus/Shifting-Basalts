@@ -37,6 +37,8 @@ export interface GoldConfig {
   textureSize: number
   margin: number
   floor?: GoldFloorConfig
+  /** Boss arenas: no vein may start on, cross or end on a wall square or outside the room, so none overshoots the floor edge into the walls. */
+  keepToFloor?: boolean
 }
 
 /** One straight segment of a gold vein with its half-width in squares. */
@@ -56,6 +58,40 @@ export interface GroutEdge {
 
 /** Default gold vein configuration from src/data/map-3d.json. */
 export const GOLD: GoldConfig = map3dData.gold as unknown as GoldConfig
+
+/** Multipliers that make boss arenas' gold denser and brighter (`gold.boss` in map-3d.json); ordinary rooms never use them. */
+export interface GoldBossConfig {
+  /** Vein networks per 100 squares, and floor grout runs per 100 walkable squares. */
+  densityMult: number
+  floorRunsMult: number
+  /** Vein width, and the share of wall column sides that carry vertical veins. */
+  widthMult: number
+  sideChanceMult: number
+  /** Resting glow of veins, and the glow of grout gold on the floor. */
+  glowMult: number
+  groutGlowMult: number
+  /** Chance each step follows a paver seam (replaces gold.seamShare in a boss arena), so veins trace the paving instead of scribbling across it. */
+  seamShare: number
+}
+
+/** The boss multipliers from src/data/map-3d.json, or null when the data has none. */
+export const GOLD_BOSS: GoldBossConfig | null = (GOLD as unknown as { boss?: GoldBossConfig }).boss ?? null
+
+/** The gold settings for a room: the ordinary ones, or in a boss arena those with the `gold.boss` multipliers applied. */
+export function goldConfigFor(stone: Pick<Stone, 'boss'>): GoldConfig {
+  const boost = GOLD_BOSS
+  if (!stone.boss || !boost) return GOLD
+  return {
+    ...GOLD,
+    density: GOLD.density * boost.densityMult,
+    width: GOLD.width * boost.widthMult,
+    branchWidth: GOLD.branchWidth * boost.widthMult,
+    restGlow: GOLD.restGlow * boost.glowMult,
+    seamShare: boost.seamShare,
+    keepToFloor: true,
+    ...(GOLD.floor ? { floor: { ...GOLD.floor, runsPer100: GOLD.floor.runsPer100 * boost.floorRunsMult } } : {}),
+  }
+}
 
 const VERTEX_EPS = 1e-3
 const VERTEX_EPS2 = VERTEX_EPS * VERTEX_EPS
@@ -203,7 +239,7 @@ function raycastPoly(
  * Generates a deterministic sparse network of branching gold vein segments
  * that alternate between following column grout seams and crossing column tops.
  */
-export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[] {
+export function veinNetwork(stone: Stone, cfg: GoldConfig = goldConfigFor(stone)): VeinSegment[] {
   if (cfg.density <= 0) return []
   const { plan, cells } = stone
   const n = plan.n
@@ -211,10 +247,12 @@ export function veinNetwork(stone: Stone, cfg: GoldConfig = GOLD): VeinSegment[]
   const extent = halfN + cfg.margin
   const rnd = seeded((stone.seed ^ 0x5eed601d) | 0)
 
-  const isBlockedKind = (kind: Sq['kind']): boolean => kind === 'void' || kind === 'drop'
+  const keepToFloor = cfg.keepToFloor === true
+  const isBlockedKind = (kind: Sq['kind']): boolean => kind === 'void' || kind === 'drop' || (keepToFloor && kind === 'wall')
 
   const isValidPoint = (x: number, z: number): boolean => {
     if (Math.abs(x) > extent || Math.abs(z) > extent) return false
+    if (keepToFloor && (Math.abs(x) > halfN || Math.abs(z) > halfN)) return false
     const sx = Math.floor(x + halfN)
     const sy = Math.floor(z + halfN)
     if (sx >= 0 && sy >= 0 && sx < n && sy < n && isBlockedKind(plan.sq[sy * n + sx].kind)) {
@@ -574,7 +612,7 @@ function dist2(ax: number, az: number, bx: number, bz: number): number {
  * Generates a deterministic branching network of shared polygon edges on walkable floor
  * cells for grout-line gold rendering. Emits both sharing sides for every walked edge.
  */
-export function groutGold(stone: Stone, cfg: GoldConfig = GOLD): GroutEdge[] {
+export function groutGold(stone: Stone, cfg: GoldConfig = goldConfigFor(stone)): GroutEdge[] {
   const floorCfg = cfg.floor
   if (!floorCfg || floorCfg.runsPer100 <= 0) return []
 

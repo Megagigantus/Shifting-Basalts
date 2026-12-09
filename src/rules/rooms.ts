@@ -36,8 +36,10 @@ export interface ShiftStamp {
   n: number
   bossId: string
   kind: string
-  which: 'shift' | 'bloodied'
+  which: 'shift' | 'bloodied' | 'action'
   dir?: Direction
+  x?: number
+  y?: number
 }
 
 /**

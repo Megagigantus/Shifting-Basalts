@@ -1,15 +1,15 @@
 // Dev-only entry point for map3d-review.html: mounts Stage directly and exposes window.__map3d.
 import type { RoomLook } from '../../rules/map3dLook'
-import type { SpellTemplate } from '../../rules/rooms'
+import type { ShiftStamp, SpellTemplate } from '../../rules/rooms'
 import type { BoardPiece } from '../../screens/BattleBoard'
 import { isQualityLevel, type QualityLevel } from '../scene/quality'
 import { Stage, type CameraMode, type ExitState, type ShiftMotionParams, type StagePose } from '../scene/stage'
-import { reviewLook, type ReviewRoomOpts } from './room'
+import { reviewArena, reviewLook, type ReviewArenaOpts, type ReviewRoomOpts } from './room'
 import { REVIEW_SHOTS, shotById } from './shots'
 
 if (!import.meta.env.DEV) throw new Error('The 3D map review page is dev only')
 
-/** Summary returned by window.__map3d.setRoom. */
+/** Summary returned by window.__map3d.setRoom and setArena. */
 export type ReviewRoomSummary = Pick<RoomLook, 'shape' | 'size' | 'squares' | 'exits' | 'structure'>
 
 /** Dev-only browser hook for driving the 3D battle map stage and taking review shots. */
@@ -17,11 +17,14 @@ export interface Map3DReviewHook {
   ready: boolean
   shots: string[]
   setRoom(opts: ReviewRoomOpts): ReviewRoomSummary
+  setArena(opts: ReviewArenaOpts): ReviewRoomSummary
   look(): RoomLook | null
   /** Apply an edited look; animate plays the shift wave as if the same room changed. */
   applyLook(look: RoomLook, animate?: boolean, shift?: ShiftMotionParams): void
   /** Play a shift sweep across the active room when the stone itself did not change. */
   playShift(shift: ShiftMotionParams): void
+  /** Play a boss body motion for a public shift stamp (e.g. columnar-slam with x, y). */
+  playCreatureMove(stamp: ShiftStamp): void
   setTricks(pieces: BoardPiece[], dm: boolean, sprung: { id: string; count: number }[]): void
   playTrickSpring(id: string): void
   setTokens(pieces: BoardPiece[], dm: boolean): void
@@ -56,6 +59,16 @@ let currentLook: RoomLook | null = null
 
 const isCameraMode = (v: unknown): v is CameraMode => v === 'play' || v === 'top' || v === 'low'
 
+function roomSummary(look: RoomLook): ReviewRoomSummary {
+  return {
+    shape: look.shape,
+    size: look.size,
+    squares: look.squares,
+    exits: look.exits,
+    structure: look.structure,
+  }
+}
+
 const hook: Map3DReviewHook = {
   ready: false,
   shots: REVIEW_SHOTS.map((s) => s.id),
@@ -64,13 +77,15 @@ const hook: Map3DReviewHook = {
     const look = reviewLook(opts)
     currentLook = look
     stage.setRoom(look)
-    return {
-      shape: look.shape,
-      size: look.size,
-      squares: look.squares,
-      exits: look.exits,
-      structure: look.structure,
-    }
+    return roomSummary(look)
+  },
+
+  setArena(opts) {
+    const { look, pieces } = reviewArena(opts)
+    currentLook = look
+    stage.setRoom(look)
+    stage.setTokens(pieces, false)
+    return roomSummary(look)
   },
 
   look() {
@@ -80,6 +95,10 @@ const hook: Map3DReviewHook = {
   applyLook(look, animate = false, shift) {
     currentLook = look
     stage.setRoom(look, animate ? { animate: true, shift } : undefined)
+  },
+
+  playCreatureMove(stamp) {
+    stage.playCreatureMove(stamp)
   },
 
   playShift(shift) {
@@ -172,14 +191,31 @@ const hook: Map3DReviewHook = {
     if (stage.getQuality() !== quality) {
       stage.setQuality(quality)
     }
-    const look = reviewLook(s.room)
-    currentLook = look
-    stage.setRoom(look)
+    if (s.arena && s.room) {
+      throw new Error(`Review shot "${id}" cannot define both room and arena`)
+    }
+    if (s.arena) {
+      const { look, pieces } = reviewArena(s.arena)
+      currentLook = look
+      stage.setRoom(look)
+      // Clear first: tokens keep their keys across shots (boss:0), so they would hop from the last shot's squares.
+      stage.setTokens([], false)
+      stage.setTokens(pieces, false)
+    } else if (s.room) {
+      const look = reviewLook(s.room)
+      currentLook = look
+      stage.setRoom(look)
+      stage.setTokens([], false)
+    } else {
+      throw new Error(`Review shot "${id}" must define either room or arena`)
+    }
     stage.setCamera(s.camera, true)
     if (s.pose) {
       stage.setCameraPose(s.pose)
     }
     stage.setTime(s.time ?? 0)
+    // Two frames: the first lets camera-dependent swaps (a built body becoming its portrait in the top view) settle.
+    await hook.frame()
     await hook.frame()
   },
 }

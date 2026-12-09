@@ -27,6 +27,8 @@ export interface Sq {
   jump?: boolean
   /** Acts as a wall (hex hall and ring outer walls): cut away on the camera side. */
   wallish?: boolean
+  /** Raised by a public "raised" area (a Piston Floor section): its columns keep the floor's small hex size. */
+  raised?: boolean
 }
 
 export interface Door {

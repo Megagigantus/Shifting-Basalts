@@ -3,7 +3,7 @@
 // Pure and deterministic, so every device builds the identical room.
 import type { RoomLook } from '../../rules/map3dLook'
 import { applyAreaHeights } from './areaHeights'
-import { cellTop, heightSeams, sizeLimit, wallAcross, type HeightCtx } from './heights'
+import { cellTop, heightSeams, pillarColumns, sizeLimit, wallAcross, type HeightCtx } from './heights'
 import { makeCells, type Cell } from './lattice'
 import { makePlan, type Plan } from './layout'
 
@@ -12,6 +12,8 @@ export interface Stone {
   cells: Cell[]
   /** The room seed from the look (for seeded decoration such as gold veins). */
   seed: number
+  /** True for a boss arena (the look has an arena), which gets the denser, brighter gold of `gold.boss`. */
+  boss?: boolean
   /** Resting top height of each column, indexed like `cells`. */
   tops: Float32Array
   /** Hole square keys ("x,y") from area heights and dynamic state. */
@@ -52,10 +54,11 @@ export function buildStone(look: RoomLook, dynamic: Partial<Pick<HeightCtx, 'rai
     seams: heightSeams(plan),
     paver,
     pillar,
+    columns: pillarColumns(plan),
     lowEdge,
   })
   const ctx: HeightCtx = { plan, raise: dynamic.raise ?? new Map(), holes }
   const tops = new Float32Array(cells.length)
   for (let i = 0; i < cells.length; i++) tops[i] = cellTop(cells[i], ctx)
-  return { plan, cells, tops, seed: look.seed, holes }
+  return { plan, cells, tops, seed: look.seed, holes, boss: Boolean(look.arena) }
 }

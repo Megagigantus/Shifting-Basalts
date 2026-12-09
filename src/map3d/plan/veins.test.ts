@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { reviewLook } from '../review/room'
-import { REVIEW_SHOTS } from '../review/shots'
+import { reviewArena, reviewLook } from '../review/room'
+import { REVIEW_SHOTS, shotLook } from '../review/shots'
 import { buildStone, type Stone } from './build'
 import { GAP } from './faces'
 import type { Cell } from './lattice'
-import { floorGoldShare, GOLD, groutGold, veinDistanceField, veinNetwork, type GroutEdge, type VeinSegment } from './veins'
+import { floorGoldShare, GOLD, GOLD_BOSS, goldConfigFor, groutGold, veinDistanceField, veinNetwork, type GroutEdge, type VeinSegment } from './veins'
 import veinsText from './veins.ts?raw'
 
 function makeStone(
@@ -196,7 +196,7 @@ describe('veinNetwork & veinDistanceField', () => {
     const minCrackLen = 0.6 * GOLD.length[0]
 
     for (const shot of REVIEW_SHOTS) {
-      const stone = buildStone(reviewLook(shot.room))
+      const stone = buildStone(shotLook(shot))
       const n = stone.plan.n
       const expectedNetworkCount = Math.max(1, Math.round((GOLD.density * n * n) / 100))
 
@@ -231,11 +231,11 @@ describe('veinNetwork & veinDistanceField', () => {
   it('keeps veinNetwork segment midpoints out of drop and void squares across all REVIEW_SHOTS', () => {
     const r4Shot = REVIEW_SHOTS.find((s) => s.id === 'r4')
     expect(r4Shot).toBeDefined()
-    const r4Stone = buildStone(reviewLook(r4Shot!.room))
+    const r4Stone = buildStone(shotLook(r4Shot!))
     expect(r4Stone.plan.sq.some((s) => s.kind === 'drop')).toBe(true)
 
     for (const shot of REVIEW_SHOTS) {
-      const stone = buildStone(reviewLook(shot.room))
+      const stone = buildStone(shotLook(shot))
       const segs = veinNetwork(stone)
       const n = stone.plan.n
       const halfN = n * 0.5
@@ -471,7 +471,7 @@ describe('grout gold', () => {
     for (const id of ['r1', 'r3', 'r4']) {
       const shot = REVIEW_SHOTS.find((s) => s.id === id)
       expect(shot, `missing shot ${id}`).toBeDefined()
-      const stone = buildStone(reviewLook(shot!.room))
+      const stone = buildStone(shotLook(shot!))
       const grout = groutGold(stone)
       const segs = veinNetwork(stone)
 
@@ -497,7 +497,7 @@ describe('grout gold', () => {
     expect(floorCfg).toBeDefined()
 
     for (const shot of REVIEW_SHOTS) {
-      const stone = buildStone(reviewLook(shot.room))
+      const stone = buildStone(shotLook(shot))
       const grout = groutGold(stone)
       expect(grout.length, `${shot.id} grout edges`).toBeGreaterThan(0)
 
@@ -517,5 +517,68 @@ describe('grout gold', () => {
   it('returns an empty result when cfg.floor is removed', () => {
     expect(groutGold(mediumForest, { ...GOLD, floor: undefined })).toEqual([])
     expect(floorGoldShare(mediumForest, [], [])).toBe(0)
+  })
+
+  describe('boss arenas', () => {
+    const bossStone = buildStone(reviewArena({ bossId: 'sun-eaters-husk', seed: 606 }).look)
+
+    it('flags only boss arenas, and applies the gold.boss multipliers only to them', () => {
+      expect(bossStone.boss).toBe(true)
+      expect(mediumForest.boss).toBe(false)
+      expect(GOLD_BOSS).not.toBeNull()
+      // Ordinary rooms keep the plain settings exactly.
+      expect(goldConfigFor(mediumForest)).toBe(GOLD)
+      expect(veinNetwork(mediumForest)).toEqual(veinNetwork(mediumForest, GOLD))
+      expect(groutGold(mediumForest)).toEqual(groutGold(mediumForest, GOLD))
+      // A boss arena is denser, wider and brighter, all by data.
+      const boss = goldConfigFor(bossStone)
+      expect(boss.density).toBeCloseTo(GOLD.density * GOLD_BOSS!.densityMult, 9)
+      expect(boss.width).toBeCloseTo(GOLD.width * GOLD_BOSS!.widthMult, 9)
+      expect(boss.restGlow).toBeCloseTo(GOLD.restGlow * GOLD_BOSS!.glowMult, 9)
+      expect(boss.floor!.runsPer100).toBeCloseTo(GOLD.floor!.runsPer100 * GOLD_BOSS!.floorRunsMult, 9)
+      expect(GOLD_BOSS!.densityMult).toBeGreaterThan(1)
+      expect(GOLD_BOSS!.floorRunsMult).toBeGreaterThan(1)
+    })
+
+    it('grows more vein networks and more floor grout gold in a boss arena than the same stone as an ordinary room', () => {
+      const ordinary: Stone = { ...bossStone, boss: false }
+      const bossSegs = veinNetwork(bossStone)
+      const plainSegs = veinNetwork(ordinary)
+      expect(bossSegs.length).toBeGreaterThan(plainSegs.length)
+      expect(plainSegs).toEqual(veinNetwork(ordinary, GOLD))
+      expect(groutGold(bossStone).length).toBeGreaterThan(groutGold(ordinary).length)
+      // Bigger networks, never fewer than the ordinary count.
+      const n = bossStone.plan.n
+      expect(Math.round((goldConfigFor(bossStone).density * n * n) / 100)).toBeGreaterThan(Math.round((GOLD.density * n * n) / 100))
+    })
+
+    it('keeps boss veins thin, soft and seam-following, and none run onto a wall square or off the floor', () => {
+      const cfg = goldConfigFor(bossStone)
+      // Thin: at most a hair wider than an ordinary vein; seam-following is raised; side branches and floor runs stay few.
+      expect(GOLD_BOSS!.widthMult).toBeLessThanOrEqual(1.25)
+      expect(GOLD_BOSS!.glowMult).toBeLessThanOrEqual(1.5)
+      expect(GOLD_BOSS!.sideChanceMult).toBeLessThanOrEqual(2)
+      expect(GOLD_BOSS!.floorRunsMult).toBeLessThanOrEqual(1.6)
+      expect(cfg.seamShare).toBe(GOLD_BOSS!.seamShare)
+      expect(cfg.seamShare).toBeGreaterThan(GOLD.seamShare)
+      expect(cfg.keepToFloor).toBe(true)
+      expect(goldConfigFor({ ...bossStone, boss: false }).keepToFloor).toBeUndefined()
+
+      const { n, sq } = bossStone.plan
+      const half = n / 2
+      const segs = veinNetwork(bossStone)
+      expect(segs.length).toBeGreaterThan(0)
+      const onWallOrOutside = (x: number, z: number): boolean => {
+        if (Math.abs(x) > half || Math.abs(z) > half) return true
+        const sx = Math.min(n - 1, Math.floor(x + half))
+        const sy = Math.min(n - 1, Math.floor(z + half))
+        return sq[sy * n + sx].kind === 'wall'
+      }
+      for (const s of segs) {
+        expect(onWallOrOutside(s.x0, s.z0)).toBe(false)
+        expect(onWallOrOutside(s.x1, s.z1)).toBe(false)
+        expect(onWallOrOutside((s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2)).toBe(false)
+      }
+    })
   })
 })

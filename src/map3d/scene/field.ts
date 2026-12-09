@@ -6,7 +6,7 @@ import type { Stone } from '../plan/build'
 import { columnFaces, FACES, type ColumnFace, type DrumKind } from '../plan/faces'
 import type { Cell } from '../plan/lattice'
 import type { Plan, Sq } from '../plan/layout'
-import { GOLD, groutGold, veinDistanceField, veinNetwork, type GroutEdge } from '../plan/veins'
+import { GOLD, GOLD_BOSS, goldConfigFor, groutGold, veinDistanceField, veinNetwork, type GroutEdge } from '../plan/veins'
 import { DARKNESS } from './darkness'
 import {
   columnHeight,
@@ -1266,10 +1266,13 @@ export class ColumnField {
 
     this.initLook(stone)
 
+    // A boss arena gets denser, wider and brighter gold (gold.boss); ordinary rooms use the plain settings.
+    const gold = goldConfigFor(stone)
+    const bossGold = stone.boss ? GOLD_BOSS : null
     let veinExtent = stone.plan.n * 0.5 + GOLD.margin
     if (this.detail.gold) {
-      const segs = veinNetwork(stone, GOLD)
-      const df = veinDistanceField(segs, stone.plan.n, GOLD)
+      const segs = veinNetwork(stone, gold)
+      const df = veinDistanceField(segs, stone.plan.n, gold)
       veinExtent = df.extent
       this.texVein = new THREE.DataTexture(df.data, df.size, df.size, THREE.RedFormat, THREE.UnsignedByteType)
     } else {
@@ -1377,20 +1380,20 @@ export class ColumnField {
       uGroutEdge: { value: GROUT.edge },
       uGroutDepthFade: { value: GROUT.depthFade },
       uGoldColor: { value: new THREE.Vector3(GOLD.color[0], GOLD.color[1], GOLD.color[2]) },
-      uGoldWidth: { value: GOLD.width },
+      uGoldWidth: { value: gold.width },
       uGoldWidthVar: { value: GOLD.widthVariation ?? 0 },
-      uGoldRestGlow: { value: GOLD.restGlow },
+      uGoldRestGlow: { value: gold.restGlow },
       uGoldFlareGlow: { value: GOLD.flareGlow },
       uGoldHalo: { value: GOLD.halo },
       uGoldMargin: { value: GOLD.margin },
-      uGoldSideChance: { value: goldCfg.sideChance ?? 0.14 },
+      uGoldSideChance: { value: Math.min(1, (goldCfg.sideChance ?? 0.14) * (bossGold?.sideChanceMult ?? 1)) },
       uGoldSideWander: { value: goldCfg.sideWander ?? 0.05 },
       uGoldSideLength: { value: new THREE.Vector2(sideLength[0], sideLength[1]) },
       uGoldSideBranches: { value: new THREE.Vector2(sideBranches[0], sideBranches[1]) },
       uGoldSeamGlow: { value: goldCfg.seamGlow ?? 1.6 },
       uGoldSeamHalo: { value: goldCfg.seamHalo ?? 0.35 },
       uGoldGroutBase: { value: goldCfg.groutBaseGlow ?? 0.35 },
-      uGoldGroutGlow: { value: goldCfg.groutGlow ?? 1.6 },
+      uGoldGroutGlow: { value: (goldCfg.groutGlow ?? 1.6) * (bossGold?.groutGlowMult ?? 1) },
       uGoldGroutWidth: { value: goldCfg.groutWidth ?? 0.4 },
       uGoldGroutColorMix: { value: goldCfg.groutColorMix ?? 0.85 },
       uGoldMinPx: { value: goldCfg.minPixelWidth ?? 1.1 },
@@ -1403,7 +1406,7 @@ export class ColumnField {
       (c) => drumKind(c, stone.plan),
       (c) => stairDownDir(c, stone.plan),
     )
-    const groutEdges = this.detail.gold ? groutGold(stone, GOLD) : undefined
+    const groutEdges = this.detail.gold ? groutGold(stone, gold) : undefined
     this.geometry = buildGeometry(stone.cells, faces, this.detail.maxDrums, groutEdges)
     this.material = makeMaterial(fieldUniforms, this.detail)
     this.depthMaterial = makeDepthMaterial(fieldUniforms)

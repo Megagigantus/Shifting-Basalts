@@ -23,7 +23,7 @@ function entryFor(kind: string): AreaHeightEntry | null {
   return val as AreaHeightEntry
 }
 
-/** Mutate `plan` floor heights for unphased areas and return hole keys ("x,y"). */
+/** Mutate `plan` floor heights for the areas of the look (already the current phase) and return hole keys ("x,y"). */
 export function applyAreaHeights(
   plan: Plan,
   areas: readonly RoomLook['areas'][number][],
@@ -32,7 +32,6 @@ export function applyAreaHeights(
   const { n, sq } = plan
 
   for (const area of areas) {
-    if (area.phase !== undefined) continue
     const entry = entryFor(area.kind)
     if (!entry) continue
 
@@ -48,6 +47,7 @@ export function applyAreaHeights(
           holes.add(`${gx},${gy}`)
         } else if (entry.raise !== undefined) {
           s.h += entry.raise
+          if (area.kind === 'raised') s.raised = true
           if (entry.drop) {
             s.kind = 'drop'
             s.top = s.h

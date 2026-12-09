@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
 import { makePlan } from '../plan/layout'
@@ -177,6 +177,45 @@ describe('standeeLayout', () => {
     }
   })
 
+  it('stands a statue and a tether pillar as upright cards about 1.4 squares tall on a basalt base', () => {
+    const { look, plan } = makeStandeesRoom(45, [
+      { art: 'statue', x: 4, y: 4, w: 1, h: 1 },
+      { art: 'tether-pillar', x: 7, y: 6, w: 1, h: 1 },
+    ])
+    const specs = standeeLayout(plan, look)
+    expect(specs.map((sp) => sp.id).sort()).toEqual(['statue', 'tether-pillar'])
+    for (const spec of specs) {
+      expect(spec.mode).toBe('upright')
+      expect(spec.cardSize).toBeGreaterThanOrEqual(1.3)
+      expect(spec.cardSize).toBeLessThanOrEqual(1.5)
+      expect(spec.baseRadius).toBeGreaterThan(0)
+      expect(spec.baseHeight).toBeGreaterThan(0)
+    }
+    // The unlit card is at least as bright as the art itself (tokens are brightened too).
+    expect(cfg.cardTint).toBeGreaterThanOrEqual(1)
+
+    const standees = new Standees(specs)
+    const cards = standees.group.children.filter(
+      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
+    )
+    expect(cards).toHaveLength(2)
+    for (const card of cards) expect(card.scale.y).toBeCloseTo(cfg.cardHeight, 6)
+    expect(
+      standees.group.children.filter((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry),
+    ).toHaveLength(2)
+    standees.dispose()
+  })
+
+  it('makes no standee for low-column or pillar (drawn as 3D stone)', () => {
+    const { look, plan } = makeStandeesRoom(46, [
+      { art: 'low-column', x: 4, y: 4, w: 1, h: 1 },
+      { art: 'pillar', x: 7, y: 6, w: 1, h: 1 },
+    ])
+    expect(look.structure.filter((p) => p.kind === 'object')).toHaveLength(2)
+    expect(map3dData.standees.skip).toContain('low-column')
+    expect(standeeLayout(plan, look)).toEqual([])
+  })
+
   it('never uses Math.random', () => {
     expect(standeesText).not.toMatch(/\bMath\.random\b/)
   })
@@ -193,8 +232,8 @@ describe('Standees', () => {
     expect(specs).toHaveLength(3)
 
     const standees = new Standees(specs)
-    // 1 floor mesh + 2 * (1 base mesh + 1 card mesh) = 5 children
-    expect(standees.group.children).toHaveLength(5)
+    // 1 floor mesh + 2 * (1 base mesh + 1 card mesh) + the brazier's glow pool and flame sprite = 7 children
+    expect(standees.group.children).toHaveLength(7)
 
     const floorMesh = standees.group.children.find(
       (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry,
@@ -233,11 +272,16 @@ describe('Standees', () => {
       expect(baseMat.color.b).toBeCloseTo(expectedColor.b, 6)
     }
 
+    // Only the brazier glows: one flame sprite, no other sprites.
     const sprites = standees.group.children.filter((c): c is THREE.Sprite => c instanceof THREE.Sprite)
-    expect(sprites).toHaveLength(0)
+    expect(sprites).toHaveLength(1)
 
     const cards = standees.group.children.filter(
-      (c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry && c !== floorMesh,
+      (c): c is THREE.Mesh =>
+        c instanceof THREE.Mesh &&
+        c.geometry instanceof THREE.PlaneGeometry &&
+        c !== floorMesh &&
+        c.name !== 'standee-glow-pool',
     )
     expect(cards).toHaveLength(2)
     for (const card of cards) {
@@ -347,5 +391,263 @@ describe('Standees', () => {
     }
 
     standees.dispose()
+  })
+})
+
+describe('Standees floating shards (standees.lift)', () => {
+  const objects = [
+    { art: 'floating-shard', x: 3, y: 3 },
+    { art: 'floating-shard', x: 9, y: 3 },
+    { art: 'statue', x: 6, y: 8 },
+  ]
+  const cardsOf = (s: Standees) =>
+    s.group.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry)
+  const cylindersOf = (s: Standees) =>
+    s.group.children.filter((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry)
+  const cardAt = (s: Standees, spec: { centre: number[] }) =>
+    cardsOf(s).find((c) => Math.abs(c.position.x - spec.centre[0]) < 1e-6 && Math.abs(c.position.z - spec.centre[2]) < 1e-6)!
+
+  it('lists the floating shard lift (0.8) in data and puts it on the shard specs only', () => {
+    expect(cfg.lift).toEqual({ 'floating-shard': 0.8 })
+    const { look, plan } = makeStandeesRoom(80, objects)
+    const specs = standeeLayout(plan, look)
+    expect(specs).toHaveLength(3)
+    expect(specs.filter((s) => s.id === 'floating-shard').every((s) => s.lift === 0.8)).toBe(true)
+    expect(specs.find((s) => s.id === 'statue')!.lift).toBeUndefined()
+  })
+
+  it('floats a shard card 0.8 above the floor with no basalt base and a soft floor shadow, and leaves a statue unchanged', () => {
+    const { look, plan } = makeStandeesRoom(80, objects)
+    const specs = standeeLayout(plan, look)
+    const standees = new Standees(specs)
+
+    // Only the statue has a stone base.
+    expect(cylindersOf(standees)).toHaveLength(1)
+    const shadows = standees.group.children.filter((c) => c instanceof THREE.Mesh && c.geometry instanceof THREE.CircleGeometry)
+    expect(shadows).toHaveLength(2)
+    for (const shadow of shadows as THREE.Mesh[]) {
+      const owner = specs.find(
+        (s) => Math.abs(s.centre[0] - shadow.position.x) < 1e-6 && Math.abs(s.centre[2] - shadow.position.z) < 1e-6,
+      )!
+      expect(owner.id).toBe('floating-shard')
+      // Lies flat on the floor under the shard, not up with the card.
+      expect(shadow.position.y).toBeGreaterThan(owner.floor)
+      expect(shadow.position.y - owner.floor).toBeLessThan(0.2)
+      expect((shadow.material as THREE.MeshBasicMaterial).transparent).toBe(true)
+    }
+
+    for (const spec of specs) {
+      const card = cardAt(standees, spec)
+      if (spec.id === 'floating-shard') {
+        expect(card.position.y - spec.floor).toBeCloseTo(0.8, 6)
+      } else {
+        expect(card.position.y).toBeCloseTo(spec.floor + cfg.baseHeight - cfg.cardSink, 6)
+      }
+    }
+    standees.dispose()
+  })
+
+  it('bobs shards slowly and out of step, and never moves a statue', () => {
+    const { look, plan } = makeStandeesRoom(80, objects)
+    const specs = standeeLayout(plan, look)
+    const standees = new Standees(specs)
+    const shardSpecs = specs.filter((s) => s.id === 'floating-shard')
+    const statue = specs.find((s) => s.id === 'statue')!
+    const statueY = cardAt(standees, statue).position.y
+
+    const offsets = (t: number) => {
+      expect(standees.update(t)).toBe(true)
+      return shardSpecs.map((s) => cardAt(standees, s).position.y - s.floor - 0.8)
+    }
+    const a = offsets(0.7)
+    const b = offsets(1.9)
+    for (const v of [...a, ...b]) expect(Math.abs(v)).toBeLessThanOrEqual(cfg.liftBob + 1e-9)
+    expect(Math.abs(a[0] - a[1])).toBeGreaterThan(1e-4)
+    expect(Math.abs(b[0] - b[1])).toBeGreaterThan(1e-4)
+    expect(Math.abs(a[0] - b[0])).toBeGreaterThan(1e-4)
+    expect(cardAt(standees, statue).position.y).toBe(statueY)
+
+    // A room with no floating objects has nothing to animate.
+    const still = new Standees(specs.filter((s) => s.id === 'statue'))
+    expect(still.update(1)).toBe(false)
+    still.dispose()
+    standees.dispose()
+  })
+
+  it('fades a standee that left the room out and sinks it instead of vanishing at once, and hides the ones that stayed', () => {
+    const { look, plan } = makeStandeesRoom(81, [
+      { art: 'brazier', x: 3, y: 4 },
+      { art: 'statue', x: 8, y: 6 },
+    ])
+    const specs = standeeLayout(plan, look)
+    const brazier = specs.find((s) => s.id === 'brazier')!
+    const statue = specs.find((s) => s.id === 'statue')!
+    const old = new Standees(specs)
+    const next = new Standees([statue])
+    const startY = cardAt(old, brazier).position.y
+
+    old.fadeOut(0, next.keys())
+    expect(old.hasActiveFades()).toBe(true)
+    // The statue stays in the new room, so the old copy is hidden at once; the brazier is still shown.
+    expect(cardAt(old, statue).visible).toBe(false)
+    expect(cardAt(old, brazier).visible).toBe(true)
+
+    expect(old.update(cfg.fadeSeconds * 0.5)).toBe(true)
+    const card = cardAt(old, brazier)
+    const mat = card.material as THREE.MeshBasicMaterial
+    expect(card.visible).toBe(true)
+    expect(mat.transparent).toBe(true)
+    expect(mat.opacity).toBeGreaterThan(0)
+    expect(mat.opacity).toBeLessThan(1)
+    expect(card.position.y).toBeLessThan(startY)
+
+    expect(old.update(cfg.fadeSeconds + 0.01)).toBe(false)
+    expect(card.visible).toBe(false)
+    expect(old.hasActiveFades()).toBe(false)
+    old.dispose()
+    next.dispose()
+  })
+
+  it('fades a new standee in and lets it rise, leaving the ones that were already there untouched', () => {
+    const { look, plan } = makeStandeesRoom(81, [
+      { art: 'brazier', x: 3, y: 4 },
+      { art: 'statue', x: 8, y: 6 },
+    ])
+    const specs = standeeLayout(plan, look)
+    const brazier = specs.find((s) => s.id === 'brazier')!
+    const statue = specs.find((s) => s.id === 'statue')!
+    const standees = new Standees(specs)
+    const brazierCard = cardAt(standees, brazier)
+    const statueCard = cardAt(standees, statue)
+    const restY = brazierCard.position.y
+    const originalMat = brazierCard.material
+
+    standees.fadeIn(0, new Set([`${statue.id}@${statue.centre[0].toFixed(3)},${statue.centre[2].toFixed(3)}`]))
+    expect(standees.update(0)).toBe(true)
+    expect((brazierCard.material as THREE.MeshBasicMaterial).opacity).toBeCloseTo(0, 6)
+    expect(brazierCard.position.y).toBeLessThan(restY)
+    expect((statueCard.material as THREE.MeshBasicMaterial).transparent).toBe(false)
+
+    expect(standees.update(cfg.fadeSeconds * 0.5)).toBe(true)
+    const midOpacity = (brazierCard.material as THREE.MeshBasicMaterial).opacity
+    expect(midOpacity).toBeGreaterThan(0)
+    expect(midOpacity).toBeLessThan(1)
+
+    expect(standees.update(cfg.fadeSeconds + 0.01)).toBe(false)
+    expect(brazierCard.material).toBe(originalMat)
+    expect(brazierCard.position.y).toBeCloseTo(restY, 6)
+    standees.dispose()
+  })
+
+  it('skips fades under reduced motion', () => {
+    const { look, plan } = makeStandeesRoom(81, [{ art: 'brazier', x: 3, y: 4 }])
+    const specs = standeeLayout(plan, look)
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) })
+    try {
+      const old = new Standees(specs)
+      old.fadeOut(0, new Set())
+      expect(old.hasActiveFades()).toBe(false)
+      expect(cardsOf(old)[0].visible).toBe(false)
+      const next = new Standees(specs)
+      next.fadeIn(0, new Set())
+      expect(next.hasActiveFades()).toBe(false)
+      old.dispose()
+      next.dispose()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('Standees glow (braziers)', () => {
+  const glow = cfg.glow.brazier
+
+  it('reads a gold glow for the brazier from data, never ember orange', () => {
+    expect(Object.keys(cfg.glow)).toEqual(['brazier'])
+    // Gold of the palette: strong red, green well above orange's, blue lowest.
+    expect(glow.color[0]).toBeGreaterThan(0.9)
+    expect(glow.color[1]).toBeGreaterThan(0.75)
+    expect(glow.color[2]).toBeLessThan(glow.color[1])
+    // A small, faint accent with a soft falloff, so the gold veins stay the loudest warm.
+    expect(glow.poolRadius).toBeGreaterThan(1)
+    expect(glow.poolRadius).toBeLessThanOrEqual(1.5)
+    expect(glow.poolOpacity).toBeGreaterThan(0)
+    expect(glow.poolOpacity).toBeLessThanOrEqual(0.2)
+    expect(glow.flameOpacity).toBeGreaterThan(0)
+  })
+
+  it('gives each brazier a warm floor pool round its base and a gold flame sprite, and no real light', () => {
+    const { look, plan } = makeStandeesRoom(60, [
+      { art: 'brazier', x: 5, y: 5, w: 1, h: 1 },
+      { art: 'statue', x: 8, y: 8, w: 1, h: 1 },
+    ])
+    const specs = standeeLayout(plan, look)
+    const brazier = specs.find((s) => s.id === 'brazier')!
+    const standees = new Standees(specs)
+    const pools = standees.group.children.filter((c): c is THREE.Mesh => c.name === 'standee-glow-pool')
+    const flames = standees.group.children.filter((c): c is THREE.Sprite => c.name === 'standee-glow-flame')
+    // Only the brazier glows; the statue does not.
+    expect(pools).toHaveLength(1)
+    expect(flames).toHaveLength(1)
+    const pool = pools[0]
+    expect(pool.position.x).toBeCloseTo(brazier.centre[0], 6)
+    expect(pool.position.z).toBeCloseTo(brazier.centre[2], 6)
+    // Lies on the floor, wider than the base, additive and look-only.
+    expect(pool.position.y).toBeGreaterThan(brazier.floor)
+    expect(pool.position.y).toBeLessThan(brazier.floor + 0.2)
+    expect(pool.scale.x).toBeCloseTo(glow.poolRadius, 6)
+    expect(pool.scale.x).toBeGreaterThan(brazier.baseRadius!)
+    const poolMat = pool.material as THREE.MeshBasicMaterial
+    expect(poolMat.blending).toBe(THREE.AdditiveBlending)
+    expect(poolMat.depthWrite).toBe(false)
+    expect(poolMat.opacity).toBeCloseTo(glow.poolOpacity, 6)
+    expect(poolMat.color.r).toBeGreaterThan(poolMat.color.g)
+    expect(poolMat.color.g).toBeGreaterThan(poolMat.color.b)
+    const flameMat = flames[0].material as THREE.SpriteMaterial
+    expect(flameMat.blending).toBe(THREE.AdditiveBlending)
+    expect(flames[0].scale.x).toBeCloseTo(glow.flameSize, 6)
+    // The flame sits over the card, above the floor.
+    expect(flames[0].position.y).toBeGreaterThan(brazier.floor + brazier.baseHeight!)
+    // Nothing in the glow answers a ray, and no real light is added.
+    standees.group.updateMatrixWorld(true)
+    const ray = new THREE.Raycaster(new THREE.Vector3(brazier.centre[0], 10, brazier.centre[2]), new THREE.Vector3(0, -1, 0))
+    const hits = ray.intersectObjects([pool, flames[0]], false)
+    expect(hits).toHaveLength(0)
+    standees.group.traverse((o) => expect(o instanceof THREE.Light).toBe(false))
+    standees.dispose()
+  })
+
+  it('fades the glow with its brazier at a phase change without ever exceeding its own opacity', () => {
+    const { look, plan } = makeStandeesRoom(61, [{ art: 'brazier', x: 5, y: 5, w: 1, h: 1 }])
+    const standees = new Standees(standeeLayout(plan, look))
+    standees.fadeOut(0, new Set())
+    standees.update(cfg.fadeSeconds * 0.5)
+    const pool = standees.group.children.find((c) => c.name === 'standee-glow-pool') as THREE.Mesh
+    const flame = standees.group.children.find((c) => c.name === 'standee-glow-flame') as THREE.Sprite
+    expect((pool.material as THREE.MeshBasicMaterial).opacity).toBeLessThan(glow.poolOpacity)
+    expect((pool.material as THREE.MeshBasicMaterial).opacity).toBeGreaterThan(0)
+    expect((flame.material as THREE.SpriteMaterial).opacity).toBeLessThan(glow.flameOpacity)
+    standees.update(cfg.fadeSeconds + 0.1)
+    expect(pool.visible).toBe(false)
+    expect(flame.visible).toBe(false)
+    standees.dispose()
+  })
+
+  it('frees the glow textures, geometries and materials on dispose', () => {
+    const { look, plan } = makeStandeesRoom(62, [
+      { art: 'brazier', x: 4, y: 4, w: 1, h: 1 },
+      { art: 'brazier', x: 7, y: 4, w: 1, h: 1 },
+    ])
+    const standees = new Standees(standeeLayout(plan, look))
+    const pools = standees.group.children.filter((c): c is THREE.Mesh => c.name === 'standee-glow-pool')
+    expect(pools).toHaveLength(2)
+    // Both braziers share one pool geometry and material.
+    expect(pools[0].geometry).toBe(pools[1].geometry)
+    expect(pools[0].material).toBe(pools[1].material)
+    let disposed = 0
+    pools[0].geometry.addEventListener('dispose', () => disposed++)
+    ;(pools[0].material as THREE.Material).addEventListener('dispose', () => disposed++)
+    standees.dispose()
+    expect(disposed).toBe(2)
   })
 })

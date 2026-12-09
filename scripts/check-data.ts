@@ -366,6 +366,8 @@ const arenaData = loadObject<{
       tokens: { name: string; size: number; art: string; hp: string; x: number; y: number; forms?: Record<string, string> }[]
       objects: (Box & { art: string; name: string; phase?: number })[]
       areas: (Box & { kind: string; name: string; phase?: number })[]
+      squareActions?: { id: string; label: string; art: string; note?: string }[]
+      bossMoves?: { id: string; label: string; note?: string }[]
       shiftEffect?: Record<string, unknown>
       bloodiedEffect?: Record<string, unknown>
       phase2?: boolean
@@ -382,6 +384,8 @@ const N = arenaData.squares
 const inGrid = (b: Box) => b.x >= 0 && b.y >= 0 && b.w >= 1 && b.h >= 1 && b.x + b.w <= N && b.y + b.h <= N
 const paletteArts = new Set(arenaData.palette.map((p) => p.art))
 const EFFECT_KINDS = ['chasms', 'conveyor', 'eclipse', 'gravity', 'halves', 'highlight', 'march', 'mirror', 'orbit', 'place', 'push', 'rotate', 'sections', 'tilt', 'tracks']
+const squareActionIds = new Set<string>()
+const bossMoveIds = new Set<string>()
 const bossParts = bossData.bosses as unknown as { id: string; parts?: { name: string; count: number }[] }[]
 for (const b of bossParts) if (!arenaData.arenas[b.id]) fail(`arenas.json: no arena for boss "${b.id}"`)
 for (const [id, arena] of Object.entries(arenaData.arenas)) {
@@ -408,6 +412,55 @@ for (const [id, arena] of Object.entries(arenaData.arenas)) {
     if (p.phase === 2 && !arena.phase2 && !arena.areas.some((a) => a.phase === 2)) fail(`${where} "${p.name}": phase 2 piece in an arena without phase 2`)
   }
   if (arena.phase2 && !artFiles.has(`arenas:${id}-phase-2`)) fail(`${where}: phase2 is on but there's no "arenas:${id}-phase-2" art`)
+  if (arena.squareActions !== undefined) {
+    if (!Array.isArray(arena.squareActions)) {
+      fail(`${where}: squareActions must be an array`)
+    } else {
+      const seenActionIds = new Set<string>()
+      for (const sa of arena.squareActions) {
+        if (!sa || typeof sa !== 'object' || Array.isArray(sa)) {
+          fail(`${where} squareActions: each entry must be an object`)
+          continue
+        }
+        if (typeof sa.id !== 'string' || !sa.id.trim()) {
+          fail(`${where} squareActions: entry needs a non-empty id`)
+        } else {
+          if (seenActionIds.has(sa.id)) fail(`${where} squareActions: duplicate id "${sa.id}"`)
+          seenActionIds.add(sa.id)
+          squareActionIds.add(sa.id)
+        }
+        if (typeof sa.label !== 'string' || !sa.label.trim()) {
+          fail(`${where} squareActions "${String(sa.id)}": needs a non-empty label`)
+        }
+        if (typeof sa.art !== 'string' || !paletteArts.has(sa.art)) {
+          fail(`${where} squareActions "${String(sa.id)}": art "${String(sa.art)}" isn't in palette`)
+        }
+      }
+    }
+  }
+  if (arena.bossMoves !== undefined) {
+    if (!Array.isArray(arena.bossMoves)) {
+      fail(`${where}: bossMoves must be an array`)
+    } else {
+      const seenMoveIds = new Set<string>()
+      for (const bm of arena.bossMoves) {
+        if (!bm || typeof bm !== 'object' || Array.isArray(bm)) {
+          fail(`${where} bossMoves: each entry must be an object`)
+          continue
+        }
+        if (typeof bm.id !== 'string' || !bm.id.trim()) {
+          fail(`${where} bossMoves: entry needs a non-empty id`)
+        } else {
+          if (seenMoveIds.has(bm.id)) fail(`${where} bossMoves: duplicate id "${bm.id}"`)
+          seenMoveIds.add(bm.id)
+          bossMoveIds.add(bm.id)
+        }
+        if (typeof bm.label !== 'string' || !bm.label.trim()) {
+          fail(`${where} bossMoves "${String(bm.id)}": needs a non-empty label`)
+        }
+      }
+    }
+  }
   for (const field of ['shiftEffect', 'bloodiedEffect'] as const) {
     const eff = arena[field]
     if (!eff) continue
@@ -777,6 +830,7 @@ if (!map3d.heights || typeof map3d.heights !== 'object') {
     'outsideWaveScale',
     'edgeBand',
     'edgeLimit',
+    'raisedLimit',
     'noLimit',
   ]) {
     const val = map3d.heights[key]
@@ -834,6 +888,9 @@ if (!map3d.profiles || typeof map3d.profiles !== 'object') {
       if (k === 'profile') continue
       if (!isFiniteNum(v)) fail(`${where}.${k}: must be a number`)
       if (k === 'limit' && isFiniteNum(v) && v <= 0) fail(`${where}.limit: must be > 0`)
+      if (k === 'hexAcross' && isFiniteNum(v) && (cfg.profile !== 'pillar' || v <= 0.4 || v > 1.4)) {
+        fail(`${where}.hexAcross: only for the pillar profile, a number above 0.4 and at most 1.4`)
+      }
     }
     if (cfg.profile === 'causeway') {
       for (const k of ['raise', 'parapetWidth', 'parapetHeight', 'postSize', 'postHeight']) {
@@ -1104,6 +1161,29 @@ if (!extra.gold || typeof extra.gold !== 'object') {
     fail('map-3d.json gold.minPixelWidth: must be a number from 0 to 4')
   }
   checkColor('map-3d.json gold.color', g.color)
+  if (g.boss !== undefined) {
+    const gb = g.boss as Record<string, unknown>
+    const bossGoldKeys = ['densityMult', 'floorRunsMult', 'widthMult', 'sideChanceMult', 'glowMult', 'groutGlowMult']
+    if (!gb || typeof gb !== 'object' || Array.isArray(gb)) {
+      fail('map-3d.json gold.boss: must be an object')
+    } else {
+      for (const k of Object.keys(gb)) {
+        if (k !== '_note' && k !== 'seamShare' && !bossGoldKeys.includes(k)) fail(`map-3d.json gold.boss: unknown key "${k}"`)
+      }
+      for (const k of bossGoldKeys) {
+        const v = gb[k]
+        if (!isFiniteNum(v) || v < 1 || v > 10) fail(`map-3d.json gold.boss.${k}: must be a number from 1 to 10 (a boss arena is never sparser than an ordinary room)`)
+      }
+      // Round-3 review: boss veins stay thin and soft (loud scribbles read as twigs), and follow the paver seams.
+      if (isFiniteNum(gb.widthMult) && gb.widthMult > 1.25) fail('map-3d.json gold.boss.widthMult: must be at most 1.25 so boss veins stay thin')
+      if (isFiniteNum(gb.glowMult) && gb.glowMult > 1.5) fail('map-3d.json gold.boss.glowMult: must be at most 1.5 so boss veins stay soft')
+      if (isFiniteNum(gb.sideChanceMult) && gb.sideChanceMult > 2) fail('map-3d.json gold.boss.sideChanceMult: must be at most 2 (few side branches)')
+      if (isFiniteNum(gb.floorRunsMult) && gb.floorRunsMult > 1.6) fail('map-3d.json gold.boss.floorRunsMult: must be at most 1.6 (few floor runs)')
+      if (!isFiniteNum(gb.seamShare) || gb.seamShare < 0.5 || gb.seamShare > 1 || gb.seamShare < (g.seamShare as number)) {
+        fail('map-3d.json gold.boss.seamShare: must be a number from 0.5 to 1, at least gold.seamShare (boss veins follow the paver seams)')
+      }
+    }
+  }
   if (g.floor !== undefined) {
     const fl = g.floor as Record<string, unknown>
     if (!fl || typeof fl !== 'object' || Array.isArray(fl)) {
@@ -1467,7 +1547,7 @@ if (!extra.shafts || typeof extra.shafts !== 'object' || Array.isArray(extra.sha
   if (typeof s.stairBias !== 'boolean') {
     fail('map-3d.json shafts.stairBias: must be true or false')
   }
-  for (const key of ['opacity', 'floorPool']) {
+  for (const key of ['opacity', 'floorPool', 'wallFade', 'floorBoost']) {
     const val = s[key]
     if (!isFiniteNum(val) || val < 0) fail(`map-3d.json shafts.${key}: must be a number >= 0`)
   }
@@ -1482,6 +1562,63 @@ if (!extra.shafts || typeof extra.shafts !== 'object' || Array.isArray(extra.sha
     for (const key of ['size', 'brightness', 'drift', 'sway']) {
       const val = dust[key]
       if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json shafts.dust.${key}: must be a number > 0`)
+    }
+  }
+  const boss = s.boss as Record<string, unknown> | undefined
+  if (!boss || typeof boss !== 'object' || Array.isArray(boss)) {
+    fail('map-3d.json shafts: missing boss object')
+  } else {
+    const bossKeys = new Set(['_note', 'enabled', 'frontDistance', 'radius', 'length', 'tiltDeg', 'color', 'opacity', 'edgeSoftness', 'floorPool', 'footFade', 'floorBoost', 'wallFade', 'floorFade', 'poolStretch', 'poolFalloff', 'dust'])
+    for (const key of Object.keys(boss)) {
+      if (!bossKeys.has(key)) fail(`map-3d.json shafts.boss: unknown key "${key}"`)
+    }
+    if (typeof boss.enabled !== 'boolean') fail('map-3d.json shafts.boss.enabled: must be true or false')
+    if (!isFiniteNum(boss.frontDistance) || boss.frontDistance < 0 || boss.frontDistance > 12) {
+      fail('map-3d.json shafts.boss.frontDistance: must be a number from 0 to 12')
+    }
+    checkRange('map-3d.json shafts.boss.radius', boss.radius)
+    const bossRad = boss.radius as number[]
+    if (Array.isArray(bossRad) && bossRad.length === 2 && isFiniteNum(bossRad[0]) && bossRad[0] <= 0) {
+      fail('map-3d.json shafts.boss.radius: values must be > 0')
+    }
+    for (const key of ['length', 'edgeSoftness']) {
+      const val = boss[key]
+      if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json shafts.boss.${key}: must be a number > 0`)
+    }
+    if (!isFiniteNum(boss.tiltDeg) || boss.tiltDeg < 0 || boss.tiltDeg >= 90) {
+      fail('map-3d.json shafts.boss.tiltDeg: must be a number from 0 to < 90')
+    }
+    if (!isFiniteNum(boss.footFade) || boss.footFade <= 0 || boss.footFade > 1) {
+      fail('map-3d.json shafts.boss.footFade: must be a number > 0 and <= 1')
+    }
+    for (const key of ['opacity', 'floorPool', 'floorBoost', 'wallFade']) {
+      const val = boss[key]
+      if (!isFiniteNum(val) || val < 0) fail(`map-3d.json shafts.boss.${key}: must be a number >= 0`)
+    }
+    if (!isFiniteNum(boss.floorFade) || boss.floorFade < 0 || boss.floorFade > 3) {
+      fail('map-3d.json shafts.boss.floorFade: must be a number from 0 to 3')
+    }
+    if (!isFiniteNum(boss.poolStretch) || boss.poolStretch < 1 || boss.poolStretch > 4) {
+      fail('map-3d.json shafts.boss.poolStretch: must be a number from 1 to 4')
+    }
+    if (!isFiniteNum(boss.poolFalloff) || boss.poolFalloff < 1 || boss.poolFalloff > 6) {
+      fail('map-3d.json shafts.boss.poolFalloff: must be a number from 1 to 6')
+    }
+    // A boss beam stays soft and see-through so floor seams read through it (round-3 review): opacity and pool are capped.
+    if (isFiniteNum(boss.opacity) && boss.opacity > 0.3) fail('map-3d.json shafts.boss.opacity: must be at most 0.3 so floor seams stay readable through the beam')
+    if (isFiniteNum(boss.floorPool) && boss.floorPool > 0.2) fail('map-3d.json shafts.boss.floorPool: must be at most 0.2 (a soft pool, not a bright disc)')
+    checkColor('map-3d.json shafts.boss.color', boss.color)
+    const bossDust = boss.dust as Record<string, unknown> | undefined
+    if (!bossDust || typeof bossDust !== 'object' || Array.isArray(bossDust)) {
+      fail('map-3d.json shafts.boss: missing dust object')
+    } else {
+      if (!Number.isInteger(bossDust.perShaft) || (bossDust.perShaft as number) < 0) {
+        fail('map-3d.json shafts.boss.dust.perShaft: must be a whole number >= 0')
+      }
+      for (const key of ['size', 'brightness', 'drift', 'sway']) {
+        const val = bossDust[key]
+        if (!isFiniteNum(val) || val <= 0) fail(`map-3d.json shafts.boss.dust.${key}: must be a number > 0`)
+      }
     }
   }
 }
@@ -1552,7 +1689,7 @@ const LIGHTING_NONNEG_KEYS = [
   'exposure',
   'uplight',
   'uplightHeight',
-  'shaftStrength', 'stairFill', 'stairFillElevation',
+  'shaftStrength', 'stairFill', 'stairFillElevation', 'topShadowIntensity',
 ] as const
 const LIGHTING_ALLOWED_KEYS = new Set<string>([
   ...LIGHTING_COLOR_KEYS,
@@ -1956,8 +2093,46 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
   ]) {
     if (!(reqKey in s)) fail(`map-3d.json standees: missing ${reqKey}`)
   }
+  const standeeLift = s.lift
+  if (!standeeLift || typeof standeeLift !== 'object' || Array.isArray(standeeLift)) {
+    fail('map-3d.json standees.lift: must be an object keyed by object art id')
+  } else {
+    for (const [id, v] of Object.entries(standeeLift as Record<string, unknown>)) {
+      if (!paletteArts.has(id)) fail(`map-3d.json standees.lift: "${id}" is not a palette art name in arenas.json`)
+      if (!isFiniteNum(v) || v <= 0 || v > 5) fail(`map-3d.json standees.lift "${id}": must be a number above 0 and at most 5 (squares)`)
+    }
+  }
+  for (const reqKey of ['liftBob', 'liftBobSeconds', 'liftShadowRadius', 'liftShadowOpacity', 'fadeSeconds', 'fadeSink']) {
+    if (!(reqKey in s)) fail(`map-3d.json standees: missing ${reqKey}`)
+  }
+  const standeeGlow = s.glow
+  if (!standeeGlow || typeof standeeGlow !== 'object' || Array.isArray(standeeGlow)) {
+    fail('map-3d.json standees.glow: must be an object keyed by object art id')
+  } else {
+    const glowKeys = ['color', 'flameHeight', 'flameSize', 'flameOpacity', 'poolRadius', 'poolOpacity']
+    for (const [id, raw] of Object.entries(standeeGlow as Record<string, unknown>)) {
+      const where = `map-3d.json standees.glow "${id}"`
+      if (!paletteArts.has(id)) fail(`${where}: not a palette art name in arenas.json`)
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      const g = raw as Record<string, unknown>
+      for (const k of Object.keys(g)) if (!glowKeys.includes(k)) fail(`${where}: unknown key "${k}"`)
+      for (const k of glowKeys) if (!(k in g)) fail(`${where}: missing ${k}`)
+      checkColor(`${where}.color`, g.color)
+      for (const k of ['flameOpacity', 'poolOpacity']) {
+        const v = g[k]
+        if (!isFiniteNum(v) || v < 0 || v > 1) fail(`${where}.${k}: must be a number from 0 to 1`)
+      }
+      for (const k of ['flameHeight', 'flameSize', 'poolRadius']) {
+        const v = g[k]
+        if (!isFiniteNum(v) || v < 0 || v > 6) fail(`${where}.${k}: must be a number from 0 to 6`)
+      }
+    }
+  }
   for (const [k, v] of Object.entries(s)) {
-    if (k === '_note' || k === 'skip') continue
+    if (k === '_note' || k === 'skip' || k === 'lift' || k === 'glow') continue
     const field = `map-3d.json standees.${k}`
     if (!isFiniteNum(v)) {
       fail(`${field}: must be a finite number`)
@@ -1966,7 +2141,7 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
     } else if (k === 'cardSink') {
       if (v < 0 || v > 0.5) fail(`${field}: must be from 0 to 0.5`)
     } else if (k === 'cardTint') {
-      if (v <= 0 || v > 1) fail(`${field}: must be > 0 and <= 1`)
+      if (v <= 0 || v > 2) fail(`${field}: must be > 0 and <= 2`)
     } else if (k === 'baseBevel') {
       if (v < 0.5 || v > 1) fail(`${field}: must be from 0.5 to 1`)
     } else if (k === 'baseTone') {
@@ -1977,6 +2152,14 @@ if (!extra.standees || typeof extra.standees !== 'object' || Array.isArray(extra
       if (v < 45 || v > 90) fail(`${field}: must be from 45 to 90`)
     } else if (k === 'topPitchDeg') {
       if (v < 45 || v > 89) fail(`${field}: must be from 45 to 89`)
+    } else if (k === 'liftBob') {
+      if (v < 0 || v > 0.5) fail(`${field}: must be from 0 to 0.5`)
+    } else if (k === 'liftShadowOpacity') {
+      if (v < 0 || v > 1) fail(`${field}: must be from 0 to 1`)
+    } else if (k === 'fadeSeconds') {
+      if (v < 0 || v > 5) fail(`${field}: must be from 0 to 5`)
+    } else if (k === 'fadeSink') {
+      if (v < 0 || v > 2) fail(`${field}: must be from 0 to 2`)
     } else if (v <= 0) {
       fail(`${field}: must be > 0`)
     }
@@ -2023,6 +2206,15 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
     'hpRingGap',
     'hopMs',
     'hopHeight',
+    'portraitSwap',
+    'wallFusedSetback',
+    'wallFusedLeanDeg',
+    'wallFusedClearance',
+    'wallFusedShadowOpacity',
+    'wallFusedShadowRadius',
+    'wallFusedBaseMax',
+    'wallFusedBaseLift',
+    'floorGlow',
     'markerSize',
     'markerMinPx',
   ]
@@ -2242,6 +2434,51 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   checkScalar('hpRingGap', 0, 0.25, true, true)
   checkScalar('hopMs', 0, 5000, false, true)
   checkScalar('hopHeight', 0, 3, false, true)
+  checkScalar('wallFusedSetback', 0, 1.5, true, true)
+  checkScalar('wallFusedLeanDeg', 0, 30, true, true)
+  checkScalar('wallFusedClearance', 0, 1, true, true)
+  checkScalar('wallFusedShadowOpacity', 0, 1, true, true)
+  checkScalar('wallFusedShadowRadius', 0.2, 3, false, true)
+  // Round 4: the fused drum is never wider than the card (a share of the card's half-width) and is lit basalt, not near-black.
+  checkScalar('wallFusedBaseMax', 0.3, 1.1, true, true)
+  checkScalar('wallFusedBaseLift', 0.3, 2, true, true)
+  if ('floorGlow' in t) {
+    const fg = t.floorGlow as Record<string, unknown> | undefined
+    const where = 'map-3d.json tokens.floorGlow'
+    const glowKinds = ['player', 'summon', 'enemy', 'boss']
+    if (!fg || typeof fg !== 'object' || Array.isArray(fg)) {
+      fail(`${where}: must be an object { kinds, radius, maxRadius, opacity, lowOff }`)
+    } else {
+      for (const key of Object.keys(fg)) {
+        if (!['kinds', 'radius', 'maxRadius', 'opacity', 'lowOff'].includes(key)) fail(`${where}: unknown key "${key}"`)
+      }
+      if (!Array.isArray(fg.kinds) || !fg.kinds.every((k) => typeof k === 'string' && glowKinds.includes(k))) {
+        fail(`${where}.kinds: must be a list of token kinds (${glowKinds.join(', ')})`)
+      }
+      if (!isFiniteNum(fg.radius) || fg.radius <= 0 || fg.radius > 6) fail(`${where}.radius: must be a number above 0 and at most 6`)
+      if (!isFiniteNum(fg.maxRadius) || fg.maxRadius <= 0 || fg.maxRadius > 4) {
+        fail(`${where}.maxRadius: must be a number above 0 and at most 4`)
+      }
+      if (!isFiniteNum(fg.opacity) || fg.opacity < 0 || fg.opacity > 1) fail(`${where}.opacity: must be a number from 0 to 1`)
+      if (typeof fg.lowOff !== 'boolean') fail(`${where}.lowOff: must be true or false`)
+    }
+  }
+  if ('portraitSwap' in t) {
+    const ps = t.portraitSwap as Record<string, unknown> | undefined
+    if (!ps || typeof ps !== 'object' || Array.isArray(ps)) {
+      fail('map-3d.json tokens.portraitSwap: must be an object { seconds, flashPeak }')
+    } else {
+      for (const key of Object.keys(ps)) {
+        if (key !== 'seconds' && key !== 'flashPeak') fail(`map-3d.json tokens.portraitSwap: unknown key "${key}"`)
+      }
+      if (!isFiniteNum(ps.seconds) || ps.seconds < 0 || ps.seconds > 5) {
+        fail('map-3d.json tokens.portraitSwap.seconds: must be a number from 0 to 5')
+      }
+      if (!isFiniteNum(ps.flashPeak) || ps.flashPeak < 0 || ps.flashPeak > 5) {
+        fail('map-3d.json tokens.portraitSwap.flashPeak: must be a number from 0 to 5')
+      }
+    }
+  }
   checkScalar('markerSize', 0, 1, false, true)
   checkScalar('markerMinPx', 4, 64, true, true)
 }
@@ -2967,8 +3204,8 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   const zones = (map3d as unknown as { zones?: Record<string, unknown> }).zones
   const ZONE_NUM_KEYS = ['lift', 'outlineWidth', 'softEdge', 'fadeSeconds', 'renderOrder'] as const
   const ZONE_ALLOWED_KEYS = ['_note', ...ZONE_NUM_KEYS, 'default', 'kinds']
-  const ZONE_STYLE_KEYS = ['outline', 'outlineOpacity', 'fill', 'fillOpacity', 'art', 'soft', 'outside', 'shape']
-  const ZONE_FLAG_KEYS = ['art', 'soft', 'outside'] as const
+  const ZONE_STYLE_KEYS = ['outline', 'outlineOpacity', 'outlineWidth', 'fill', 'fillOpacity', 'art', 'soft', 'outside', 'shape', 'sunk', 'baseShadow', 'edgeGlow']
+  const ZONE_FLAG_KEYS = ['art', 'soft', 'outside', 'sunk'] as const
 
   const checkZoneStyle = (where: string, raw: unknown, kindName?: string) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -2991,8 +3228,57 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
         }
       }
     }
+    if ('outlineWidth' in style && (!isFiniteNum(style.outlineWidth) || style.outlineWidth <= 0 || style.outlineWidth > 0.5)) {
+      fail(`${where}.outlineWidth: must be a number above 0 and at most 0.5`)
+    }
     if ('shape' in style && style.shape !== 'rect' && style.shape !== 'ellipse') {
       fail(`${where}.shape: must be "rect" or "ellipse"`)
+    }
+    if ('baseShadow' in style) {
+      const bs = style.baseShadow as Record<string, unknown> | null
+      if (!bs || typeof bs !== 'object' || Array.isArray(bs)) {
+        fail(`${where}.baseShadow: must be an object { width, opacity, color }`)
+      } else {
+        for (const k of Object.keys(bs)) {
+          if (k !== 'width' && k !== 'opacity' && k !== 'color' && k !== 'bias') fail(`${where}.baseShadow: unknown key "${k}"`)
+        }
+        if (!isFiniteNum(bs.width) || bs.width <= 0 || bs.width > 3) {
+          fail(`${where}.baseShadow.width: must be a number above 0 and at most 3`)
+        }
+        if (!isFiniteNum(bs.opacity) || bs.opacity < 0 || bs.opacity > 1) {
+          fail(`${where}.baseShadow.opacity: must be a number from 0 to 1`)
+        }
+        checkColor(`${where}.baseShadow.color`, bs.color)
+        if ('bias' in bs) {
+          const b = bs.bias as Record<string, unknown> | null
+          if (!b || typeof b !== 'object' || Array.isArray(b)) {
+            fail(`${where}.baseShadow.bias: must be an object { dir, boost, fade }`)
+          } else {
+            for (const k of Object.keys(b)) {
+              if (k !== 'dir' && k !== 'boost' && k !== 'fade') fail(`${where}.baseShadow.bias: unknown key "${k}"`)
+            }
+            const d = b.dir
+            if (!Array.isArray(d) || d.length !== 2 || !d.every(isFiniteNum) || (d[0] === 0 && d[1] === 0)) {
+              fail(`${where}.baseShadow.bias.dir: must be [x, y] numbers, not both 0 (plan x is east, y is south)`)
+            }
+            if (!isFiniteNum(b.boost) || b.boost < 0 || b.boost > 2) fail(`${where}.baseShadow.bias.boost: must be a number from 0 to 2`)
+            if (!isFiniteNum(b.fade) || b.fade < 0 || b.fade > 0.9) fail(`${where}.baseShadow.bias.fade: must be a number from 0 to 0.9`)
+          }
+        }
+      }
+    }
+    if ('edgeGlow' in style) {
+      const eg = style.edgeGlow as Record<string, unknown> | null
+      if (!eg || typeof eg !== 'object' || Array.isArray(eg)) {
+        fail(`${where}.edgeGlow: must be an object { width, opacity, color }`)
+      } else {
+        for (const k of Object.keys(eg)) {
+          if (k !== 'width' && k !== 'opacity' && k !== 'color') fail(`${where}.edgeGlow: unknown key "${k}"`)
+        }
+        if (!isFiniteNum(eg.width) || eg.width <= 0 || eg.width > 1) fail(`${where}.edgeGlow.width: must be a number above 0 and at most 1`)
+        if (!isFiniteNum(eg.opacity) || eg.opacity < 0 || eg.opacity > 0.6) fail(`${where}.edgeGlow.opacity: must be a number from 0 to 0.6 (a soft glow, not a bar)`)
+        checkColor(`${where}.edgeGlow.color`, eg.color)
+      }
     }
     for (const flagKey of ZONE_FLAG_KEYS) {
       if (flagKey in style && style[flagKey] !== true) {
@@ -3047,7 +3333,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
     for (const [kind, rawEntry] of Object.entries(shifts)) {
       if (kind === '_note') continue
       const where = `map-3d.json shifts "${kind}"`
-      if (kind !== 'default' && kind !== 'gate-shear' && !EFFECT_KINDS.includes(kind)) {
+      if (kind !== 'default' && kind !== 'gate-shear' && !EFFECT_KINDS.includes(kind) && !squareActionIds.has(kind)) {
         fail(`${where}: unknown shift kind`)
       }
       if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
@@ -3098,6 +3384,650 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
         }
       } else if ('axis' in entry && (typeof entry.axis !== 'string' || !SHIFT_AXES.includes(entry.axis))) {
         fail(`${where}.axis: must be "ew" or "ns"`)
+      }
+    }
+  }
+}
+
+// 3D code-built creatures (map-3d.json builtCreatures & warden). Keep in sync with src/map3d/scene/warden.ts and tokens.ts.
+{
+  const BUILT_CREATURE_BUILDERS = ['warden']
+  const QUALITY_LEVELS_CHECK = ['high', 'medium', 'low']
+  const builtCreatures = (map3d as unknown as { builtCreatures?: Record<string, unknown> }).builtCreatures
+  if (!builtCreatures || typeof builtCreatures !== 'object' || Array.isArray(builtCreatures)) {
+    fail('map-3d.json: missing builtCreatures section')
+  } else {
+    for (const [artKey, rawEntry] of Object.entries(builtCreatures)) {
+      if (artKey === '_note') continue
+      const where = `map-3d.json builtCreatures "${artKey}"`
+      if (!/^[a-z0-9-]+:[a-z0-9-]+$/.test(artKey)) {
+        fail(`${where}: key must be "<art folder>:<file>"`)
+      } else if (!artFiles.has(artKey)) {
+        fail(`${where}: no art file "${artKey}"`)
+      }
+      if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      const entry = rawEntry as Record<string, unknown>
+      for (const k of Object.keys(entry)) {
+        if (k !== 'builder' && k !== 'minQuality') {
+          fail(`${where}: unknown key "${k}"`)
+        }
+      }
+      if (typeof entry.builder !== 'string' || !BUILT_CREATURE_BUILDERS.includes(entry.builder)) {
+        fail(`${where}.builder: must be one of ${BUILT_CREATURE_BUILDERS.join(', ')}`)
+      }
+      if (typeof entry.minQuality !== 'string' || !QUALITY_LEVELS_CHECK.includes(entry.minQuality)) {
+        fail(`${where}.minQuality: must be one of ${QUALITY_LEVELS_CHECK.join(', ')}`)
+      }
+    }
+  }
+
+  // Top-camera marks for code-built creatures (map-3d.json topViewAids). Keep in sync with src/map3d/scene/tokens.ts.
+  const topViewAids = (map3d as unknown as { topViewAids?: Record<string, unknown> }).topViewAids
+  if (!topViewAids || typeof topViewAids !== 'object' || Array.isArray(topViewAids)) {
+    fail('map-3d.json: missing topViewAids section')
+  } else {
+    const aidKeys = [
+      'shadowOpacity', 'shadowRadius', 'color', 'ringOpacity', 'ringWidth', 'ringRadius', 'bandRings', 'bandOpacity',
+      'bandWidth', 'lensGlowHeight', 'lensGlowSize', 'lensGlowOpacity',
+    ]
+    for (const [artKey, rawAid] of Object.entries(topViewAids)) {
+      if (artKey === '_note') continue
+      const where = `map-3d.json topViewAids "${artKey}"`
+      if (!/^[a-z0-9-]+:[a-z0-9-]+$/.test(artKey)) {
+        fail(`${where}: key must be "<art folder>:<file>"`)
+      } else if (!artFiles.has(artKey)) {
+        fail(`${where}: no art file "${artKey}"`)
+      } else if (!Object.hasOwn(builtCreatures ?? {}, artKey)) {
+        fail(`${where}: not a code-built creature (see builtCreatures)`)
+      }
+      if (!rawAid || typeof rawAid !== 'object' || Array.isArray(rawAid)) {
+        fail(`${where}: must be an object`)
+        continue
+      }
+      const aid = rawAid as Record<string, unknown>
+      for (const k of Object.keys(aid)) {
+        if (!aidKeys.includes(k)) fail(`${where}: unknown key "${k}"`)
+      }
+      for (const k of aidKeys) {
+        if (!(k in aid)) fail(`${where}: missing ${k}`)
+      }
+      checkColor(`${where}.color`, aid.color)
+      for (const k of ['shadowOpacity', 'ringOpacity', 'bandOpacity', 'lensGlowOpacity']) {
+        const v = aid[k]
+        if (!isFiniteNum(v) || v < 0 || v > 1) fail(`${where}.${k}: must be a number from 0 to 1`)
+      }
+      for (const k of ['shadowRadius', 'ringWidth', 'ringRadius', 'bandWidth', 'lensGlowSize']) {
+        const v = aid[k]
+        if (!isFiniteNum(v) || v <= 0 || v > 5) fail(`${where}.${k}: must be a number above 0 and at most 5`)
+      }
+      if (!isFiniteNum(aid.lensGlowHeight) || aid.lensGlowHeight < 0 || aid.lensGlowHeight > 10) {
+        fail(`${where}.lensGlowHeight: must be a number from 0 to 10`)
+      }
+      if (!Array.isArray(aid.bandRings)) {
+        fail(`${where}.bandRings: must be a list of { height, radius }`)
+      } else {
+        for (const b of aid.bandRings as Record<string, unknown>[]) {
+          if (!b || !isFiniteNum(b.height) || b.height < 0 || !isFiniteNum(b.radius) || b.radius <= 0) {
+            fail(`${where}.bandRings: every entry must be { height >= 0, radius > 0 }`)
+            break
+          }
+        }
+      }
+    }
+  }
+
+  // Hovering bosses (map-3d.json tokenLift). Keep in sync with src/map3d/scene/tokens.ts.
+  const tokenLift = (map3d as unknown as { tokenLift?: Record<string, unknown> }).tokenLift
+  if (!tokenLift || typeof tokenLift !== 'object' || Array.isArray(tokenLift)) {
+    fail('map-3d.json: missing tokenLift section')
+  } else {
+    for (const [artKey, lift] of Object.entries(tokenLift)) {
+      if (artKey === '_note') continue
+      const where = `map-3d.json tokenLift "${artKey}"`
+      if (!/^[a-z0-9-]+:[a-z0-9-]+$/.test(artKey)) {
+        fail(`${where}: key must be "<art folder>:<file>"`)
+      } else if (!artFiles.has(artKey)) {
+        fail(`${where}: no art file "${artKey}"`)
+      }
+      if (!isFiniteNum(lift) || lift <= 0 || lift > 10) {
+        fail(`${where}: must be a number above 0 and at most 10 (squares)`)
+      }
+    }
+  }
+
+  // Wall-fused bosses (map-3d.json tokenWallFused). Keep in sync with src/map3d/scene/tokens.ts.
+  const wallFused = (map3d as unknown as { tokenWallFused?: unknown }).tokenWallFused
+  if (!Array.isArray(wallFused)) {
+    fail('map-3d.json: tokenWallFused must be an array of "<art folder>:<file>" keys')
+  } else {
+    for (const artKey of wallFused) {
+      const where = `map-3d.json tokenWallFused "${String(artKey)}"`
+      if (typeof artKey !== 'string' || !/^[a-z0-9-]+:[a-z0-9-]+$/.test(artKey)) {
+        fail(`${where}: key must be "<art folder>:<file>"`)
+      } else if (!artFiles.has(artKey)) {
+        fail(`${where}: no art file "${artKey}"`)
+      }
+    }
+  }
+
+  // Look-only arena decor (map-3d.json arenaDecor). Keep in sync with src/map3d/scene/arenaDecor.ts.
+  const arenaDecor = (map3d as unknown as { arenaDecor?: Record<string, unknown> }).arenaDecor
+  if (!arenaDecor || typeof arenaDecor !== 'object' || Array.isArray(arenaDecor)) {
+    fail('map-3d.json: missing arenaDecor section')
+  } else {
+    const decorKeysByKind: Record<string, string[]> = {
+      crater: [
+        'phase', 'kind', 'center', 'radius', 'glow', 'rimWidth', 'rimColor', 'rimOpacity', 'shards', 'shardSize',
+        'shardColor', 'shardOpacity', 'glowOpacity', 'pulseSeconds', 'pulseAmount', 'fadeSeconds',
+      ],
+      'stone-ring': [
+        'phase', 'kind', 'center', 'radius', 'count', 'gapDeg', 'gapAngleDeg', 'height', 'width', 'depth', 'radialJitter',
+        'tiltDeg', 'gapStoneScale', 'shardSides', 'taper', 'slant', 'rubble', 'rubbleSize', 'rubbleSpread', 'tone', 'toneJitter',
+        'topLight', 'topBand', 'outerLight', 'contactShadow', 'fadeSeconds',
+      ],
+      boulders: [
+        'phase', 'kind', 'spots', 'squash', 'lumpiness', 'facets', 'faceJitter', 'cracks', 'crackWidth', 'contactShadow', 'rubble',
+        'rubbleSize', 'tone', 'toneJitter', 'fadeSeconds',
+      ],
+      'antler-roots': [
+        'phase', 'kind', 'spots', 'prongs', 'height', 'radius', 'tendrils', 'reach', 'branches', 'branchScale', 'branchAngleDeg',
+        'color', 'glow', 'fadeSeconds',
+      ],
+    }
+    const checkPair = (where: string, v: unknown): void => {
+      if (!Array.isArray(v) || v.length !== 2 || !v.every((x) => isFiniteNum(x) && x > 0) || v[0] > v[1]) {
+        fail(`${where}: must be [min, max] with 0 < min <= max`)
+      }
+    }
+    const checkSpots = (where: string, v: unknown, len: number): void => {
+      if (!Array.isArray(v) || v.length === 0) {
+        fail(`${where}: must be a non-empty list`)
+        return
+      }
+      for (const spot of v) {
+        if (
+          !Array.isArray(spot) ||
+          spot.length !== len ||
+          !spot.every((x) => isFiniteNum(x) && x >= 0 && x <= N) ||
+          (len === 3 && !((spot[2] as number) > 0))
+        ) {
+          fail(`${where}: every spot must be ${len === 3 ? '[x, y, radius]' : '[x, y]'} inside the grid`)
+          break
+        }
+      }
+    }
+    const checkRubble = (where: string, d: Record<string, unknown>): void => {
+      const rub = d.rubble
+      if (!Array.isArray(rub) || rub.length !== 2 || !rub.every((x) => Number.isInteger(x) && x >= 0 && x <= 20) || rub[0] > rub[1]) {
+        fail(`${where}.rubble: must be [min, max] whole numbers from 0 to 20 with min <= max`)
+      }
+      checkPair(`${where}.rubbleSize`, d.rubbleSize)
+    }
+    for (const [arenaId, rawList] of Object.entries(arenaDecor)) {
+      if (arenaId === '_note') continue
+      const arena = arenaData.arenas[arenaId]
+      if (!arena) fail(`map-3d.json arenaDecor "${arenaId}": no arena with that boss id in arenas.json`)
+      const entries = Array.isArray(rawList) ? rawList : [rawList]
+      if (entries.length === 0) fail(`map-3d.json arenaDecor "${arenaId}": must hold at least one entry`)
+      entries.forEach((raw, idx) => {
+        const where = `map-3d.json arenaDecor "${arenaId}"[${idx}]`
+        const d = raw as Record<string, unknown> | null
+        if (!d || typeof d !== 'object' || Array.isArray(d)) {
+          fail(`${where}: must be an object`)
+          return
+        }
+        if (d.phase !== 1 && d.phase !== 2) fail(`${where}.phase: must be 1 or 2`)
+        if (d.phase === 2 && arena && !arena.phase2) fail(`${where}.phase: the arena has no phase 2`)
+        const kind = typeof d.kind === 'string' ? d.kind : ''
+        const allowed = Object.hasOwn(decorKeysByKind, kind) ? decorKeysByKind[kind] : null
+        if (!allowed) {
+          fail(`${where}.kind: must be one of ${Object.keys(decorKeysByKind).join(', ')}`)
+          return
+        }
+        if (!isFiniteNum(d.fadeSeconds) || d.fadeSeconds < 0 || d.fadeSeconds > 10) {
+          fail(`${where}.fadeSeconds: must be a number from 0 to 10`)
+        }
+        if (kind === 'crater' || kind === 'stone-ring') {
+          if (
+            !Array.isArray(d.center) ||
+            d.center.length !== 2 ||
+            !d.center.every((v) => isFiniteNum(v) && v >= 0 && v <= N)
+          ) {
+            fail(`${where}.center: must be [x, y] in squares inside the grid`)
+          }
+          if (!isFiniteNum(d.radius) || d.radius <= 0 || d.radius > N / 2) {
+            fail(`${where}.radius: must be a number above 0 and at most half the grid`)
+          }
+        }
+        if (kind === 'crater') {
+          for (const colorKey of ['glow', 'rimColor', 'shardColor']) checkColor(`${where}.${colorKey}`, d[colorKey])
+          if (!isFiniteNum(d.rimWidth) || d.rimWidth <= 0 || (isFiniteNum(d.radius) && d.rimWidth >= d.radius)) {
+            fail(`${where}.rimWidth: must be above 0 and less than radius`)
+          }
+          if (!Number.isInteger(d.shards) || (d.shards as number) < 0 || (d.shards as number) > 200) {
+            fail(`${where}.shards: must be a whole number from 0 to 200`)
+          }
+          checkPair(`${where}.shardSize`, d.shardSize)
+          for (const opKey of ['rimOpacity', 'shardOpacity', 'glowOpacity']) {
+            const v = d[opKey]
+            if (!isFiniteNum(v) || v < 0 || v > 1) fail(`${where}.${opKey}: must be a number from 0 to 1`)
+          }
+          if (!isFiniteNum(d.pulseSeconds) || d.pulseSeconds <= 0 || d.pulseSeconds > 60) {
+            fail(`${where}.pulseSeconds: must be a number above 0 and at most 60`)
+          }
+          if (!isFiniteNum(d.pulseAmount) || d.pulseAmount < 0 || d.pulseAmount > 1) {
+            fail(`${where}.pulseAmount: must be a number from 0 to 1`)
+          }
+        } else if (kind === 'stone-ring') {
+          if (!Number.isInteger(d.count) || (d.count as number) < 1 || (d.count as number) > 200) {
+            fail(`${where}.count: must be a whole number from 1 to 200`)
+          }
+          if (!isFiniteNum(d.gapDeg) || d.gapDeg < 0 || d.gapDeg >= 360) fail(`${where}.gapDeg: must be from 0 to under 360`)
+          if (!isFiniteNum(d.gapAngleDeg) || d.gapAngleDeg < 0 || d.gapAngleDeg >= 360) {
+            fail(`${where}.gapAngleDeg: must be from 0 to under 360`)
+          }
+          for (const rangeKey of ['height', 'width', 'depth']) checkPair(`${where}.${rangeKey}`, d[rangeKey])
+          if (!isFiniteNum(d.radialJitter) || d.radialJitter < 0 || d.radialJitter > 1) {
+            fail(`${where}.radialJitter: must be a number from 0 to 1`)
+          }
+          if (!isFiniteNum(d.tiltDeg) || d.tiltDeg < 0 || d.tiltDeg > 30) fail(`${where}.tiltDeg: must be a number from 0 to 30`)
+          if (!isFiniteNum(d.gapStoneScale) || d.gapStoneScale < 1 || d.gapStoneScale > 3) {
+            fail(`${where}.gapStoneScale: must be a number from 1 to 3`)
+          }
+          if (!Number.isInteger(d.shardSides) || (d.shardSides as number) < 3 || (d.shardSides as number) > 12) {
+            fail(`${where}.shardSides: must be a whole number from 3 to 12`)
+          }
+          if (!isFiniteNum(d.taper) || d.taper < 0 || d.taper >= 1) fail(`${where}.taper: must be a number from 0 to under 1`)
+          if (!isFiniteNum(d.slant) || d.slant < 0 || d.slant > 0.5) fail(`${where}.slant: must be a number from 0 to 0.5`)
+          checkRubble(where, d)
+          if (!isFiniteNum(d.rubbleSpread) || d.rubbleSpread < 0 || d.rubbleSpread > 2) {
+            fail(`${where}.rubbleSpread: must be a number from 0 to 2`)
+          }
+          // Round 4: the ring is lit so it reads against the dark floor (lighter tone, lit top and outward face, a soft contact shadow).
+          if (!isFiniteNum(d.tone) || d.tone < 0.9) fail(`${where}.tone: a stone ring must be at least 0.9 so it reads against the dark floor`)
+          if (!isFiniteNum(d.topLight) || d.topLight < 0 || d.topLight > 1.5) fail(`${where}.topLight: must be a number from 0 to 1.5`)
+          if (!isFiniteNum(d.topBand) || d.topBand <= 0 || d.topBand > 1) fail(`${where}.topBand: must be a number above 0 and at most 1`)
+          if (!isFiniteNum(d.outerLight) || d.outerLight < 0 || d.outerLight > 1.5) fail(`${where}.outerLight: must be a number from 0 to 1.5`)
+          const rcs = d.contactShadow as Record<string, unknown> | undefined
+          if (!rcs || typeof rcs !== 'object' || Array.isArray(rcs)) {
+            fail(`${where}.contactShadow: must be an object { radius, opacity, inward }`)
+          } else {
+            for (const k of Object.keys(rcs)) if (k !== 'radius' && k !== 'opacity' && k !== 'inward') fail(`${where}.contactShadow: unknown key "${k}"`)
+            if (!isFiniteNum(rcs.radius) || rcs.radius <= 0 || rcs.radius > 2) fail(`${where}.contactShadow.radius: must be a number above 0 and at most 2`)
+            if (!isFiniteNum(rcs.opacity) || rcs.opacity < 0 || rcs.opacity > 1) fail(`${where}.contactShadow.opacity: must be a number from 0 to 1`)
+            if (!isFiniteNum(rcs.inward) || rcs.inward < 0 || rcs.inward > 1) fail(`${where}.contactShadow.inward: must be a number from 0 to 1`)
+          }
+        } else if (kind === 'boulders') {
+          checkSpots(`${where}.spots`, d.spots, 3)
+          if (!isFiniteNum(d.squash) || d.squash <= 0 || d.squash > 2) fail(`${where}.squash: must be a number above 0 and at most 2`)
+          if (!isFiniteNum(d.lumpiness) || d.lumpiness < 0 || d.lumpiness > 0.5) {
+            fail(`${where}.lumpiness: must be a number from 0 to 0.5`)
+          }
+          if (!Number.isInteger(d.facets) || (d.facets as number) < 8 || (d.facets as number) > 80) {
+            fail(`${where}.facets: must be a whole number from 8 to 80`)
+          }
+          if (!isFiniteNum(d.faceJitter) || d.faceJitter < 0 || d.faceJitter > 0.6) {
+            fail(`${where}.faceJitter: must be a number from 0 to 0.6`)
+          }
+          checkRubble(where, d)
+          if (!Array.isArray(d.cracks) || d.cracks.length !== 2 || !d.cracks.every((x) => Number.isInteger(x) && x >= 0) || d.cracks[0] > d.cracks[1]) {
+            fail(`${where}.cracks: must be [min, max] whole numbers with 0 <= min <= max`)
+          }
+          if (!isFiniteNum(d.crackWidth) || d.crackWidth <= 0 || d.crackWidth > 0.1) {
+            fail(`${where}.crackWidth: must be a number above 0 and at most 0.1`)
+          }
+          const cs = d.contactShadow as Record<string, unknown> | undefined
+          if (!cs || typeof cs !== 'object' || Array.isArray(cs)) {
+            fail(`${where}.contactShadow: must be an object { radius, opacity }`)
+          } else {
+            for (const k of Object.keys(cs)) if (k !== 'radius' && k !== 'opacity') fail(`${where}.contactShadow: unknown key "${k}"`)
+            if (!isFiniteNum(cs.radius) || cs.radius <= 0 || cs.radius > 4) fail(`${where}.contactShadow.radius: must be a number above 0 and at most 4`)
+            if (!isFiniteNum(cs.opacity) || cs.opacity < 0 || cs.opacity > 1) fail(`${where}.contactShadow.opacity: must be a number from 0 to 1`)
+          }
+        } else if (kind === 'antler-roots') {
+          checkSpots(`${where}.spots`, d.spots, 2)
+          for (const rangeKey of ['prongs', 'height', 'radius', 'reach']) checkPair(`${where}.${rangeKey}`, d[rangeKey])
+          if (!Number.isInteger(d.tendrils) || (d.tendrils as number) < 0 || (d.tendrils as number) > 12) {
+            fail(`${where}.tendrils: must be a whole number from 0 to 12`)
+          }
+          checkColor(`${where}.color`, d.color)
+          if (!Number.isInteger(d.branches) || (d.branches as number) < 0 || (d.branches as number) > 5) {
+            fail(`${where}.branches: must be a whole number from 0 to 5`)
+          }
+          if (!isFiniteNum(d.branchScale) || d.branchScale <= 0 || d.branchScale >= 1) {
+            fail(`${where}.branchScale: must be a number above 0 and under 1`)
+          }
+          if (!isFiniteNum(d.branchAngleDeg) || d.branchAngleDeg <= 0 || d.branchAngleDeg >= 90) {
+            fail(`${where}.branchAngleDeg: must be a number above 0 and under 90`)
+          }
+          if (!isFiniteNum(d.glow) || d.glow < 0 || d.glow > 1) fail(`${where}.glow: must be a number from 0 to 1`)
+        }
+        if (kind === 'stone-ring' || kind === 'boulders') {
+          if (!isFiniteNum(d.tone) || d.tone <= 0 || d.tone > 3) fail(`${where}.tone: must be a number above 0 and at most 3`)
+          if (!isFiniteNum(d.toneJitter) || d.toneJitter < 0 || d.toneJitter > 0.6) {
+            fail(`${where}.toneJitter: must be a number from 0 to 0.6`)
+          }
+        }
+        for (const key of Object.keys(d)) {
+          if (!allowed.includes(key)) fail(`${where}: unknown key "${key}"`)
+        }
+      })
+    }
+  }
+
+  const warden = (map3d as unknown as { warden?: Record<string, unknown> }).warden
+  if (!warden || typeof warden !== 'object' || Array.isArray(warden)) {
+    fail('map-3d.json: missing warden section')
+  } else {
+    const intKeys = [
+      'legColumns',
+      'footStubs',
+      'waistColumns',
+      'torsoColumns',
+      'headColumns',
+      'shoulderColumns',
+      'upperArmColumns',
+      'forearmColumns',
+      'fistColumns',
+    ]
+    const rangeKeys = ['legRadius', 'torsoRadiusRange', 'headRadius', 'armRadius', 'fistRadius']
+    const scalarKeys = [
+      'height',
+      'shoulderWidth',
+      'hipWidth',
+      'waistHeight',
+      'torsoRadius',
+      'torsoDepth',
+      'torsoHeight',
+      'headHeight',
+      'chamferRatio',
+      'tiltJitterDeg',
+      'lengthJitter',
+      'toneJitter',
+      'socketRadius',
+      'socketHeight',
+      'socketDepth',
+      'swayAmpDeg',
+      'swayPeriod',
+      'bobAmp',
+      'turnSpeed',
+      'bandHeight',
+      'bandRadiusOffset',
+      'bandThickness',
+      'bandStroke',
+      'bandPulsePeriod',
+      'lensBulge',
+      'lensFlareGlow',
+      'lensGlowScale',
+      'bodyTone',
+      'rimPower',
+      'bloodiedCrackWidth',
+      'bloodiedFlareSeconds',
+      'bloodiedFlarePeak',
+      'reducedMoveGlowBoost',
+    ]
+    const nonNegKeys = ['bandPulseStagger', 'bandBaseGlow', 'lensRestGlow', 'lensCrackGlow', 'lensCrackFlareGlow', 'lensRestHalo', 'rimStrength']
+    const unitKeys = ['bandMetalness', 'bandRoughness', 'lensRadiusScale', 'lensSheenStrength', 'lensGlowOpacity', 'bloodiedFlareRiseShare']
+    const colorKeys = [
+      'bandMetalColor',
+      'bandRuneColor',
+      'lensFallbackSky',
+      'lensFallbackMeadow',
+      'lensEmissiveColor',
+      'lensCrackColor',
+      'lensGlowColor',
+      'rimColor',
+    ]
+    const extraKeys = ['bandTexture', 'bandGlow', 'lensCrop', 'lensDepthOffset', 'lensCrackTextureSize', 'moves', 'motions']
+    const allRequired = [...intKeys, ...rangeKeys, ...scalarKeys, ...nonNegKeys, ...unitKeys, ...colorKeys, ...extraKeys]
+    const allowed = new Set(['_note', ...allRequired])
+    for (const reqKey of allRequired) {
+      if (!(reqKey in warden)) fail(`map-3d.json warden: missing ${reqKey}`)
+    }
+    for (const k of Object.keys(warden)) {
+      if (!allowed.has(k)) fail(`map-3d.json warden: unknown key "${k}"`)
+    }
+    for (const k of intKeys) {
+      const v = warden[k]
+      if (!Number.isInteger(v) || (v as number) < 1) {
+        fail(`map-3d.json warden.${k}: must be a positive integer`)
+      }
+    }
+    for (const k of rangeKeys) {
+      const r = warden[k]
+      checkRange(`map-3d.json warden.${k}`, r)
+      if (Array.isArray(r) && r.length === 2 && isFiniteNum(r[0]) && r[0] <= 0) {
+        fail(`map-3d.json warden.${k}: values must be > 0`)
+      }
+    }
+    for (const k of scalarKeys) {
+      const v = warden[k]
+      if (!isFiniteNum(v) || v <= 0) {
+        fail(`map-3d.json warden.${k}: must be a finite number > 0`)
+      }
+    }
+    for (const k of nonNegKeys) {
+      const v = warden[k]
+      if (!isFiniteNum(v) || v < 0) {
+        fail(`map-3d.json warden.${k}: must be a finite number >= 0`)
+      }
+    }
+    for (const k of unitKeys) {
+      const v = warden[k]
+      if (!isFiniteNum(v) || v < 0 || v > 1) {
+        fail(`map-3d.json warden.${k}: must be a number from 0 to 1`)
+      }
+    }
+    for (const k of colorKeys) {
+      checkColor(`map-3d.json warden.${k}`, warden[k])
+    }
+    if (!isFiniteNum(warden.lensDepthOffset)) {
+      fail('map-3d.json warden.lensDepthOffset: must be a finite number')
+    }
+    if (!Array.isArray(warden.bandTexture) || warden.bandTexture.length !== 2 || !warden.bandTexture.every(isPow2Tex)) {
+      fail('map-3d.json warden.bandTexture: must be two whole powers of two from 32 to 2048')
+    }
+    if (!isPow2Tex(warden.lensCrackTextureSize)) {
+      fail('map-3d.json warden.lensCrackTextureSize: must be a whole power of two from 32 to 2048')
+    }
+    checkRange('map-3d.json warden.bandGlow', warden.bandGlow)
+    const bg = warden.bandGlow as number[]
+    if (Array.isArray(bg) && bg.length === 2 && isFiniteNum(bg[0]) && isFiniteNum(bg[1]) && (bg[0] < 0 || bg[1] <= 0)) {
+      fail('map-3d.json warden.bandGlow: values must have min >= 0 and max > 0')
+    }
+    // Round 3 (play-view read): the bands and lens must stay clearly emissive, with a rest halo and a rim light, so the dark body reads.
+    if (Array.isArray(bg) && bg.length === 2 && isFiniteNum(bg[0]) && bg[0] < 1) {
+      fail('map-3d.json warden.bandGlow: the minimum must be at least 1 so the gold rune bands read clearly at play distance')
+    }
+    if (isFiniteNum(warden.lensRestGlow) && warden.lensRestGlow < 0.6) fail('map-3d.json warden.lensRestGlow: must be at least 0.6 so the meadow lens reads as a bright spot')
+    if (isFiniteNum(warden.lensRestHalo) && (warden.lensRestHalo <= 0 || warden.lensRestHalo > 1)) fail('map-3d.json warden.lensRestHalo: must be above 0 and at most 1')
+    // Round 4: the stone matches its charcoal portrait (not pale), the rim is a thin cool edge only, the bands are wide, and the chest lens is the focal point.
+    if (isFiniteNum(warden.bodyTone) && (warden.bodyTone < 0.7 || warden.bodyTone > 1.15)) fail('map-3d.json warden.bodyTone: must be a number from 0.7 to 1.15 (dark charcoal basalt like the portrait)')
+    if (isFiniteNum(warden.rimStrength) && (warden.rimStrength <= 0 || warden.rimStrength > 0.5)) fail('map-3d.json warden.rimStrength: must be above 0 and at most 0.5 (a thin cool edge, not a glow)')
+    if (isFiniteNum(warden.bandHeight) && (warden.bandHeight < 0.12 || warden.bandHeight > 0.2)) fail('map-3d.json warden.bandHeight: must be a number from 0.12 to 0.2 so the gold rings read at play distance')
+    if (isFiniteNum(warden.bandBaseGlow) && warden.bandBaseGlow > 0.6) fail('map-3d.json warden.bandBaseGlow: must be at most 0.6')
+    if (isFiniteNum(warden.socketRadius) && (warden.socketRadius < 0.26 || warden.socketRadius > 0.4)) fail('map-3d.json warden.socketRadius: must be a number from 0.26 to 0.4 so the chest lens is the focal point')
+    const brc = warden.bandRuneColor as number[]
+    if (Array.isArray(brc) && brc.length === 3 && !(brc[0] > brc[1] && brc[1] > brc[2])) fail('map-3d.json warden.bandRuneColor: must be warm gold (red above green above blue)')
+    if (isFiniteNum(warden.height) && (warden.height < 2.6 || warden.height > 3.6)) fail('map-3d.json warden.height: must be a number from 2.6 to 3.6')
+    const lc = warden.lensCrop as number[]
+    if (
+      !Array.isArray(lc) ||
+      lc.length !== 4 ||
+      !lc.every((v) => isFiniteNum(v) && v >= 0 && v <= 1) ||
+      lc[0] >= lc[2] ||
+      lc[1] >= lc[3]
+    ) {
+      fail('map-3d.json warden.lensCrop: must be [x0, y0, x1, y1] in [0, 1] with x0 < x1 and y0 < y1')
+    }
+    if (isFiniteNum(warden.chamferRatio) && warden.chamferRatio >= 0.5) {
+      fail('map-3d.json warden.chamferRatio: must be < 0.5')
+    }
+    if (isFiniteNum(warden.lengthJitter) && warden.lengthJitter >= 1) {
+      fail('map-3d.json warden.lengthJitter: must be < 1')
+    }
+    if (isFiniteNum(warden.toneJitter) && warden.toneJitter >= 1) {
+      fail('map-3d.json warden.toneJitter: must be < 1')
+    }
+    if (isFiniteNum(warden.bloodiedFlareRiseShare) && (warden.bloodiedFlareRiseShare <= 0 || warden.bloodiedFlareRiseShare >= 1)) {
+      fail('map-3d.json warden.bloodiedFlareRiseShare: must be > 0 and < 1')
+    }
+
+    const MOTION_SPEC: Record<string, { keys: readonly string[]; shares: readonly string[] }> = {
+      slam: {
+        keys: [
+          'duration',
+          'windupShare',
+          'strikeShare',
+          'holdShare',
+          'windupTorsoLeanDeg',
+          'windupTorsoTwistDeg',
+          'windupArmPitchDeg',
+          'windupFistPitchDeg',
+          'strikeTorsoLeanDeg',
+          'strikeTorsoTwistDeg',
+          'strikeArmPitchDeg',
+          'strikeArmInwardDeg',
+          'strikeFistPitchDeg',
+          'offArmCounterPitchDeg',
+          'headPitchDeg',
+          'bandGlowBoost',
+        ],
+        shares: ['windupShare', 'strikeShare', 'holdShare'],
+      },
+      stamp: {
+        keys: [
+          'duration',
+          'liftShare',
+          'slamShare',
+          'holdShare',
+          'legLiftPitchDeg',
+          'legLiftOutDeg',
+          'torsoLeanBackDeg',
+          'torsoTiltDeg',
+          'impactDrop',
+          'armClenchPitchDeg',
+          'armClenchInwardDeg',
+          'fistClenchDeg',
+          'bandGlowBoost',
+        ],
+        shares: ['liftShare', 'slamShare', 'holdShare'],
+      },
+      pull: {
+        keys: [
+          'duration',
+          'reachShare',
+          'drawShare',
+          'holdShare',
+          'reachTorsoLeanDeg',
+          'reachArmPitchDeg',
+          'reachArmInwardDeg',
+          'reachFistPitchDeg',
+          'drawTorsoLeanDeg',
+          'drawArmPitchDeg',
+          'drawArmInwardDeg',
+          'drawFistPitchDeg',
+          'bandGlowBoost',
+        ],
+        shares: ['reachShare', 'drawShare', 'holdShare'],
+      },
+      brace: {
+        keys: [
+          'duration',
+          'downShare',
+          'holdShare',
+          'legPitchDeg',
+          'legOutDeg',
+          'torsoSink',
+          'torsoLeanDeg',
+          'headPitchDeg',
+          'armSpreadDeg',
+          'armPitchDeg',
+          'fistPitchDeg',
+          'bandGlowBoost',
+        ],
+        shares: ['downShare', 'holdShare'],
+      },
+    }
+
+    const motions = warden.motions as Record<string, unknown> | undefined
+    const validMotionNames = new Set<string>()
+    if (!motions || typeof motions !== 'object' || Array.isArray(motions)) {
+      fail('map-3d.json warden: missing motions object')
+    } else {
+      for (const motionName of Object.keys(MOTION_SPEC)) {
+        if (!(motionName in motions)) fail(`map-3d.json warden.motions: missing "${motionName}"`)
+      }
+      for (const [motionName, rawMotion] of Object.entries(motions)) {
+        if (motionName === '_note') continue
+        const where = `map-3d.json warden.motions "${motionName}"`
+        const spec = MOTION_SPEC[motionName]
+        if (!spec) {
+          fail(`${where}: unknown motion "${motionName}"`)
+          continue
+        }
+        if (!rawMotion || typeof rawMotion !== 'object' || Array.isArray(rawMotion)) {
+          fail(`${where}: must be an object`)
+          continue
+        }
+        validMotionNames.add(motionName)
+        const m = rawMotion as Record<string, unknown>
+        for (const reqKey of spec.keys) {
+          if (!(reqKey in m)) fail(`${where}: missing ${reqKey}`)
+        }
+        for (const [k, v] of Object.entries(m)) {
+          if (k === '_note') continue
+          if (!spec.keys.includes(k)) {
+            fail(`${where}: unknown key "${k}"`)
+            continue
+          }
+          if (!isFiniteNum(v)) {
+            fail(`${where}.${k}: must be a finite number`)
+          }
+        }
+        if (isFiniteNum(m.duration) && m.duration <= 0) {
+          fail(`${where}.duration: must be > 0`)
+        }
+        if (isFiniteNum(m.bandGlowBoost) && m.bandGlowBoost < 0) {
+          fail(`${where}.bandGlowBoost: must be >= 0`)
+        }
+        for (const posNonNeg of ['impactDrop', 'torsoSink']) {
+          if (posNonNeg in m && isFiniteNum(m[posNonNeg]) && (m[posNonNeg] as number) < 0) {
+            fail(`${where}.${posNonNeg}: must be >= 0`)
+          }
+        }
+        let prevShare = 0
+        for (const sk of spec.shares) {
+          const val = m[sk]
+          if (isFiniteNum(val)) {
+            if (val <= prevShare || val >= 1) {
+              fail(`${where}.${sk}: must increase strictly inside (0, 1)`)
+            }
+            prevShare = val
+          }
+        }
+      }
+    }
+
+    const moves = warden.moves as Record<string, unknown> | undefined
+    if (!moves || typeof moves !== 'object' || Array.isArray(moves)) {
+      fail('map-3d.json warden: missing moves object')
+    } else {
+      const moveEntries = Object.entries(moves).filter(([k]) => k !== '_note')
+      if (moveEntries.length === 0) {
+        fail('map-3d.json warden.moves: must map at least one stamp kind')
+      }
+      for (const [stampKind, targetMotion] of moveEntries) {
+        const where = `map-3d.json warden.moves "${stampKind}"`
+        if (!EFFECT_KINDS.includes(stampKind) && !squareActionIds.has(stampKind) && !bossMoveIds.has(stampKind)) {
+          fail(`${where}: unknown stamp kind "${stampKind}"`)
+        }
+        if (typeof targetMotion !== 'string' || !validMotionNames.has(targetMotion)) {
+          fail(`${where}: unknown motion "${String(targetMotion)}"`)
+        }
       }
     }
   }

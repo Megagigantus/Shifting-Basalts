@@ -205,13 +205,65 @@ describe('roomLook', () => {
       map: {
         ...playerView(herdRoom).map!,
         areas: [
-          { key: 'area:0', kind: 'tracks', name: 'Hidden Name', x: 1, y: 2, w: 3, h: 4, phase: 2 },
+          { key: 'area:0', kind: 'tracks', name: 'Hidden Name', x: 1, y: 2, w: 3, h: 4 },
           { key: 'area:1', kind: 'columns', name: 'Secret Spot', x: 5, y: 6, w: 2, h: 2, secret: true },
         ],
       },
     }
     const filteredLook = roomLook(viewWithSecretArea, 'run-boss')!
-    expect(filteredLook.areas).toEqual([{ kind: 'tracks', x: 1, y: 2, w: 3, h: 4, phase: 2 }])
+    expect(filteredLook.areas).toEqual([{ kind: 'tracks', x: 1, y: 2, w: 3, h: 4 }])
+  })
+
+  it('follows the boss phase: phase 1 pieces until Bloodied, phase 2 pieces after, never a phase field', () => {
+    const base = generateRoom(2, 3, 'boss', seeded(202))
+    const bossRoom = (id: string, bloodied: boolean): Room => {
+      const room: Room = {
+        ...base,
+        boss: { id, partySize: 4 },
+        ...(bloodied ? { hpShown: { enemyBloodied: {}, boss: true } } : {}),
+      }
+      room.map = placeArena(room)
+      return room
+    }
+    const arenaPieces = (id: string) => arenaOf(id)!
+    const husk = arenaPieces('sun-eaters-husk')
+    const braziers = husk.objects.filter((o) => o.art === 'brazier' && o.phase === 1)
+    expect(braziers.length).toBeGreaterThan(0)
+    const phase2Objects = husk.objects.filter((o) => o.phase === 2)
+
+    const calm = roomLook(playerView(bossRoom('sun-eaters-husk', false)), 'run-phase')!
+    expect(calm.phase).toBeUndefined()
+    expect(calm.structure.filter((p) => p.id === 'brazier')).toHaveLength(braziers.length)
+    expect(calm.structure.length).toBe(husk.objects.filter((o) => o.phase !== 2).length)
+    expect(calm.areas.length).toBe(husk.areas.filter((a) => a.phase !== 2 && !a.secret).length)
+
+    const hurt = roomLook(playerView(bossRoom('sun-eaters-husk', true)), 'run-phase')!
+    expect(hurt.phase).toBe(2)
+    expect(hurt.structure.some((p) => p.id === 'brazier')).toBe(false)
+    expect(hurt.structure).toHaveLength(phase2Objects.length)
+    expect(hurt.areas.length).toBe(husk.areas.filter((a) => a.phase !== 1 && !a.secret).length)
+
+    const gate = arenaPieces('gatewright')
+    const portals = gate.areas.filter((a) => a.kind === 'portal' && a.phase === 2)
+    expect(portals.length).toBeGreaterThan(0)
+    const gateCalm = roomLook(playerView(bossRoom('gatewright', false)), 'run-phase')!
+    const gateHurt = roomLook(playerView(bossRoom('gatewright', true)), 'run-phase')!
+    expect(gateCalm.areas.some((a) => a.kind === 'portal')).toBe(false)
+    expect(gateHurt.areas.filter((a) => a.kind === 'portal')).toHaveLength(portals.length)
+    expect(gateHurt.phase).toBe(2)
+    expect(gateCalm.structure.some((p) => p.id === 'gate-core')).toBe(true)
+    expect(gateHurt.structure.some((p) => p.id === 'gate-core')).toBe(false)
+
+    for (const look of [calm, hurt, gateCalm, gateHurt]) {
+      expect(look.areas.some((a) => 'phase' in a)).toBe(false)
+      expect(JSON.stringify(look)).not.toContain('"phase":1')
+      expect(look.structure.some((p) => 'phase' in p)).toBe(false)
+    }
+  })
+
+  it('leaves non-boss rooms without a phase', () => {
+    const look = roomLook(playerView(buildCombatRoom(23)), 'run-1')!
+    expect('phase' in look).toBe(false)
   })
 })
 

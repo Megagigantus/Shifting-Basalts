@@ -8,8 +8,7 @@ import { generateRoom, playerView, type Room } from '../../rules/rooms'
 import { makePlan, type Plan, type Sq } from '../plan/layout'
 import { INSCRIPTIONS, inscriptionFor } from '../plan/runes'
 import { seeded } from '../plan/seeded'
-import { reviewLook } from '../review/room'
-import { shotById } from '../review/shots'
+import { shotById, shotLook } from '../review/shots'
 import { RuneBands, runeBandLayout } from './runeBands'
 import runeBandsText from './runeBands.ts?raw'
 
@@ -161,7 +160,7 @@ describe('runeBandLayout', () => {
 describe('RuneBands', () => {
   it('places bands in R2, hides at boost 0, shows with glow = glow * 3 at boost 3, and caps lights', () => {
     const r2 = shotById('r2')!
-    const look = reviewLook(r2.room)
+    const look = shotLook(r2)
     const plan = makePlan(look)
     const specs = runeBandLayout(plan, look.seed)
     expect(specs.length).toBeGreaterThan(RUNE_BANDS.lights)
