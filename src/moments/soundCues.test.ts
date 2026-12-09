@@ -13,10 +13,12 @@ import {
   bossPhase2Fx,
   checkSoundCues,
   cuePlaysOn,
+  cueSynthOptions,
   cuesFromChange,
   SOUND_CUES,
   type CueScreens,
 } from './soundCues'
+import { placementFor, SOUND_DESIGN } from './soundDesign'
 import { THEME } from './theme'
 
 const character = (id: string, overrides: Partial<Character> = {}): Character => ({
@@ -1417,5 +1419,73 @@ describe('P5 specific sound cues', () => {
     expect(cuesFromChange(prev, nextRoom)).toEqual([
       { key: 'roomOpen', characterId: null, fx: { name: 'roomOpen' } },
     ])
+  })
+})
+
+describe('cueSynthOptions', () => {
+  const map: PlayerMap = {
+    squares: 10,
+    entrance: 'south',
+    pieces: [],
+  }
+
+  it('includes placementFor pan and gainDb for a table viewer when event has at and roomView has a map', () => {
+    const roomView = makeRoomView({ size: 'large', map })
+    const opts = cueSynthOptions({ key: 'trap', characterId: null, at: { x: 1, y: 8 } }, 'table', roomView)
+    expect(opts).toEqual({
+      room: 'large',
+      ...placementFor(1, 8, 10),
+    })
+  })
+
+  it('never includes pan or gainDb for player or dm viewers', () => {
+    const roomView = makeRoomView({ size: 'large', map })
+    const event = { key: 'trap', characterId: null, at: { x: 1, y: 8 } }
+
+    const playerOpts = cueSynthOptions(event, 'player', roomView)
+    expect(playerOpts).toEqual({ room: 'large' })
+    expect('pan' in playerOpts).toBe(false)
+    expect('gainDb' in playerOpts).toBe(false)
+
+    const dmOpts = cueSynthOptions(event, 'dm', roomView)
+    expect(dmOpts).toEqual({ room: 'large' })
+    expect('pan' in dmOpts).toBe(false)
+    expect('gainDb' in dmOpts).toBe(false)
+  })
+
+  it('omits pan and gainDb when event has no at or roomView has no map', () => {
+    const withMap = makeRoomView({ size: 'medium', map })
+    const noAt = cueSynthOptions({ key: 'roomOpen', characterId: null }, 'table', withMap)
+    expect(noAt).toEqual({ room: 'medium' })
+    expect('pan' in noAt).toBe(false)
+    expect('gainDb' in noAt).toBe(false)
+
+    const noMap = cueSynthOptions({ key: 'trap', characterId: null, at: { x: 1, y: 8 } }, 'table', makeRoomView({ map: null }))
+    expect(noMap).toEqual({ room: 'medium' })
+    expect('pan' in noMap).toBe(false)
+    expect('gainDb' in noMap).toBe(false)
+  })
+
+  it('passes flavor through when present and omits it when absent', () => {
+    const withFlavor = cueSynthOptions(
+      { key: 'shift', characterId: null, flavor: 'push' },
+      'table',
+      makeRoomView(),
+    )
+    expect(withFlavor).toEqual({ flavor: 'push', room: 'medium' })
+
+    const withoutFlavor = cueSynthOptions({ key: 'shift', characterId: null }, 'table', makeRoomView())
+    expect('flavor' in withoutFlavor).toBe(false)
+  })
+
+  it('maps boss rooms to arena, small combat rooms to small, and missing roomView to defaultRoom', () => {
+    expect(
+      cueSynthOptions({ key: 'bossReveal', characterId: null }, 'table', makeRoomView({ kind: 'boss', size: 'large' })).room,
+    ).toBe('arena')
+    expect(
+      cueSynthOptions({ key: 'roomOpen', characterId: null }, 'table', makeRoomView({ kind: 'combat', size: 'small' })).room,
+    ).toBe('small')
+    expect(cueSynthOptions({ key: 'roomOpen', characterId: null }, 'table', null).room).toBe(SOUND_DESIGN.defaultRoom)
+    expect(cueSynthOptions({ key: 'roomOpen', characterId: null }, 'table', undefined).room).toBe(SOUND_DESIGN.defaultRoom)
   })
 })

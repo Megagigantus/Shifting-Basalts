@@ -5,6 +5,8 @@
 import type { RunState } from '../model/run'
 import { moveToken, roomKeyOf, useTokens } from '../runStore'
 import { artUrl } from '../art'
+import { playSound } from '../moments/audio'
+import { roomSizeOf } from '../moments/soundDesign'
 import { inPhase, mapPhase } from '../rules/battleMap'
 import { falseWallSquare, roomLook } from '../rules/map3dLook'
 import { LazyMap3D, MapViewSwitch } from '../map3d/switch'
@@ -68,6 +70,7 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
     onMove: (key, x, y) => {
       const owner = tokenOwner(key)
       if (readOnly || !owner || !mine(owner)) return
+      playSound('tokenStep', { room: roomSizeOf(view) })
       moveToken(run.id, owner, spotAfterMove(pieces, key, x, y), roomKey).catch((e) => console.error('Could not move your token', e))
     },
   }

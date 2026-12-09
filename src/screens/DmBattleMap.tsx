@@ -14,6 +14,8 @@ import { dropMapObject, layOutMap, moveMapPiece, playBossMove, raiseSquareAction
 import { addTemplate, clearTemplates, moveTemplate, removeTemplate, rotateTemplate } from '../rules/templates'
 import { moveToken, roomKeyOf, useTokens } from '../runStore'
 import { artUrl } from '../art'
+import { playSound } from '../moments/audio'
+import { roomSizeOf } from '../moments/soundDesign'
 import { LazyMap3D, MapViewSwitch } from '../map3d/switch'
 import { useMapView } from '../map3d/mapView'
 import { BattleBoard, type BattleBoardProps } from './BattleBoard'
@@ -125,6 +127,7 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
   ]
 
   function onMove(key: string, x: number, y: number) {
+    playSound('tokenStep', { room: roomSizeOf(playerView(room)) })
     const owner = tokenOwner(key)
     if (owner) {
       moveToken(state.run.id, owner, spotAfterMove(pieces, key, x, y), roomKey).catch((e) => console.error('Could not move the token', e))

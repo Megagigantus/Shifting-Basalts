@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { Howl, Howler } from 'howler'
 import soundCues from '../data/sound-cues.json'
 import { getDeviceSettings, subscribeDeviceSettings } from './device'
+import { isPhoneDevice, pickVariant } from './soundDesign'
 import { THEME, type MomentTheme } from './theme'
 import { playSynth, stopSynth, type SoundGroup, type SynthOptions } from './synth'
 
@@ -27,6 +28,7 @@ interface HowlEntry {
 }
 
 const howlCache = new Map<string, HowlEntry>()
+const lastVariant = new Map<string, number>()
 const unlockListeners = new Set<() => void>()
 let unlocked = false
 
@@ -174,8 +176,16 @@ export function playSound(key: string, opts: SynthOptions = {}): void {
   } catch {
     // Fall through to the synth.
   }
+  let variant = opts.variant
+  if (variant === undefined) {
+    variant = pickVariant(key, lastVariant.get(key))
+    lastVariant.set(key, variant)
+  }
+  const phone = opts.phone ?? isPhoneDevice()
   playSynth(key, {
     ...opts,
+    variant,
+    phone,
     group,
     duck: opts.duck ?? duckKeys.has(key),
     duckDb: opts.duckDb ?? soundCues.duck.db,

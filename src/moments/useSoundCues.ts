@@ -3,7 +3,7 @@ import type { RunState } from '../model/run'
 import { stageOf } from '../rules/tableStage'
 import { playSound, preloadSounds } from './audio'
 import { playFx } from './fx'
-import { SOUND_CUES, cuePlaysOn, cuesFromChange, type CueEvent } from './soundCues'
+import { SOUND_CUES, cuePlaysOn, cueSynthOptions, cuesFromChange, type CueEvent } from './soundCues'
 import type { MomentViewer } from './types'
 
 /** Play sound cues and their visual effects on the Table display or a player's phone when the shared run changes. */
@@ -40,7 +40,7 @@ export function useSoundCues(state: RunState | null, viewer: MomentViewer): void
       }
     }
     for (const event of eventsToPlay.values()) {
-      playSound(event.key)
+      playSound(event.key, cueSynthOptions(event, viewerRef.current.kind, current.run.roomView))
       if (event.fx) {
         try {
           playFx(event.fx.name, {

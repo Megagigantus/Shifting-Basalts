@@ -8,6 +8,8 @@ import { CREATURES } from '../rules/encounters'
 import { relicOf, type LootItem } from '../rules/loot'
 import { conditionOf, type RoomView } from '../rules/rooms'
 import type { FxName, FxRarity } from './fx'
+import { placementFor, roomSizeOf } from './soundDesign'
+import type { SynthOptions } from './synth'
 import type { MomentViewer } from './types'
 
 /** Which screens play a sound cue. */
@@ -404,6 +406,24 @@ export function cuePlaysOn(
     event.characterId !== null &&
     viewer.characterIds.includes(event.characterId)
   )
+}
+
+/** Build synth options (flavor, room echo, and Table stereo placement) for a cue event. */
+export function cueSynthOptions(
+  event: CueEvent,
+  viewerKind: 'table' | 'player' | 'dm',
+  roomView: RoomView | null | undefined,
+): SynthOptions {
+  const opts: SynthOptions = { room: roomSizeOf(roomView) }
+  if (event.flavor !== undefined) {
+    opts.flavor = event.flavor
+  }
+  if (viewerKind === 'table' && event.at && roomView?.map) {
+    const { pan, gainDb } = placementFor(event.at.x, event.at.y, roomView.map.squares)
+    opts.pan = pan
+    opts.gainDb = gainDb
+  }
+  return opts
 }
 
 /** Validate sound cue routing config against available theme sounds, returning human-readable problems. */

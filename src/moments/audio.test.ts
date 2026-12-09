@@ -1,9 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Howler } from 'howler'
 import soundCues from '../data/sound-cues.json'
-import { playSound, preloadSounds, soundGroup, soundUrl, stopAllSounds, stopSounds, type SoundGroup } from './audio'
-import { synthLength } from './synth'
+import { playSound, preloadSounds, soundGroup, soundUrl, stopAllSounds, stopSounds, unlockAudio, type SoundGroup } from './audio'
+import { isPhoneDevice } from './soundDesign'
+import { synthLength, type SynthOptions } from './synth'
 import { THEME, type MomentTheme } from './theme'
+
+const synthMock = vi.hoisted(() => ({
+  spy: null as ((key: string, opts?: SynthOptions) => boolean) | null,
+}))
+
+vi.mock('./synth', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./synth')>()
+  return {
+    ...actual,
+    playSynth: (key: string, opts?: SynthOptions) => {
+      if (synthMock.spy) {
+        return synthMock.spy(key, opts)
+      }
+      return actual.playSynth(key, opts)
+    },
+  }
+})
 
 describe('soundUrl', () => {
   const theme = { ...THEME, sounds: { synthOnly: null, withFile: '/sounds/cues/trap.mp3', empty: '' } } as MomentTheme
@@ -339,5 +357,51 @@ describe('group stopping and ducking', () => {
     const { sfx } = fake.groupNodes('dungeon')
     const last = sfx.gain.events.at(-1)
     expect(last).toEqual({ type: 'linear', value: 1, time: 0.5 + 0.6 })
+  })
+})
+
+describe('playSound variant rotation and phone profile', () => {
+  let spy: ReturnType<typeof vi.fn<(key: string, opts?: SynthOptions) => boolean>>
+
+  beforeEach(() => {
+    unlockAudio()
+    spy = vi.fn((_key: string, _opts?: SynthOptions) => true)
+    synthMock.spy = (key, opts) => {
+      spy(key, opts)
+      return true
+    }
+  })
+
+  afterEach(() => {
+    synthMock.spy = null
+    vi.restoreAllMocks()
+  })
+
+  it('rotates variants on repeated playSound calls without repeating the previous variant', () => {
+    const variants: number[] = []
+    for (let i = 0; i < 24; i++) {
+      playSound('shift')
+      const opts = spy.mock.calls[i]?.[1] as SynthOptions | undefined
+      expect(typeof opts?.variant).toBe('number')
+      variants.push(opts!.variant!)
+    }
+
+    for (let i = 1; i < variants.length; i++) {
+      expect(variants[i]).not.toBe(variants[i - 1])
+    }
+    expect(new Set(variants).size).toBeGreaterThan(1)
+  })
+
+  it('passes an explicit variant through unchanged and sets phone from isPhoneDevice() unless overridden', () => {
+    playSound('shift', { variant: 2 })
+    playSound('shift', { variant: 2 })
+    playSound('shift', { variant: 0, phone: true })
+
+    expect(spy).toHaveBeenCalledTimes(3)
+    expect(spy.mock.calls[0]?.[1]?.variant).toBe(2)
+    expect(spy.mock.calls[0]?.[1]?.phone).toBe(isPhoneDevice())
+    expect(spy.mock.calls[1]?.[1]?.variant).toBe(2)
+    expect(spy.mock.calls[2]?.[1]?.variant).toBe(0)
+    expect(spy.mock.calls[2]?.[1]?.phone).toBe(true)
   })
 })
