@@ -503,6 +503,50 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 - Room ready to play within a few seconds of opening. The sound bank renders without blocking the first frame.
 - **Done when:** the numbers are recorded in this doc and the adaptive fallback has been seen working on a weak device.
 
+#### P6 decisions (Brian, Dec 9, 2026)
+
+| Question | Decision |
+| --- | --- |
+| Dev flag | Stays on until P7. P6 builds the speed check, auto-downgrade and 2D fallback, but 3D stays opt-in (`?map3d=1`) until the art is finished |
+| Test builds | A Firebase Hosting preview channel (temporary private URL, expires on its own). The live site is untouched |
+| 2D fallback | Under 30 fps on Low, the device switches to 2D on its own with a small note ("Switched to 2D to keep things smooth" plus "Try 3D again"). Remembered per device |
+| Test devices | Brian's laptop (RTX 5090), an iPhone (Safari), and the Table display, which runs on its own PC or TV |
+
+**Defaults (not asked, easy to change):**
+- Every threshold (target fps, how long frames must stay slow before a downgrade, the probe length) lives in `map-3d.json`, not in code.
+- Downgrades only go down during a session. A device starts the next visit at its remembered tier; the first-visit probe can pick any tier.
+- The quality override (Auto, High, Medium, Low) lives only in the dev performance overlay, not in the normal UI.
+- If the iPhone holds 30 fps on Low, the fallback is shown working with a dev "stress" switch in the overlay that adds artificial frame cost, and that is recorded as such.
+- Preview channel sign-in: Google sign-in only works on domains listed in Firebase Auth's authorized domains. Brian adds the preview domain himself in the Firebase console (an account setting); Claude names the exact domain.
+
+#### P6 tasks (`feature/3d-map-p6-perf`)
+
+1. **Frame monitor and dev overlay (Hydrogen):** a frame-time sampler (rolling average fps and 1% lows) and a `?perf=1` overlay on the 3D map showing fps, quality tier, draw calls, triangles, pixel ratio, GPU name, and room-ready time, with a "Copy report" button and the quality override. Hidden unless the flag is on. Tests for the sampler math.
+2. **First-visit probe (Hydrogen):** on a device's first 3D visit, pick the starting tier from a short warm-up measurement plus hints (screen size, device memory where the browser reports it). Remember it per device in localStorage. Tests for tier selection.
+3. **Adaptive downgrade and 2D fallback (Hydrogen):** sustained frames under target drop one tier (with hysteresis so it doesn't flicker); under 30 fps on Low switches to 2D with the note and "Try 3D again", remembered per device. Tests for the downgrade state machine.
+4. **Room ready time (neon):** measure time from opening a room to the first full frame; precompile shaders (`compileAsync`), defer work that isn't needed for the first frame, and confirm the sound bank never blocks it. Target: ready within a few seconds on the iPhone.
+5. **Preview build (Claude):** `firebase hosting:channel:deploy` to a P6 preview channel with a 7-day expiry; Brian adds the preview domain to Auth's authorized domains.
+6. **Measurement pass (Brian with Claude):** laptop, Table display and iPhone, each on a fixed review room (R1 medium, R5 large) and a Warden arena, idle and during a shift. Record fps, 1% lows, tier chosen and room-ready time in the table below. See the 2D fallback trigger on a weak device (or the stress switch).
+7. **Final Gate and PR.**
+
+#### P6 measurements
+
+| Device | Room | Tier (auto) | Avg fps idle | 1% low during shift | Room ready | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Laptop (RTX 5090 Laptop, Chrome, 120 Hz) | R1 medium | High (probe) | 128 (median 120) | | 5.3 s cold, 355 ms warm | Cold time is Chrome compiling shaders once per GPU |
+| Laptop | R5 large | High | 113 (median 120) | | 5.4 s cold | 1% low idle 79 |
+| Laptop | Warden arena | High | 132 (median 120) | 10.9 | 5.9 s cold | Each shift freezes for about 250 to 350 ms (stone field rebuild) |
+| Laptop, after the geometry speedup | Warden arena | High | 119 avg during shifts (median 120) | 17.4 | 463 ms | Shift pause cut from about 290 to 360 ms to about 115 to 135 ms; the rest (stone layout, gold veins) left for P7 |
+| Laptop on Intel Arc iGPU (first pass by mistake) | R1 / Warden | Medium (probe) | | | 6.2 s cold, 2.0 s second load | Stand-in for a weaker PC. Showed a false downgrade, fixed by judging the median frame |
+| Table TV (4K at 300%, run from the laptop) | R1 medium | High (probe) | 71 (median 79) | | 409 ms warm, 434 ms on reload | Pixel ratio capped at 2, 1408x1408 |
+| Table TV | R5 large | High | 77 (median 80) | | 544 ms | 1% low idle 60 |
+| Table TV | Warden arena | High | 71 (median 79) | 5.1 | 587 ms | Median 60 during shifts |
+| Table desktop PC (RTX 5090, 9950X3D) | | | | | | Not measured: stronger than the laptop on every count |
+| iPhone (iOS 18.7, Safari) | R1 medium | Medium (probe) | 34 | | 1.4 s cold | |
+| iPhone | R5 large | Medium, then Low (downgrade) | 25 on Medium, 60 on Low | | 1.5 s cold, 437 ms | Auto downgrade worked on its own; Low draws 378x378, looks soft |
+| iPhone | Warden arena | Medium, then Low (remembered) | 32 on Medium | 7.5 (on Low) | 373 ms | Median 59 during shifts on Low |
+| iPhone 2D fallback | Any | Low | | | | Seen via the dev stress switch (50 ms): the 2D note appeared after about 20 s; Try 3D again restored 3D |
+
 ### P7. Polish and the remaining creatures
 
 - Wardstones, Gate-Glass Golem, Glass Hydra, Choir pipes, Lattice Spinner, Stride Core and the Gatewright's portals, each only if it beats its portrait.

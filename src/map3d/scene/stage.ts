@@ -11,6 +11,8 @@ import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
 import type { ShiftStamp, SpellTemplate } from '../../rules/rooms'
 import type { BoardPiece } from '../../screens/BattleBoard'
+import { burnCpu, readGpuName, type RenderStats } from '../perf/renderStats'
+import { COMPILE_TIMEOUT_MS, RoomReadyTimer } from '../perf/roomReady'
 import { buildStone, type Stone } from '../plan/build'
 import type { Plan } from '../plan/layout'
 import { ArenaDecor, buildArenaDecor } from './arenaDecor'
@@ -527,7 +529,25 @@ export class Stage {
   private lastFrameMs: number | null = null
   private needsRender = false
   private rafId: number | null = null
+  /** True when the previous tick scheduled its own next frame, so the next frame is consecutive with it. */
+  private continuing = false
+  private frameListener: ((nowMs: number, consecutive: boolean) => void) | null = null
+  /** Dev-only artificial per-frame CPU burn (ms); > 0 also forces continuous frames. */
+  private stressMs = 0
+  private readonly gpuName: string | null = null
   private disposed = false
+  /** Times a room from opening to its first full frame (see getRoomReadyMs). */
+  private readonly roomTimer = new RoomReadyTimer()
+  private onRoomReady: ((ms: number) => void) | null = null
+  /** True from a non-animated setRoom until the first full frame of that room is drawn. */
+  private roomPending = false
+  /** True once the room's shaders are compiled (or compiling is skipped), so its first frame may be drawn. */
+  private compileDone = false
+  /** True while a background shader compile is in flight; rendering waits for it. */
+  private compiling = false
+  /** Bumped to discard a stale compile result (new room, quality change, early render, dispose). */
+  private compileEpoch = 0
+  private compileTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(container: HTMLElement, opts: { quality?: QualityLevel } = {}) {
     this.container = container
@@ -542,6 +562,10 @@ export class Stage {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.AgXToneMapping
     this.renderer.shadowMap.type = THREE.PCFShadowMap
+    // renderer.info auto-resets per renderer.render() call, so accumulate across passes and
+    // reset once per frame in renderFrame() instead (see getRenderStats).
+    this.renderer.info.autoReset = false
+    this.gpuName = readGpuName(renderer.getContext())
 
     const canvas = this.renderer.domElement
     canvas.style.display = 'block'
@@ -628,9 +652,21 @@ export class Stage {
     this.resizeObserver.observe(container)
     document.addEventListener('visibilitychange', this.onVisibilityChange)
 
+    this.roomTimer.arm(performance.now())
     this.quality = opts.quality ?? defaultQuality()
     this.setQuality(this.quality)
     this.handleResize()
+  }
+
+  /** Milliseconds from opening the current room to its first full frame (shaders compiled), or null until then. */
+  getRoomReadyMs(): number | null {
+    return this.roomTimer.ms()
+  }
+
+  /** Register a callback fired once per room with the room-ready time in ms (null clears). */
+  setOnRoomReady(cb: ((ms: number) => void) | null): void {
+    if (this.disposed) return
+    this.onRoomReady = cb
   }
 
   /** Return the active render quality tier. */
@@ -678,12 +714,20 @@ export class Stage {
       COLUMN_RIDE_UNIFORMS.uRideOn.value = 0
     }
 
+    // The composer and field were rebuilt, so a room still waiting for its first frame compiles again.
+    if (this.roomPending) this.invalidateCompile()
     this.requestRender()
   }
 
   /** Build and display a room's stone field from its public RoomLook, optionally animating from the current room. */
   setRoom(look: RoomLook, opts?: { animate?: boolean; shift?: ShiftMotionParams }): void {
     if (this.disposed) return
+    if (!opts?.animate) {
+      // Mount or room change: time it, and hold the first frame until its shaders are compiled.
+      this.roomTimer.begin(performance.now())
+      this.roomPending = true
+      this.invalidateCompile()
+    }
     this.columnRide.reset()
     COLUMN_RIDE_UNIFORMS.uRideOn.value = 0
     this.columnRide.clear()
@@ -1391,7 +1435,47 @@ export class Stage {
     this.live = on
     this.lastFrameMs = null
     if (on) {
+      // The next frame follows an idle pause, so its interval is not render time.
+      this.continuing = false
       this.scheduleFrame()
+    }
+  }
+
+  /**
+   * Register a per-frame callback fired with the rAF timestamp after each rendered frame (null clears).
+   * `consecutive` is true when this frame was scheduled by the previous tick's own continue-animating
+   * step, so the interval since the previous frame is real render time, not idle time.
+   */
+  setFrameListener(cb: ((nowMs: number, consecutive: boolean) => void) | null): void {
+    if (this.disposed) return
+    this.frameListener = cb
+  }
+
+  /**
+   * Set a dev-only artificial CPU burn per rendered frame (ms), for proving the fallback
+   * path works on slow devices; > 0 keeps the stage live, 0 returns it to on-demand rendering.
+   */
+  setStressMs(ms: number): void {
+    if (this.disposed) return
+    const next = Number.isFinite(ms) ? Math.max(0, ms) : 0
+    if (next === this.stressMs) return
+    const wasOn = this.stressMs > 0
+    this.stressMs = next
+    if (wasOn !== next > 0) {
+      this.setLive(next > 0)
+    }
+  }
+
+  /** Return whole-frame render stats (draw calls, triangles, pixel ratio, drawing buffer size, GPU), or null when disposed. */
+  getRenderStats(): RenderStats | null {
+    if (this.disposed) return null
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      pixelRatio: this.renderer.getPixelRatio(),
+      width: this.drawingSize.x,
+      height: this.drawingSize.y,
+      gpu: this.gpuName,
     }
   }
 
@@ -1423,6 +1507,9 @@ export class Stage {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.invalidateCompile()
+    this.roomPending = false
+    this.onRoomReady = null
     this.flickerEase = null
     this.fieldAnimating = false
     this.dustAnimating = false
@@ -1449,6 +1536,7 @@ export class Stage {
     this.tokenCellIndex.clear()
     this.tokenGroundOffsets.clear()
     this.onRender = null
+    this.frameListener = null
     this.templateList = []
     this.templatesEditable = false
     this.selectedTemplateId = null
@@ -2145,6 +2233,161 @@ export class Stage {
         mesh.material = mat
       }
     }
+  }
+
+  /** Drop any in-flight or finished shader compile so the next tick starts a fresh one. */
+  private invalidateCompile(): void {
+    this.compileEpoch += 1
+    this.compiling = false
+    this.compileDone = false
+    if (this.compileTimer !== null) {
+      clearTimeout(this.compileTimer)
+      this.compileTimer = null
+    }
+  }
+
+  /**
+   * Compile the room's shaders in the background (three.js compileAsync, which uses parallel
+   * shader compile where the browser has it) and let rendering resume when they are ready.
+   * Programs are keyed by the render target, fog and shadow state they will be drawn with, so each
+   * group is compiled in the same state the real render uses: the main pass into the composer
+   * target, the GBuffer pass with its normal materials, and the post-processing materials.
+   * Falls back to rendering straight away when compileAsync is missing or throws; a stale
+   * completion (new room, quality change, dispose) is ignored through compileEpoch.
+   */
+  private startRoomCompile(): void {
+    const composer = this.composer
+    if (!composer || !this.stone || typeof this.renderer.compileAsync !== 'function') {
+      this.compileDone = true
+      return
+    }
+    const epoch = ++this.compileEpoch
+    const pending: Promise<unknown>[] = []
+    const prevTarget = this.renderer.getRenderTarget()
+    try {
+      this.renderer.setRenderTarget(composer.readBuffer)
+      pending.push(this.renderer.compileAsync(this.scene, this.camera))
+      const post = this.compilePostPasses(composer)
+      if (post) pending.push(post)
+    } catch {
+      // Precompiling is only an optimisation; whatever was not compiled links on the first render.
+    } finally {
+      this.renderer.setRenderTarget(prevTarget)
+    }
+    try {
+      const gbuffer = this.compileGBufferPass()
+      if (gbuffer) pending.push(gbuffer)
+    } catch {
+      // As above.
+    }
+
+    this.compiling = true
+    const finish = (): void => {
+      if (epoch !== this.compileEpoch || !this.compiling || this.disposed) return
+      if (this.compileTimer !== null) {
+        clearTimeout(this.compileTimer)
+        this.compileTimer = null
+      }
+      this.compiling = false
+      this.compileDone = true
+      // The first frame after the wait follows a long pause, so it is not consecutive with the last tick.
+      this.continuing = false
+      this.requestRender()
+    }
+    this.compileTimer = setTimeout(finish, COMPILE_TIMEOUT_MS)
+    void Promise.all(pending).then(finish, finish)
+  }
+
+  /** Compile the GBuffer pass's normal materials in the same state renderGBuffer draws them. */
+  private compileGBufferPass(): Promise<unknown> | null {
+    const target = this.gbufferTarget
+    if (!target) return null
+
+    // Only objects renderGBuffer actually draws: visible, not flagged noGBuffer, with all ancestors the same.
+    const drawn = new Set<THREE.Object3D>()
+    const swapped: [THREE.Mesh, THREE.Material | THREE.Material[]][] = []
+    const collect = (obj: THREE.Object3D): void => {
+      if (!obj.visible || obj.userData.noGBuffer === true) return
+      if (obj instanceof THREE.Mesh) {
+        drawn.add(obj)
+        swapped.push([obj, obj.material])
+        obj.material = this.field && obj === this.field.mesh ? this.field.normalMaterial : this.plainNormalMaterial
+      } else if ('material' in obj) {
+        drawn.add(obj)
+      }
+      for (const child of obj.children) collect(child)
+    }
+    collect(this.scene)
+
+    // compileAsync visits every object, drawn or not, so blank the material of the rest
+    // (a null material is skipped) rather than compile programs the GBuffer pass never uses.
+    const blanked: [THREE.Object3D & { material: unknown }, unknown][] = []
+    this.scene.traverse((obj) => {
+      if (drawn.has(obj) || !('material' in obj)) return
+      const holder = obj as THREE.Object3D & { material: unknown }
+      blanked.push([holder, holder.material])
+      holder.material = null
+    })
+
+    const prevTarget = this.renderer.getRenderTarget()
+    const prevFog = this.scene.fog
+    const prevBg = this.scene.background
+    const prevShadowEnabled = this.renderer.shadowMap.enabled
+    try {
+      this.scene.fog = null
+      this.scene.background = null
+      this.renderer.shadowMap.enabled = false
+      this.renderer.setRenderTarget(target)
+      return this.renderer.compileAsync(this.scene, this.camera)
+    } finally {
+      this.renderer.setRenderTarget(prevTarget)
+      this.renderer.shadowMap.enabled = prevShadowEnabled
+      this.scene.fog = prevFog
+      this.scene.background = prevBg
+      for (const [holder, material] of blanked) holder.material = material
+      for (const [mesh, material] of swapped) mesh.material = material
+    }
+  }
+
+  /**
+   * Compile the post-processing passes' shader materials by finding them on each pass (this
+   * three.js version keeps them as pass fields and on the pass's fullscreen quad). The caller sets
+   * the composer's render target first, which is what these materials are drawn into.
+   * The OutputPass is skipped: it rewrites its own defines on its first render, which would
+   * invalidate a precompiled program, so it still compiles then (it is a small shader).
+   */
+  private compilePostPasses(composer: EffectComposer): Promise<unknown> | null {
+    const found = new Set<THREE.ShaderMaterial>()
+    const consider = (value: unknown): void => {
+      if (value instanceof THREE.ShaderMaterial) {
+        found.add(value)
+      } else if (Array.isArray(value)) {
+        for (const item of value) consider(item)
+      } else if (value !== null && typeof value === 'object' && 'material' in value) {
+        const material = (value as { material: unknown }).material
+        if (material instanceof THREE.ShaderMaterial) found.add(material)
+      }
+    }
+    for (const pass of composer.passes) {
+      if (pass instanceof RenderPass || pass instanceof OutputPass) continue
+      for (const value of Object.values(pass as unknown as Record<string, unknown>)) consider(value)
+    }
+    if (found.size === 0) return null
+
+    const quads = new THREE.Scene()
+    const geometry = new THREE.PlaneGeometry(2, 2)
+    for (const material of found) quads.add(new THREE.Mesh(geometry, material))
+    return this.renderer.compileAsync(quads, this.camera)
+  }
+
+  /** Mark the room ready the first time a full frame is drawn after its shaders compiled. */
+  private markRoomRendered(): void {
+    if (!this.roomPending || !this.stone) return
+    this.roomPending = false
+    // A frame drawn early (renderNow) makes any compile still in flight pointless.
+    this.invalidateCompile()
+    const ms = this.roomTimer.finish(performance.now())
+    if (ms !== null) this.onRoomReady?.(ms)
   }
 
   private applyLighting(lightingId: string, floor: number | null = this.floor): void {
@@ -2941,6 +3184,8 @@ export class Stage {
   private onVisibilityChange = (): void => {
     if (document.hidden) {
       this.lastFrameMs = null
+      // The next frame spans the hidden pause, so it is not consecutive.
+      this.continuing = false
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId)
         this.rafId = null
@@ -2970,6 +3215,7 @@ export class Stage {
   private renderFrame(): void {
     if (this.width <= 0 || this.height <= 0 || !this.composer) return
     this.needsRender = false
+    this.renderer.info.reset()
     const shake = this.currentShakeOffset()
     const savedX = this.camera.position.x
     const savedY = this.camera.position.y
@@ -2987,10 +3233,14 @@ export class Stage {
       }
       this.composer.render()
       this.onRender?.()
+      this.markRoomRendered()
     } finally {
       if (shake) {
         this.camera.position.set(savedX, savedY, savedZ)
       }
+    }
+    if (this.stressMs > 0) {
+      burnCpu(this.stressMs)
     }
   }
 
@@ -2998,6 +3248,7 @@ export class Stage {
     this.rafId = null
     if (this.disposed || document.hidden) return
 
+    const consecutive = this.continuing
     const advancingClock = this.live || (this.hasClockAnimation() && this.clockScale > 0)
     if (advancingClock) {
       if (this.lastFrameMs !== null && this.clockScale !== 0) {
@@ -3112,12 +3363,23 @@ export class Stage {
       this.needsRender = true
     }
 
-    if (this.needsRender) {
+    // A newly opened room draws nothing until its shaders are compiled in the background, so the
+    // first visible frame is complete and the main thread is not stalled by synchronous program links.
+    if (this.roomPending && !this.compileDone && !this.compiling) {
+      this.startRoomCompile()
+    }
+    const waitingForCompile = this.roomPending && !this.compileDone
+
+    if (this.needsRender && !waitingForCompile) {
       this.renderFrame()
+      this.frameListener?.(nowMs, consecutive)
     }
 
     if (animating || this.live) {
+      this.continuing = true
       this.scheduleFrame()
+    } else {
+      this.continuing = false
     }
   }
 }

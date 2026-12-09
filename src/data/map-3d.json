@@ -600,6 +600,37 @@
       }
     }
   },
+  "perf": {
+    "_note": "Performance checks (proposed; easy to tune). sampler: rolling window for average fps and 1% lows. Only frames drawn straight after the previous one count (the map renders on demand, so a pause while nothing moves is idle, not slow). An interval longer than maxFrameMs is dropped as a stall (tab switch, debugger). The window keeps the last windowSec of frames, but never fewer than the newest minFrames, so very slow devices still get numbers; stats need minFrames frames.",
+    "sampler": {
+      "windowSec": 3,
+      "maxFrameMs": 2000,
+      "minFrames": 20
+    },
+    "stress": {
+      "_note": "Dev-only stress choices for the ?perf=1 overlay: extra CPU ms burned per frame, to see the 2D fallback on a fast device.",
+      "stepsMs": [0, 10, 25, 50]
+    },
+    "probe": {
+      "_note": "First 3D visit on a device: start at the highest tier the hints allow (phone-sized screens cap at phoneCap; devices reporting deviceMemory at or below lowMemoryGb cap at lowMemoryCap), render continuously for warmupMs (ignoring the first settleMs), then keep that tier if average fps is at least downgrade.belowFps for it, else start one tier lower. phoneMaxShortSidePx compares the screen's shorter side in CSS px.",
+      "warmupMs": 2500,
+      "settleMs": 600,
+      "phoneMaxShortSidePx": 600,
+      "phoneCap": "medium",
+      "lowMemoryGb": 4,
+      "lowMemoryCap": "low"
+    },
+    "downgrade": {
+      "_note": "During a visit: average fps under belowFps for the current tier for sustainSec drops one tier (only ever down). Under belowFps on low switches the device to 2D. After any tier change, wait cooldownSec before judging again. Targets: 60 fps on High (laptop, Table), 30+ on Medium/Low (phones).",
+      "belowFps": { "high": 50, "medium": 30, "low": 30 },
+      "sustainSec": 4,
+      "cooldownSec": 5
+    },
+    "roomReady": {
+      "_note": "Room ready = room build start to the first full frame. Shaders compile in the background first; after compileTimeoutMs the room is drawn anyway. The sound bank is paused until ready, released at the latest after twice this.",
+      "compileTimeoutMs": 8000
+    }
+  },
   "darkness": {
     "_note": "Magical darkness volumes at each palette Magical darkness object the DM drops (proposed; easy to tune). Height in squares; colour sRGB 0 to 1.",
     "objectId": "darkness",

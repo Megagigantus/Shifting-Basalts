@@ -16,7 +16,7 @@ import { moveToken, roomKeyOf, useTokens } from '../runStore'
 import { artUrl } from '../art'
 import { playSound } from '../moments/audio'
 import { roomSizeOf } from '../moments/soundDesign'
-import { LazyMap3D, MapViewSwitch } from '../map3d/switch'
+import { Fallback2dNote, LazyMap3D, MapViewSwitch } from '../map3d/switch'
 import { useMapView } from '../map3d/mapView'
 import { BattleBoard, type BattleBoardProps } from './BattleBoard'
 import { SquarePicker } from './SquarePicker'
@@ -230,10 +230,12 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
           shiftStamp={room.shiftStamp ?? null}
           sprung={room.tricks.filter((t) => (t.sprung ?? 0) > 0).map((t) => ({ id: t.id, count: t.sprung ?? 0 }))}
           dm
+          onFallback2d={mapView.fallBackTo2d}
         />
       ) : (
         <BattleBoard {...boardProps} />
       )}
+      {mapView.fallback2d && <Fallback2dNote onRetry={mapView.retry3d} />}
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2 text-xs text-stone-300">
           Drop an object

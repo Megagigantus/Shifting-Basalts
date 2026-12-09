@@ -13,6 +13,13 @@ import { arrowStep, snapTarget } from './scene/picking'
 import { Stage, type CameraMode, type ExitState } from './scene/stage'
 import { TOKEN_KINDS } from './scene/tokens'
 import { shiftParamsFor } from './shiftParams'
+import type { QualityLevel } from './scene/quality'
+import { holdSoundBank } from '../moments/audio'
+import { FrameSampler } from './perf/frameStats'
+import { usePerfFlag } from './perf/perfFlag'
+import { COMPILE_TIMEOUT_MS } from './perf/roomReady'
+import { PerfOverlay } from './perf/PerfOverlay'
+import { useAdaptiveQuality } from './perf/useAdaptiveQuality'
 
 export type Map3DProps = BattleBoardProps & {
   look: RoomLook | null
@@ -29,6 +36,8 @@ export type Map3DProps = BattleBoardProps & {
   sprung?: readonly { id: string; count: number }[]
   /** DM view enables DM-only overlays (hidden tokens, HP markers). */
   dm?: boolean
+  /** Called when even the Low tier is too slow, so the caller can switch the device to the 2D map. */
+  onFallback2d?: () => void
 }
 
 interface ActiveDrag {
@@ -75,6 +84,29 @@ interface FloatingLabel {
 const CREATURE_KINDS = new Set<string>(TOKEN_KINDS)
 const TEMPLATE_LABEL_BY_ID = new Map(TEMPLATE_SHAPES.map((s) => [s.id, s.label.toLowerCase()]))
 
+/**
+ * Controller that pauses the background sound bank (room build to room ready). It releases on
+ * `set(false)`, after a safety timeout if the room never becomes ready (hidden tab, zero-size
+ * host), and is balanced so a repeated `set(true)` or `set(false)` never double-counts.
+ */
+function createBankHold(): { set: (on: boolean) => void } {
+  let held = false
+  let timer: number | null = null
+  const set = (on: boolean): void => {
+    if (timer !== null) {
+      window.clearTimeout(timer)
+      timer = null
+    }
+    if (held === on) return
+    held = on
+    holdSoundBank(on)
+    if (on) {
+      timer = window.setTimeout(() => set(false), COMPILE_TIMEOUT_MS * 2)
+    }
+  }
+  return { set }
+}
+
 function templateShapeLabel(shape: string): string {
   return TEMPLATE_LABEL_BY_ID.get(shape) ?? shape.toLowerCase()
 }
@@ -94,6 +126,7 @@ export default function Map3D({
   onTemplateMove,
   sprung = [],
   dm = false,
+  onFallback2d,
   style,
 }: Map3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -111,6 +144,7 @@ export default function Map3D({
   const applyTemplatesRef = useRef<() => void>(() => {})
   const syncTemplateLabelsRef = useRef<() => void>(() => {})
   const templateLabelRefs = useRef(new Map<string, HTMLSpanElement>())
+  const samplerRef = useRef<FrameSampler | null>(null)
 
   const [localCamera, setLocalCamera] = useState<CameraMode>('play')
   const [failed, setFailed] = useState(false)
@@ -118,6 +152,19 @@ export default function Map3D({
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null)
   const [rulerLabel, setRulerLabel] = useState<(FloatingLabel & { feet: number }) | null>(null)
   const [inspectTip, setInspectTip] = useState<(FloatingLabel & { key: string; text: string }) | null>(null)
+  const [qualityOverride, setQualityOverride] = useState<'auto' | QualityLevel>('auto')
+
+  const perfOn = usePerfFlag()
+  const perfOnRef = useRef(perfOn)
+  useEffect(() => {
+    perfOnRef.current = perfOn
+  }, [perfOn])
+  // Room-ready time (ms) of the latest room, from the Stage; null until its first full frame.
+  const [roomReadyMs, setRoomReadyMs] = useState<number | null>(null)
+  // True once any room has been drawn; the first-visit probe waits for it so shader compile is not measured as slowness.
+  const [everReady, setEverReady] = useState(false)
+  // Holds the background sound bank from room build until room ready; one stable controller per map.
+  const [bankHold] = useState(createBankHold)
 
   const isControlled = camera !== undefined
   const activeCamera: CameraMode = camera ?? localCamera
@@ -249,6 +296,13 @@ export default function Map3D({
     applyTemplatesRef.current = applyTemplatesToStage
 
     stage.setOnRender(syncTemplateLabels)
+    stage.setOnRoomReady((ms) => {
+      bankHold.set(false)
+      const whole = Math.round(ms)
+      setRoomReadyMs(whole)
+      setEverReady(true)
+      if (perfOnRef.current) console.info('[map3d] room ready', whole, 'ms')
+    })
 
     const cancelDrag = () => {
       const tDrag = templateDragRef.current
@@ -595,6 +649,9 @@ export default function Map3D({
     el.addEventListener('lostpointercapture', onPointerCancel)
 
     stageRef.current = stage
+    const sampler = new FrameSampler()
+    samplerRef.current = sampler
+    stage.setFrameListener((t, consecutive) => sampler.frame(t, consecutive))
     controlsRef.current = controls
     appliedLookRef.current = null
     appliedCameraRef.current = null
@@ -613,6 +670,10 @@ export default function Map3D({
       syncTemplateLabelsRef.current = () => {}
       stage.setOnRender(null)
       tapRef.current = null
+      stage.setFrameListener(null)
+      stage.setOnRoomReady(null)
+      bankHold.set(false)
+      samplerRef.current = null
       controls.dispose()
       controlsRef.current = null
       stage.dispose()
@@ -623,11 +684,29 @@ export default function Map3D({
       handledSprungRef.current.clear()
       sprungRoomKeyRef.current = null
     }
-  }, [hasLook])
+  }, [hasLook, bankHold])
+
+  // Declared after the stage effect so the stage exists when the probe and the tier apply run.
+  const { autoTier, source: tierSource } = useAdaptiveQuality({
+    stageRef,
+    samplerRef,
+    ready: hasLook && !failed && everReady,
+    override: qualityOverride,
+    onFallback2d,
+  })
+  const effectiveTier = qualityOverride === 'auto' ? autoTier : qualityOverride
 
   useEffect(() => {
     stageRef.current?.setTokens(stablePieces, dm)
   }, [hasLook, stablePieces, dm])
+
+  useEffect(() => {
+    const stage = stageRef.current
+    if (stage && stage.getQuality() !== effectiveTier) {
+      stage.setQuality(effectiveTier)
+      samplerRef.current?.reset()
+    }
+  }, [hasLook, effectiveTier])
 
   useEffect(() => {
     stageRef.current?.setTricks(stablePieces, dm, stableSprung)
@@ -693,6 +772,9 @@ export default function Map3D({
       if (!sameRoom) {
         // First look applied for this room (mount or room change): record stamp without playing.
         handledStampNRef.current = nextStampN
+        // Pause background sound-bank jobs until the room's first full frame (released by onRoomReady).
+        bankHold.set(true)
+        setRoomReadyMs(null)
         stage.setRoom(stableLook)
       } else if (hasNewStamp) {
         handledStampNRef.current = nextStampN
@@ -727,7 +809,7 @@ export default function Map3D({
       appliedCameraRef.current = activeCamera
       stage.setCamera(activeCamera)
     }
-  }, [stableLook, activeCamera, stableStamp])
+  }, [stableLook, activeCamera, stableStamp, bankHold])
 
   useEffect(() => {
     if (!hasLook || roomKey === null) return
@@ -906,6 +988,16 @@ export default function Map3D({
         <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-stone-400">
           3D isn&apos;t available on this device
         </div>
+      )}
+      {perfOn && hasLook && !failed && (
+        <PerfOverlay
+          getStage={() => stageRef.current}
+          getSampler={() => samplerRef.current}
+          tierSource={tierSource}
+          roomReadyMs={roomReadyMs}
+          override={qualityOverride}
+          onOverride={setQualityOverride}
+        />
       )}
       {hasLook && !failed && !isControlled && (
         <div
