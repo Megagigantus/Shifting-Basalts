@@ -3,6 +3,7 @@ import { artUrl, phase2ArtId } from '../art'
 import soundCuesData from '../data/sound-cues.json'
 import { emptyDungeonLayer, emptyProfile, type Character } from '../model/character'
 import type { RunState } from '../model/run'
+import type { PlayerMap } from '../rules/battleMap'
 import type { Slot } from '../rules/boons'
 import { BOSSES, bossOf } from '../rules/bosses'
 import { relicOf, type LootItem, type LootPick } from '../rules/loot'
@@ -12,10 +13,12 @@ import {
   bossPhase2Fx,
   checkSoundCues,
   cuePlaysOn,
+  cueSynthOptions,
   cuesFromChange,
   SOUND_CUES,
   type CueScreens,
 } from './soundCues'
+import { placementFor, SOUND_DESIGN } from './soundDesign'
 import { THEME } from './theme'
 
 const character = (id: string, overrides: Partial<Character> = {}): Character => ({
@@ -665,7 +668,7 @@ describe('cuesFromChange', () => {
       },
     }
 
-    // shiftStamp n increase emits one shift even when shifts also grows in the same update.
+    // shiftStamp n increase emits its mapped cue (sections -> wardenPiston) once even when shifts also grows.
     const stampedAndRevealed: RunState = {
       ...prev,
       run: {
@@ -677,10 +680,10 @@ describe('cuesFromChange', () => {
       },
     }
     expect(cuesFromChange(prev, stampedAndRevealed)).toEqual([
-      { key: 'shift', characterId: null, fx: { name: 'shift' } },
+      { key: 'wardenPiston', characterId: null, fx: { name: 'shift' } },
     ])
 
-    // Repeat shift (same shifts list, shiftStamp.n increases to 2) emits one shift.
+    // Repeat shift (same shifts list, shiftStamp.n increases to 2) emits one wardenPiston.
     const repeatStamp: RunState = {
       ...stampedAndRevealed,
       run: {
@@ -692,7 +695,7 @@ describe('cuesFromChange', () => {
       },
     }
     expect(cuesFromChange(stampedAndRevealed, repeatStamp)).toEqual([
-      { key: 'shift', characterId: null, fx: { name: 'shift' } },
+      { key: 'wardenPiston', characterId: null, fx: { name: 'shift' } },
     ])
 
     // Show (new id in tricks, no sprung change) emits no trap.
@@ -705,7 +708,7 @@ describe('cuesFromChange', () => {
     }
     expect(cuesFromChange(prev, shownOnly)).toEqual([])
 
-    // Sprung count 0 -> 1 and 1 -> 2 each emit trap.
+    // Sprung count 0 -> 1 and 1 -> 2 each emit snapPillar.
     const sprung1: RunState = {
       ...shownOnly,
       run: {
@@ -714,7 +717,7 @@ describe('cuesFromChange', () => {
       },
     }
     expect(cuesFromChange(shownOnly, sprung1)).toEqual([
-      { key: 'trap', characterId: null, fx: { name: 'trap' } },
+      { key: 'snapPillar', characterId: null, fx: { name: 'trap' } },
     ])
 
     const sprung2: RunState = {
@@ -725,10 +728,10 @@ describe('cuesFromChange', () => {
       },
     }
     expect(cuesFromChange(sprung1, sprung2)).toEqual([
-      { key: 'trap', characterId: null, fx: { name: 'trap' } },
+      { key: 'snapPillar', characterId: null, fx: { name: 'trap' } },
     ])
 
-    // Newly met condition wins over sprung count increase.
+    // Newly met condition emits trap (condition fx) while snap-pillar still plays its own cue.
     const conditionAndSprung: RunState = {
       ...sprung2,
       run: {
@@ -742,6 +745,7 @@ describe('cuesFromChange', () => {
     }
     expect(cuesFromChange(sprung2, conditionAndSprung)).toEqual([
       { key: 'trap', characterId: null, fx: { name: 'condition', text: conditionOf(7).condition } },
+      { key: 'snapPillar', characterId: null, fx: { name: 'trap' } },
     ])
   })
 
@@ -1042,7 +1046,8 @@ describe('boss phase 2 cue', () => {
       const after = withView(makeRoomView({ kind: 'boss', bossId: withoutArt.id, bossBloodied: true }))
       expect(cuesFromChange(before, after)).toEqual([
         {
-          key: 'bossPhase2',
+          // The Warden plays its own Bloodied sound (bossBloodiedCues); the effect is unchanged.
+          key: (soundCuesData.bossBloodiedCues as Record<string, string>)[withoutArt.id] ?? 'bossPhase2',
           characterId: null,
           fx: {
             name: 'bossPhase2',
@@ -1133,5 +1138,354 @@ describe('Phase 5 dungeon and party cues', () => {
       expect(Object.hasOwn(THEME.sounds, key), key).toBe(true)
       expect(Object.hasOwn(SOUND_CUES, key), key).toBe(true)
     }
+  })
+})
+
+describe('P5 specific sound cues', () => {
+  const withView = (view: RoomView): RunState => ({
+    ...makeState(),
+    run: { ...makeState().run, roomView: view },
+  })
+  const makeMap = (pieces: PlayerMap['pieces']): PlayerMap => ({
+    squares: 10,
+    entrance: 'south',
+    pieces,
+  })
+  const makePiece = (
+    kind: PlayerMap['pieces'][number]['kind'],
+    id: string,
+    x: number,
+    y: number,
+    key = `${kind}:${id}`,
+  ): PlayerMap['pieces'][number] => ({
+    key,
+    kind,
+    id,
+    x,
+    y,
+    size: 1,
+    state: null,
+  })
+
+  it('every mapped cue in trickCues, stampCues, and bossBloodiedCues exists in SOUND_CUES', () => {
+    for (const key of Object.values(soundCuesData.trickCues)) {
+      expect(Object.hasOwn(SOUND_CUES, key), key).toBe(true)
+    }
+    for (const kindMap of Object.values(soundCuesData.stampCues)) {
+      for (const key of Object.values(kindMap)) {
+        expect(Object.hasOwn(SOUND_CUES, key), key).toBe(true)
+      }
+    }
+    for (const key of Object.values(soundCuesData.bossBloodiedCues)) {
+      expect(Object.hasOwn(SOUND_CUES, key), key).toBe(true)
+    }
+  })
+
+  it('emits mapped stamp cues with at and shift fx, and unmapped shift/bloodied/action stamps with proper flavor rules', () => {
+    const base = withView(makeRoomView({ kind: 'boss', bossId: 'tessellated-warden', shiftStamp: null }))
+
+    // Mapped action: Columnar Slam -> wardenSlam with at
+    const slam = withView(
+      makeRoomView({
+        kind: 'boss',
+        bossId: 'tessellated-warden',
+        shiftStamp: { n: 1, bossId: 'tessellated-warden', kind: 'columnar-slam', which: 'action', x: 5, y: 7 },
+      }),
+    )
+    expect(cuesFromChange(base, slam)).toEqual([
+      { key: 'wardenSlam', characterId: null, fx: { name: 'shift' }, at: { x: 5, y: 7 } },
+    ])
+
+    // Mapped action at (0, 0): Raise Pillar -> columnRise with at: { x: 0, y: 0 }
+    const pillar = withView(
+      makeRoomView({
+        kind: 'boss',
+        bossId: 'tessellated-warden',
+        shiftStamp: { n: 2, bossId: 'tessellated-warden', kind: 'raise-pillar', which: 'action', x: 0, y: 0 },
+      }),
+    )
+    expect(cuesFromChange(slam, pillar)).toEqual([
+      { key: 'columnRise', characterId: null, fx: { name: 'shift' }, at: { x: 0, y: 0 } },
+    ])
+
+    // Mapped action: Magnetic Pull -> magneticFloor
+    const pull = withView(
+      makeRoomView({
+        kind: 'boss',
+        bossId: 'tessellated-warden',
+        shiftStamp: { n: 3, bossId: 'tessellated-warden', kind: 'magnetic-pull', which: 'action' },
+      }),
+    )
+    expect(cuesFromChange(pillar, pull)).toEqual([
+      { key: 'magneticFloor', characterId: null, fx: { name: 'shift' } },
+    ])
+
+    // Unmapped shift kind -> shift with flavor: kind and at
+    const unmappedShift = withView(
+      makeRoomView({
+        kind: 'boss',
+        bossId: 'gatewright',
+        shiftStamp: { n: 4, bossId: 'gatewright', kind: 'push', which: 'shift', x: 3, y: 4 },
+      }),
+    )
+    expect(cuesFromChange(pull, unmappedShift)).toEqual([
+      { key: 'shift', characterId: null, fx: { name: 'shift' }, flavor: 'push', at: { x: 3, y: 4 } },
+    ])
+
+    // Unmapped bloodied stamp -> shift with flavor: kind
+    const bloodiedStamp = withView(
+      makeRoomView({
+        kind: 'boss',
+        bossId: 'gatewright',
+        shiftStamp: { n: 5, bossId: 'gatewright', kind: 'chasms', which: 'bloodied' },
+      }),
+    )
+    expect(cuesFromChange(unmappedShift, bloodiedStamp)).toEqual([
+      { key: 'shift', characterId: null, fx: { name: 'shift' }, flavor: 'chasms' },
+    ])
+
+    // Unmapped action -> shift with NO flavor
+    const unmappedAction = withView(
+      makeRoomView({
+        kind: 'boss',
+        bossId: 'gatewright',
+        shiftStamp: { n: 6, bossId: 'gatewright', kind: 'unknown-move', which: 'action', x: 2, y: 8 },
+      }),
+    )
+    expect(cuesFromChange(bloodiedStamp, unmappedAction)).toEqual([
+      { key: 'shift', characterId: null, fx: { name: 'shift' }, at: { x: 2, y: 8 } },
+    ])
+
+    // Only shifts grew (no stamp change) -> shift with no flavor
+    const shiftsOnlyPrev = withView(makeRoomView({ shifts: ['boss-1'], shiftStamp: null }))
+    const shiftsOnlyNext = withView(makeRoomView({ shifts: ['boss-1', 'boss-2'], shiftStamp: null }))
+    expect(cuesFromChange(shiftsOnlyPrev, shiftsOnlyNext)).toEqual([
+      { key: 'shift', characterId: null, fx: { name: 'shift' } },
+    ])
+  })
+
+  it('overrides bossPhase2 with wardenBloodied for tessellated-warden while other bosses keep bossPhase2', () => {
+    const wardenBefore = withView(makeRoomView({ kind: 'boss', bossId: 'tessellated-warden', bossBloodied: false }))
+    const wardenAfter = withView(makeRoomView({ kind: 'boss', bossId: 'tessellated-warden', bossBloodied: true }))
+    expect(cuesFromChange(wardenBefore, wardenAfter)).toEqual([
+      {
+        key: 'wardenBloodied',
+        characterId: null,
+        ...(bossPhase2Fx('tessellated-warden') ? { fx: bossPhase2Fx('tessellated-warden') } : {}),
+      },
+    ])
+
+    const otherBefore = withView(makeRoomView({ kind: 'boss', bossId: 'gatewright', bossBloodied: false }))
+    const otherAfter = withView(makeRoomView({ kind: 'boss', bossId: 'gatewright', bossBloodied: true }))
+    expect(cuesFromChange(otherBefore, otherAfter)).toEqual([
+      {
+        key: 'bossPhase2',
+        characterId: null,
+        ...(bossPhase2Fx('gatewright') ? { fx: bossPhase2Fx('gatewright') } : {}),
+      },
+    ])
+  })
+
+  it('emits each of the 12 tricks to its own cue with map at, falls back to trap for unknown tricks, and handles condition precedence', () => {
+    for (const [trickId, cueKey] of Object.entries(soundCuesData.trickCues)) {
+      const map = makeMap([
+        makePiece('trick', trickId, 4, 6, `trick:${trickId}:1`),
+        makePiece('trick', trickId, 8, 9, `trick:${trickId}:2`),
+      ])
+      const prev = withView(makeRoomView({ tricks: [trickId], sprung: [], map }))
+      const next = withView(makeRoomView({ tricks: [trickId], sprung: [{ id: trickId, count: 1 }], map }))
+      expect(cuesFromChange(prev, next), trickId).toEqual([
+        { key: cueKey, characterId: null, fx: { name: 'trap' }, at: { x: 4, y: 6 } },
+      ])
+    }
+
+    // Unknown trick falls back to trap with at
+    const unknownMap = makeMap([makePiece('trick', 'pit', 2, 3)])
+    const unknownPrev = withView(makeRoomView({ tricks: ['pit'], sprung: [], map: unknownMap }))
+    const unknownNext = withView(makeRoomView({ tricks: ['pit'], sprung: [{ id: 'pit', count: 1 }], map: unknownMap }))
+    expect(cuesFromChange(unknownPrev, unknownNext)).toEqual([
+      { key: 'trap', characterId: null, fx: { name: 'trap' }, at: { x: 2, y: 3 } },
+    ])
+
+    // Condition reveal + mapped trick in the same change: both play
+    const bothMap = makeMap([makePiece('trick', 'static-vent', 7, 1)])
+    const beforeBoth = withView(makeRoomView({ tricks: ['static-vent'], sprung: [], condition: null, map: bothMap }))
+    const afterBoth = withView(
+      makeRoomView({ tricks: ['static-vent'], sprung: [{ id: 'static-vent', count: 1 }], condition: 7, map: bothMap }),
+    )
+    expect(cuesFromChange(beforeBoth, afterBoth)).toEqual([
+      { key: 'trap', characterId: null, fx: { name: 'condition', text: conditionOf(7).condition } },
+      { key: 'staticVent', characterId: null, fx: { name: 'trap' }, at: { x: 7, y: 1 } },
+    ])
+
+    // Condition reveal + unknown trick in the same change: condition wins for the trap key
+    const afterCondUnknown = withView(
+      makeRoomView({ tricks: ['pit'], sprung: [{ id: 'pit', count: 1 }], condition: 7, map: unknownMap }),
+    )
+    expect(cuesFromChange(unknownPrev, afterCondUnknown)).toEqual([
+      { key: 'trap', characterId: null, fx: { name: 'condition', text: conditionOf(7).condition } },
+    ])
+  })
+
+  it('emits doorReveal with at for trueExit and false-wall reveals, and deduplicates if both happen at once', () => {
+    const map = makeMap([
+      makePiece('exit', '1', 2, 0),
+      makePiece('exit', '2', 7, 0),
+      makePiece('terrain', 'false-wall', 0, 5),
+    ])
+    const prev = withView(makeRoomView({ trueExit: null, terrain: [], map }))
+
+    const exitRevealed = withView(makeRoomView({ trueExit: 2, terrain: [], map }))
+    expect(cuesFromChange(prev, exitRevealed)).toEqual([
+      { key: 'doorReveal', characterId: null, at: { x: 7, y: 0 } },
+    ])
+    // Staying revealed emits nothing
+    expect(cuesFromChange(exitRevealed, exitRevealed)).toEqual([])
+
+    const falseWallRevealed = withView(makeRoomView({ trueExit: null, terrain: ['false-wall'], map }))
+    expect(cuesFromChange(prev, falseWallRevealed)).toEqual([
+      { key: 'doorReveal', characterId: null, at: { x: 0, y: 5 } },
+    ])
+    expect(cuesFromChange(falseWallRevealed, falseWallRevealed)).toEqual([])
+
+    // Both revealed at once -> deduplicated (first wins)
+    const bothRevealed = withView(makeRoomView({ trueExit: 2, terrain: ['false-wall'], map }))
+    expect(cuesFromChange(prev, bothRevealed)).toEqual([
+      { key: 'doorReveal', characterId: null, at: { x: 7, y: 0 } },
+    ])
+  })
+
+  it('emits enemyReveal with family flavor on new creature or count increase, once per change, and never when unchanged', () => {
+    const prev = withView(makeRoomView({ enemies: [] }))
+
+    // Newly revealed creature -> family flavor
+    const oneRevealed = withView(makeRoomView({ enemies: [{ creatureId: 'hexling', count: 2 }] }))
+    expect(cuesFromChange(prev, oneRevealed)).toEqual([
+      { key: 'enemyReveal', characterId: null, flavor: 'wardstones' },
+    ])
+
+    // Unchanged enemies (or only bloodied changed) -> no cue
+    const bloodiedOnly = withView(makeRoomView({ enemies: [{ creatureId: 'hexling', count: 2, bloodied: 1 }] }))
+    expect(cuesFromChange(oneRevealed, bloodiedOnly)).toEqual([])
+
+    // Count increase -> enemyReveal
+    const countRose = withView(makeRoomView({ enemies: [{ creatureId: 'hexling', count: 3, bloodied: 1 }] }))
+    expect(cuesFromChange(bloodiedOnly, countRose)).toEqual([
+      { key: 'enemyReveal', characterId: null, flavor: 'wardstones' },
+    ])
+
+    // Two new creatures at once -> only one enemyReveal with first creature's family
+    const twoNew = withView(
+      makeRoomView({
+        enemies: [
+          { creatureId: 'hexling', count: 3, bloodied: 1 },
+          { creatureId: 'lost-thing-mimic', count: 1 },
+          { creatureId: 'stride-wisp', count: 2 },
+        ],
+      }),
+    )
+    expect(cuesFromChange(countRose, twoNew)).toEqual([
+      { key: 'enemyReveal', characterId: null, flavor: 'mazework' },
+    ])
+
+    // Unknown creature id -> enemyReveal without flavor
+    const unknownEnemy = withView(makeRoomView({ enemies: [{ creatureId: 'no-such-creature', count: 1 }] }))
+    expect(cuesFromChange(prev, unknownEnemy)).toEqual([
+      { key: 'enemyReveal', characterId: null },
+    ])
+  })
+
+  it('emits no shift, trick, doorReveal, enemyReveal, or bossBloodied cues when changing rooms', () => {
+    const prev = withView(makeRoomView({ floor: 1, room: 1 }))
+    const map = makeMap([
+      makePiece('exit', '1', 5, 0),
+      makePiece('terrain', 'false-wall', 0, 4),
+      makePiece('trick', 'snap-pillar', 3, 3),
+    ])
+    const nextRoom = withView(
+      makeRoomView({
+        floor: 1,
+        room: 2,
+        kind: 'combat',
+        trueExit: 1,
+        terrain: ['false-wall'],
+        tricks: ['snap-pillar'],
+        sprung: [{ id: 'snap-pillar', count: 1 }],
+        shiftStamp: { n: 1, bossId: 'tessellated-warden', kind: 'sections', which: 'shift', x: 2, y: 2 },
+        enemies: [{ creatureId: 'hexling', count: 2 }],
+        map,
+      }),
+    )
+    expect(cuesFromChange(prev, nextRoom)).toEqual([
+      { key: 'roomOpen', characterId: null, fx: { name: 'roomOpen' } },
+    ])
+  })
+})
+
+describe('cueSynthOptions', () => {
+  const map: PlayerMap = {
+    squares: 10,
+    entrance: 'south',
+    pieces: [],
+  }
+
+  it('includes placementFor pan and gainDb for a table viewer when event has at and roomView has a map', () => {
+    const roomView = makeRoomView({ size: 'large', map })
+    const opts = cueSynthOptions({ key: 'trap', characterId: null, at: { x: 1, y: 8 } }, 'table', roomView)
+    expect(opts).toEqual({
+      room: 'large',
+      ...placementFor(1, 8, 10),
+    })
+  })
+
+  it('never includes pan or gainDb for player or dm viewers', () => {
+    const roomView = makeRoomView({ size: 'large', map })
+    const event = { key: 'trap', characterId: null, at: { x: 1, y: 8 } }
+
+    const playerOpts = cueSynthOptions(event, 'player', roomView)
+    expect(playerOpts).toEqual({ room: 'large' })
+    expect('pan' in playerOpts).toBe(false)
+    expect('gainDb' in playerOpts).toBe(false)
+
+    const dmOpts = cueSynthOptions(event, 'dm', roomView)
+    expect(dmOpts).toEqual({ room: 'large' })
+    expect('pan' in dmOpts).toBe(false)
+    expect('gainDb' in dmOpts).toBe(false)
+  })
+
+  it('omits pan and gainDb when event has no at or roomView has no map', () => {
+    const withMap = makeRoomView({ size: 'medium', map })
+    const noAt = cueSynthOptions({ key: 'roomOpen', characterId: null }, 'table', withMap)
+    expect(noAt).toEqual({ room: 'medium' })
+    expect('pan' in noAt).toBe(false)
+    expect('gainDb' in noAt).toBe(false)
+
+    const noMap = cueSynthOptions({ key: 'trap', characterId: null, at: { x: 1, y: 8 } }, 'table', makeRoomView({ map: null }))
+    expect(noMap).toEqual({ room: 'medium' })
+    expect('pan' in noMap).toBe(false)
+    expect('gainDb' in noMap).toBe(false)
+  })
+
+  it('passes flavor through when present and omits it when absent', () => {
+    const withFlavor = cueSynthOptions(
+      { key: 'shift', characterId: null, flavor: 'push' },
+      'table',
+      makeRoomView(),
+    )
+    expect(withFlavor).toEqual({ flavor: 'push', room: 'medium' })
+
+    const withoutFlavor = cueSynthOptions({ key: 'shift', characterId: null }, 'table', makeRoomView())
+    expect('flavor' in withoutFlavor).toBe(false)
+  })
+
+  it('maps boss rooms to arena, small combat rooms to small, and missing roomView to defaultRoom', () => {
+    expect(
+      cueSynthOptions({ key: 'bossReveal', characterId: null }, 'table', makeRoomView({ kind: 'boss', size: 'large' })).room,
+    ).toBe('arena')
+    expect(
+      cueSynthOptions({ key: 'roomOpen', characterId: null }, 'table', makeRoomView({ kind: 'combat', size: 'small' })).room,
+    ).toBe('small')
+    expect(cueSynthOptions({ key: 'roomOpen', characterId: null }, 'table', null).room).toBe(SOUND_DESIGN.defaultRoom)
+    expect(cueSynthOptions({ key: 'roomOpen', characterId: null }, 'table', undefined).room).toBe(SOUND_DESIGN.defaultRoom)
   })
 })

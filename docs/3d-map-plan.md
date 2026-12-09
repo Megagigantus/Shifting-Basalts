@@ -475,6 +475,28 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 - The cue list below, layered, varied, placed and normalized, added to `src/moments/synth.ts` and keyed in `src/data/sound-cues.json` and `moment-theme.json` like every other cue (so a recorded MP3 can replace any of them, and "No TV tonight" routing still works).
 - **Done when:** Brian has listened on the laptop, the Table display speakers and a phone, and signed off. Synth code cannot be judged by screenshots; this phase needs his ears.
 
+#### P5 decisions (Brian, Dec 9, 2026)
+
+| Question | Decision |
+| --- | --- |
+| Sound bank | After the app opens, render the layered cues and their variants into a bank in the background (OfflineAudioContext). Until a cue is ready, its live recipe plays. The first screen is never delayed |
+| Token step | Plays only on the device that moved the token. The Table stays quiet |
+| 2D and 3D | The new cues fire from game events (shift stamp, trick spring counter, Raise pillar, Pull, Bloodied, reveals), so they play the same in 2D and 3D |
+
+**Defaults (not asked):** new keys go in `sound-cues.json` with the routing from the "Sound design" table (shifts, traps, tricks and Warden actions use `table`; the token step uses `own`), and a recorded MP3 with the same key in `moment-theme.json` always wins. At least three variants for frequent cues (shift, column moves, token step, trick springs). The shared hall echo is sized to the room (small, medium, large, arena), and on the Table display cues pan toward where the event happened on the map. Phones get lighter low end. Loudness is evened out by measuring each rendered cue offline, and a test keeps every cue within a set range with no clipping. The upgraded `shift` and `trap` replace the old recipes everywhere. No music or ambience.
+
+#### P5 tasks (`feature/3d-map-p5-sound`)
+
+1. **Bank and variants (Hydrogen):** background rendering of the cue bank on Howler's context after the first screen, with variant selection, a live fallback, and tests for bank sizing and the fallback path.
+2. **Placement and echo (Hydrogen):** room-sized hall echo, pan from a map square on the Table display, lighter low end on phones. Tunables in data.
+3. **Loudness pass (Hydrogen):** an offline loudness and peak measure for every cue, with a test that holds them in range; the existing cues pass too.
+4. **Shift and column cues (Hydrogen):** the layered `shift` (lead, travelling grind, lock clacks, gold chime), column rise and sink, and the pit (`trap`).
+5. **Trick cues, part 1 (Hydrogen):** Snap-Pillar, Static Vent, Shatter-Step, Crushing Columns, Ricochet Monolith, Magnetic Floor, each firing from its spring.
+6. **Trick cues, part 2 (Hydrogen):** Gate Shear, Stride Vent, Gravity Inversion Tile, Unseen Aperture, Looping Corridor, Memory Drain.
+7. **Warden, reveals and steps (Hydrogen):** Piston Floor, Columnar Slam, Warden Bloodied (lens crack, rune hum, meadow chime), door and true-exit reveal, enemy reveal with family shimmer, and the token step on the mover's device.
+8. **Sound board (Hydrogen):** a dev-only page listing every cue with its variants, a pan slider, a room-size picker and a phone-mode switch, so Brian can listen on each device. Stripped from production builds like the 3D review page.
+9. **Listening and ship:** Brian listens on the laptop, the Table speakers and a phone through the sound board and in a live check; fixes from his notes; then the **Final Gate** and the PR.
+
 ### P6. Performance and devices
 
 - Measure on Brian's laptop (RTX 5090), the Table display, and at least one real phone. Targets from the bible: 60 fps High on the laptop and Table, 30 fps or better on phones at Low or Medium, otherwise 2D.

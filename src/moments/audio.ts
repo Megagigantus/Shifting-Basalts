@@ -1,9 +1,18 @@
 import { useSyncExternalStore } from 'react'
 import { Howl, Howler } from 'howler'
 import soundCues from '../data/sound-cues.json'
+import soundDesignData from '../data/sound-design.json'
 import { getDeviceSettings, subscribeDeviceSettings } from './device'
+import {
+  createSoundBank,
+  type BankConfig,
+  type BankContext,
+  type BankStats,
+  type SoundBank,
+} from './soundBank'
+import { isPhoneDevice, pickVariant } from './soundDesign'
 import { THEME, type MomentTheme } from './theme'
-import { playSynth, stopSynth, type SoundGroup, type SynthOptions } from './synth'
+import { playSynth, playSynthStems, renderSynthStems, stopSynth, type SoundGroup, type SynthOptions } from './synth'
 
 export type { SoundGroup }
 
@@ -27,8 +36,96 @@ interface HowlEntry {
 }
 
 const howlCache = new Map<string, HowlEntry>()
+const lastVariant = new Map<string, number>()
 const unlockListeners = new Set<() => void>()
 let unlocked = false
+
+const bankConfig = soundDesignData.bank as BankConfig
+let soundBank: SoundBank<AudioBuffer> | null = null
+let bankStarted = false
+let bankDelayDone = false
+let lastBankBossId: string | null | undefined = undefined
+
+function getSoundBank(): SoundBank<AudioBuffer> | null {
+  if (soundBank) return soundBank
+  if (bankConfig.enabled === false) return null
+  if (typeof OfflineAudioContext !== 'function') return null
+  let ctx: AudioContext | null = null
+  try {
+    ctx = Howler.ctx ?? null
+  } catch {
+    return null
+  }
+  if (!ctx) return null
+
+  const maxMB = isPhoneDevice() ? (bankConfig.maxMBPhone ?? 0) : (bankConfig.maxMB ?? 0)
+  soundBank = createSoundBank<AudioBuffer>({
+    render: (job) => {
+      const sampleRate = Howler.ctx?.sampleRate ?? ctx.sampleRate
+      return renderSynthStems(job.key, { variant: job.variant, flavor: job.flavor }, sampleRate)
+    },
+    budgetBytes: maxMB * 1024 * 1024,
+  })
+  return soundBank
+}
+
+function runWhenIdle(fn: () => void): void {
+  try {
+    if (typeof globalThis.requestIdleCallback === 'function') {
+      globalThis.requestIdleCallback(() => fn())
+      return
+    }
+  } catch {
+    // Fall back to setTimeout.
+  }
+  setTimeout(fn, 0)
+}
+
+/**
+ * Start the background sound bank after `startDelayMs` and browser idle on the
+ * first call, then re-prepare immediately whenever `context.bossId` changes.
+ * Safe to call before audio is unlocked; never throws.
+ */
+export function startSoundBank(context: BankContext = {}): void {
+  try {
+    if (bankConfig.enabled === false) return
+    const bossId = context?.bossId ?? null
+    if (!bankStarted) {
+      bankStarted = true
+      lastBankBossId = bossId
+      const delayMs =
+        typeof bankConfig.startDelayMs === 'number' && Number.isFinite(bankConfig.startDelayMs)
+          ? Math.max(0, bankConfig.startDelayMs)
+          : 0
+      setTimeout(() => {
+        runWhenIdle(() => {
+          bankDelayDone = true
+          try {
+            getSoundBank()?.prepare({ bossId: lastBankBossId ?? null })
+          } catch {
+            // Never throw from background bank startup.
+          }
+        })
+      }, delayMs)
+      return
+    }
+    if (bossId === lastBankBossId) return
+    lastBankBossId = bossId
+    if (!bankDelayDone) return
+    getSoundBank()?.prepare({ bossId })
+  } catch {
+    // Never throw from background bank startup.
+  }
+}
+
+/** Current background sound bank metrics, or null when the bank has not been created. */
+export function soundBankStats(): BankStats | null {
+  try {
+    return soundBank?.stats() ?? null
+  } catch {
+    return null
+  }
+}
 
 function syncHowlerVolume(): void {
   const { soundOn, volume } = getDeviceSettings()
@@ -45,6 +142,13 @@ subscribeDeviceSettings(syncHowlerVolume)
 function markUnlocked(): void {
   if (unlocked) return
   unlocked = true
+  if (bankDelayDone && !soundBank) {
+    try {
+      getSoundBank()?.prepare({ bossId: lastBankBossId ?? null })
+    } catch {
+      // Never throw on unlock.
+    }
+  }
   for (const listener of unlockListeners) {
     listener()
   }
@@ -174,12 +278,25 @@ export function playSound(key: string, opts: SynthOptions = {}): void {
   } catch {
     // Fall through to the synth.
   }
-  playSynth(key, {
+  let variant = opts.variant
+  if (variant === undefined) {
+    variant = pickVariant(key, lastVariant.get(key))
+    lastVariant.set(key, variant)
+  }
+  const phone = opts.phone ?? isPhoneDevice()
+  const synthOpts: SynthOptions = {
     ...opts,
+    variant,
+    phone,
     group,
     duck: opts.duck ?? duckKeys.has(key),
     duckDb: opts.duckDb ?? soundCues.duck.db,
-  })
+  }
+  const stemBuffer = getSoundBank()?.get(key, variant, opts.flavor) ?? null
+  if (stemBuffer && playSynthStems(stemBuffer, key, synthOpts)) {
+    return
+  }
+  playSynth(key, synthOpts)
 }
 
 /** Unlock browser audio from a user gesture and play the room-open cue to test device output. */
@@ -188,8 +305,49 @@ export function playTestSound(): void {
   playSound('roomOpen')
 }
 
+/**
+ * iPhones mute Web Audio (every synth cue) when the ring/silent switch is on,
+ * while video still plays. Safari's audio session "playback" type makes Web
+ * Audio behave like media, so cues play like the reveal videos do.
+ */
+function preferMediaPlayback(): void {
+  try {
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession
+    if (session && session.type !== 'playback') session.type = 'playback'
+  } catch {
+    // Not Safari, or the setting is unavailable.
+  }
+}
+preferMediaPlayback()
+
+/**
+ * Howler puts the audio context to sleep after 30 s of silence and only wakes
+ * it for its own MP3s. Synth cues that arrive from another device (no touch on
+ * this one) cannot wake it on iPhones, so keep it awake, and wake it on the
+ * next touch if the phone suspended it (screen lock, app switch).
+ */
+try {
+  Howler.autoSuspend = false
+} catch {
+  // Ignore environments without Howler's global.
+}
+function wakeOnTouch(): void {
+  try {
+    const ctx = Howler.ctx
+    if (unlocked && ctx && ctx.state !== 'running') void ctx.resume().catch(() => {})
+  } catch {
+    // Ignore environments without Web Audio.
+  }
+}
+if (typeof window !== 'undefined') {
+  for (const type of ['pointerdown', 'touchend', 'keydown']) {
+    window.addEventListener(type, wakeOnTouch, { capture: true, passive: true })
+  }
+}
+
 /** Unlock browser audio from a user gesture and notify subscribers. */
 export function unlockAudio(): void {
+  preferMediaPlayback()
   try {
     const ctx = Howler.ctx
     if (ctx && ctx.state === 'suspended') {

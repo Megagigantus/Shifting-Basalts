@@ -1,9 +1,78 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Howler } from 'howler'
 import soundCues from '../data/sound-cues.json'
-import { playSound, preloadSounds, soundGroup, soundUrl, stopAllSounds, stopSounds, type SoundGroup } from './audio'
-import { synthLength } from './synth'
+import soundDesignData from '../data/sound-design.json'
+import { playSound, preloadSounds, soundGroup, soundUrl, stopAllSounds, stopSounds, unlockAudio, type SoundGroup } from './audio'
+import type { BankBuffer, SoundBank, SoundBankOptions } from './soundBank'
+import { isPhoneDevice } from './soundDesign'
+import { currentSynthRoom, playSynthStems, stopSynth, synthLength, type SynthOptions } from './synth'
 import { THEME, type MomentTheme } from './theme'
+
+const synthMock = vi.hoisted(() => ({
+  spy: null as ((key: string, opts?: SynthOptions) => boolean) | null,
+  stemsSpy: null as ((buffer: AudioBuffer, key: string, opts?: SynthOptions) => boolean) | null,
+}))
+
+const soundBankMock = vi.hoisted(() => ({
+  createSpy: null as ((options: SoundBankOptions<AudioBuffer>) => SoundBank<AudioBuffer>) | null,
+}))
+
+const howlerMock = vi.hoisted(() => ({
+  howlFactory: null as ((opts: unknown) => {
+    state: () => string
+    play: () => number
+    volume: (v?: number, id?: number) => void
+    stop: () => void
+  }) | null,
+}))
+
+vi.mock('./synth', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./synth')>()
+  return {
+    ...actual,
+    playSynth: (key: string, opts?: SynthOptions) => {
+      if (synthMock.spy) {
+        return synthMock.spy(key, opts)
+      }
+      return actual.playSynth(key, opts)
+    },
+    playSynthStems: (buffer: AudioBuffer, key: string, opts?: SynthOptions) => {
+      if (synthMock.stemsSpy) {
+        return synthMock.stemsSpy(buffer, key, opts)
+      }
+      return actual.playSynthStems(buffer, key, opts)
+    },
+  }
+})
+
+vi.mock('./soundBank', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./soundBank')>()
+  return {
+    ...actual,
+    createSoundBank: <T extends BankBuffer = BankBuffer>(options: SoundBankOptions<T>) => {
+      if (soundBankMock.createSpy) {
+        return soundBankMock.createSpy(
+          options as unknown as SoundBankOptions<AudioBuffer>,
+        ) as unknown as SoundBank<T>
+      }
+      return actual.createSoundBank(options)
+    },
+  }
+})
+
+vi.mock('howler', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('howler')>()
+  function MockHowl(opts: ConstructorParameters<typeof actual.Howl>[0]) {
+    if (howlerMock.howlFactory) {
+      return howlerMock.howlFactory(opts)
+    }
+    return new actual.Howl(opts)
+  }
+  return {
+    ...actual,
+    Howl: MockHowl as unknown as typeof actual.Howl,
+  }
+})
 
 describe('soundUrl', () => {
   const theme = { ...THEME, sounds: { synthOnly: null, withFile: '/sounds/cues/trap.mp3', empty: '' } } as MomentTheme
@@ -123,6 +192,14 @@ function makeParam(initial = 0): FakeParam {
 function makeFakeAudioContext() {
   let currentTime = 0
   const gains: FakeGainNode[] = []
+  const bufferSources: Array<{
+    buffer: unknown
+    loop: boolean
+    start: ReturnType<typeof vi.fn>
+    stop: ReturnType<typeof vi.fn>
+    connect: (dest: unknown) => unknown
+    disconnect: ReturnType<typeof vi.fn>
+  }> = []
   let convNode: object | null = null
   let compNode: object | null = null
 
@@ -149,6 +226,8 @@ function makeFakeAudioContext() {
     createBiquadFilter: () => object
     createWaveShaper: () => object
     createStereoPanner: () => object
+    createChannelSplitter: (outputs?: number) => object
+    createChannelMerger: (inputs?: number) => object
   } = {
     sampleRate: 44100,
     state: 'running',
@@ -198,20 +277,25 @@ function makeFakeAudioContext() {
       }
     },
     createBufferSource() {
-      return {
+      const src = {
         buffer: null,
         loop: false,
         start: vi.fn(),
         stop: vi.fn(),
         connect: connect(),
+        disconnect: vi.fn(),
       }
+      bufferSources.push(src)
+      return src
     },
     createBiquadFilter() {
       return {
         type: 'lowpass',
         frequency: makeParam(350),
         Q: makeParam(1),
+        gain: makeParam(0),
         connect: connect(),
+        disconnect: vi.fn(),
       }
     },
     createWaveShaper() {
@@ -219,6 +303,23 @@ function makeFakeAudioContext() {
     },
     createStereoPanner() {
       return { pan: makeParam(0), connect: connect() }
+    },
+    createChannelSplitter(outputs = 6) {
+      return {
+        numberOfOutputs: outputs,
+        channelCount: outputs,
+        channelCountMode: 'explicit',
+        channelInterpretation: 'discrete',
+        connect: connect(),
+        disconnect: vi.fn(),
+      }
+    },
+    createChannelMerger(inputs = 6) {
+      return {
+        numberOfInputs: inputs,
+        connect: connect(),
+        disconnect: vi.fn(),
+      }
     },
   }
 
@@ -246,6 +347,7 @@ function makeFakeAudioContext() {
     },
     groupNodes,
     voicesFor,
+    bufferSources,
   }
 }
 
@@ -339,5 +441,386 @@ describe('group stopping and ducking', () => {
     const { sfx } = fake.groupNodes('dungeon')
     const last = sfx.gain.events.at(-1)
     expect(last).toEqual({ type: 'linear', value: 1, time: 0.5 + 0.6 })
+  })
+})
+
+describe('playSound variant rotation and phone profile', () => {
+  let spy: ReturnType<typeof vi.fn<(key: string, opts?: SynthOptions) => boolean>>
+
+  beforeEach(() => {
+    unlockAudio()
+    spy = vi.fn((_key: string, _opts?: SynthOptions) => true)
+    synthMock.spy = (key, opts) => {
+      spy(key, opts)
+      return true
+    }
+  })
+
+  afterEach(() => {
+    synthMock.spy = null
+    vi.restoreAllMocks()
+  })
+
+  it('rotates variants on repeated playSound calls without repeating the previous variant', () => {
+    const variants: number[] = []
+    for (let i = 0; i < 24; i++) {
+      playSound('shift')
+      const opts = spy.mock.calls[i]?.[1] as SynthOptions | undefined
+      expect(typeof opts?.variant).toBe('number')
+      variants.push(opts!.variant!)
+    }
+
+    for (let i = 1; i < variants.length; i++) {
+      expect(variants[i]).not.toBe(variants[i - 1])
+    }
+    expect(new Set(variants).size).toBeGreaterThan(1)
+  })
+
+  it('passes an explicit variant through unchanged and sets phone from isPhoneDevice() unless overridden', () => {
+    playSound('shift', { variant: 2 })
+    playSound('shift', { variant: 2 })
+    playSound('shift', { variant: 0, phone: true })
+
+    expect(spy).toHaveBeenCalledTimes(3)
+    expect(spy.mock.calls[0]?.[1]?.variant).toBe(2)
+    expect(spy.mock.calls[0]?.[1]?.phone).toBe(isPhoneDevice())
+    expect(spy.mock.calls[1]?.[1]?.variant).toBe(2)
+    expect(spy.mock.calls[2]?.[1]?.variant).toBe(0)
+    expect(spy.mock.calls[2]?.[1]?.phone).toBe(true)
+  })
+})
+
+describe('playSynthStems', () => {
+  let fake: ReturnType<typeof makeFakeAudioContext>
+  let origCtx: AudioContext
+  let origMaster: GainNode
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    origCtx = Howler.ctx
+    origMaster = Howler.masterGain
+    fake = makeFakeAudioContext()
+    Howler.ctx = fake.ctx as unknown as AudioContext
+    Howler.masterGain = fake.dest as unknown as GainNode
+  })
+
+  afterEach(() => {
+    stopSynth()
+    vi.runAllTimers()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    Howler.ctx = origCtx
+    Howler.masterGain = origMaster
+  })
+
+  it('switches room, applies delay, ducks other groups, and stops the source on stopSynth', () => {
+    const fakeStem = {
+      duration: 1.5,
+      length: 66150,
+      numberOfChannels: 4,
+      sampleRate: 44100,
+    } as unknown as AudioBuffer
+
+    const ok = playSynthStems(fakeStem, 'bossReveal', {
+      group: 'cinematic',
+      room: 'large',
+      delay: 0.2,
+      duck: true,
+      pan: 0.5,
+      phone: true,
+    })
+
+    expect(ok).toBe(true)
+    expect(currentSynthRoom()).toBe('large')
+    expect(fake.bufferSources).toHaveLength(1)
+    expect(fake.bufferSources[0].start).toHaveBeenCalledWith(0.2)
+
+    const dungeonNodes = fake.groupNodes('dungeon')
+    expect(dungeonNodes.sfx.gain.events.some((e) => e.type === 'linear')).toBe(true)
+
+    stopSynth('cinematic')
+    expect(fake.bufferSources[0].stop).toHaveBeenCalledWith(0.07)
+    vi.advanceTimersByTime(100)
+    expect(fake.bufferSources[0].disconnect).toHaveBeenCalled()
+  })
+})
+
+describe('sound bank playback in playSound', () => {
+  let origOffline: typeof globalThis.OfflineAudioContext | undefined
+  let origCtx: AudioContext
+  let origMaster: GainNode
+  let audioMod: typeof import('./audio')
+  let themeMod: typeof import('./theme')
+  let howlerInMod: typeof Howler
+  let getSpy: ReturnType<typeof vi.fn<(key: string, variant: number, flavor?: string) => AudioBuffer | null>>
+  let stemsSpy: ReturnType<typeof vi.fn<(buffer: AudioBuffer, key: string, opts?: SynthOptions) => boolean>>
+  let synthSpy: ReturnType<typeof vi.fn<(key: string, opts?: SynthOptions) => boolean>>
+
+  const fakeStem = {
+    duration: 1.2,
+    length: 57600,
+    numberOfChannels: 4,
+    sampleRate: 48000,
+  } as unknown as AudioBuffer
+
+  beforeEach(async () => {
+    vi.resetModules()
+    origOffline = globalThis.OfflineAudioContext
+    globalThis.OfflineAudioContext = vi.fn() as unknown as typeof OfflineAudioContext
+
+    getSpy = vi.fn(() => null)
+    soundBankMock.createSpy = () => ({
+      prepare: vi.fn(),
+      get: getSpy,
+      stats: vi.fn(() => ({ entries: 0, bytes: 0, pending: 0, done: true })),
+      clear: vi.fn(),
+    })
+
+    stemsSpy = vi.fn(() => true)
+    synthSpy = vi.fn(() => true)
+    synthMock.stemsSpy = (buffer, key, opts) => stemsSpy(buffer, key, opts)
+    synthMock.spy = (key, opts) => synthSpy(key, opts)
+
+    const howlerPkg = await import('howler')
+    howlerInMod = howlerPkg.Howler
+    origCtx = howlerInMod.ctx
+    origMaster = howlerInMod.masterGain
+    howlerInMod.ctx = {
+      sampleRate: 48000,
+      state: 'running',
+      resume: () => Promise.resolve(),
+    } as unknown as AudioContext
+    howlerInMod.masterGain = {} as GainNode
+
+    themeMod = await import('./theme')
+    audioMod = await import('./audio')
+    audioMod.unlockAudio()
+  })
+
+  afterEach(() => {
+    synthMock.stemsSpy = null
+    synthMock.spy = null
+    soundBankMock.createSpy = null
+    howlerMock.howlFactory = null
+    howlerInMod.ctx = origCtx
+    howlerInMod.masterGain = origMaster
+    if (origOffline === undefined) {
+      delete (globalThis as { OfflineAudioContext?: typeof OfflineAudioContext }).OfflineAudioContext
+    } else {
+      globalThis.OfflineAudioContext = origOffline
+    }
+    vi.restoreAllMocks()
+  })
+
+  it('uses playSynthStems with the chosen variant and flavor when the bank has that buffer', () => {
+    getSpy.mockImplementation((key, _variant, flavor) =>
+      key === 'shift' && flavor === 'tilt' ? fakeStem : null,
+    )
+
+    audioMod.playSound('shift', { flavor: 'tilt', pan: 0.4, gainDb: -1.5, room: 'arena', delay: 0.1 })
+
+    expect(getSpy).toHaveBeenCalledWith('shift', expect.any(Number), 'tilt')
+    const chosenVariant = getSpy.mock.calls[0]?.[1]
+    expect(stemsSpy).toHaveBeenCalledTimes(1)
+    expect(stemsSpy).toHaveBeenCalledWith(
+      fakeStem,
+      'shift',
+      expect.objectContaining({
+        variant: chosenVariant,
+        flavor: 'tilt',
+        pan: 0.4,
+        gainDb: -1.5,
+        room: 'arena',
+        delay: 0.1,
+        phone: isPhoneDevice(),
+      }),
+    )
+    expect(synthSpy).not.toHaveBeenCalled()
+  })
+
+  it('falls back to playSynth when the bank has no buffer', () => {
+    getSpy.mockReturnValue(null)
+
+    audioMod.playSound('shift', { variant: 1, flavor: 'tilt' })
+
+    expect(stemsSpy).not.toHaveBeenCalled()
+    expect(synthSpy).toHaveBeenCalledTimes(1)
+    expect(synthSpy).toHaveBeenCalledWith(
+      'shift',
+      expect.objectContaining({
+        variant: 1,
+        flavor: 'tilt',
+        phone: isPhoneDevice(),
+      }),
+    )
+  })
+
+  it('falls back to playSynth when playSynthStems returns false', () => {
+    getSpy.mockReturnValue(fakeStem)
+    stemsSpy.mockReturnValue(false)
+
+    audioMod.playSound('shift', { variant: 2, flavor: 'tilt' })
+
+    expect(stemsSpy).toHaveBeenCalledTimes(1)
+    expect(synthSpy).toHaveBeenCalledTimes(1)
+    expect(synthSpy).toHaveBeenCalledWith(
+      'shift',
+      expect.objectContaining({
+        variant: 2,
+        flavor: 'tilt',
+        phone: isPhoneDevice(),
+      }),
+    )
+  })
+
+  it('still prefers a loaded MP3 over banked stems and live synth', () => {
+    const prevSound = themeMod.THEME.sounds.shift
+    themeMod.THEME.sounds.shift = '/sounds/cues/shift-test.mp3'
+    const howlPlay = vi.fn(() => 1)
+    howlerMock.howlFactory = () => ({
+      state: () => 'loaded',
+      play: howlPlay,
+      volume: vi.fn(),
+      stop: vi.fn(),
+    })
+    getSpy.mockReturnValue(fakeStem)
+
+    try {
+      audioMod.playSound('shift', { variant: 0, flavor: 'tilt' })
+    } finally {
+      themeMod.THEME.sounds.shift = prevSound
+    }
+
+    expect(howlPlay).toHaveBeenCalledTimes(1)
+    expect(stemsSpy).not.toHaveBeenCalled()
+    expect(synthSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('startSoundBank', () => {
+  let origOffline: typeof globalThis.OfflineAudioContext | undefined
+  let origRic: typeof globalThis.requestIdleCallback | undefined
+  let origCtx: AudioContext
+  let howlerInMod: typeof Howler
+  let audioMod: typeof import('./audio')
+  let prepareSpy: ReturnType<typeof vi.fn<(ctx: { bossId?: string | null }) => void>>
+  let capturedOptions: SoundBankOptions<AudioBuffer> | null
+
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    origOffline = globalThis.OfflineAudioContext
+    origRic = globalThis.requestIdleCallback
+    globalThis.OfflineAudioContext = vi.fn() as unknown as typeof OfflineAudioContext
+    delete (globalThis as { requestIdleCallback?: typeof globalThis.requestIdleCallback }).requestIdleCallback
+
+    capturedOptions = null
+    prepareSpy = vi.fn()
+    soundBankMock.createSpy = (options) => {
+      capturedOptions = options
+      return {
+        prepare: prepareSpy,
+        get: vi.fn(() => null),
+        stats: vi.fn(() => ({ entries: 3, bytes: 4096, pending: 2, done: false })),
+        clear: vi.fn(),
+      }
+    }
+
+    const howlerPkg = await import('howler')
+    howlerInMod = howlerPkg.Howler
+    origCtx = howlerInMod.ctx
+    howlerInMod.ctx = {
+      sampleRate: 48000,
+      state: 'suspended',
+      resume: () => Promise.resolve(),
+    } as unknown as AudioContext
+
+    audioMod = await import('./audio')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    soundBankMock.createSpy = null
+    howlerInMod.ctx = origCtx
+    if (origOffline === undefined) {
+      delete (globalThis as { OfflineAudioContext?: typeof OfflineAudioContext }).OfflineAudioContext
+    } else {
+      globalThis.OfflineAudioContext = origOffline
+    }
+    if (origRic === undefined) {
+      delete (globalThis as { requestIdleCallback?: typeof globalThis.requestIdleCallback }).requestIdleCallback
+    } else {
+      globalThis.requestIdleCallback = origRic
+    }
+    vi.restoreAllMocks()
+  })
+
+  it('waits startDelayMs before the first prepare, re-prepares at once for a new bossId, and ignores the same bossId', () => {
+    expect(audioMod.soundBankStats()).toBeNull()
+
+    audioMod.startSoundBank({ bossId: null })
+    expect(prepareSpy).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(soundDesignData.bank.startDelayMs - 1)
+    expect(prepareSpy).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(1)
+    vi.runOnlyPendingTimers()
+    expect(prepareSpy).toHaveBeenCalledTimes(1)
+    expect(prepareSpy).toHaveBeenLastCalledWith({ bossId: null })
+    expect(audioMod.soundBankStats()).toEqual({ entries: 3, bytes: 4096, pending: 2, done: false })
+
+    const expectedMB = isPhoneDevice() ? soundDesignData.bank.maxMBPhone : soundDesignData.bank.maxMB
+    expect(capturedOptions?.budgetBytes).toBe(expectedMB * 1024 * 1024)
+
+    // Same bossId does nothing.
+    audioMod.startSoundBank({ bossId: null })
+    audioMod.startSoundBank({})
+    expect(prepareSpy).toHaveBeenCalledTimes(1)
+
+    // Different bossId re-prepares right away with no delay.
+    audioMod.startSoundBank({ bossId: 'tessellated-warden' })
+    expect(prepareSpy).toHaveBeenCalledTimes(2)
+    expect(prepareSpy).toHaveBeenLastCalledWith({ bossId: 'tessellated-warden' })
+
+    // Same bossId again does nothing.
+    audioMod.startSoundBank({ bossId: 'tessellated-warden' })
+    expect(prepareSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses requestIdleCallback when available after startDelayMs', () => {
+    const ricSpy = vi.fn((cb: IdleRequestCallback) => {
+      cb({ didTimeout: false, timeRemaining: () => 50 })
+      return 1
+    })
+    globalThis.requestIdleCallback = ricSpy
+
+    audioMod.startSoundBank({ bossId: 'stride-core' })
+    expect(ricSpy).not.toHaveBeenCalled()
+    expect(prepareSpy).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(soundDesignData.bank.startDelayMs)
+    expect(ricSpy).toHaveBeenCalledTimes(1)
+    expect(prepareSpy).toHaveBeenCalledTimes(1)
+    expect(prepareSpy).toHaveBeenLastCalledWith({ bossId: 'stride-core' })
+  })
+
+  it('is safe when Howler.ctx is missing and initializes when unlocked later', () => {
+    howlerInMod.ctx = null as unknown as AudioContext
+
+    expect(() => audioMod.startSoundBank({ bossId: null })).not.toThrow()
+    vi.advanceTimersByTime(soundDesignData.bank.startDelayMs)
+    vi.runOnlyPendingTimers()
+    expect(prepareSpy).not.toHaveBeenCalled()
+    expect(audioMod.soundBankStats()).toBeNull()
+
+    howlerInMod.ctx = {
+      sampleRate: 48000,
+      state: 'running',
+      resume: () => Promise.resolve(),
+    } as unknown as AudioContext
+    audioMod.unlockAudio()
+    expect(prepareSpy).toHaveBeenCalledTimes(1)
+    expect(prepareSpy).toHaveBeenLastCalledWith({ bossId: null })
   })
 })
