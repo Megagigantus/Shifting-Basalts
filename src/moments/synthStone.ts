@@ -42,10 +42,12 @@ export const STONE_LENGTH: Record<StoneKey, number> = {
  * measure and tune them.
  */
 export const STONE_TRIM: Record<StoneKey, number> = {
-  shift: 1,
-  columnRise: 1,
-  columnSink: 1,
-  trap: 1,
+  // Rough starting levels (loudest 300 ms): shift about -14 dB, columns about -17, trap about -14.
+  // The loudness task replaces these with measured values.
+  shift: 2.37,
+  columnRise: 1.58,
+  columnSink: 1.32,
+  trap: 0.75,
 }
 
 function clampPan(pan: number): number {
