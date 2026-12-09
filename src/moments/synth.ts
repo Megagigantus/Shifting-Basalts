@@ -9,6 +9,14 @@
 // layers and a wider stereo spread. Music is in D (D major for triumph, D minor
 // for dread), so cues that overlap never clash.
 import { Howler } from 'howler'
+import {
+  SOUND_DESIGN,
+  cueSeed,
+  seededRandom,
+  type RoomSize,
+} from './soundDesign'
+
+export type { RoomSize }
 
 /** Every sound key with a synthesized recipe. */
 export const SYNTH_KEYS = [
@@ -45,11 +53,28 @@ export interface SynthOptions {
   duck?: boolean
   /** Duck attenuation in dB (default -6). */
   duckDb?: number
+  /** Variant index for cues with multiple seeded variations (default 0). */
+  variant?: number
+  /** Stereo pan position in -1..1 (default 0). */
+  pan?: number
+  /** Placement/distance gain offset in dB (default 0). */
+  gainDb?: number
+  /** Room size for the shared hall echo. */
+  room?: RoomSize
+  /** True on phone devices to trade deep sub-bass for low-mid punch. */
+  phone?: boolean
+  /** Optional recipe flavor hint (e.g. 'fire', 'stone'). */
+  flavor?: string
 }
 
 interface Bus {
   sfx: GainNode
   rev: GainNode
+  comp: DynamicsCompressorNode
+  conv: ConvolverNode
+  revOut: GainNode
+  room: RoomSize
+  irs: Partial<Record<RoomSize, AudioBuffer>>
   groupSfx: Record<SoundGroup, GainNode>
   groupRev: Record<SoundGroup, GainNode>
   duckUntil: Record<SoundGroup, number>
@@ -64,7 +89,11 @@ interface Voice {
   rev: GainNode
   group: SoundGroup
   ctx: BaseAudioContext
+  rnd: () => number
+  variant: number
+  flavor?: string
   duckUntil?: number
+  nodes: AudioNode[]
 }
 
 type Recipe = (v: Voice, t: number, k: number, span: number) => void
@@ -72,6 +101,7 @@ type Recipe = (v: Voice, t: number, k: number, span: number) => void
 const buses = new WeakMap<BaseAudioContext, Bus>()
 const broken = new Set<string>()
 const liveVoices = new Set<Voice>()
+let liveRoom: RoomSize = SOUND_DESIGN.defaultRoom
 let ac: BaseAudioContext
 
 const mtof = (n: number) => 440 * Math.pow(2, (n - 69) / 12)
@@ -84,6 +114,36 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a)
 /** True when `key` has a synthesized recipe. */
 export function hasSynth(key: string): boolean {
   return Object.hasOwn(RECIPES, key)
+}
+
+/** Room size currently used for Howler's live shared hall. */
+export function currentSynthRoom(): RoomSize {
+  try {
+    const ctx = Howler.ctx ?? null
+    if (ctx) {
+      const bus = buses.get(ctx)
+      if (bus) return bus.room
+    }
+  } catch {
+    // Ignore environments without audio support.
+  }
+  return liveRoom
+}
+
+/** Switch Howler's live shared hall reverb to `room`, crossfading smoothly. */
+export function setSynthRoom(room: RoomSize): void {
+  if (!Object.hasOwn(SOUND_DESIGN.rooms, room)) return
+  liveRoom = room
+  try {
+    const ctx = Howler.ctx ?? null
+    if (!ctx) return
+    const bus = buses.get(ctx)
+    if (bus && bus.room !== room) {
+      switchBusRoom(ctx, bus, room)
+    }
+  } catch {
+    // Ignore environments without audio support.
+  }
 }
 
 /** Play a synthesized sound through Howler's audio context. Returns true if something was scheduled. */
@@ -115,18 +175,28 @@ export function scheduleSynth(
   const recipe = RECIPES[key as SynthKey]
   try {
     ac = ctx
-    const bus = busFor(ctx, dest)
+    const live = isLiveContext(ctx)
+    const requestedRoom = opts.room && Object.hasOwn(SOUND_DESIGN.rooms, opts.room) ? opts.room : undefined
+    const bus = busFor(ctx, dest, requestedRoom ?? (live ? liveRoom : SOUND_DESIGN.defaultRoom))
+    if (requestedRoom && bus.room !== requestedRoom) {
+      switchBusRoom(ctx, bus, requestedRoom)
+    }
+    if (live && requestedRoom) {
+      liveRoom = requestedRoom
+    }
     const group: SoundGroup = opts.group ?? 'dungeon'
+    const vary = opts.vary !== false
     const delay = Math.max(0, opts.delay ?? 0)
-    const t = ctx.currentTime + 0.01 + delay
+    const timeJitter = vary ? Math.random() * (SOUND_DESIGN.jitter.timeMs / 1000) : 0
+    const t = ctx.currentTime + 0.01 + delay + timeJitter
     const vol = Math.max(0, Math.min(1, opts.volume ?? 1)) * (TRIM[key as SynthKey] ?? 1)
-    const live = !(typeof OfflineAudioContext === 'function' && ctx instanceof OfflineAudioContext)
     const span = Math.max(0.3, opts.span ?? 1.2)
     const isLead = key === 'fuseLead' || key === 'evolveLead'
     const recipeLen = LENGTH[key as SynthKey] ?? 4
-    const life = delay + recipeLen + (isLead ? span : 0) + 3
-    const v = makeVoice(bus, group, vol, live ? life : 0)
-    recipe(v, t, opts.vary === false ? 1 : rand(0.985, 1.015), span)
+    const life = delay + timeJitter + recipeLen + (isLead ? span : 0) + 3
+    const v = makeVoice(bus, group, vol, live ? life : 0, key, opts)
+    const pitchJitter = SOUND_DESIGN.jitter.pitch
+    recipe(v, t, vary ? rand(1 - pitchJitter, 1 + pitchJitter) : 1, span)
     if (live && opts.duck) {
       v.duckUntil = duckOthers(ctx, bus, group, delay + recipeLen, opts.duckDb ?? -6)
     }
@@ -147,7 +217,11 @@ export function synthLength(key: string): number {
 /* Engine                                                              */
 /* ------------------------------------------------------------------ */
 
-function busFor(ctx: BaseAudioContext, dest: AudioNode): Bus {
+function isLiveContext(ctx: BaseAudioContext): boolean {
+  return !(typeof OfflineAudioContext === 'function' && ctx instanceof OfflineAudioContext)
+}
+
+function busFor(ctx: BaseAudioContext, dest: AudioNode, initialRoom: RoomSize): Bus {
   const known = buses.get(ctx)
   if (known) return known
   // Everything -> compressor -> Howler's master gain, plus one shared stone hall.
@@ -158,10 +232,15 @@ function busFor(ctx: BaseAudioContext, dest: AudioNode): Bus {
   comp.connect(out); out.connect(dest)
   const sfx = ctx.createGain()
   sfx.connect(comp)
+
+  const roomCfg = SOUND_DESIGN.rooms[initialRoom]
+  const irs: Partial<Record<RoomSize, AudioBuffer>> = {}
+  const ir = hallIR(ctx, roomCfg.seconds)
+  irs[initialRoom] = ir
   const rev = ctx.createGain()
   const conv = ctx.createConvolver()
-  conv.buffer = hallIR(ctx, 2.8)
-  const revOut = ctx.createGain(); revOut.gain.value = 0.42
+  conv.buffer = ir
+  const revOut = ctx.createGain(); revOut.gain.value = roomCfg.wet
   rev.connect(conv); conv.connect(revOut); revOut.connect(comp)
 
   const groupSfx = {} as Record<SoundGroup, GainNode>
@@ -184,9 +263,52 @@ function busFor(ctx: BaseAudioContext, dest: AudioNode): Bus {
   const sat = new Float32Array(1024)
   for (let i = 0; i < 1024; i++) sat[i] = Math.tanh((i / 511.5 - 1) * 2.2) / Math.tanh(2.2)
 
-  const bus: Bus = { sfx, rev, groupSfx, groupRev, duckUntil, duckLevel, noise, sat }
+  const bus: Bus = {
+    sfx, rev, comp, conv, revOut, room: initialRoom, irs,
+    groupSfx, groupRev, duckUntil, duckLevel, noise, sat,
+  }
   buses.set(ctx, bus)
   return bus
+}
+
+function switchBusRoom(ctx: BaseAudioContext, bus: Bus, room: RoomSize): void {
+  if (bus.room === room) return
+  const oldConv = bus.conv
+  const oldRevOut = bus.revOut
+  const oldRoom = bus.room
+  const roomCfg = SOUND_DESIGN.rooms[room]
+
+  let ir = bus.irs[room]
+  if (!ir) {
+    ir = hallIR(ctx, roomCfg.seconds)
+    bus.irs[room] = ir
+  }
+  const newConv = ctx.createConvolver()
+  newConv.buffer = ir
+  const newRevOut = ctx.createGain()
+  newRevOut.gain.value = roomCfg.wet
+
+  try { bus.rev.disconnect(oldConv) } catch { /* already gone */ }
+  bus.rev.connect(newConv)
+  newConv.connect(newRevOut)
+  newRevOut.connect(bus.comp)
+
+  const now = ctx.currentTime
+  oldRevOut.gain.cancelScheduledValues(now)
+  oldRevOut.gain.setValueAtTime(oldRevOut.gain.value, now)
+  oldRevOut.gain.linearRampToValueAtTime(0, now + 0.3)
+
+  bus.conv = newConv
+  bus.revOut = newRevOut
+  bus.room = room
+
+  if (isLiveContext(ctx)) {
+    const tailMs = (SOUND_DESIGN.rooms[oldRoom].seconds + 0.5) * 1000
+    setTimeout(() => {
+      try { oldConv.disconnect() } catch { /* already gone */ }
+      try { oldRevOut.disconnect() } catch { /* already gone */ }
+    }, tailMs)
+  }
 }
 
 function hallIR(ctx: BaseAudioContext, seconds: number): AudioBuffer {
@@ -207,15 +329,73 @@ function hallIR(ctx: BaseAudioContext, seconds: number): AudioBuffer {
 }
 
 /** `life` > 0 disconnects the voice after that many seconds (live playback only). */
-function makeVoice(bus: Bus, group: SoundGroup, vol: number, life: number): Voice {
-  const sfx = ac.createGain(); sfx.gain.value = vol; sfx.connect(bus.groupSfx[group])
-  const rev = ac.createGain(); rev.gain.value = vol; rev.connect(bus.groupRev[group])
-  const v: Voice = { sfx, rev, group, ctx: ac }
+function makeVoice(
+  bus: Bus,
+  group: SoundGroup,
+  vol: number,
+  life: number,
+  key: string,
+  opts: SynthOptions,
+): Voice {
+  const variant =
+    typeof opts.variant === 'number' && Number.isFinite(opts.variant)
+      ? Math.max(0, Math.floor(opts.variant))
+      : 0
+  const gainDb = typeof opts.gainDb === 'number' && Number.isFinite(opts.gainDb) ? opts.gainDb : 0
+  const voiceVol = gainDb === 0 ? vol : vol * Math.pow(10, gainDb / 20)
+  const pan =
+    typeof opts.pan === 'number' && Number.isFinite(opts.pan)
+      ? Math.max(-1, Math.min(1, opts.pan))
+      : 0
+  const phone = opts.phone === true
+
+  const sfx = ac.createGain(); sfx.gain.value = voiceVol
+  const rev = ac.createGain(); rev.gain.value = voiceVol
+  const nodes: AudioNode[] = [sfx, rev]
+
+  let dryTail: AudioNode = sfx
+  if (pan !== 0) {
+    const p = ac.createStereoPanner(); p.pan.value = pan
+    dryTail.connect(p); dryTail = p; nodes.push(p)
+  }
+  if (phone) {
+    const hp = F('highpass', SOUND_DESIGN.phone.lowCutHz, 0.7)
+    const peak = F('peaking', SOUND_DESIGN.phone.punchHz, SOUND_DESIGN.phone.punchQ)
+    peak.gain.value = SOUND_DESIGN.phone.punchDb
+    dryTail.connect(hp); hp.connect(peak); dryTail = peak; nodes.push(hp, peak)
+  }
+  dryTail.connect(bus.groupSfx[group])
+
+  let wetTail: AudioNode = rev
+  if (pan !== 0 && SOUND_DESIGN.placement.width !== 0 && SOUND_DESIGN.placement.wetWidth !== 0) {
+    const wetPan = Math.max(
+      -1,
+      Math.min(1, (pan * SOUND_DESIGN.placement.wetWidth) / SOUND_DESIGN.placement.width),
+    )
+    if (wetPan !== 0) {
+      const wp = ac.createStereoPanner(); wp.pan.value = wetPan
+      wetTail.connect(wp); wetTail = wp; nodes.push(wp)
+    }
+  }
+  wetTail.connect(bus.groupRev[group])
+
+  const v: Voice = {
+    sfx,
+    rev,
+    group,
+    ctx: ac,
+    rnd: seededRandom(cueSeed(key, variant)),
+    variant,
+    flavor: opts.flavor,
+    nodes,
+  }
   if (life > 0) {
     liveVoices.add(v)
     setTimeout(() => {
       liveVoices.delete(v)
-      try { sfx.disconnect(); rev.disconnect() } catch { /* already gone */ }
+      for (const n of nodes) {
+        try { n.disconnect() } catch { /* already gone */ }
+      }
     }, life * 1000)
   }
   return v
@@ -323,7 +503,9 @@ export function stopSynth(group?: SoundGroup): void {
         g.linearRampToValueAtTime(0, now + 0.06)
       }
       setTimeout(() => {
-        try { v.sfx.disconnect(); v.rev.disconnect() } catch { /* already gone */ }
+        for (const n of v.nodes) {
+          try { n.disconnect() } catch { /* already gone */ }
+        }
       }, 100)
     } catch { /* context gone */ }
   }

@@ -1,0 +1,14 @@
+{
+  "_note": "Sound engine tuning for the synth. rooms sets the shared hall echo length (seconds) and return level (wet) for each dungeon room size. defaultRoom picks which room size is used before a view sets one. placement controls how far dry cues pan across the Table display (width), how little the hall echo follows them (wetWidth), and how many dB cues drop at the corners (falloffDb). phone trades deep sub-bass (lowCutHz high-pass) for a low-mid bump (punchHz, punchDb, punchQ) so small speakers still feel heavy impacts. jitter adds small random pitch (plus/minus fraction) and start-time (ms) variation on every play. variants maps a cue key to how many seeded variations it has (1 to 8); unlisted cues have 1.",
+  "rooms": {
+    "small": { "seconds": 1.6, "wet": 0.34 },
+    "medium": { "seconds": 2.4, "wet": 0.40 },
+    "large": { "seconds": 3.2, "wet": 0.46 },
+    "arena": { "seconds": 4.2, "wet": 0.52 }
+  },
+  "defaultRoom": "medium",
+  "placement": { "width": 0.75, "wetWidth": 0.35, "falloffDb": 3 },
+  "phone": { "lowCutHz": 95, "punchHz": 170, "punchDb": 4, "punchQ": 0.9 },
+  "jitter": { "pitch": 0.015, "timeMs": 18 },
+  "variants": {}
+}
