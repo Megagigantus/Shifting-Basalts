@@ -537,6 +537,7 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 | Laptop | R5 large | High | 113 (median 120) | | 5.4 s cold | 1% low idle 79 |
 | Laptop | Warden arena | High | 132 (median 120) | 10.9 | 5.9 s cold | Each shift freezes for about 250 to 350 ms (stone field rebuild) |
 | Laptop, after the geometry speedup | Warden arena | High | 119 avg during shifts (median 120) | 17.4 | 463 ms | Shift pause cut from about 290 to 360 ms to about 115 to 135 ms; the rest (stone layout, gold veins) left for P7 |
+| Laptop, after the P7a shift worker | Warden arena | High (remembered) | 124 avg during shifts (median 120) | 35.5 | 455 ms | Stone layout, gold veins and geometry built in a Web Worker, bounding sphere sent with it; one hitch of about 28 ms per shift left (Dec 10) |
 | Laptop on Intel Arc iGPU (first pass by mistake) | R1 / Warden | Medium (probe) | | | 6.2 s cold, 2.0 s second load | Stand-in for a weaker PC. Showed a false downgrade, fixed by judging the median frame |
 | Table TV (4K at 300%, run from the laptop) | R1 medium | High (probe) | 71 (median 79) | | 409 ms warm, 434 ms on reload | Pixel ratio capped at 2, 1408x1408 |
 | Table TV | R5 large | High | 77 (median 80) | | 544 ms | 1% low idle 60 |
@@ -545,6 +546,7 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 | iPhone (iOS 18.7, Safari) | R1 medium | Medium (probe) | 34 | | 1.4 s cold | |
 | iPhone | R5 large | Medium, then Low (downgrade) | 25 on Medium, 60 on Low | | 1.5 s cold, 437 ms | Auto downgrade worked on its own; Low draws 378x378, looks soft |
 | iPhone | Warden arena | Medium, then Low (remembered) | 32 on Medium | 7.5 (on Low) | 373 ms | Median 59 during shifts on Low |
+| iPhone, after the P7a shift worker | Warden arena | Medium (remembered) | 30 avg during shifts (median 30) | 13.0 (on Medium) | 808 ms | Up from 7.5 on Low in P6, now on the heavier Medium tier (Dec 10) |
 | iPhone 2D fallback | Any | Low | | | | Seen via the dev stress switch (50 ms): the 2D note appeared after about 20 s; Try 3D again restored 3D |
 
 ### P7. Polish and the remaining creatures
