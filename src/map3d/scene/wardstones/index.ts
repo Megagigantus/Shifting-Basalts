@@ -3,6 +3,7 @@ import type { CreatureBuilder } from '../creatureBody'
 import { buildBasaltHound } from './basaltHound'
 import { buildColumnSentinel } from './columnSentinel'
 import { buildHexling } from './hexling'
+import { buildMazeWarden } from './mazeWarden'
 
 /** Builder names a builtCreatures entry may use besides 'warden'. */
 export type WardstoneBuilderName =
@@ -18,4 +19,5 @@ export const WARDSTONE_BUILDERS: Partial<Record<WardstoneBuilderName, CreatureBu
   hexling: buildHexling,
   columnSentinel: buildColumnSentinel,
   basaltHound: buildBasaltHound,
+  mazeWarden: buildMazeWarden,
 }
