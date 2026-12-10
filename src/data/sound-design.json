@@ -14,6 +14,7 @@
     "shift": 4,
     "columnRise": 4,
     "columnSink": 4,
+    "stoneStep": 3,
     "trap": 3,
     "snapPillar": 3,
     "staticVent": 3,
@@ -222,11 +223,12 @@
     }
   },
   "stone": {
-    "_note": "Proposed tunables for the stone cues (shift, columnRise, columnSink, trap); easy to tune. lengths are ring times in seconds including the reverb tail. shift uses lockCount/lockGap for well-spaced settling locks (4 only when seconds > 1.3), tip (tilt floor slide, low groan swell, and dull stop thud), stomp (march uneven heavy slams with sub thump and dust), roll (tracks octave-down rolling slide), implode (gravity sub swell + centred boom), and fire (eclipse flame bed + crackle pops). column defines short/medium/tall sizes, surfaceRough (smooth/worn/rough), catch stutters, start scrape/groan durations, and a single quiet overshoot bounce delay after seating. trap uses joltDur for a single low lurch slide + tile thunk, falling rush, and unevenly spaced debris trickle ticks (at least trickleMinGap apart).",
+    "_note": "Proposed tunables for the stone cues (shift, columnRise, columnSink, stoneStep, trap); easy to tune. lengths are ring times in seconds including the reverb tail. shift uses lockCount/lockGap for well-spaced settling locks (4 only when seconds > 1.3), tip (tilt floor slide, low groan swell, and dull stop thud), stomp (march uneven heavy slams with sub thump and dust), roll (tracks octave-down rolling slide), implode (gravity sub swell + centred boom), and fire (eclipse flame bed + crackle pops). column defines short/medium/tall sizes, surfaceRough (smooth/worn/rough), catch stutters, start scrape/groan durations, and a single quiet overshoot bounce delay after seating. stoneStep (a Wardstone sinking into one column and rising out of another) reuses the column sink and rise building blocks: sinkDur, rumbleDur and riseDur are the lengths of the sinking grind, the hollow underground travel rumble and the rising grind; sinkF0/sinkF1 and riseF0/riseF1 are the grind pitch sweeps; rumbleHz is the rumble pitch sweep; panSpread is how far the sink and rise sides sit apart; overshootDelay is the small knock after the seat clack; dustCount is the dust hiss grains. trap uses joltDur for a single low lurch slide + tile thunk, falling rush, and unevenly spaced debris trickle ticks (at least trickleMinGap apart).",
     "lengths": {
       "shift": 3.5,
       "columnRise": 2.5,
       "columnSink": 2.5,
+      "stoneStep": 2.4,
       "trap": 3.0
     },
     "shift": {
@@ -291,6 +293,21 @@
       "sinkF0": [440, 560],
       "sinkF1": [140, 190],
       "overshootDelay": [0.08, 0.14]
+    },
+    "stoneStep": {
+      "sinkDur": [0.45, 0.6],
+      "rumbleDur": [0.3, 0.42],
+      "riseDur": [0.5, 0.68],
+      "sinkF0": [420, 520],
+      "sinkF1": [130, 175],
+      "riseF0": [180, 230],
+      "riseF1": [440, 570],
+      "rumbleHz": [78, 52],
+      "rumbleVol": 0.2,
+      "grindVol": 0.25,
+      "panSpread": 0.3,
+      "overshootDelay": [0.08, 0.13],
+      "dustCount": 5
     },
     "trap": {
       "joltDur": [0.12, 0.22],
@@ -973,7 +990,7 @@
     "maxMB": 96,
     "maxMBPhone": 32,
     "tiers": [
-      { "keys": ["tokenStep", "trap", "columnRise", "columnSink", "doorReveal"] },
+      { "keys": ["tokenStep", "trap", "columnRise", "columnSink", "stoneStep", "doorReveal"] },
       { "keys": ["shift"], "flavors": "room" },
       { "keys": ["wardenPiston", "wardenSlam", "wardenBloodied"], "bossOnly": "tessellated-warden" },
       { "keys": ["snapPillar", "staticVent", "shatterStep", "crushingColumns", "ricochetMonolith", "magneticFloor", "gateShear", "strideVent", "gravityInversionTile", "unseenAperture", "loopingCorridor", "memoryDrain"] },

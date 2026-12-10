@@ -70,9 +70,9 @@ describe('planBank', () => {
     const ids = jobs.map(jobId)
 
     expect(new Set(ids).size).toBe(ids.length)
-    expect(jobs.length).toBe(68)
+    expect(jobs.length).toBe(71)
 
-    // Tier 1 first: tokenStep (4), trap (3), columnRise (4), columnSink (4), doorReveal (3)
+    // Tier 1 first: tokenStep (4), trap (3), columnRise (4), columnSink (4), stoneStep (3), doorReveal (3)
     expect(jobs.slice(0, 4)).toEqual([
       { key: 'tokenStep', variant: 0 },
       { key: 'tokenStep', variant: 1 },
@@ -84,7 +84,7 @@ describe('planBank', () => {
       { key: 'trap', variant: 1 },
       { key: 'trap', variant: 2 },
     ])
-    expect(jobs[17]).toEqual({ key: 'doorReveal', variant: 2 })
+    expect(jobs[20]).toEqual({ key: 'doorReveal', variant: 2 })
 
     // Tier 2: shift with no boss -> only the 4 no-flavor variants
     const shiftJobs = jobs.filter((j) => j.key === 'shift')
@@ -135,7 +135,7 @@ describe('planBank', () => {
 
   it('includes Warden cues and sections shift flavor only for tessellated-warden', () => {
     const jobs = planBank({ bossId: 'tessellated-warden' })
-    expect(jobs.length).toBe(81)
+    expect(jobs.length).toBe(84)
 
     const shiftJobs = jobs.filter((j) => j.key === 'shift')
     expect(shiftJobs).toEqual([

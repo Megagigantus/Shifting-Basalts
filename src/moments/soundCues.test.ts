@@ -1264,6 +1264,32 @@ describe('P5 specific sound cues', () => {
     ])
   })
 
+  it('plays stoneStep once at the target square when the Wardstone step stamp grows', () => {
+    const stamp = (n: number) => ({ n, key: 'wardstone:1', fromX: 2, fromY: 3, x: 6, y: 7 })
+    const none = withView(makeRoomView({ kind: 'boss', stepStamp: null }))
+    const first = withView(makeRoomView({ kind: 'boss', stepStamp: stamp(1) }))
+    const second = withView(makeRoomView({ kind: 'boss', stepStamp: stamp(2) }))
+
+    // Grew from nothing to n 1: plays once at the target square.
+    expect(cuesFromChange(none, first)).toEqual([
+      { key: 'stoneStep', characterId: null, fx: { name: 'shift' }, at: { x: 6, y: 7 } },
+    ])
+    // Grew again.
+    expect(cuesFromChange(first, second)).toEqual([
+      { key: 'stoneStep', characterId: null, fx: { name: 'shift' }, at: { x: 6, y: 7 } },
+    ])
+    // Same n: silent.
+    expect(cuesFromChange(first, withView(makeRoomView({ kind: 'boss', stepStamp: stamp(1) })))).toEqual([])
+    // Stamp null (or absent): silent, even if it was set before.
+    expect(cuesFromChange(first, none)).toEqual([])
+    expect(cuesFromChange(none, withView(makeRoomView({ kind: 'boss' })))).toEqual([])
+    // First view that already has a stamp (joining mid-fight): nothing plays.
+    expect(cuesFromChange(null, first)).toEqual([])
+    // A new room that already has a stamp plays only the room-open cue, never the step.
+    const nextRoom = withView(makeRoomView({ kind: 'boss', room: 2, stepStamp: stamp(3) }))
+    expect(cuesFromChange(first, nextRoom).map((e) => e.key)).toEqual(['bossReveal'])
+  })
+
   it('overrides bossPhase2 with wardenBloodied for tessellated-warden while other bosses keep bossPhase2', () => {
     const wardenBefore = withView(makeRoomView({ kind: 'boss', bossId: 'tessellated-warden', bossBloodied: false }))
     const wardenAfter = withView(makeRoomView({ kind: 'boss', bossId: 'tessellated-warden', bossBloodied: true }))

@@ -157,6 +157,15 @@ function emitShiftCue(prevRoom: RoomView, nextRoom: RoomView, emit: EmitCue): vo
   }
 }
 
+/** A Wardstone stone step plays once on every device when the public step stamp grows. */
+function emitStoneStepCue(prevRoom: RoomView, nextRoom: RoomView, emit: EmitCue): void {
+  const stamp = nextRoom.stepStamp
+  if (!stamp || !((stamp.n ?? 0) > (prevRoom.stepStamp?.n ?? 0))) return
+  const at =
+    Number.isFinite(stamp.x) && Number.isFinite(stamp.y) ? { x: stamp.x, y: stamp.y } : undefined
+  emit('stoneStep', null, { name: 'shift' }, at ? { at } : undefined)
+}
+
 function emitTrickCues(prevRoom: RoomView, nextRoom: RoomView, emit: EmitCue): void {
   const nextCondition = nextRoom.condition
   if (prevRoom.condition == null && typeof nextCondition === 'number') {
@@ -235,6 +244,7 @@ function roomCues(
   }
 
   emitShiftCue(prevRoom, nextRoom, emit)
+  emitStoneStepCue(prevRoom, nextRoom, emit)
   emitTrickCues(prevRoom, nextRoom, emit)
   emitDoorRevealCues(prevRoom, nextRoom, emit)
   emitEnemyRevealCue(prevRoom, nextRoom, emit)

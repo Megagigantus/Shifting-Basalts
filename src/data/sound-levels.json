@@ -19,6 +19,7 @@
     "shift": 3.903,
     "columnRise": 1.58,
     "columnSink": 1.471,
+    "stoneStep": 1.681,
     "trap": 0.727,
     "snapPillar": 2.807,
     "staticVent": 1.444,
@@ -124,6 +125,7 @@
     "shift": -15,
     "columnRise": -17,
     "columnSink": -17,
+    "stoneStep": -17,
     "trap": -13,
     "snapPillar": -15,
     "staticVent": -15,
@@ -342,6 +344,12 @@
       "minLufs": -18.1,
       "maxLufs": -16.5,
       "peakDb": -3.7
+    },
+    "stoneStep": {
+      "lufs": -17.1,
+      "minLufs": -17.3,
+      "maxLufs": -16.8,
+      "peakDb": -5.4
     },
     "trap": {
       "lufs": -12.8,
