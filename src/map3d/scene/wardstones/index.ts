@@ -1,0 +1,14 @@
+// Registry of the code-built Wardstone creature bodies, by builder name (map-3d.json builtCreatures).
+import type { CreatureBuilder } from '../creatureBody'
+
+/** Builder names a builtCreatures entry may use besides 'warden'. */
+export type WardstoneBuilderName =
+  | 'hexling'
+  | 'columnSentinel'
+  | 'basaltHound'
+  | 'mazeWarden'
+  | 'monolithKeeper'
+  | 'labyrinthColossus'
+
+/** The Wardstone body builders that exist so far (later tasks add entries). */
+export const WARDSTONE_BUILDERS: Partial<Record<WardstoneBuilderName, CreatureBuilder>> = {}
