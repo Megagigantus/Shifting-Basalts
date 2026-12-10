@@ -562,7 +562,7 @@
     "groutBaseGlow": 0.35,
     "groutGlow": 1.6,
     "groutWidth": 0.4,
-    "groutColorMix": 0.85,
+    "groutColorMix": 0.4,
     "minPixelWidth": 1.1,
     "boss": {
       "_note": "Boss arenas get more, but thin, soft veins that trace the paver seams (proposed; easy to tune). Multipliers on the values above, applied only in a boss arena (look.arena): densityMult on vein networks, floorRunsMult on floor grout runs, widthMult on vein width, sideChanceMult on vertical veins on wall column sides, glowMult on the resting glow and groutGlowMult on the grout gold glow. seamShare (0 to 1) replaces gold.seamShare in a boss arena: the chance each vein step follows a paver seam instead of crossing a top. In a boss arena no vein runs onto a wall square or outside the room. Ordinary rooms ignore all of it.",
@@ -1188,13 +1188,13 @@
       "_note": "Broken cluster of short hex basalt column stubs around a wall-fused boss's drum (proposed; easy to tune). Units: 1 = one 5 ft square; arc in degrees. columns: how many hex column stubs. radius: [min, max] stub radius in squares, scaled by spec.baseRadius / tokens.baseRadius so bigger bosses get bigger stubs. height: [min, max] stub height as a share of the card height. arc: the degrees of the arc, centred on the side facing into the room (away from the wall, i.e. opposite the setback direction fused.dx, fused.dz), along which stubs stand. ring: [min, max] distance of stub centres from the drum centre as a share of the drum radius. frontRaise: extra height share for stubs nearest the arc's middle (the front), so the front stubs overlap the card's lower rim. tone: multiplies propMaterials.stone for the stubs. chamfer: top chamfer as a share of the stub radius. cardSink: how far (share of card height) the card is lowered into the plinth.",
       "columns": 11,
       "radius": [0.07, 0.15],
-      "height": [0.04, 0.16],
+      "height": [0.03, 0.09],
       "arc": 220,
-      "ring": [0.55, 1.0],
-      "frontRaise": 0.06,
+      "ring": [0.7, 1.05],
+      "frontRaise": 0,
       "tone": 0.75,
       "chamfer": 0.18,
-      "cardSink": 0.1
+      "cardSink": 0.03
     },
     "cardGroundShade": {
       "_note": "Ground shade on the card's lower edge (proposed; easy to tune). For wall-fused cards only: height is the share of the card's height over which the lower edge darkens toward color (a smooth ramp, no shade at height or above), strength how far toward color it goes at the very bottom (0 to 1). color is [r, g, b] sRGB; non-fused cards keep no shade.",
@@ -1533,7 +1533,7 @@
     "wave": { "speed": 0.085, "jitter": 0.3, "duration": 0.7, "durationJitter": 0.5, "overshoot": 1.7, "ripple": 0.25, "flare": 0.35 },
     "drop": { "shudder": 0.5, "spread": 0.22, "jitter": 0.08, "gravity": 9, "floor": -14 },
     "shake": { "seconds": 0.6 },
-    "dust": { "perColumn": 8, "maxBursts": 160, "maxParticles": 1400, "life": 1.6, "rise": 0.35, "spread": 0.55, "size": 0.34, "color": [0.8, 0.82, 0.86], "opacity": 0.18 },
+    "dust": { "perColumn": 8, "maxBursts": 160, "maxParticles": 1400, "life": 1.6, "rise": 0.35, "spread": 0.55, "size": 0.2, "color": [0.55, 0.56, 0.6], "opacity": 0.14 },
     "cameraShake": { "amplitude": 0.06, "seconds": 0.8 }
   },
   "areaHeights": {
@@ -1559,7 +1559,7 @@
         "outline": [0.788, 0.639, 0.353],
         "outlineOpacity": 0.6,
         "fill": [0.8, 0.86, 0.95],
-        "fillOpacity": 0.035,
+        "fillOpacity": 0.01,
         "outlineWidth": 0.035,
         "baseShadow": {
           "width": 1.0,

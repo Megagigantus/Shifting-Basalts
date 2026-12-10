@@ -1233,7 +1233,8 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   float goldEmScale = mix(1.0, 0.3, wallF);
   veinEmF += uGoldColor * (topVeinF * (restLineGlow + uPulse * uGoldFlareGlow) + topHaloEm) * goldEmScale;
   veinEmF += uGoldColor * (sideVeinF * (restLineGlow + uPulse * uGoldFlareGlow) * mix(1.0, 0.3, vCut) + sideHaloEm);
-  float gEdge = vGoldEdge * smoothstep(1.0 - uGoldGroutWidth, 1.0, groutF);
+  // Seam gold stays on tops and chamfers; on an exposed side (a tier or pit drop) it painted a wide cream band.
+  float gEdge = vGoldEdge * smoothstep(1.0 - uGoldGroutWidth, 1.0, groutF) * (1.0 - isSide);
   col = mix(col, uGoldColor, gEdge * uGoldGroutColorMix);
   veinEmF += uGoldColor * gEdge * (max(restLineGlow, uGoldGroutBase) + uPulse * uGoldFlareGlow) * uGoldGroutGlow * goldEmScale;
   veinSpecF = max(veinSpecF, gEdge);
