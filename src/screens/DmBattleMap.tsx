@@ -9,8 +9,8 @@ import { playerView, type Room } from '../rules/rooms'
 import { falseWallSquare, roomLook } from '../rules/map3dLook'
 import { bossBloodied, hpTrackers } from '../rules/hp'
 import { ringOf } from '../rules/closingRing'
-import { arenaOf, bossMovesOf, currentForm, inPhase, mapPhase, PALETTE, squareActionsOf, type MapPiece, type SquareAction } from '../rules/battleMap'
-import { dropMapObject, layOutMap, moveMapPiece, playBossMove, raiseSquareAction, removeMapObject, swapBossForm } from '../rules/roomFlow'
+import { arenaOf, bossMovesOf, currentForm, inPhase, isWardstone, mapPhase, PALETTE, squareActionsOf, type MapPiece, type SquareAction } from '../rules/battleMap'
+import { canStoneStep, dropMapObject, layOutMap, moveMapPiece, playBossMove, raiseSquareAction, removeMapObject, stoneStep, swapBossForm } from '../rules/roomFlow'
 import { addTemplate, clearTemplates, moveTemplate, removeTemplate, rotateTemplate } from '../rules/templates'
 import { moveToken, roomKeyOf, useTokens } from '../runStore'
 import { artUrl } from '../art'
@@ -20,6 +20,7 @@ import { Fallback2dNote, LazyMap3D, MapViewSwitch } from '../map3d/switch'
 import { useMapView } from '../map3d/mapView'
 import { BattleBoard, type BattleBoardProps } from './BattleBoard'
 import { SquarePicker } from './SquarePicker'
+import { StoneStepPicker } from './StoneStepPicker'
 import { TemplateTool } from './TemplateTool'
 import { playerPieces, roomPieces, spotAfterMove, tokenOwner, useLooks } from './mapPieces'
 import { useMapEffect, useShiftMap } from './useShiftMap'
@@ -46,6 +47,7 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
   const bloodiedEffect = useMapEffect(state, room, act, 'bloodied')
   const [toDrop, setToDrop] = useState(PALETTE[0]?.art ?? '')
   const [pickingAction, setPickingAction] = useState<SquareAction | null>(null)
+  const [pickingStep, setPickingStep] = useState(false)
   const mapView = useMapView()
   const map = room.map ?? null
 
@@ -78,6 +80,7 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
   const squareActions = squareActionsOf(room.boss?.id ?? map.arena)
   const bossMoves = bossMovesOf(room.boss?.id ?? map.arena)
   const form = currentForm(map)
+  const wardstones = map.pieces.filter(isWardstone)
   const ring = ringOf(room, state.run.pressures)
   const mapArt = map.arena ? (phase === 2 ? artUrl('arenas', `${map.arena}-phase-2`) : null) ?? artUrl('arenas', map.arena) : artUrl('maps', room.shape)
 
@@ -197,6 +200,17 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
               {action.label}
             </button>
           ))}
+          {wardstones.length > 0 && (
+            <button
+              type="button"
+              className={SMALL_BUTTON}
+              disabled={busy || !wardstones.some((p) => canStoneStep(room, p.key))}
+              title="A Wardstone sinks into its column and rises out of another within 30 ft (once per fight)."
+              onClick={() => setPickingStep(true)}
+            >
+              Stone step
+            </button>
+          )}
           {bossMoves.map((move) => (
             <button
               key={move.id}
@@ -267,6 +281,19 @@ export function DmBattleMap({ state, room, busy, act }: Props) {
       {arena?.notes && <p className="m-0 text-[0.6875rem] text-stone-400">Arena: {arena.notes}</p>}
       {shift?.picker}
       {bloodiedEffect?.picker}
+      {pickingStep && (
+        <StoneStepPicker
+          map={map}
+          stepped={room.stoneStepped ?? []}
+          pieces={pieces}
+          busy={busy}
+          onConfirm={(key, x, y) => {
+            setPickingStep(false)
+            act((s) => stoneStep(s, key, x, y))
+          }}
+          onCancel={() => setPickingStep(false)}
+        />
+      )}
       {pickingAction && (
         <SquarePicker
           action={pickingAction}
