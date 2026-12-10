@@ -1589,6 +1589,19 @@ export class Stage {
     }
   }
 
+  /** Turn every built creature body off (portrait cards stand in) or back on; no-op once disposed. */
+  setBodiesSuppressed(suppressed: boolean): void {
+    if (this.disposed) return
+    this.tokens?.setBodiesSuppressed(suppressed)
+    this.requestRender()
+  }
+
+  /** True when any token currently shows a built creature body; false once disposed. */
+  hasBuiltBodies(): boolean {
+    if (this.disposed) return false
+    return this.tokens?.hasBuiltBodies() ?? false
+  }
+
   /** Finish any active camera transition and render one frame synchronously. */
   renderNow(): void {
     if (this.disposed) return

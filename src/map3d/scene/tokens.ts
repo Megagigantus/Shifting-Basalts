@@ -1129,6 +1129,15 @@ export class Tokens {
     this.refreshBodies()
   }
 
+  /** True when any live token currently shows a built 3D body (not a portrait card). */
+  hasBuiltBodies(): boolean {
+    if (this.disposed) return false
+    for (const entry of this.entries.values()) {
+      if (entry.body !== null) return true
+    }
+    return false
+  }
+
   /**
    * Top camera: a built body only shows its head and shoulders from straight above,
    * so the portrait card stands in for it there (the body stays in the play camera).
