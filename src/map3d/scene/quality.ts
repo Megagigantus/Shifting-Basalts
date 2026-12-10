@@ -27,6 +27,7 @@ export interface QualitySettings {
     chips: boolean
     grout: boolean
     gold: boolean
+    paverTints: boolean
     maxDrums: number
   }
 }

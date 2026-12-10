@@ -342,6 +342,59 @@ describe('LightShafts', () => {
 
     shafts.dispose()
   })
+
+  it('fills dust top-view uniforms from data and makes the fade a no-op when topView is missing', () => {
+    const layout = [
+      { x: 0, z: 0, floor: 0, radius: 0.6, hard: true, roomHalf: 6 },
+      { x: 3, z: 3, floor: 0, radius: 0.5 },
+    ]
+    const keyDir = new THREE.Vector3(-5, 18, -3.5).normalize()
+    const shafts = new LightShafts(layout, keyDir, SHAFTS, { value: 0 }, 7)
+    const dustPoints = shafts.group.children.filter((c): c is THREE.Points => c instanceof THREE.Points)
+    expect(dustPoints).toHaveLength(2)
+
+    const bossDustMat = dustPoints[0].material as THREE.ShaderMaterial
+    expect(bossDustMat.uniforms.uTopFadeDeg.value.x).toBe(SHAFTS.boss.dust.topView!.fadeDeg[0])
+    expect(bossDustMat.uniforms.uTopFadeDeg.value.y).toBe(SHAFTS.boss.dust.topView!.fadeDeg[1])
+    expect(bossDustMat.uniforms.uTopKeep.value).toBe(SHAFTS.boss.dust.topView!.keep)
+    expect(bossDustMat.vertexShader).toContain('uTopFadeDeg')
+    expect(bossDustMat.vertexShader).toContain('uTopKeep')
+    expect(bossDustMat.vertexShader).toContain('viewMatrix')
+
+    const ordDustMat = dustPoints[1].material as THREE.ShaderMaterial
+    expect(ordDustMat.uniforms.uTopFadeDeg.value.x).toBe(SHAFTS.dust.topView!.fadeDeg[0])
+    expect(ordDustMat.uniforms.uTopFadeDeg.value.y).toBe(SHAFTS.dust.topView!.fadeDeg[1])
+    expect(ordDustMat.uniforms.uTopKeep.value).toBe(SHAFTS.dust.topView!.keep)
+    shafts.dispose()
+
+    const noTopView = {
+      ...SHAFTS,
+      dust: {
+        perShaft: SHAFTS.dust.perShaft,
+        size: SHAFTS.dust.size,
+        brightness: SHAFTS.dust.brightness,
+        drift: SHAFTS.dust.drift,
+        sway: SHAFTS.dust.sway,
+      },
+      boss: {
+        ...SHAFTS.boss,
+        dust: {
+          perShaft: SHAFTS.boss.dust.perShaft,
+          size: SHAFTS.boss.dust.size,
+          brightness: SHAFTS.boss.dust.brightness,
+          drift: SHAFTS.boss.dust.drift,
+          sway: SHAFTS.boss.dust.sway,
+        },
+      },
+    }
+    const noFade = new LightShafts(layout, keyDir, noTopView, { value: 0 }, 7)
+    for (const child of noFade.group.children) {
+      if (!(child instanceof THREE.Points)) continue
+      const mat = child.material as THREE.ShaderMaterial
+      expect(mat.uniforms.uTopKeep.value).toBe(1)
+    }
+    noFade.dispose()
+  })
 })
 
 describe('boss arena hard shaft', () => {

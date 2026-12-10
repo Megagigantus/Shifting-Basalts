@@ -2126,7 +2126,9 @@ describe('Tokens wall-fused bosses (tokenWallFused)', () => {
     expect(ring).toBeDefined()
     expect(ring.position.y).toBeLessThan(0.05)
     const card = cardOf(group)
-    expect(card.position.y).toBeCloseTo(map3dData.tokens.baseHeight, 6)
+    // Round 6: the card's foot is sunk cardSink x card height into its plinth instead of sitting on the drum top.
+    const cardSize = map3dData.tokens.cardHeight * (spec.baseRadius / map3dData.tokens.baseRadius)
+    expect(card.position.y).toBeCloseTo(map3dData.tokens.baseHeight - map3dData.tokens.wallFusedPlinth.cardSink * cardSize, 6)
     expect(card.position.x).toBeCloseTo(0, 6)
     expect(card.position.z).toBeCloseTo(-setback, 6)
     expect(tokens.keyOf(card)).toBe(boss.key)
@@ -2203,13 +2205,14 @@ describe('Tokens wall-fused bosses (tokenWallFused)', () => {
       expect(d.position.z).toBeCloseTo(card.position.z, 6)
     }
     expect(spec.baseRadius).toBeCloseTo(map3dData.tokens.baseRadius * boss.size, 6)
-    // Flush with the floor (the drum starts at the group's floor), low, and the card's foot sits on its top.
+    // Flush with the floor (the drum starts at the group's floor), low, and the card's foot sunk into the plinth.
     const bottom = Math.min(...drums.map((d) => d.position.y - d.scale.y * 0.5))
     const top = Math.max(...drums.map((d) => d.position.y + d.scale.y * 0.5))
     expect(bottom).toBeCloseTo(0, 6)
     expect(top).toBeCloseTo(map3dData.tokens.baseHeight, 6)
     expect(top).toBeLessThan(0.2)
-    expect(card.position.y).toBeCloseTo(top, 6)
+    const cardSize = map3dData.tokens.cardHeight * (spec.baseRadius / map3dData.tokens.baseRadius)
+    expect(card.position.y).toBeCloseTo(top - map3dData.tokens.wallFusedPlinth.cardSink * cardSize, 6)
     // The kind-colour rim hugs the drum's foot and the round contact shadow is a little wider, both under the card.
     ring.geometry.computeBoundingBox()
     expect(ring.geometry.boundingBox!.max.x).toBeGreaterThan(spec.baseRadius)
@@ -2322,5 +2325,180 @@ describe('Tokens wall-fused bosses (tokenWallFused)', () => {
     expect(at(5, 12)).toEqual({ dx: 0, dz: setback })
     expect(at(0, 5)).toEqual({ dx: -setback, dz: 0 })
     expect(at(12, 5)).toEqual({ dx: setback, dz: 0 })
+  })
+
+  it('round 6: sinks the fused card cardSink x card height into the plinth and leaves a non-fused card unchanged', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    const plinth = map3dData.tokens.wallFusedPlinth
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
+    const [plainSpec] = tokenSpecs([{ ...boss, key: 'boss:plain', art: plainArt, y: 4 }], plan, { dm: false })
+    // The 4 x 4 Husk: its card is scaled by its base radius like every other token's card.
+    const cardSize = map3dData.tokens.cardHeight * (spec.baseRadius / map3dData.tokens.baseRadius)
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs([spec, plainSpec], 0)
+
+    const group = tokens.group.children.find((g) => g.children.some((c) => c.name === 'wall-fused-drum'))!
+    const plainGroup = tokens.group.children.find((g) => g !== group)!
+    const card = cardOf(group)
+    const plainCard = cardOf(plainGroup)
+    const expectedY = map3dData.tokens.baseHeight - plinth.cardSink * cardSize
+    expect(card.position.y).toBeCloseTo(expectedY, 6)
+    expect(card.position.y).toBeLessThan(map3dData.tokens.baseHeight)
+    // Non-fused cards are unchanged: they still stand on the drum top with the card lift.
+    expect(plainCard.position.y).toBeCloseTo(map3dData.tokens.baseHeight + map3dData.tokens.cardLift, 6)
+    tokens.dispose()
+  })
+
+  it('round 6: stands the card in a merged plinth of hex column stubs inside the front arc', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    const cfg = map3dData.tokens.wallFusedPlinth
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
+    tokens.setSpecs([spec], 0)
+    const group = tokens.group.children[0]
+    const plinth = group.children.find((c) => c.name === 'wall-fused-plinth') as THREE.Mesh
+    expect(plinth).toBeDefined()
+    expect(plinth.userData.stubs).toBe(cfg.columns)
+    // The merged geometry holds every stub's vertices, in one draw call: each stub is a six-sided chamfered
+    // prism (a closed 6-sided cylinder plus its cap), the same 80 vertices each.
+    const attr = plinth.geometry.getAttribute('position')
+    expect(attr.count).toBe(cfg.columns * 80)
+    // Dark basalt like the stub tone: no emissive lift, and the tone tints the stone.
+    const mat = plinth.material as THREE.MeshStandardMaterial
+    const stone = new THREE.Color().setRGB((map3dData.propMaterials.stone as RgbColor)[0], (map3dData.propMaterials.stone as RgbColor)[1], (map3dData.propMaterials.stone as RgbColor)[2], THREE.SRGBColorSpace)
+    expect(mat.emissive.getHex()).toBe(0)
+    expect(mat.color.r).toBeCloseTo(stone.r * cfg.tone, 6)
+    expect(mat.color.r).toBeLessThan(stone.r)
+    // Stub centres lie only within the configured arc, on the side facing into the room.
+    const card = cardOf(group)
+    plinth.geometry.computeBoundingBox()
+    const box = plinth.geometry.boundingBox!
+    // The setback is toward -z (north wall), so the front arc faces +z: no stub reaches far behind the card,
+    // and the front stubs rise past the drum top to overlap the card's sunk lower rim.
+    // (a 220 degree arc's ends curl a little behind, but less than its middle reaches forward).
+    expect(box.max.z - card.position.z).toBeGreaterThan(card.position.z - box.min.z)
+    expect(box.max.y).toBeGreaterThan(map3dData.tokens.baseHeight)
+    // Real stone: casts and receives shadows.
+    expect(plinth.castShadow).toBe(true)
+    expect(plinth.receiveShadow).toBe(true)
+    tokens.dispose()
+  })
+
+  it('round 6: lays the stubs only on the room side of the drum, over the full arc width', () => {
+    const plan = makeFlatPlan(14)
+    const boss = makePiece({ key: 'boss:arc', kind: 'boss', x: 5, y: 0, size: 2, art: huskArt })
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
+    expect(spec.wallFused!.dz).toBeLessThan(0) // setback toward -z (the north wall), so the front arc faces +z
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs([spec], 0)
+    const plinth = tokens.group.children[0].children.find((c) => c.name === 'wall-fused-plinth') as THREE.Mesh
+    plinth.geometry.computeBoundingBox()
+    const box = plinth.geometry.boundingBox!
+    const card = cardOf(tokens.group.children[0])
+    const drumR = Math.min(spec.baseRadius, (map3dData.tokens.cardHeight * (spec.baseRadius / map3dData.tokens.baseRadius)) * 0.5)
+    const reach = drumR * map3dData.tokens.wallFusedPlinth.ring[1]
+    // Every stub stands within the ring band round the drum centre (the card's foot), and none hides behind the wall:
+    // the stub bodies stay within the arc's chord, so nothing pokes out the far side of the drum.
+    expect(box.min.z).toBeGreaterThan(card.position.z - drumR * 1.4)
+    expect(box.max.z).toBeLessThan(card.position.z + reach + 0.35)
+    // The cluster spans the arc across the drum: wide enough to read as a ring, not a single row.
+    expect(box.max.x - box.min.x).toBeGreaterThan(drumR * 1.2)
+    tokens.dispose()
+  })
+
+  it('round 6: builds the same plinth twice for the same token id (deterministic)', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
+    const buildOnce = (): Float32Array => {
+      const tokens = new Tokens()
+      tokens.setQualityLevel('low')
+      tokens.setSpecs([spec], 0)
+      const plinth = tokens.group.children[0].children.find((c) => c.name === 'wall-fused-plinth') as THREE.Mesh
+      const arr = (plinth.geometry.getAttribute('position').array as Float32Array).slice()
+      tokens.dispose()
+      return arr
+    }
+    const a = buildOnce()
+    const b = buildOnce()
+    expect(a).toEqual(b)
+  })
+
+  it('round 6: gives a non-fused boss no plinth, and ghosts a hidden one like its drum', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
+    const [plainSpec] = tokenSpecs([{ ...boss, key: 'boss:plain', art: plainArt, y: 4 }], plan, { dm: false })
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs([spec, plainSpec], 0)
+    const group = tokens.group.children.find((g) => g.children.some((c) => c.name === 'wall-fused-drum'))!
+    const plainGroup = tokens.group.children.find((g) => g !== group)!
+    expect(plainGroup.children.some((c) => c.name === 'wall-fused-plinth')).toBe(false)
+    expect(group.children.some((c) => c.name === 'wall-fused-plinth')).toBe(true)
+    tokens.dispose()
+
+    // A hidden token's plinth is a ghost, like its drum: transparent, ghost opacity, no shadow casting.
+    const tokens2 = new Tokens()
+    tokens2.setQualityLevel('low')
+    tokens2.setSpecs([{ ...spec, hidden: true }], 0)
+    const hiddenGroup = tokens2.group.children[0]
+    const hiddenPlinth = hiddenGroup.children.find((c) => c.name === 'wall-fused-plinth') as THREE.Mesh
+    expect(hiddenPlinth).toBeDefined()
+    const mat = hiddenPlinth.material as THREE.MeshStandardMaterial
+    expect(mat.transparent).toBe(true)
+    expect(mat.opacity).toBeCloseTo(map3dData.tokens.ghostOpacity, 6)
+    expect(hiddenPlinth.castShadow).toBe(false)
+    tokens2.dispose()
+  })
+
+  it('round 6: disposes the plinth geometry and material with the token', () => {
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs([spec], 0)
+    const group = tokens.group.children[0]
+    const plinth = group.children.find((c) => c.name === 'wall-fused-plinth') as THREE.Mesh
+    const geom = plinth.geometry
+    const mat = plinth.material as THREE.MeshStandardMaterial
+    const geomSpy = vi.spyOn(geom, 'dispose')
+    const matSpy = vi.spyOn(mat, 'dispose')
+    tokens.dispose()
+    expect(geomSpy).toHaveBeenCalled()
+    expect(matSpy).toHaveBeenCalled()
+  })
+
+  it('round 6: darkens a fused card lower edge toward the ground shade and leaves other cards alone', () => {
+    const shade = map3dData.tokens.cardGroundShade
+    expect(shade.height).toBeGreaterThan(0)
+    expect(shade.strength).toBeGreaterThan(0)
+    // The shader text is compiled per material; the fused card's material carries the shade define.
+    const { look, pieces } = reviewArena({ bossId: 'sun-eaters-husk' })
+    const plan = makePlan(look)
+    const boss = pieces.find((p) => p.kind === 'boss')!
+    const [spec] = tokenSpecs([boss], plan, { dm: false })
+    const [plainSpec] = tokenSpecs([{ ...boss, key: 'boss:plain', art: plainArt, y: 4 }], plan, { dm: false })
+    const tokens = new Tokens()
+    tokens.setQualityLevel('low')
+    tokens.setSpecs([spec, plainSpec], 0)
+    const group = tokens.group.children.find((g) => g.children.some((c) => c.name === 'wall-fused-drum'))!
+    const plainGroup = tokens.group.children.find((g) => g !== group)!
+    const card = cardOf(group)
+    const plainCard = cardOf(plainGroup)
+    expect((card.material as THREE.MeshBasicMaterial).defines?.CARD_GROUND_SHADE).toBe('1')
+    expect((plainCard.material as THREE.MeshBasicMaterial).defines?.CARD_GROUND_SHADE).toBeUndefined()
+    tokens.dispose()
   })
 })

@@ -14,6 +14,7 @@ import type { BoardPiece } from '../../screens/BattleBoard'
 import { burnCpu, readGpuName, type RenderStats } from '../perf/renderStats'
 import { COMPILE_TIMEOUT_MS, RoomReadyTimer } from '../perf/roomReady'
 import { buildStone, type Stone } from '../plan/build'
+import { StoneRequestTracker, type StoneWorkerReply, type StoneWorkerRequest } from '../plan/stoneBuild'
 import type { Plan } from '../plan/layout'
 import { ArenaDecor, buildArenaDecor } from './arenaDecor'
 import { CAMERA_CONFIG, cameraPose, clampPan, clampZoom, normalizeTurn, type CameraMode } from './cameraRig'
@@ -21,7 +22,7 @@ import { COLUMN_RIDE_UNIFORMS, ColumnRide } from './columnRide'
 import { DARKNESS, darknessRects, DarknessVolumes } from './darkness'
 import { Doorways, type ExitState } from './doorways'
 import { Dust, DUST_CONFIG } from './dust'
-import { ColumnField, stairDownDir } from './field'
+import { ColumnField, stairDownDir, type PrebuiltParts } from './field'
 import { falseWallLayout } from './falseWall'
 import { flavorLighting } from './flavorLook'
 import { flavorLayout } from './flavorProps'
@@ -536,6 +537,20 @@ export class Stage {
   private stressMs = 0
   private readonly gpuName: string | null = null
   private disposed = false
+  /** Web Worker that builds a shifted room's stone, veins and column geometry off the main thread (created on first shift). */
+  private stoneWorker: Worker | null = null
+  /** Set when the worker failed to start or crashed: shifts then build on the main thread. */
+  private stoneWorkerBroken = false
+  private readonly stoneRequests = new StoneRequestTracker()
+  private readonly stonePending = new Map<
+    number,
+    {
+      look: RoomLook
+      opts: { animate?: boolean; shift?: ShiftMotionParams }
+      detail: QualitySettings['detail']
+      timer: ReturnType<typeof setTimeout>
+    }
+  >()
   /** Times a room from opening to its first full frame (see getRoomReadyMs). */
   private readonly roomTimer = new RoomReadyTimer()
   private onRoomReady: ((ms: number) => void) | null = null
@@ -722,6 +737,102 @@ export class Stage {
   /** Build and display a room's stone field from its public RoomLook, optionally animating from the current room. */
   setRoom(look: RoomLook, opts?: { animate?: boolean; shift?: ShiftMotionParams }): void {
     if (this.disposed) return
+    // A shift over an existing room asks a worker to build the new stone off the main thread and keeps
+    // showing the old room until the reply lands; every other call builds synchronously, as before.
+    if (opts?.animate && this.stone && this.field && this.requestStoneFromWorker(look, opts)) return
+    this.stoneRequests.invalidate()
+    this.applyRoom(look, opts, buildStone(look))
+  }
+
+  /** Post a shift's look to the stone worker. Returns false (nothing posted) when no worker can be used. */
+  private requestStoneFromWorker(look: RoomLook, opts: { animate?: boolean; shift?: ShiftMotionParams }): boolean {
+    const worker = this.ensureStoneWorker()
+    if (!worker) return false
+    const id = this.stoneRequests.next()
+    const detail = qualityTier(this.quality).detail
+    const request: StoneWorkerRequest = {
+      id,
+      look,
+      detail: { maxDrums: detail.maxDrums, gold: detail.gold, chips: detail.chips },
+    }
+    try {
+      worker.postMessage(request)
+    } catch {
+      this.stoneWorkerBroken = true
+      return false
+    }
+    const timer = setTimeout(() => this.onStoneTimeout(id), map3dData.perf.shiftWorkerTimeoutMs)
+    this.stonePending.set(id, { look, opts, detail, timer })
+    return true
+  }
+
+  private ensureStoneWorker(): Worker | null {
+    if (this.stoneWorker) return this.stoneWorker
+    if (this.stoneWorkerBroken || typeof Worker === 'undefined') return null
+    try {
+      const worker = new Worker(new URL('../plan/stoneWorker.ts', import.meta.url), { type: 'module' })
+      worker.addEventListener('message', (e: MessageEvent<StoneWorkerReply>) => this.onStoneReply(e.data))
+      worker.addEventListener('error', () => this.onStoneWorkerError())
+      this.stoneWorker = worker
+      return worker
+    } catch {
+      this.stoneWorkerBroken = true
+      return null
+    }
+  }
+
+  private onStoneReply(reply: StoneWorkerReply): void {
+    const req = this.stonePending.get(reply.id)
+    if (!req) return
+    this.stonePending.delete(reply.id)
+    clearTimeout(req.timer)
+    // A newer setRoom was made since (or the stage is gone): drop the reply.
+    if (!this.stoneRequests.isCurrent(reply.id)) return
+    if ('error' in reply) {
+      this.applyRoom(req.look, req.opts, buildStone(req.look))
+      return
+    }
+    const { parts } = reply
+    // A stair plan's stairRise function cannot cross to the worker and back, but it is only read while
+    // buildStone runs (cellTop, heightSeams), so the worker's finished stone is complete without it.
+    const stone = parts.stone
+    // If the quality tier changed while waiting, the worker's geometry no longer matches: let the field build its own.
+    const now = qualityTier(this.quality).detail
+    const same =
+      now.maxDrums === req.detail.maxDrums && now.gold === req.detail.gold && now.chips === req.detail.chips
+    this.applyRoom(req.look, req.opts, stone, same ? { veinField: parts.veinField, geometry: parts.geometry } : undefined)
+  }
+
+  /** No reply in time: build the newest request's room on the main thread. */
+  private onStoneTimeout(id: number): void {
+    const req = this.stonePending.get(id)
+    if (!req) return
+    this.stonePending.delete(id)
+    if (!this.stoneRequests.isCurrent(id)) return
+    this.applyRoom(req.look, req.opts, buildStone(req.look))
+  }
+
+  /** The worker crashed or could not load: stop using it and build any waiting shift on the main thread. */
+  private onStoneWorkerError(): void {
+    this.stoneWorkerBroken = true
+    this.stoneWorker?.terminate()
+    this.stoneWorker = null
+    const waiting = [...this.stonePending.entries()]
+    this.stonePending.clear()
+    for (const [id, req] of waiting) {
+      clearTimeout(req.timer)
+      if (this.stoneRequests.isCurrent(id)) this.applyRoom(req.look, req.opts, buildStone(req.look))
+    }
+  }
+
+  /** The body of setRoom: show `stone` (built here or by the worker) for `look`, using prebuilt field parts when given. */
+  private applyRoom(
+    look: RoomLook,
+    opts: { animate?: boolean; shift?: ShiftMotionParams } | undefined,
+    stone: Stone,
+    prebuilt?: PrebuiltParts,
+  ): void {
+    if (this.disposed) return
     if (!opts?.animate) {
       // Mount or room change: time it, and hold the first frame until its shaders are compiled.
       this.roomTimer.begin(performance.now())
@@ -734,7 +845,6 @@ export class Stage {
 
     const oldStone = this.stone
     const oldField = this.field
-    const stone = buildStone(look)
     this.stone = stone
     this.isBoss = Boolean(look.arena)
     this.floor = look.floor
@@ -765,7 +875,7 @@ export class Stage {
       const changed = changedCells(remapped, stone.tops)
       const origin = waveOrigin(stone.cells, changed, n)
 
-      this.rebuildField(stone, qualityTier(this.quality).detail, remapped)
+      this.rebuildField(stone, qualityTier(this.quality).detail, remapped, prebuilt)
 
       const field = this.field
       if (field) {
@@ -827,7 +937,7 @@ export class Stage {
       this.cameraShake = null
       this.trickSpringAnims.clear()
       this.disposeTrickFx()
-      this.rebuildField(stone, qualityTier(this.quality).detail)
+      this.rebuildField(stone, qualityTier(this.quality).detail, stone.tops, prebuilt)
     }
 
     this.rebuildDoorways(stone, look)
@@ -1507,6 +1617,11 @@ export class Stage {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.stoneRequests.close()
+    for (const req of this.stonePending.values()) clearTimeout(req.timer)
+    this.stonePending.clear()
+    this.stoneWorker?.terminate()
+    this.stoneWorker = null
     this.invalidateCompile()
     this.roomPending = false
     this.onRoomReady = null
@@ -1627,13 +1742,18 @@ export class Stage {
     this.renderer.domElement.remove()
   }
 
-  private rebuildField(stone: Stone, detail: QualitySettings['detail'], initialTops: Float32Array = stone.tops): void {
+  private rebuildField(
+    stone: Stone,
+    detail: QualitySettings['detail'],
+    initialTops: Float32Array = stone.tops,
+    prebuilt?: PrebuiltParts,
+  ): void {
     if (this.field) {
       this.scene.remove(this.field.mesh)
       this.field.dispose()
       this.field = null
     }
-    const field = new ColumnField(stone, this.uniforms, detail)
+    const field = new ColumnField(stone, this.uniforms, detail, prebuilt)
     field.snap(initialTops)
     this.field = field
     this.scene.add(field.mesh)

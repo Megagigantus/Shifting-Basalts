@@ -2,65 +2,31 @@ import { describe, expect, it } from 'vitest'
 import { effectiveView, map3dEnabled, readView } from './mapView'
 
 describe('map3dEnabled', () => {
-  it('turns off by default when nothing is set outside dev', () => {
-    expect(map3dEnabled({ dev: false, search: '', stored: null })).toEqual({
-      enabled: false,
-      store: undefined,
-    })
+  it('is on for everyone with no URL flag (P7a flag off)', () => {
+    expect(map3dEnabled({ search: '' })).toEqual({ enabled: true })
+    expect(map3dEnabled({ search: '?foo=bar' })).toEqual({ enabled: true })
   })
 
-  it('enables in dev without changing stored preference', () => {
-    expect(map3dEnabled({ dev: true, search: '', stored: null })).toEqual({
-      enabled: true,
-      store: undefined,
-    })
+  it('keeps old ?map3d=1 links working', () => {
+    expect(map3dEnabled({ search: '?map3d=1' })).toEqual({ enabled: true })
+    expect(map3dEnabled({ search: '?foo=bar&map3d=1' })).toEqual({ enabled: true })
   })
 
-  it('enables and remembers when ?map3d=1 is present', () => {
-    expect(map3dEnabled({ dev: false, search: '?map3d=1', stored: null })).toEqual({
-      enabled: true,
-      store: '1',
-    })
-    expect(map3dEnabled({ dev: false, search: '?foo=bar&map3d=1', stored: null })).toEqual({
-      enabled: true,
-      store: '1',
-    })
-  })
-
-  it('stays enabled when stored is "1" and no flag is in search', () => {
-    expect(map3dEnabled({ dev: false, search: '', stored: '1' })).toEqual({
-      enabled: true,
-      store: undefined,
-    })
-  })
-
-  it('ignores unexpected stored or query values', () => {
-    expect(map3dEnabled({ dev: false, search: '?map3d=yes', stored: 'true' })).toEqual({
-      enabled: false,
-      store: undefined,
-    })
-  })
-
-  it('forgets stored flag on ?map3d=0 and stays enabled only in dev', () => {
-    expect(map3dEnabled({ dev: false, search: '?map3d=0', stored: '1' })).toEqual({
-      enabled: false,
-      store: null,
-    })
-    expect(map3dEnabled({ dev: true, search: '?map3d=0', stored: '1' })).toEqual({
-      enabled: true,
-      store: null,
-    })
+  it('turns off only for the ?map3d=0 escape hatch', () => {
+    expect(map3dEnabled({ search: '?map3d=0' })).toEqual({ enabled: false })
+    expect(map3dEnabled({ search: '?foo=bar&map3d=0' })).toEqual({ enabled: false })
+    expect(map3dEnabled({ search: '?map3d=no' })).toEqual({ enabled: true })
   })
 })
 
 describe('readView', () => {
-  it('returns "3d" only for exact "3d" and "2d" otherwise', () => {
-    expect(readView('3d')).toBe('3d')
+  it('defaults to 3d and returns 2d only for an exact stored "2d"', () => {
     expect(readView('2d')).toBe('2d')
-    expect(readView(null)).toBe('2d')
-    expect(readView('')).toBe('2d')
-    expect(readView('3D')).toBe('2d')
-    expect(readView('other')).toBe('2d')
+    expect(readView('3d')).toBe('3d')
+    expect(readView(null)).toBe('3d')
+    expect(readView('')).toBe('3d')
+    expect(readView('2D')).toBe('3d')
+    expect(readView('other')).toBe('3d')
   })
 })
 
@@ -79,5 +45,10 @@ describe('effectiveView', () => {
   it('follows the chosen view when enabled and no fallback', () => {
     expect(effectiveView({ enabled: true, view: '3d', fallback2d: false })).toBe('3d')
     expect(effectiveView({ enabled: true, view: '2d', fallback2d: false })).toBe('2d')
+  })
+
+  it('opens a fresh device in 3D, and a slow one that fell back in 2D', () => {
+    expect(effectiveView({ enabled: true, view: readView(null), fallback2d: false })).toBe('3d')
+    expect(effectiveView({ enabled: true, view: readView(null), fallback2d: true })).toBe('2d')
   })
 })

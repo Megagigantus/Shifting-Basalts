@@ -7,6 +7,7 @@ import type { Plan, Sq } from '../plan/layout'
 import { GOLD, groutGold } from '../plan/veins'
 import { reviewLook } from '../review/room'
 import { shotById, shotLook } from '../review/shots'
+import { buildRoomParts, type RoomParts } from '../plan/stoneBuild'
 import { buildGeometry, ColumnField, drumKind, stairDownDir } from './field'
 import { MOTION, waveDuration, waveStart } from './motion'
 
@@ -184,7 +185,7 @@ describe('basalt column drum geometry', () => {
     expect(outsideCount).toBeGreaterThan(0)
   })
 
-  it('compiles field, depth, and normal materials with v23 cache keys and toggles painted joints with maxDrums', () => {
+  it('compiles field, depth, and normal materials with v24 cache keys and toggles painted joints with maxDrums', () => {
     const fieldWithDrums = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 4 })
     const fieldPlain = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
     try {
@@ -192,7 +193,7 @@ describe('basalt column drum geometry', () => {
       const depthMat = fieldWithDrums.mesh.customDepthMaterial as THREE.MeshDepthMaterial
       const normalMat = fieldWithDrums.normalMaterial
 
-      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v23')
+      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v24')
       expect(depthMat.customProgramCacheKey()).toBe('basalt-field-depth-v7')
       expect(normalMat.customProgramCacheKey()).toBe('basalt-field-normal-v7')
 
@@ -505,6 +506,65 @@ describe('basalt column drum geometry', () => {
       field.dispose()
     }
   })
+
+  it('compiles DETAIL_TINTS and fills paver tint uniforms from map-3d.json with distinct cache keys', () => {
+    const fieldWith = new ColumnField(
+      stone,
+      {},
+      { surface: true, chips: true, grout: true, gold: false, paverTints: true, maxDrums: 0 },
+    )
+    const fieldWithout = new ColumnField(
+      stone,
+      {},
+      { surface: true, chips: true, grout: true, gold: false, paverTints: false, maxDrums: 0 },
+    )
+    try {
+      const matWith = fieldWith.mesh.material as THREE.MeshStandardMaterial
+      const matWithout = fieldWithout.mesh.material as THREE.MeshStandardMaterial
+
+      expect(matWith.defines?.DETAIL_TINTS).toBe(1)
+      expect(matWithout.defines?.DETAIL_TINTS).toBeUndefined()
+      expect(matWith.customProgramCacheKey()).not.toBe(matWithout.customProgramCacheKey())
+
+      const shaderWith = compileMaterial(matWith, true)
+      expect(shaderWith.fragmentShader).toContain('DETAIL_TINTS')
+      expect(shaderWith.fragmentShader).toContain('uPaverTints')
+      expect(shaderWith.fragmentShader).toContain('uPaverWeights')
+      expect(shaderWith.fragmentShader).toContain('uPaverStrengths')
+      expect(shaderWith.fragmentShader).toContain('uPaverCloud')
+      expect(shaderWith.fragmentShader).toContain('uPaverCloudScale')
+
+      const cfg = map3dData.faces.paverTints
+      const tints = shaderWith.uniforms.uPaverTints.value as THREE.Vector3[]
+      expect(tints).toHaveLength(4)
+      for (let i = 0; i < 4; i++) {
+        expect(tints[i].x).toBeCloseTo(cfg.tints[i].color[0], 9)
+        expect(tints[i].y).toBeCloseTo(cfg.tints[i].color[1], 9)
+        expect(tints[i].z).toBeCloseTo(cfg.tints[i].color[2], 9)
+      }
+
+      const totalWeight = cfg.tints.reduce((acc, t) => acc + t.weight, 0)
+      const weights = shaderWith.uniforms.uPaverWeights.value as THREE.Vector4
+      expect(weights.x).toBeCloseTo(cfg.tints[0].weight / totalWeight, 9)
+      expect(weights.y).toBeCloseTo((cfg.tints[0].weight + cfg.tints[1].weight) / totalWeight, 9)
+      expect(weights.z).toBeCloseTo(
+        (cfg.tints[0].weight + cfg.tints[1].weight + cfg.tints[2].weight) / totalWeight,
+        9,
+      )
+      expect(weights.w).toBeCloseTo(1, 9)
+
+      const strengths = shaderWith.uniforms.uPaverStrengths.value as THREE.Vector3
+      expect(strengths.x).toBeCloseTo(cfg.floorStrength, 9)
+      expect(strengths.y).toBeCloseTo(cfg.wallTopStrength, 9)
+      expect(strengths.z).toBeCloseTo(cfg.wallSideStrength, 9)
+      expect(shaderWith.uniforms.uPaverCloud.value).toBeCloseTo(cfg.cloud, 9)
+      expect(shaderWith.uniforms.uPaverCloudScale.value).toBeCloseTo(cfg.cloudScale, 9)
+      expect(shaderWith.uniforms.uGridChamfer.value).toBeCloseTo(map3dData.faces.gridChamfer, 9)
+    } finally {
+      fieldWith.dispose()
+      fieldWithout.dispose()
+    }
+  })
 })
 
 describe('ColumnField motion API', () => {
@@ -697,4 +757,81 @@ describe('ColumnField motion API', () => {
       field.dispose()
     }
   })
+})
+
+describe('ColumnField built from prebuilt parts', () => {
+  const detail = { surface: true, chips: true, grout: true, gold: true, maxDrums: 4 }
+  const look = reviewLook({
+    seed: 303,
+    floor: 1,
+    shape: 'tiered-stair',
+    size: 'medium',
+    elevation: 1,
+    lighting: 'dim-seam-light',
+    terrain: [],
+  })
+  const parts = buildRoomParts(look, { maxDrums: detail.maxDrums, gold: detail.gold, chips: detail.chips })
+
+  function snapshotOf(field: ColumnField) {
+    const g = field.mesh.geometry
+    const shader = compileMaterial(field.mesh.material as THREE.Material, true)
+    const vein = shader.uniforms.uVeinTex.value as THREE.DataTexture
+    return {
+      names: Object.keys(g.attributes).sort(),
+      position: Array.from((g.getAttribute('position') as THREE.BufferAttribute).array),
+      index: g.index ? Array.from(g.index.array) : null,
+      veinWidth: vein.image.width,
+      veinHeight: vein.image.height,
+      veinData: Array.from(vein.image.data as Uint8Array),
+      veinExtent: shader.uniforms.uVeinExtent.value as number,
+    }
+  }
+
+  function snapshotWith(prebuilt: Omit<RoomParts, 'stone'> | undefined) {
+    const field = new ColumnField(parts.stone, {}, detail, prebuilt)
+    try {
+      return snapshotOf(field)
+    } finally {
+      field.dispose()
+    }
+  }
+
+  it('gives the same geometry and vein texture as building them itself', () => {
+    const fresh = buildRoomParts(look, { maxDrums: detail.maxDrums, gold: detail.gold, chips: detail.chips })
+    const own = snapshotWith(undefined)
+    const prebuilt = snapshotWith({ veinField: fresh.veinField, geometry: fresh.geometry })
+    expect(prebuilt.names).toEqual(own.names)
+    expect(prebuilt.position.length).toBe(own.position.length)
+    expect(prebuilt.position).toEqual(own.position)
+    expect(prebuilt.index).toEqual(own.index)
+    expect(prebuilt.veinWidth).toBe(own.veinWidth)
+    expect(prebuilt.veinHeight).toBe(own.veinHeight)
+    expect(prebuilt.veinExtent).toBe(own.veinExtent)
+    expect(prebuilt.veinData).toEqual(own.veinData)
+    expect(own.veinWidth).toBeGreaterThan(1)
+  }, 20000)
+
+  it('also works with parts that went through structuredClone, as a worker would send them', () => {
+    const fresh = buildRoomParts(look, { maxDrums: detail.maxDrums, gold: detail.gold, chips: detail.chips })
+    const { stone: _stone, ...rest } = fresh
+    void _stone
+    const cloned = structuredClone(rest)
+    const own = snapshotWith(undefined)
+    const viaClone = snapshotWith(cloned)
+    expect(viaClone.position).toEqual(own.position)
+    expect(viaClone.veinWidth).toBe(own.veinWidth)
+    expect(viaClone.veinData).toEqual(own.veinData)
+  }, 20000)
+
+  it('uses the one-pixel vein texture when gold is off, even given parts', () => {
+    const noGold = { ...detail, gold: false }
+    const flat = buildRoomParts(look, { maxDrums: noGold.maxDrums, gold: false, chips: noGold.chips })
+    expect(flat.veinField).toBeNull()
+    const field = new ColumnField(flat.stone, {}, noGold, { veinField: null, geometry: flat.geometry })
+    try {
+      expect(snapshotOf(field).veinWidth).toBe(1)
+    } finally {
+      field.dispose()
+    }
+  }, 20000)
 })

@@ -295,8 +295,8 @@ describe('buildArenaDecor painted cover (phase 1)', () => {
     const decor = buildArenaDecor(phase1Look, plan)!
     const rock = decor.group.getObjectByName('decor-boulders-mesh') as THREE.Mesh
     const mat = rock.material as THREE.MeshStandardMaterial
-    // Matte stone: fully rough, no metal, flat-shaded facets.
-    expect(mat.roughness).toBe(1)
+    // Fractured basalt: data-driven roughness, no metal, flat-shaded facets.
+    expect(mat.roughness).toBe(boulderCfg.roughness)
     expect(mat.metalness).toBe(0)
     expect(mat.flatShading).toBe(true)
     // Many flat breaks per boulder (a smooth icosphere of detail 1 has only 80 faces).
@@ -331,6 +331,70 @@ describe('buildArenaDecor painted cover (phase 1)', () => {
     // The shadow fades with the decor.
     decor.setOpacity(0.5)
     expect(shadowMat.opacity).toBeCloseTo(boulderCfg.contactShadow.opacity * 0.5, 6)
+    decor.dispose()
+  })
+
+  it('gives boulders dark fracture lines, worn lighter tops on upward faces, and data-driven roughness', () => {
+    const decor = buildArenaDecor(phase1Look, plan)!
+    const rock = decor.group.getObjectByName('decor-boulders-mesh') as THREE.Mesh
+    expect((rock.material as THREE.MeshStandardMaterial).roughness).toBe(boulderCfg.roughness)
+
+    const fractures = decor.group.getObjectByName('decor-boulders-fractures') as THREE.Mesh
+    expect(fractures).toBeDefined()
+    expect(fractures.castShadow).toBe(false)
+    expect(fractures.receiveShadow).toBe(false)
+    const fracMat = fractures.material as THREE.MeshBasicMaterial
+    expect(fracMat).toBeInstanceOf(THREE.MeshBasicMaterial)
+    const expectedColor = new THREE.Color().setRGB(
+      boulderCfg.fractureColor[0],
+      boulderCfg.fractureColor[1],
+      boulderCfg.fractureColor[2],
+      THREE.SRGBColorSpace,
+    )
+    expect(fracMat.color.r).toBeCloseTo(expectedColor.r, 5)
+    expect(fracMat.color.g).toBeCloseTo(expectedColor.g, 5)
+    expect(fracMat.color.b).toBeCloseTo(expectedColor.b, 5)
+    const fracStrips = fractures.geometry.getAttribute('position').count / 6
+    expect(fracStrips).toBeGreaterThanOrEqual(boulderCfg.fractures[0] * decor.boulders.length)
+    expect(fracStrips).toBeLessThanOrEqual(boulderCfg.fractures[1] * decor.boulders.length * 3)
+
+    // Faces pointing straight up on a boulder are lighter than steep faces on the same boulder.
+    const pos = rock.geometry.getAttribute('position')
+    const col = rock.geometry.getAttribute('color')
+    const byBoulder = decor.boulders.map(() => ({ up: [] as number[], steep: [] as number[] }))
+    const a = new THREE.Vector3()
+    const b = new THREE.Vector3()
+    const c = new THREE.Vector3()
+    for (let t = 0; t + 2 < pos.count; t += 3) {
+      a.fromBufferAttribute(pos, t)
+      b.fromBufferAttribute(pos, t + 1)
+      c.fromBufferAttribute(pos, t + 2)
+      const cx = (a.x + b.x + c.x) / 3
+      const cz = (a.z + b.z + c.z) / 3
+      let best = 0
+      let bestDist = Infinity
+      for (let i = 0; i < decor.boulders.length; i++) {
+        const d = Math.hypot(cx - decor.boulders[i].x, cz - decor.boulders[i].y)
+        if (d < bestDist) {
+          bestDist = d
+          best = i
+        }
+      }
+      const normal = b.clone().sub(a).cross(c.clone().sub(a)).normalize()
+      let lum = 0
+      for (let k = 0; k < 3; k++) {
+        lum += (col.getX(t + k) + col.getY(t + k) + col.getZ(t + k)) / 3
+      }
+      lum /= 3
+      if (normal.y > 0.65) byBoulder[best].up.push(lum)
+      else if (Math.abs(normal.y) < 0.3) byBoulder[best].steep.push(lum)
+    }
+    const mean = (xs: number[]) => xs.reduce((s, v) => s + v, 0) / xs.length
+    const comparable = byBoulder.filter((g) => g.up.length > 0 && g.steep.length > 0)
+    expect(comparable.length).toBeGreaterThan(0)
+    for (const g of comparable) {
+      expect(mean(g.up)).toBeGreaterThan(mean(g.steep))
+    }
     decor.dispose()
   })
 
@@ -513,14 +577,14 @@ describe('buildArenaDecor painted cover (phase 1)', () => {
         materials.add(obj.material as THREE.Material)
       }
     })
-    // Stones (shards, rubble, contact shadows), boulders (rock, rubble, cracks, shadows) and roots; six materials share them.
-    expect(geometries.size).toBe(8)
-    expect(materials.size).toBe(6)
+    // Stones (shards, rubble, contact shadows), boulders (rock, rubble, cracks, fractures, shadows) and roots; seven materials share them.
+    expect(geometries.size).toBe(9)
+    expect(materials.size).toBe(7)
     const freed: unknown[] = []
     for (const g of geometries) g.addEventListener('dispose', () => freed.push(g))
     for (const m of materials) m.addEventListener('dispose', () => freed.push(m))
     decor.dispose()
-    expect(freed).toHaveLength(14)
+    expect(freed).toHaveLength(16)
     expect(decor.group.children).toHaveLength(0)
   })
 })

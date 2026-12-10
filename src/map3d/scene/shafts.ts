@@ -7,12 +7,18 @@ import type { RoomLook } from '../../rules/map3dLook'
 import type { Plan } from '../plan/layout'
 import { seeded } from '../plan/seeded'
 
+export interface ShaftsDustTopViewConfig {
+  fadeDeg: [number, number]
+  keep: number
+}
+
 export interface ShaftsDustConfig {
   perShaft: number
   size: number
   brightness: number
   drift: number
   sway: number
+  topView?: ShaftsDustTopViewConfig
 }
 
 /** The hard shaft boss arenas get on the open floor in front of the boss; fields here replace the matching ones in ShaftsConfig for it. */
@@ -453,6 +459,7 @@ function makeDustMaterial(
   uPixelScale: THREE.IUniform<number>,
   roomHalf: number,
 ): THREE.ShaderMaterial {
+  const topView = data.dust.topView
   return new THREE.ShaderMaterial({
     transparent: true,
     blending: THREE.AdditiveBlending,
@@ -473,6 +480,8 @@ function makeDustMaterial(
       uPixelScale,
       uWallFade: { value: data.wallFade ?? 0 },
       uRoomHalf: { value: roomHalf },
+      uTopFadeDeg: { value: new THREE.Vector2(topView?.fadeDeg[0] ?? 0, topView?.fadeDeg[1] ?? 1) },
+      uTopKeep: { value: topView?.keep ?? 1 },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
@@ -486,6 +495,8 @@ function makeDustMaterial(
       uniform float uPixelScale;
       uniform float uWallFade;
       uniform float uRoomHalf;
+      uniform vec2 uTopFadeDeg;
+      uniform float uTopKeep;
       attribute vec3 aStart;
       attribute vec2 aPhase;
       varying float vFade;
@@ -513,10 +524,15 @@ function makeDustMaterial(
         float toWall = uRoomHalf - max(abs(worldXz.x), abs(worldXz.y));
         vFade *= uWallFade > 0.0 ? smoothstep(0.0, uWallFade, toWall) : 1.0;
 
+        vec3 fwd = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+        float pitch = degrees(asin(clamp(-fwd.y, -1.0, 1.0)));
+        float topFactor = mix(1.0, uTopKeep, smoothstep(uTopFadeDeg.x, max(uTopFadeDeg.y, uTopFadeDeg.x + 1e-4), pitch));
+        vFade *= topFactor;
+
         vec4 mvPosition = modelViewMatrix * vec4(localPos, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         float dist = max(-mvPosition.z, 0.1);
-        gl_PointSize = clamp(uSize * projectionMatrix[1][1] * uPixelScale / dist, 1.5, 24.0);
+        gl_PointSize = clamp(uSize * projectionMatrix[1][1] * uPixelScale / dist * sqrt(max(topFactor, 0.0)), 1.0, 24.0);
       }
     `,
     fragmentShader: /* glsl */ `

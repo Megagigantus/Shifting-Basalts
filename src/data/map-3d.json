@@ -450,7 +450,7 @@
     }
   },
   "faces": {
-    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, sideFacetTone, sideMottle, sideEdgeWear, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters. floorRoughness is the walkable floor top roughness (lower = glossier); gridWidth is the 5 ft grid line half-width in squares and gridStrength how strongly it tints the stone. wallCapTone multiplies wall column tops and chamfers (linear RGB, 1 = same as floor tops). drums (proposed): real side breaks per column kind; count is the number of breaks below the top drum, depth the range of break depths below the column top, minLength the shortest drum, inset the range a lower drum is narrower than the footprint, shift the most a lower drum moves sideways, notch the height of the small chamfered notch at each break. walk (proposed): shallower chamfer and chamfer drop for walkable floor pavers, so the floor reads as one laid surface. block (proposed): face values for tall plain obstacle columns (kind 'block'), which read as level, clearly chamfered column ends; same meanings as the top-level keys. treadNosing (proposed): wider, deeper, lighter front nosing chamfer on stair tread downhill edges (width and drop in squares, spread as dot-product threshold, lighten as brightness boost).",
+    "_note": "Column face detail (proposed; easy to tune). Units: 1 = one 5 ft square. Ranges are [min, max]. Tilts are rise per square across; lean is sideways drift per square of height. sideBevel, sideChipChance, sideChipSize, sideJoints, sideToneRange, sideFacetTone, sideMottle, sideEdgeWear, brokenTopChance, and brokenTopTilt are proposed side-weathering and broken-top parameters. floorRoughness is the walkable floor top roughness (lower = glossier); gridWidth is the 5 ft grid line half-width in squares, gridStrength how strongly it tints the stone, and gridChamfer (proposed) how much of the grid draws onto paver chamfers (0 = tops only). wallCapTone multiplies wall column tops and chamfers (linear RGB, 1 = same as floor tops). drums (proposed): real side breaks per column kind; count is the number of breaks below the top drum, depth the range of break depths below the column top, minLength the shortest drum, inset the range a lower drum is narrower than the footprint, shift the most a lower drum moves sideways, notch the height of the small chamfered notch at each break. walk (proposed): shallower chamfer and chamfer drop for walkable floor pavers, so the floor reads as one laid surface. block (proposed): face values for tall plain obstacle columns (kind 'block'), which read as level, clearly chamfered column ends; same meanings as the top-level keys. treadNosing (proposed): wider, deeper, lighter front nosing chamfer on stair tread downhill edges (width and drop in squares, spread as dot-product threshold, lighten as brightness boost).",
     "chamfer": [0.008, 0.032],
     "chamferDrop": [0.02, 0.045],
     "treadNosing": { "width": 0.07, "drop": 0.05, "spread": 0.35, "lighten": 0.35 },
@@ -497,20 +497,35 @@
       "notch": 0.05
     },
     "mottle": 0.3,
-    "hueMottle": 0.08,
+    "hueMottle": 0.1,
     "edgeVariation": 0.5,
     "wearRange": [0.25, 1.2],
     "topCrackChance": 0.6,
     "secondCrackChance": 0.3,
     "sideGrit": 0.4,
-    "topColor": [0.056, 0.092, 0.098],
+    "topColor": [0.05, 0.094, 0.104],
     "floorRoughness": 0.52,
-    "gridWidth": 0.008,
-    "gridStrength": 0.07,
+    "gridWidth": 0.006,
+    "gridStrength": 0.045,
+    "gridChamfer": 0,
     "wallCapTone": [0.62, 0.68, 0.76],
     "sideColor": [0.13, 0.158, 0.2],
     "outsideFade": 1.6,
-    "outsideColor": [0.012, 0.018, 0.034]
+    "outsideColor": [0.012, 0.018, 0.034],
+    "paverTints": {
+      "_note": "Per-column stone tint variety and soft floor top cloud patches (proposed; easy to tune). tints: 4 linear RGB multipliers with relative weights (normalised at load) for teal, slate, charcoal and pale stone. floorStrength, wallTopStrength and wallSideStrength blend from no tint (0) to full tint (1) on floor tops/chamfers, wall tops/chamfers and wall sides. cloud is the strength of soft lighter cloud patches inside walkable floor paver tops, and cloudScale is their noise frequency per square.",
+      "tints": [
+        { "weight": 0.36, "color": [0.84, 1.07, 1.12] },
+        { "weight": 0.32, "color": [1.0, 1.0, 1.0] },
+        { "weight": 0.2, "color": [0.5, 0.55, 0.63] },
+        { "weight": 0.12, "color": [1.12, 1.12, 1.08] }
+      ],
+      "floorStrength": 1,
+      "wallTopStrength": 0.6,
+      "wallSideStrength": 0.6,
+      "cloud": 0.26,
+      "cloudScale": 2.2
+    }
   },
   "grout": {
     "_note": "Grout between column tops (proposed; easy to tune). gap is the half-gap each column is shrunk by, in squares. color is the grout's linear RGB (dark charcoal-navy, never pure black). edge is how far up the chamfer the grout darkening reaches (0 to 1).",
@@ -547,7 +562,7 @@
     "groutBaseGlow": 0.35,
     "groutGlow": 1.6,
     "groutWidth": 0.4,
-    "groutColorMix": 0.85,
+    "groutColorMix": 0.4,
     "minPixelWidth": 1.1,
     "boss": {
       "_note": "Boss arenas get more, but thin, soft veins that trace the paver seams (proposed; easy to tune). Multipliers on the values above, applied only in a boss arena (look.arena): densityMult on vein networks, floorRunsMult on floor grout runs, widthMult on vein width, sideChanceMult on vertical veins on wall column sides, glowMult on the resting glow and groutGlowMult on the grout gold glow. seamShare (0 to 1) replaces gold.seamShare in a boss arena: the chance each vein step follows a paver seam instead of crossing a top. In a boss arena no vein runs onto a wall square or outside the room. Ordinary rooms ignore all of it.",
@@ -574,7 +589,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": true, "strength": 0.35, "radius": 0.4, "threshold": 0.9 },
-        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "maxDrums": 4 }
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "paverTints": true, "maxDrums": 4 }
       },
       "medium": {
         "pixelRatio": 1.5,
@@ -585,7 +600,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": true, "strength": 0.3, "radius": 0.35, "threshold": 0.9 },
-        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "maxDrums": 3 }
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "paverTints": true, "maxDrums": 3 }
       },
       "low": {
         "pixelRatio": 1,
@@ -596,7 +611,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": false, "strength": 0, "radius": 0, "threshold": 1 },
-        "detail": { "surface": false, "chips": true, "grout": true, "gold": true, "maxDrums": 1 }
+        "detail": { "surface": false, "chips": true, "grout": true, "gold": true, "paverTints": true, "maxDrums": 1 }
       }
     }
   },
@@ -626,6 +641,8 @@
       "sustainSec": 4,
       "cooldownSec": 5
     },
+    "_shiftWorkerTimeoutNote": "shiftWorkerTimeoutMs (proposed; easy to tune): a shift builds the new stone, gold veins and column geometry in a Web Worker; if no reply arrives within this many ms (or the worker errors) the stage builds the room itself on the main thread.",
+    "shiftWorkerTimeoutMs": 2000,
     "roomReady": {
       "_note": "Room ready = room build start to the first full frame. Shaders compile in the background first; after compileTimeoutMs the room is drawn anyway. The sound bank is paused until ready, released at the latest after twice this.",
       "compileTimeoutMs": 8000
@@ -643,7 +660,7 @@
     "edgeWidth": 0.02
   },
   "shafts": {
-    "_note": "Raking overhead light shafts and dust motes (proposed; easy to tune). Units: 1 = one 5 ft square; colour sRGB 0 to 1. stairBias: in tiered-stair rooms the first shaft lands on a stair square in the upper half of the climb.",
+    "_note": "Raking overhead light shafts and dust motes (proposed; easy to tune). Units: 1 = one 5 ft square; colour sRGB 0 to 1. stairBias: in tiered-stair rooms the first shaft lands on a stair square in the upper half of the climb. dust.topView (proposed; easy to tune): fades motes and shrinks their point size in steep top-down views between fadeDeg [start, end] degrees of camera pitch down to keep (0 to 1).",
     "maxShafts": 3,
     "radius": [0.4, 0.65],
     "length": 7,
@@ -659,9 +676,9 @@
     "stairBias": true,
     "wallFade": 0,
     "floorBoost": 0,
-    "dust": { "perShaft": 35, "size": 0.035, "brightness": 0.25, "drift": 0.06, "sway": 0.08 },
+    "dust": { "perShaft": 35, "size": 0.035, "brightness": 0.25, "drift": 0.06, "sway": 0.08, "topView": { "fadeDeg": [62, 74], "keep": 0.15 } },
     "boss": {
-      "_note": "The hard shaft every boss arena gets (proposed; easy to tune): a sharp-edged, slanted pillar of pale light with dust that lands on the open floor in front of the boss, toward the middle of the room, on top of any ordinary shafts the room's lighting rolls. Fields replace the matching ordinary ones: radius [min, max] and length in squares, tiltDeg, color sRGB, opacity (scaled by the room's shaftStrength), edgeSoftness (low = harder edge), floorPool (brightness of the lit patch on the floor), footFade (share of the beam over which it fades in from the floor; small = bright right at the floor), floorBoost (the beam is this much brighter at its foot, easing to even at the top; 0 = even), floorFade (squares of height over which the beam fades in from the floor, so it has no hard cut or disc where it meets the floor), poolStretch (the floor pool is stretched along the beam's lean into a soft ellipse; 1 = round), poolFalloff (the pool's falloff to zero at its edge; higher = softer and tighter) and wallFade (squares over which the shaft fades out as it nears the wall faces, so it never paints a patch on the wall; 0 = off). frontDistance is squares from the boss token's edge. enabled false turns it off.",
+      "_note": "The hard shaft every boss arena gets (proposed; easy to tune): a sharp-edged, slanted pillar of pale light with dust that lands on the open floor in front of the boss, toward the middle of the room, on top of any ordinary shafts the room's lighting rolls. Fields replace the matching ordinary ones: radius [min, max] and length in squares, tiltDeg, color sRGB, opacity (scaled by the room's shaftStrength), edgeSoftness (low = harder edge), floorPool (brightness of the lit patch on the floor), footFade (share of the beam over which it fades in from the floor; small = bright right at the floor), floorBoost (the beam is this much brighter at its foot, easing to even at the top; 0 = even), floorFade (squares of height over which the beam fades in from the floor, so it has no hard cut or disc where it meets the floor), poolStretch (the floor pool is stretched along the beam's lean into a soft ellipse; 1 = round), poolFalloff (the pool's falloff to zero at its edge; higher = softer and tighter) and wallFade (squares over which the shaft fades out as it nears the wall faces, so it never paints a patch on the wall; 0 = off). frontDistance is squares from the boss token's edge. enabled false turns it off. dust.topView (proposed; easy to tune) fades motes and shrinks their point size in steep top-down views between fadeDeg [start, end] degrees of camera pitch down to keep.",
       "enabled": true,
       "frontDistance": 3,
       "radius": [0.95, 1.1],
@@ -677,7 +694,7 @@
       "floorFade": 0.7,
       "poolStretch": 1.7,
       "poolFalloff": 2.6,
-      "dust": { "perShaft": 240, "size": 0.048, "brightness": 0.85, "drift": 0.07, "sway": 0.1 }
+      "dust": { "perShaft": 240, "size": 0.048, "brightness": 0.85, "drift": 0.07, "sway": 0.1, "topView": { "fadeDeg": [62, 74], "keep": 0.15 } }
     }
   },
   "atmosphere": {
@@ -1037,7 +1054,7 @@
     }
   },
   "tokens": {
-    "_note": "Creature portrait tokens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; colours are [r, g, b] sRGB in [0, 1]. portraitSwap: when a token's picture changes (phase 2 portrait, Kaelen and Vyr form swap) the card turns edge-on, swaps and turns back over seconds, with a rim flash of strength flashPeak. wallFusedSetback: squares a wall-fused boss's card is moved back toward the nearest wall (see tokenWallFused), held back so the card's top (leaning back wallFusedLeanDeg) stays wallFusedClearance squares clear of the wall stone; the card stands on a normal round basalt base (the footprint's base radius, flush with the floor, with a thin kind-colour rim) set back under it, and a soft round contact shadow (opacity wallFusedShadowOpacity, radius wallFusedShadowRadius x the base radius) sits under it, so the card and base visibly touch from the play camera. floorGlow: a soft additive pool in the token's family colour (kind rim colour without a family) on the floor round the base of these kinds of token, so the base reads as lighting the stone near it; radius is a multiple of the base radius capped at maxRadius squares, opacity 0 to 1, lowOff true hides it at Low quality.",
+    "_note": "Creature portrait tokens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; colours are [r, g, b] sRGB in [0, 1]. portraitSwap: when a token's picture changes (phase 2 portrait, Kaelen and Vyr form swap) the card turns edge-on, swaps and turns back over seconds, with a rim flash of strength flashPeak. wallFusedSetback: squares a wall-fused boss's card is moved back toward the nearest wall (see tokenWallFused), held back so the card's top (leaning back wallFusedLeanDeg) stays wallFusedClearance squares clear of the wall stone; the card stands on a normal round basalt base (the footprint's base radius, flush with the floor, with a thin kind-colour rim) set back under it, and a soft round contact shadow (opacity wallFusedShadowOpacity, radius wallFusedShadowRadius x the base radius) sits under it, so the card and base visibly touch from the play camera. wallFusedPlinth and cardGroundShade: see their own _note. floorGlow: a soft additive pool in the token's family colour (kind rim colour without a family) on the floor round the base of these kinds of token, so the base reads as lighting the stone near it; radius is a multiple of the base radius capped at maxRadius squares, opacity 0 to 1, lowOff true hides it at Low quality.",
     "baseRadius": 0.42,
     "baseHeight": 0.06,
     "baseTone": 0.55,
@@ -1166,7 +1183,25 @@
     "wallFusedShadowOpacity": 0.5,
     "wallFusedShadowRadius": 1.1,
     "wallFusedBaseMax": 1.0,
-    "wallFusedBaseLift": 0.75,
+    "wallFusedBaseLift": 0.2,
+    "wallFusedPlinth": {
+      "_note": "Broken cluster of short hex basalt column stubs around a wall-fused boss's drum (proposed; easy to tune). Units: 1 = one 5 ft square; arc in degrees. columns: how many hex column stubs. radius: [min, max] stub radius in squares, scaled by spec.baseRadius / tokens.baseRadius so bigger bosses get bigger stubs. height: [min, max] stub height as a share of the card height. arc: the degrees of the arc, centred on the side facing into the room (away from the wall, i.e. opposite the setback direction fused.dx, fused.dz), along which stubs stand. ring: [min, max] distance of stub centres from the drum centre as a share of the drum radius. frontRaise: extra height share for stubs nearest the arc's middle (the front), so the front stubs overlap the card's lower rim. tone: multiplies propMaterials.stone for the stubs. chamfer: top chamfer as a share of the stub radius. cardSink: how far (share of card height) the card is lowered into the plinth.",
+      "columns": 11,
+      "radius": [0.07, 0.15],
+      "height": [0.03, 0.09],
+      "arc": 220,
+      "ring": [0.7, 1.05],
+      "frontRaise": 0,
+      "tone": 0.75,
+      "chamfer": 0.18,
+      "cardSink": 0.03
+    },
+    "cardGroundShade": {
+      "_note": "Ground shade on the card's lower edge (proposed; easy to tune). For wall-fused cards only: height is the share of the card's height over which the lower edge darkens toward color (a smooth ramp, no shade at height or above), strength how far toward color it goes at the very bottom (0 to 1). color is [r, g, b] sRGB; non-fused cards keep no shade.",
+      "height": 0.28,
+      "strength": 0.5,
+      "color": [0.02, 0.025, 0.04]
+    },
     "floorGlow": { "kinds": ["enemy", "boss"], "radius": 2.3, "maxRadius": 1.8, "opacity": 0.3, "lowOff": true },
     "markerSize": 0.18,
     "markerMinPx": 22
@@ -1498,7 +1533,7 @@
     "wave": { "speed": 0.085, "jitter": 0.3, "duration": 0.7, "durationJitter": 0.5, "overshoot": 1.7, "ripple": 0.25, "flare": 0.35 },
     "drop": { "shudder": 0.5, "spread": 0.22, "jitter": 0.08, "gravity": 9, "floor": -14 },
     "shake": { "seconds": 0.6 },
-    "dust": { "perColumn": 8, "maxBursts": 160, "maxParticles": 1400, "life": 1.6, "rise": 0.35, "spread": 0.55, "size": 0.34, "color": [0.8, 0.82, 0.86], "opacity": 0.18 },
+    "dust": { "perColumn": 8, "maxBursts": 160, "maxParticles": 1400, "life": 1.6, "rise": 0.35, "spread": 0.55, "size": 0.2, "color": [0.55, 0.56, 0.6], "opacity": 0.14 },
     "cameraShake": { "amplitude": 0.06, "seconds": 0.8 }
   },
   "areaHeights": {
@@ -1522,9 +1557,9 @@
     "kinds": {
       "raised": {
         "outline": [0.788, 0.639, 0.353],
-        "outlineOpacity": 0.85,
+        "outlineOpacity": 0.6,
         "fill": [0.8, 0.86, 0.95],
-        "fillOpacity": 0.035,
+        "fillOpacity": 0.01,
         "outlineWidth": 0.035,
         "baseShadow": {
           "width": 1.0,
@@ -1532,7 +1567,7 @@
           "color": [0.008, 0.01, 0.02],
           "bias": { "dir": [1, 1], "boost": 0.9, "fade": 0.55 }
         },
-        "edgeGlow": { "width": 0.3, "opacity": 0.4, "color": [0.788, 0.639, 0.353] }
+        "edgeGlow": { "width": 0.18, "opacity": 0.12, "color": [0.788, 0.639, 0.353] }
       },
       "pit": {
         "outline": [0.36, 0.34, 0.32],
@@ -1633,7 +1668,7 @@
   },
   "tokenWallFused": ["bosses:sun-eaters-husk"],
   "arenaDecor": {
-    "_note": "Look-only decor on the floor of one boss arena in one phase (proposed; easy to tune). Keys are boss arena ids; each holds a list of entries, so an arena can have several. phase 2 shows only once Bloodied. Positions are in squares from the map's top-left (as the 2D art). It never changes floor heights, walls, areas, picking or dragging, and anything that would sit on a token or object square is left out. crater: a dark scorched rim band (rimWidth squares wide, inside radius), a ring of translucent glass shards, and a warm glow that pulses; glow and shardColor are sRGB; shardSize is [min, max] squares; pulseSeconds and pulseAmount set the glow pulse. stone-ring: count tall narrow basalt shards packed edge to edge round center at radius, open over gapDeg degrees facing gapAngleDeg (0 east, 90 south, 180 west, 270 north); height, width (along the ring) and depth (across it) are [min, max] squares; radialJitter squares and tiltDeg degrees of lean wobble each shard; the two shards beside the gap are gapStoneScale times bigger; shardSides, taper (how much each narrows toward its top) and slant (how steeply its top is cut) shape them; rubble [min, max] chips per shard of rubbleSize squares scatter up to rubbleSpread squares to both sides of the ring. boulders: spots are [x, y, radius] squares; squash is height as a share of radius; lumpiness 0 to 1 makes the outline uneven; facets is the number of corner points of each fractured hull; faceJitter spreads the tone of each broken face; cracks [min, max] thin gold lines of crackWidth squares run along the breaks; contactShadow is a dark soft disc under each (radius as a share of the boulder radius, opacity); rubble [min, max] chips of rubbleSize (share of the boulder radius) lie round the base. antler-roots: spots are [x, y]; prongs [min, max] pale bone tines of height [min, max] and base radius [min, max] squares rise from each, forking into branches shorter side tines (branchScale of the parent, at branchAngleDeg), and tendrils roots reach [min, max] squares along the floor; glow is a faint self-light (0 = none). tone multiplies propMaterials.stone, toneJitter is the seeded spread. fadeSeconds is the fade-in when it appears (stone rises from the floor).",
+    "_note": "Look-only decor on the floor of one boss arena in one phase (proposed; easy to tune). Keys are boss arena ids; each holds a list of entries, so an arena can have several. phase 2 shows only once Bloodied. Positions are in squares from the map's top-left (as the 2D art). It never changes floor heights, walls, areas, picking or dragging, and anything that would sit on a token or object square is left out. crater: a dark scorched rim band (rimWidth squares wide, inside radius), a ring of translucent glass shards, and a warm glow that pulses; glow and shardColor are sRGB; shardSize is [min, max] squares; pulseSeconds and pulseAmount set the glow pulse. stone-ring: count tall narrow basalt shards packed edge to edge round center at radius, open over gapDeg degrees facing gapAngleDeg (0 east, 90 south, 180 west, 270 north); height, width (along the ring) and depth (across it) are [min, max] squares; radialJitter squares and tiltDeg degrees of lean wobble each shard; the two shards beside the gap are gapStoneScale times bigger; shardSides, taper (how much each narrows toward its top) and slant (how steeply its top is cut) shape them; rubble [min, max] chips per shard of rubbleSize squares scatter up to rubbleSpread squares to both sides of the ring. boulders: spots are [x, y, radius] squares; squash is height as a share of radius; lumpiness 0 to 1 makes the outline uneven; facets is the number of corner points of each fractured hull; faceJitter spreads the tone of each broken face; topLighten (proposed; easy to tune) brightens upward-facing breaks so tops read as worn grey while steep sides stay dark; faceMottle (proposed; easy to tune) shifts each broken face subtly between teal-grey and violet-grey; roughness (proposed; easy to tune) sets the boulder material roughness so worn tops take a softer sheen; cracks [min, max] thin gold lines of crackWidth squares run along the breaks; fractures [min, max] (proposed; easy to tune) dark fracture chains of crackWidth * 1.4 squares run along the breaks in sRGB fractureColor (proposed; easy to tune); contactShadow is a dark soft disc under each (radius as a share of the boulder radius, opacity); rubble [min, max] chips of rubbleSize (share of the boulder radius) lie round the base. antler-roots: spots are [x, y]; prongs [min, max] pale bone tines of height [min, max] and base radius [min, max] squares rise from each, forking into branches shorter side tines (branchScale of the parent, at branchAngleDeg), and tendrils roots reach [min, max] squares along the floor; glow is a faint self-light (0 = none). tone multiplies propMaterials.stone, toneJitter is the seeded spread. fadeSeconds is the fade-in when it appears (stone rises from the floor).",
     "sun-eaters-husk": [
       {
         "phase": 2,
@@ -1696,15 +1731,20 @@
           [12.4, 8.9, 0.45]
         ],
         "squash": 0.8,
-        "lumpiness": 0.22,
-        "facets": 30,
+        "lumpiness": 0.32,
+        "facets": 14,
         "faceJitter": 0.16,
+        "topLighten": 0.55,
+        "faceMottle": 0.12,
+        "roughness": 0.82,
         "cracks": [2, 3],
         "crackWidth": 0.014,
+        "fractures": [3, 5],
+        "fractureColor": [0.02, 0.025, 0.035],
         "contactShadow": { "radius": 1.5, "opacity": 0.6 },
-        "rubble": [4, 7],
+        "rubble": [6, 10],
         "rubbleSize": [0.08, 0.18],
-        "tone": 0.9,
+        "tone": 0.62,
         "toneJitter": 0.2,
         "fadeSeconds": 1.2
       },
@@ -1734,31 +1774,11 @@
     ]
   },
   "builtCreatures": {
-    "_note": "Creatures drawn as code-built 3D bodies instead of portrait cards when render quality meets minQuality (proposed; easy to tune). Keys are <art folder>:<file>.",
+    "_note": "Creatures drawn as code-built 3D bodies instead of portrait cards when render quality meets minQuality (proposed; easy to tune). Keys are <art folder>:<file>. playScale (proposed): how much bigger than its footprint the body is drawn so it reads at play distance (1 = footprint size; its feet stay on the base).",
     "bosses:tessellated-warden": {
       "builder": "warden",
-      "minQuality": "medium"
-    }
-  },
-  "topViewAids": {
-    "_note": "Marks that make a code-built creature read from straight above (proposed; easy to tune). Keys are <art folder>:<file>. They show only when the camera is steeply overhead (standees.topPitchDeg), so the play camera look is unchanged. Units: 1 = one 5 ft square, scaled with the body (the Warden is built for a 2 x 2 footprint); color is sRGB. shadow: dark soft disc on the floor, radius as a share of half the footprint. ring: gold footprint ring, width in squares. bandRings: flat gold rings at the given heights standing for the rune bands. lensGlow: gold glow over the chest lens (height, diameter, opacity).",
-    "bosses:tessellated-warden": {
-      "shadowOpacity": 0.55,
-      "shadowRadius": 1.05,
-      "color": [1.0, 0.78, 0.36],
-      "ringOpacity": 0.6,
-      "ringWidth": 0.07,
-      "ringRadius": 0.96,
-      "bandRings": [
-        { "height": 0.95, "radius": 0.5 },
-        { "height": 1.45, "radius": 0.52 },
-        { "height": 1.95, "radius": 0.46 }
-      ],
-      "bandOpacity": 0.5,
-      "bandWidth": 0.045,
-      "lensGlowHeight": 2.0,
-      "lensGlowSize": 1.2,
-      "lensGlowOpacity": 0.7
+      "minQuality": "medium",
+      "playScale": 1.3
     }
   },
   "warden": {
@@ -1789,7 +1809,7 @@
     "tiltJitterDeg": 4.5,
     "lengthJitter": 0.12,
     "toneJitter": 0.18,
-    "socketRadius": 0.3,
+    "socketRadius": 0.36,
     "socketHeight": 1.72,
     "socketDepth": 0.14,
     "swayAmpDeg": 2.6,
@@ -1825,11 +1845,11 @@
     "lensCrackTextureSize": 256,
     "lensGlowColor": [1.0, 0.92, 0.42],
     "lensGlowOpacity": 0.85,
-    "lensGlowScale": 3.2,
-    "lensRestHalo": 0.6,
+    "lensGlowScale": 2.6,
+    "lensRestHalo": 0.45,
     "bodyTone": 1.0,
     "rimColor": [0.45, 0.7, 1.0],
-    "rimStrength": 0.3,
+    "rimStrength": 0.45,
     "rimPower": 2.4,
     "bloodiedCrackWidth": 2.2,
     "bloodiedFlareSeconds": 1.5,

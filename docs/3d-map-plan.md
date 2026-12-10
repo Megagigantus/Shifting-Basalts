@@ -537,6 +537,7 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 | Laptop | R5 large | High | 113 (median 120) | | 5.4 s cold | 1% low idle 79 |
 | Laptop | Warden arena | High | 132 (median 120) | 10.9 | 5.9 s cold | Each shift freezes for about 250 to 350 ms (stone field rebuild) |
 | Laptop, after the geometry speedup | Warden arena | High | 119 avg during shifts (median 120) | 17.4 | 463 ms | Shift pause cut from about 290 to 360 ms to about 115 to 135 ms; the rest (stone layout, gold veins) left for P7 |
+| Laptop, after the P7a shift worker | Warden arena | High (remembered) | 124 avg during shifts (median 120) | 35.5 | 455 ms | Stone layout, gold veins and geometry built in a Web Worker, bounding sphere sent with it; one hitch of about 28 ms per shift left (Dec 10) |
 | Laptop on Intel Arc iGPU (first pass by mistake) | R1 / Warden | Medium (probe) | | | 6.2 s cold, 2.0 s second load | Stand-in for a weaker PC. Showed a false downgrade, fixed by judging the median frame |
 | Table TV (4K at 300%, run from the laptop) | R1 medium | High (probe) | 71 (median 79) | | 409 ms warm, 434 ms on reload | Pixel ratio capped at 2, 1408x1408 |
 | Table TV | R5 large | High | 77 (median 80) | | 544 ms | 1% low idle 60 |
@@ -545,12 +546,40 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 | iPhone (iOS 18.7, Safari) | R1 medium | Medium (probe) | 34 | | 1.4 s cold | |
 | iPhone | R5 large | Medium, then Low (downgrade) | 25 on Medium, 60 on Low | | 1.5 s cold, 437 ms | Auto downgrade worked on its own; Low draws 378x378, looks soft |
 | iPhone | Warden arena | Medium, then Low (remembered) | 32 on Medium | 7.5 (on Low) | 373 ms | Median 59 during shifts on Low |
+| iPhone, after the P7a shift worker | Warden arena | Medium (remembered) | 30 avg during shifts (median 30) | 13.0 (on Medium) | 808 ms | Up from 7.5 on Low in P6, now on the heavier Medium tier (Dec 10) |
 | iPhone 2D fallback | Any | Low | | | | Seen via the dev stress switch (50 ms): the 2D note appeared after about 20 s; Try 3D again restored 3D |
 
 ### P7. Polish and the remaining creatures
 
 - Wardstones, Gate-Glass Golem, Glass Hydra, Choir pipes, Lattice Spinner, Stride Core and the Gatewright's portals, each only if it beats its portrait.
 - **Carried from P4 review:** the Husk's portrait card still reads as a sticker over its base; the Warden's body is small at play distance (2 × 2 footprint) and its meadow lens does not read from there; raised sections look tan from above; boulders read as clay; the base floor and walls lack the paintings' teal and paver variety, and the square grid competes with the hex grout; dust motes sparkle in the top view. Also remove the unused Warden `topViewAids` code.
+- **Carried from P6:** the rest of the shift pause (about 115 to 135 ms on the laptop), now spent on the stone layout and gold veins.
+
+#### P7 decisions (Brian, Dec 10, 2026)
+
+| Question | Decision |
+| --- | --- |
+| Split | P7a polishes first: the art leftovers and the shift pause, then the flag comes off. P7b builds the creatures afterward, one at a time |
+| After the flag | Devices that pass the speed check open in 3D; the rest get 2D; everyone, players included, sees the 2D/3D switch |
+| Art sign-off | Up to 5 reviewer rounds (two reviewers each), then Brian sees the review shots beside the reference art. His call ends it |
+| Creatures (P7b) | All four groups: the Wardstones, the gate-glass pair (Gate-Glass Golem, Glass Hydra), the Choir and the Lattice Spinner, and the Stride Core and the Gatewright's portals. Each must beat its portrait, or the portrait stays |
+
+**Defaults (not asked, easy to change):**
+- Removing the flag changes nothing live until Brian asks for a deploy.
+- P7b follows the bible's build order and reuses the Warden's parts for the Wardstones. Each creature is shown to Brian beside its portrait before it replaces the card. P7b gets its own short plan when P7a is merged.
+- The `?map3d=0` URL flag stays as an escape hatch that forces 2D on a device.
+
+#### P7a tasks (`feature/3d-map-p7-polish`)
+
+1. **Floor and walls (neon):** the paintings' teal and paver variety on the base floor and walls; raised sections no longer tan from above; a quieter square grid that doesn't fight the hex grout. Caps for any new detail in `quality.tiers`.
+2. **Boulders and dust (Hydrogen):** boulders read as basalt, not clay; dust motes don't sparkle in the top view.
+3. **Husk and Warden (Hydrogen):** the Husk's portrait card no longer reads as a sticker over its base; the Warden's body and meadow lens read at play distance; remove the unused `topViewAids` code.
+4. **Shift pause (neon):** move the stone layout and gold vein work off the critical path (precompute, spread over frames, or a worker), so a shift no longer visibly pauses. Re-measure on the laptop and the iPhone and add the numbers to the P6 measurements table.
+5. **Review loop:** up to 5 rounds on R1 to R7 plus the shift and trap frames, then Brian's sign-off.
+6. **Flag off (Hydrogen):** the 2D/3D switch shows for everyone; the default is 3D when the speed check passes, otherwise 2D; `?map3d=0` forces 2D; the per-device choice and the 2D fallback note still win.
+7. **Final Gate and PR.** No deploy unless Brian asks.
+
+**P7a status (Dec 10, 2026):** tasks 1 to 6 done on `feature/3d-map-p7-polish`. Task 4 moved a shift's stone, vein and geometry build into a Web Worker (see the P6 measurements table). The review loop ran two rounds. Round 1 led to quick fixes: the cream band on tier edges, the Husk's stubs, the raised-section glass, grey shift dust, and a real Warden mid-shift frame. Brian signed off after round 2 and deferred the larger reviewer items to a later phase: regular hex pavers, column sides with chips and veins, raking light, octagon sections, a broken pit rim, and off-model props and tokens. The flag is off: everyone sees the switch, a new device opens in 3D, a slow one falls back to 2D on its own, and `?map3d=0` forces 2D.
 
 ## Sound design
 

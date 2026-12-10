@@ -26,6 +26,22 @@ export interface SideJointsConfig {
   wobble: number
 }
 
+/** One weighted per-column stone tint entry. */
+export interface PaverTintEntry {
+  weight: number
+  color: [number, number, number]
+}
+
+/** Tunable per-column stone tint variety and floor cloud patch parameters. */
+export interface PaverTintsConfig {
+  tints: [PaverTintEntry, PaverTintEntry, PaverTintEntry, PaverTintEntry]
+  floorStrength: number
+  wallTopStrength: number
+  wallSideStrength: number
+  cloud: number
+  cloudScale: number
+}
+
 /** Tunable column face parameters loaded from src/data/map-3d.json. */
 export interface FacesConfig {
   chamfer: [number, number]
@@ -85,8 +101,12 @@ export interface FacesConfig {
   gridWidth?: number
   /** How strongly the grid line tints the stone (0 to 1). */
   gridStrength?: number
+  /** How much of the 5 ft grid draws onto paver chamfers (0 = tops only). */
+  gridChamfer?: number
   /** Multiplier on wall column tops and chamfers (linear RGB). */
   wallCapTone?: [number, number, number]
+  /** Per-column stone tint variety and soft floor top cloud patches. */
+  paverTints?: PaverTintsConfig
   /** Wider, lighter front nosing chamfer on stair tread downhill edges. */
   treadNosing?: {
     width: number
