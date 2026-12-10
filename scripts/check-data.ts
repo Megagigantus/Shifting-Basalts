@@ -3393,6 +3393,50 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   }
 }
 
+// 3D Wardstone creature bodies (map-3d.json wardstones). Keep in sync with src/map3d/scene/wardstones/common.ts.
+{
+  const WARDSTONE_COMMON_NUMBERS = [
+    'tiltJitterDeg', 'lengthJitter', 'toneJitter', 'chamferRatio', 'bodyTone', 'rimStrength', 'rimPower',
+    'seamGlow', 'seamBloodiedGlow', 'seamFlickerHz', 'seamInset', 'swayAmpDeg', 'swayPeriod', 'breathAmp',
+  ]
+  const WARDSTONE_COMMON_COLORS = ['rimColor', 'seamColor']
+  const wardstones = (map3d as unknown as { wardstones?: Record<string, unknown> }).wardstones
+  if (!wardstones || typeof wardstones !== 'object' || Array.isArray(wardstones)) {
+    fail('map-3d.json: missing wardstones section')
+  } else {
+    for (const [key, value] of Object.entries(wardstones)) {
+      if (key === '_note' || key === 'common') continue
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        fail(`map-3d.json wardstones.${key}: must be an object`)
+      }
+    }
+    const common = wardstones.common
+    if (!common || typeof common !== 'object' || Array.isArray(common)) {
+      fail('map-3d.json: missing wardstones.common section')
+    } else {
+      const c = common as Record<string, unknown>
+      const allowed = [...WARDSTONE_COMMON_NUMBERS, ...WARDSTONE_COMMON_COLORS]
+      for (const k of Object.keys(c)) {
+        if (!allowed.includes(k)) fail(`map-3d.json wardstones.common: unknown key "${k}"`)
+      }
+      for (const k of WARDSTONE_COMMON_NUMBERS) {
+        if (!(k in c)) {
+          fail(`map-3d.json wardstones.common: missing key "${k}"`)
+        } else if (!isFiniteNum(c[k]) || c[k] < 0) {
+          fail(`map-3d.json wardstones.common.${k}: must be a number >= 0`)
+        }
+      }
+      for (const k of WARDSTONE_COMMON_COLORS) {
+        if (!(k in c)) {
+          fail(`map-3d.json wardstones.common: missing key "${k}"`)
+        } else {
+          checkColor(`map-3d.json wardstones.common.${k}`, c[k])
+        }
+      }
+    }
+  }
+}
+
 // 3D code-built creatures (map-3d.json builtCreatures & warden). Keep in sync with src/map3d/scene/warden.ts and tokens.ts.
 {
   const BUILT_CREATURE_BUILDERS = [

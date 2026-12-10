@@ -1927,5 +1927,26 @@
         "bandGlowBoost": 0
       }
     }
+  },
+  "wardstones": {
+    "_note": "Shared tuning for the six code-built Wardstone creature bodies (proposed; easy to tune). Later tasks add one sibling object per creature (hexling, columnSentinel, basaltHound, mazeWarden, monolithKeeper, labyrinthColossus). common: tiltJitterDeg, lengthJitter, toneJitter and chamferRatio jitter the hex plates (degrees, share of length, share of tone, share of radius); bodyTone, rimColor (linear RGB), rimStrength and rimPower set the dark basalt stone and its cool silhouette rim like the Warden; seamColor is the linear RGB gold of the seams between plates, seamGlow its steady emissive strength and seamBloodiedGlow the stronger flickering strength when Bloodied or Down, flickering seamFlickerHz times a second; seamInset is how far inside the plate shell the gold core sits (body-local units, so the gold shows only through the gaps between plates); swayAmpDeg and swayPeriod (seconds) set the slow idle sway of the torso, and breathAmp is the share the torso grows and shrinks while breathing. Units are body-local (1 = half a footprint at play scale 1).",
+    "common": {
+      "tiltJitterDeg": 4,
+      "lengthJitter": 0.1,
+      "toneJitter": 0.16,
+      "chamferRatio": 0.16,
+      "bodyTone": 1.05,
+      "rimColor": [0.45, 0.7, 1.0],
+      "rimStrength": 0.4,
+      "rimPower": 2.4,
+      "seamColor": [1.0, 0.72, 0.24],
+      "seamGlow": 1.6,
+      "seamBloodiedGlow": 3.2,
+      "seamFlickerHz": 1.3,
+      "seamInset": 0.035,
+      "swayAmpDeg": 1.8,
+      "swayPeriod": 4.0,
+      "breathAmp": 0.012
+    }
   }
 }
