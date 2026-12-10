@@ -42,6 +42,18 @@ export interface ShiftStamp {
   y?: number
 }
 
+/** Public stamp written with each Wardstone stone step so every device can play the move once. */
+export interface StepStamp {
+  /** Grows with each step, so devices know to play it once. */
+  n: number
+  /** The map piece key of the Wardstone that stepped. */
+  key: string
+  fromX: number
+  fromY: number
+  x: number
+  y: number
+}
+
 /**
  * A spell area template placed on the battle map (public).
  * Coordinates are in squares (may be fractional, e.g. 3.5 is the middle of a square);
@@ -115,6 +127,10 @@ export interface Room {
   marks?: Record<string, string[]>
   /** Public stamp of the most recent applied boss map effect (Shift Action or Bloodied). */
   shiftStamp?: ShiftStamp | null
+  /** Public stamp of the most recent Wardstone stone step. Only shown to players while that Wardstone is on their map. */
+  stepStamp?: StepStamp | null
+  /** DM only: piece keys of the Wardstones that have already stepped this fight (a list, not a map, because Firestore saves with merge). */
+  stoneStepped?: string[]
 }
 
 const roll =(sides: number, random: Random) => 1 + Math.floor(random() * sides)
@@ -321,6 +337,8 @@ export interface RoomView {
   templates?: SpellTemplate[]
   /** Public stamp of the most recent applied boss map effect, or null. */
   shiftStamp?: ShiftStamp | null
+  /** Public stamp of the most recent Wardstone stone step, or null (also null while that Wardstone is hidden from players). */
+  stepStamp?: StepStamp | null
   /** Revealed tricks that have sprung at least once (a list, not a map, because Firestore saves with merge). */
   sprung?: { id: string; count: number }[]
 }
@@ -361,6 +379,7 @@ export function playerView(room: Room): RoomView {
       .map(([id, count]) => ({ id, count })),
     templates: (room.templates ?? []).map((t) => ({ ...t })),
     shiftStamp: room.shiftStamp ? { ...room.shiftStamp } : null,
+    stepStamp: room.stepStamp && rawMap?.pieces.some((p) => p.key === room.stepStamp!.key) ? { ...room.stepStamp } : null,
     sprung: room.tricks
       .filter((t) => t.revealed && (t.sprung ?? 0) > 0)
       .map((t) => ({ id: t.id, count: t.sprung! })),
