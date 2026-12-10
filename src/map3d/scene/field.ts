@@ -120,7 +120,7 @@ interface VertexSpec {
   nose: number
 }
 
-function isPlayableCell(c: Cell, plan: Stone['plan']): boolean {
+export function isPlayableCell(c: Cell, plan: Stone['plan']): boolean {
   const { n, sq } = plan
   const s = c.sx >= 0 && c.sy >= 0 ? sq[c.sy * n + c.sx] : null
   return (
@@ -195,6 +195,52 @@ export function stairDownDir(
   const len = Math.sqrt(gx * gx + gz * gz)
   if (len < 1e-6) return null
   return [gx / len, gz / len]
+}
+
+/** A BufferGeometry as plain typed arrays, so a worker can hand it to the main thread without three.js objects. */
+export interface GeometryArrays {
+  attributes: Record<string, { array: Float32Array; itemSize: number }>
+  index: Uint32Array | Uint16Array | null
+}
+
+/** A baked gold vein distance field (see veinDistanceField). */
+export interface VeinFieldData {
+  data: Uint8Array
+  size: number
+  extent: number
+}
+
+/** The slow-to-build parts of a ColumnField, made elsewhere (a worker) from the same functions and inputs. */
+export interface PrebuiltParts {
+  veinField: VeinFieldData | null
+  geometry: GeometryArrays
+}
+
+/** Copy a view into its own exactly-sized buffer unless it already is one (so a transfer sends no spare capacity). */
+function compactArray<T extends Float32Array | Uint8Array | Uint16Array | Uint32Array>(a: T): T {
+  return a.byteOffset === 0 && a.buffer.byteLength === a.byteLength ? a : (a.slice() as T)
+}
+
+/** Pull the typed arrays out of a BufferGeometry (compacted so each owns its buffer). */
+export function geometryToArrays(g: THREE.BufferGeometry): GeometryArrays {
+  const attributes: GeometryArrays['attributes'] = {}
+  for (const name of Object.keys(g.attributes)) {
+    const attr = g.getAttribute(name) as THREE.BufferAttribute
+    attributes[name] = { array: compactArray(attr.array as Float32Array), itemSize: attr.itemSize }
+  }
+  const idx = g.index ? (g.index.array as Uint32Array | Uint16Array) : null
+  return { attributes, index: idx ? compactArray(idx) : null }
+}
+
+/** Rebuild a BufferGeometry from the arrays made by geometryToArrays. */
+export function arraysToGeometry(a: GeometryArrays): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry()
+  for (const name of Object.keys(a.attributes)) {
+    const { array, itemSize } = a.attributes[name]
+    g.setAttribute(name, new THREE.BufferAttribute(array, itemSize))
+  }
+  if (a.index) g.setIndex(new THREE.BufferAttribute(a.index, 1))
+  return g
 }
 
 /** Build the merged basalt column BufferGeometry for all cells. */
@@ -1315,6 +1361,7 @@ export class ColumnField {
     stone: Stone,
     uniforms: Record<string, THREE.IUniform>,
     detail: Partial<QualitySettings['detail']> = DEFAULT_DETAIL,
+    prebuilt?: PrebuiltParts,
   ) {
     this.detail = { ...DEFAULT_DETAIL, ...detail }
     this.cells = stone.cells
@@ -1356,8 +1403,7 @@ export class ColumnField {
     const bossGold = stone.boss ? GOLD_BOSS : null
     let veinExtent = stone.plan.n * 0.5 + GOLD.margin
     if (this.detail.gold) {
-      const segs = veinNetwork(stone, gold)
-      const df = veinDistanceField(segs, stone.plan.n, gold)
+      const df: VeinFieldData = prebuilt?.veinField ?? veinDistanceField(veinNetwork(stone, gold), stone.plan.n, gold)
       veinExtent = df.extent
       this.texVein = new THREE.DataTexture(df.data, df.size, df.size, THREE.RedFormat, THREE.UnsignedByteType)
     } else {
@@ -1509,16 +1555,20 @@ export class ColumnField {
       uGoldGroutColorMix: { value: goldCfg.groutColorMix ?? 0.85 },
       uGoldMinPx: { value: goldCfg.minPixelWidth ?? 1.1 },
     }
-    const faces = columnFaces(
-      stone.cells,
-      (c) => isPlayableCell(c, stone.plan),
-      FACES,
-      this.detail.chips,
-      (c) => drumKind(c, stone.plan),
-      (c) => stairDownDir(c, stone.plan),
-    )
-    const groutEdges = this.detail.gold ? groutGold(stone, gold) : undefined
-    this.geometry = buildGeometry(stone.cells, faces, this.detail.maxDrums, groutEdges)
+    if (prebuilt) {
+      this.geometry = arraysToGeometry(prebuilt.geometry)
+    } else {
+      const faces = columnFaces(
+        stone.cells,
+        (c) => isPlayableCell(c, stone.plan),
+        FACES,
+        this.detail.chips,
+        (c) => drumKind(c, stone.plan),
+        (c) => stairDownDir(c, stone.plan),
+      )
+      const groutEdges = this.detail.gold ? groutGold(stone, gold) : undefined
+      this.geometry = buildGeometry(stone.cells, faces, this.detail.maxDrums, groutEdges)
+    }
     this.material = makeMaterial(fieldUniforms, this.detail)
     this.depthMaterial = makeDepthMaterial(fieldUniforms)
     this.normalMaterial = makeNormalMaterial(fieldUniforms)

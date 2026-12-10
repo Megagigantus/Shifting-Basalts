@@ -641,6 +641,8 @@
       "sustainSec": 4,
       "cooldownSec": 5
     },
+    "_shiftWorkerTimeoutNote": "shiftWorkerTimeoutMs (proposed; easy to tune): a shift builds the new stone, gold veins and column geometry in a Web Worker; if no reply arrives within this many ms (or the worker errors) the stage builds the room itself on the main thread.",
+    "shiftWorkerTimeoutMs": 2000,
     "roomReady": {
       "_note": "Room ready = room build start to the first full frame. Shaders compile in the background first; after compileTimeoutMs the room is drawn anyway. The sound bank is paused until ready, released at the latest after twice this.",
       "compileTimeoutMs": 8000

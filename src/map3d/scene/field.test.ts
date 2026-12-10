@@ -7,6 +7,7 @@ import type { Plan, Sq } from '../plan/layout'
 import { GOLD, groutGold } from '../plan/veins'
 import { reviewLook } from '../review/room'
 import { shotById, shotLook } from '../review/shots'
+import { buildRoomParts, type RoomParts } from '../plan/stoneBuild'
 import { buildGeometry, ColumnField, drumKind, stairDownDir } from './field'
 import { MOTION, waveDuration, waveStart } from './motion'
 
@@ -756,4 +757,81 @@ describe('ColumnField motion API', () => {
       field.dispose()
     }
   })
+})
+
+describe('ColumnField built from prebuilt parts', () => {
+  const detail = { surface: true, chips: true, grout: true, gold: true, maxDrums: 4 }
+  const look = reviewLook({
+    seed: 303,
+    floor: 1,
+    shape: 'tiered-stair',
+    size: 'medium',
+    elevation: 1,
+    lighting: 'dim-seam-light',
+    terrain: [],
+  })
+  const parts = buildRoomParts(look, { maxDrums: detail.maxDrums, gold: detail.gold, chips: detail.chips })
+
+  function snapshotOf(field: ColumnField) {
+    const g = field.mesh.geometry
+    const shader = compileMaterial(field.mesh.material as THREE.Material, true)
+    const vein = shader.uniforms.uVeinTex.value as THREE.DataTexture
+    return {
+      names: Object.keys(g.attributes).sort(),
+      position: Array.from((g.getAttribute('position') as THREE.BufferAttribute).array),
+      index: g.index ? Array.from(g.index.array) : null,
+      veinWidth: vein.image.width,
+      veinHeight: vein.image.height,
+      veinData: Array.from(vein.image.data as Uint8Array),
+      veinExtent: shader.uniforms.uVeinExtent.value as number,
+    }
+  }
+
+  function snapshotWith(prebuilt: Omit<RoomParts, 'stone'> | undefined) {
+    const field = new ColumnField(parts.stone, {}, detail, prebuilt)
+    try {
+      return snapshotOf(field)
+    } finally {
+      field.dispose()
+    }
+  }
+
+  it('gives the same geometry and vein texture as building them itself', () => {
+    const fresh = buildRoomParts(look, { maxDrums: detail.maxDrums, gold: detail.gold, chips: detail.chips })
+    const own = snapshotWith(undefined)
+    const prebuilt = snapshotWith({ veinField: fresh.veinField, geometry: fresh.geometry })
+    expect(prebuilt.names).toEqual(own.names)
+    expect(prebuilt.position.length).toBe(own.position.length)
+    expect(prebuilt.position).toEqual(own.position)
+    expect(prebuilt.index).toEqual(own.index)
+    expect(prebuilt.veinWidth).toBe(own.veinWidth)
+    expect(prebuilt.veinHeight).toBe(own.veinHeight)
+    expect(prebuilt.veinExtent).toBe(own.veinExtent)
+    expect(prebuilt.veinData).toEqual(own.veinData)
+    expect(own.veinWidth).toBeGreaterThan(1)
+  }, 20000)
+
+  it('also works with parts that went through structuredClone, as a worker would send them', () => {
+    const fresh = buildRoomParts(look, { maxDrums: detail.maxDrums, gold: detail.gold, chips: detail.chips })
+    const { stone: _stone, ...rest } = fresh
+    void _stone
+    const cloned = structuredClone(rest)
+    const own = snapshotWith(undefined)
+    const viaClone = snapshotWith(cloned)
+    expect(viaClone.position).toEqual(own.position)
+    expect(viaClone.veinWidth).toBe(own.veinWidth)
+    expect(viaClone.veinData).toEqual(own.veinData)
+  }, 20000)
+
+  it('uses the one-pixel vein texture when gold is off, even given parts', () => {
+    const noGold = { ...detail, gold: false }
+    const flat = buildRoomParts(look, { maxDrums: noGold.maxDrums, gold: false, chips: noGold.chips })
+    expect(flat.veinField).toBeNull()
+    const field = new ColumnField(flat.stone, {}, noGold, { veinField: null, geometry: flat.geometry })
+    try {
+      expect(snapshotOf(field).veinWidth).toBe(1)
+    } finally {
+      field.dispose()
+    }
+  }, 20000)
 })
