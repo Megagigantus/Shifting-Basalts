@@ -658,7 +658,7 @@
     "edgeWidth": 0.02
   },
   "shafts": {
-    "_note": "Raking overhead light shafts and dust motes (proposed; easy to tune). Units: 1 = one 5 ft square; colour sRGB 0 to 1. stairBias: in tiered-stair rooms the first shaft lands on a stair square in the upper half of the climb.",
+    "_note": "Raking overhead light shafts and dust motes (proposed; easy to tune). Units: 1 = one 5 ft square; colour sRGB 0 to 1. stairBias: in tiered-stair rooms the first shaft lands on a stair square in the upper half of the climb. dust.topView (proposed; easy to tune): fades motes and shrinks their point size in steep top-down views between fadeDeg [start, end] degrees of camera pitch down to keep (0 to 1).",
     "maxShafts": 3,
     "radius": [0.4, 0.65],
     "length": 7,
@@ -674,9 +674,9 @@
     "stairBias": true,
     "wallFade": 0,
     "floorBoost": 0,
-    "dust": { "perShaft": 35, "size": 0.035, "brightness": 0.25, "drift": 0.06, "sway": 0.08 },
+    "dust": { "perShaft": 35, "size": 0.035, "brightness": 0.25, "drift": 0.06, "sway": 0.08, "topView": { "fadeDeg": [62, 74], "keep": 0.15 } },
     "boss": {
-      "_note": "The hard shaft every boss arena gets (proposed; easy to tune): a sharp-edged, slanted pillar of pale light with dust that lands on the open floor in front of the boss, toward the middle of the room, on top of any ordinary shafts the room's lighting rolls. Fields replace the matching ordinary ones: radius [min, max] and length in squares, tiltDeg, color sRGB, opacity (scaled by the room's shaftStrength), edgeSoftness (low = harder edge), floorPool (brightness of the lit patch on the floor), footFade (share of the beam over which it fades in from the floor; small = bright right at the floor), floorBoost (the beam is this much brighter at its foot, easing to even at the top; 0 = even), floorFade (squares of height over which the beam fades in from the floor, so it has no hard cut or disc where it meets the floor), poolStretch (the floor pool is stretched along the beam's lean into a soft ellipse; 1 = round), poolFalloff (the pool's falloff to zero at its edge; higher = softer and tighter) and wallFade (squares over which the shaft fades out as it nears the wall faces, so it never paints a patch on the wall; 0 = off). frontDistance is squares from the boss token's edge. enabled false turns it off.",
+      "_note": "The hard shaft every boss arena gets (proposed; easy to tune): a sharp-edged, slanted pillar of pale light with dust that lands on the open floor in front of the boss, toward the middle of the room, on top of any ordinary shafts the room's lighting rolls. Fields replace the matching ordinary ones: radius [min, max] and length in squares, tiltDeg, color sRGB, opacity (scaled by the room's shaftStrength), edgeSoftness (low = harder edge), floorPool (brightness of the lit patch on the floor), footFade (share of the beam over which it fades in from the floor; small = bright right at the floor), floorBoost (the beam is this much brighter at its foot, easing to even at the top; 0 = even), floorFade (squares of height over which the beam fades in from the floor, so it has no hard cut or disc where it meets the floor), poolStretch (the floor pool is stretched along the beam's lean into a soft ellipse; 1 = round), poolFalloff (the pool's falloff to zero at its edge; higher = softer and tighter) and wallFade (squares over which the shaft fades out as it nears the wall faces, so it never paints a patch on the wall; 0 = off). frontDistance is squares from the boss token's edge. enabled false turns it off. dust.topView (proposed; easy to tune) fades motes and shrinks their point size in steep top-down views between fadeDeg [start, end] degrees of camera pitch down to keep.",
       "enabled": true,
       "frontDistance": 3,
       "radius": [0.95, 1.1],
@@ -692,7 +692,7 @@
       "floorFade": 0.7,
       "poolStretch": 1.7,
       "poolFalloff": 2.6,
-      "dust": { "perShaft": 240, "size": 0.048, "brightness": 0.85, "drift": 0.07, "sway": 0.1 }
+      "dust": { "perShaft": 240, "size": 0.048, "brightness": 0.85, "drift": 0.07, "sway": 0.1, "topView": { "fadeDeg": [62, 74], "keep": 0.15 } }
     }
   },
   "atmosphere": {
@@ -1648,7 +1648,7 @@
   },
   "tokenWallFused": ["bosses:sun-eaters-husk"],
   "arenaDecor": {
-    "_note": "Look-only decor on the floor of one boss arena in one phase (proposed; easy to tune). Keys are boss arena ids; each holds a list of entries, so an arena can have several. phase 2 shows only once Bloodied. Positions are in squares from the map's top-left (as the 2D art). It never changes floor heights, walls, areas, picking or dragging, and anything that would sit on a token or object square is left out. crater: a dark scorched rim band (rimWidth squares wide, inside radius), a ring of translucent glass shards, and a warm glow that pulses; glow and shardColor are sRGB; shardSize is [min, max] squares; pulseSeconds and pulseAmount set the glow pulse. stone-ring: count tall narrow basalt shards packed edge to edge round center at radius, open over gapDeg degrees facing gapAngleDeg (0 east, 90 south, 180 west, 270 north); height, width (along the ring) and depth (across it) are [min, max] squares; radialJitter squares and tiltDeg degrees of lean wobble each shard; the two shards beside the gap are gapStoneScale times bigger; shardSides, taper (how much each narrows toward its top) and slant (how steeply its top is cut) shape them; rubble [min, max] chips per shard of rubbleSize squares scatter up to rubbleSpread squares to both sides of the ring. boulders: spots are [x, y, radius] squares; squash is height as a share of radius; lumpiness 0 to 1 makes the outline uneven; facets is the number of corner points of each fractured hull; faceJitter spreads the tone of each broken face; cracks [min, max] thin gold lines of crackWidth squares run along the breaks; contactShadow is a dark soft disc under each (radius as a share of the boulder radius, opacity); rubble [min, max] chips of rubbleSize (share of the boulder radius) lie round the base. antler-roots: spots are [x, y]; prongs [min, max] pale bone tines of height [min, max] and base radius [min, max] squares rise from each, forking into branches shorter side tines (branchScale of the parent, at branchAngleDeg), and tendrils roots reach [min, max] squares along the floor; glow is a faint self-light (0 = none). tone multiplies propMaterials.stone, toneJitter is the seeded spread. fadeSeconds is the fade-in when it appears (stone rises from the floor).",
+    "_note": "Look-only decor on the floor of one boss arena in one phase (proposed; easy to tune). Keys are boss arena ids; each holds a list of entries, so an arena can have several. phase 2 shows only once Bloodied. Positions are in squares from the map's top-left (as the 2D art). It never changes floor heights, walls, areas, picking or dragging, and anything that would sit on a token or object square is left out. crater: a dark scorched rim band (rimWidth squares wide, inside radius), a ring of translucent glass shards, and a warm glow that pulses; glow and shardColor are sRGB; shardSize is [min, max] squares; pulseSeconds and pulseAmount set the glow pulse. stone-ring: count tall narrow basalt shards packed edge to edge round center at radius, open over gapDeg degrees facing gapAngleDeg (0 east, 90 south, 180 west, 270 north); height, width (along the ring) and depth (across it) are [min, max] squares; radialJitter squares and tiltDeg degrees of lean wobble each shard; the two shards beside the gap are gapStoneScale times bigger; shardSides, taper (how much each narrows toward its top) and slant (how steeply its top is cut) shape them; rubble [min, max] chips per shard of rubbleSize squares scatter up to rubbleSpread squares to both sides of the ring. boulders: spots are [x, y, radius] squares; squash is height as a share of radius; lumpiness 0 to 1 makes the outline uneven; facets is the number of corner points of each fractured hull; faceJitter spreads the tone of each broken face; topLighten (proposed; easy to tune) brightens upward-facing breaks so tops read as worn grey while steep sides stay dark; faceMottle (proposed; easy to tune) shifts each broken face subtly between teal-grey and violet-grey; roughness (proposed; easy to tune) sets the boulder material roughness so worn tops take a softer sheen; cracks [min, max] thin gold lines of crackWidth squares run along the breaks; fractures [min, max] (proposed; easy to tune) dark fracture chains of crackWidth * 1.4 squares run along the breaks in sRGB fractureColor (proposed; easy to tune); contactShadow is a dark soft disc under each (radius as a share of the boulder radius, opacity); rubble [min, max] chips of rubbleSize (share of the boulder radius) lie round the base. antler-roots: spots are [x, y]; prongs [min, max] pale bone tines of height [min, max] and base radius [min, max] squares rise from each, forking into branches shorter side tines (branchScale of the parent, at branchAngleDeg), and tendrils roots reach [min, max] squares along the floor; glow is a faint self-light (0 = none). tone multiplies propMaterials.stone, toneJitter is the seeded spread. fadeSeconds is the fade-in when it appears (stone rises from the floor).",
     "sun-eaters-husk": [
       {
         "phase": 2,
@@ -1711,15 +1711,20 @@
           [12.4, 8.9, 0.45]
         ],
         "squash": 0.8,
-        "lumpiness": 0.22,
-        "facets": 30,
+        "lumpiness": 0.32,
+        "facets": 14,
         "faceJitter": 0.16,
+        "topLighten": 0.55,
+        "faceMottle": 0.12,
+        "roughness": 0.82,
         "cracks": [2, 3],
         "crackWidth": 0.014,
+        "fractures": [3, 5],
+        "fractureColor": [0.02, 0.025, 0.035],
         "contactShadow": { "radius": 1.5, "opacity": 0.6 },
-        "rubble": [4, 7],
+        "rubble": [6, 10],
         "rubbleSize": [0.08, 0.18],
-        "tone": 0.9,
+        "tone": 0.62,
         "toneJitter": 0.2,
         "fadeSeconds": 1.2
       },

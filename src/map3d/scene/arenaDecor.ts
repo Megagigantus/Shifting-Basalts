@@ -88,11 +88,17 @@ export interface BouldersDecorConfig {
   lumpiness: number
   /** Corner points of each boulder's faceted hull (more = more, smaller breaks). */
   facets: number
-  /** Seeded spread of each broken face's tone (0 to 1). */
+  /** Seeded spread of each broken face's tone (0 to 1), extra light on upward-facing tops, and subtle teal/violet face mottle. */
   faceJitter: number
-  /** Thin gold crack lines per boulder [min, max] and their width in squares. */
+  topLighten: number
+  faceMottle: number
+  /** Surface roughness of the boulders (lower gives a softer sheen on worn tops). */
+  roughness: number
+  /** Thin gold crack lines per boulder [min, max], their width in squares, and dark fracture chains along broken edges. */
   cracks: [number, number]
   crackWidth: number
+  fractures: [number, number]
+  fractureColor: RgbColor
   /** Dark soft contact shadow: radius as a share of the boulder radius, and its opacity. */
   contactShadow: { radius: number; opacity: number }
   /** Rubble chips round the base per boulder [min, max] and their size as a share of the boulder radius. */
@@ -713,11 +719,11 @@ export class ArenaDecor {
     this.craters.push({ config, glowMat, rimMat, shardMat })
   }
 
-  /** One vertex-coloured, flat-shaded, matte stone material for one entry (optionally with a faint self-light). */
-  private solidMaterial(emissive?: { color: THREE.Color; intensity: number }): THREE.MeshStandardMaterial {
+  /** One vertex-coloured, flat-shaded stone material for one entry (optionally with a faint self-light and custom roughness). */
+  private solidMaterial(emissive?: { color: THREE.Color; intensity: number }, roughness = 1): THREE.MeshStandardMaterial {
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 1,
+      roughness,
       metalness: 0,
       flatShading: true,
       ...(emissive && emissive.intensity > 0 ? { emissive: emissive.color, emissiveIntensity: emissive.intensity } : {}),
@@ -866,6 +872,7 @@ export class ArenaDecor {
     if (layout.length === 0) return
     const parts: THREE.BufferGeometry[] = []
     const crackPositions: number[] = []
+    const fracturePositions: number[] = []
     const shadowParts: THREE.BufferGeometry[] = []
     const base = this.stoneColor(config.tone)
     const tmp = new THREE.Color()
@@ -889,8 +896,8 @@ export class ArenaDecor {
       )
       rock.applyMatrix4(m)
       const top = floor + height * 1.55
-      const painted = this.paintBrokenRock(rock, rnd, base, b.tone, config.faceJitter, floor, top, tmp)
-      this.addCracks(painted, rnd, config, floor, height, crackPositions)
+      const painted = this.paintBrokenRock(rock, rnd, base, b.tone, config, floor, top, tmp)
+      this.addCracks(painted, rnd, config, floor, height, crackPositions, fracturePositions)
       parts.push(painted)
 
       if (config.contactShadow.opacity > 0 && config.contactShadow.radius > 0) {
@@ -903,24 +910,24 @@ export class ArenaDecor {
     const merged = mergeGeometries(parts, false)
     for (const p of parts) p.dispose()
     if (!merged) return
-    const mat = this.solidMaterial()
+    const mat = this.solidMaterial(undefined, config.roughness ?? 1)
     const group = this.addSolidGroup('decor-boulders', plan)
     this.addSolid(group, 'decor-boulders-mesh', merged, mat)
     this.addRubble(group, 'decor-boulders-rubble', chips, base, mat, plan)
 
-    // A few thin gold crack lines along the breaks (the one warm accent in the stone).
-    if (crackPositions.length > 0) {
+    const addStripMesh = (name: string, positions: number[], color: THREE.Color): void => {
+      if (positions.length === 0) return
       const geom = new THREE.BufferGeometry()
-      geom.setAttribute('position', new THREE.Float32BufferAttribute(crackPositions, 3))
-      const crackMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(GOLD_CRACK_COLOR[0], GOLD_CRACK_COLOR[1], GOLD_CRACK_COLOR[2]),
-        side: THREE.DoubleSide,
-      })
-      this.materials.push(crackMat)
-      const mesh = this.addSolid(group, 'decor-boulders-cracks', geom, crackMat)
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+      const stripMat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide })
+      this.materials.push(stripMat)
+      const mesh = this.addSolid(group, name, geom, stripMat)
       mesh.castShadow = false
       mesh.receiveShadow = false
     }
+    // A few thin gold crack lines along the breaks (the one warm accent in the stone), plus dark fracture lines.
+    addStripMesh('decor-boulders-cracks', crackPositions, new THREE.Color(GOLD_CRACK_COLOR[0], GOLD_CRACK_COLOR[1], GOLD_CRACK_COLOR[2]))
+    if (config.fractureColor) addStripMesh('decor-boulders-fractures', fracturePositions, srgb(config.fractureColor))
 
     // A dark soft contact shadow under each boulder, so it sits on the stone instead of floating on it.
     const shadowGeom = shadowParts.length > 0 ? mergeGeometries(shadowParts, false) : null
@@ -947,13 +954,13 @@ export class ArenaDecor {
     }
   }
 
-  /** Colour a hull face by face: each flat break gets its own tone and catches more light the more it faces up. */
+  /** Colour a hull face by face: each flat break gets its own tone, subtle teal/violet shift, and worn lighter top. */
   private paintBrokenRock(
     rock: THREE.BufferGeometry,
     rnd: () => number,
     base: THREE.Color,
     boulderTone: number,
-    faceJitter: number,
+    config: BouldersDecorConfig,
     floor: number,
     top: number,
     tmp: THREE.Color,
@@ -966,34 +973,42 @@ export class ArenaDecor {
     const a = new THREE.Vector3()
     const b = new THREE.Vector3()
     const c = new THREE.Vector3()
+    const topLighten = config.topLighten ?? 0
+    const faceMottle = config.faceMottle ?? 0
     for (let t = 0; t + 2 < pos.count; t += 3) {
       a.fromBufferAttribute(pos, t)
       b.fromBufferAttribute(pos, t + 1)
       c.fromBufferAttribute(pos, t + 2)
       const normal = b.clone().sub(a).cross(c.clone().sub(a)).normalize()
-      const faceTone = 1 + (rnd() - 0.5) * 2 * faceJitter
-      const light = 0.88 + 0.2 * Math.max(0, normal.y)
+      const faceTone = 1 + (rnd() - 0.5) * 2 * config.faceJitter
+      const light = 0.78 + topLighten * Math.max(0, normal.y) ** 2
+      const m = faceMottle * rnd()
+      const teal = rnd() < 0.5
+      const mr = teal ? 1 - m : 1 + m * 0.3
+      const mg = teal ? 1 + m * 0.3 : 1 - m * 0.2
+      const mb = teal ? 1 + m * 0.6 : 1 + m * 0.5
       for (let k = 0; k < 3; k++) {
         const y = pos.getY(t + k)
         const up = Math.min(1, Math.max(0, (y - floor) / (top - floor)))
         tmp.copy(base).multiplyScalar(boulderTone * faceTone * light * (0.8 + 0.3 * up))
-        colors[(t + k) * 3] = tmp.r
-        colors[(t + k) * 3 + 1] = tmp.g
-        colors[(t + k) * 3 + 2] = tmp.b
+        colors[(t + k) * 3] = tmp.r * mr
+        colors[(t + k) * 3 + 1] = tmp.g * mg
+        colors[(t + k) * 3 + 2] = tmp.b * mb
       }
     }
     out.setAttribute('color', new THREE.BufferAttribute(colors, 3))
     return out
   }
 
-  /** Append thin gold strips along a few chains of broken edges of a painted rock (positions of two triangles per edge). */
+  /** Append thin strips along chains of broken edges of a painted rock for gold cracks and dark fractures. */
   private addCracks(
     rock: THREE.BufferGeometry,
     rnd: () => number,
     config: BouldersDecorConfig,
     floor: number,
     height: number,
-    out: number[],
+    cracksOut: number[],
+    fracturesOut: number[],
   ): void {
     const pos = rock.getAttribute('position')
     const key = (v: THREE.Vector3): string => `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`
@@ -1036,29 +1051,38 @@ export class ArenaDecor {
       }
     }
     const lerp = (range: [number, number], k: number) => range[0] + (range[1] - range[0]) * k
-    const wanted = Math.round(lerp(config.cracks, rnd()))
     const used = new Set<RockEdge>()
-    const half = config.crackWidth * 0.5
-    for (let c = 0; c < wanted && candidates.length > 0; c++) {
-      let edge: RockEdge | undefined = candidates[Math.floor(rnd() * candidates.length)]
-      let from = edge.ka
-      for (let step = 0; step < CRACK_CHAIN && edge && !used.has(edge); step++) {
-        used.add(edge)
-        const n = edge.normal.clone().normalize()
-        const dir = edge.b.clone().sub(edge.a)
-        const side = dir.clone().cross(n).normalize().multiplyScalar(half)
-        const lift = n.multiplyScalar(CRACK_LIFT)
-        const p0 = edge.a.clone().add(lift).add(side)
-        const p1 = edge.a.clone().add(lift).sub(side)
-        const p2 = edge.b.clone().add(lift).add(side)
-        const p3 = edge.b.clone().add(lift).sub(side)
-        for (const p of [p0, p1, p2, p1, p3, p2]) out.push(p.x, p.y, p.z)
-        // Carry on from the far end of this edge along another break.
-        from = edge.ka === from ? edge.kb : edge.ka
-        const next: RockEdge[] = (byVertex.get(from) ?? []).filter((e) => !used.has(e))
-        edge = next.length > 0 ? next[Math.floor(rnd() * next.length)] : undefined
+    const layChains = (countRange: [number, number], width: number, out: number[]): void => {
+      const wanted = Math.round(lerp(countRange, rnd()))
+      const half = width * 0.5
+      for (let c = 0; c < wanted && candidates.length > 0; c++) {
+        let edge: RockEdge | undefined = candidates[Math.floor(rnd() * candidates.length)]
+        if (used.has(edge)) {
+          const unused = candidates.filter((e) => !used.has(e))
+          if (unused.length === 0) break
+          edge = unused[Math.floor(rnd() * unused.length)]
+        }
+        let from = edge.ka
+        for (let step = 0; step < CRACK_CHAIN && edge && !used.has(edge); step++) {
+          used.add(edge)
+          const n = edge.normal.clone().normalize()
+          const dir = edge.b.clone().sub(edge.a)
+          const side = dir.clone().cross(n).normalize().multiplyScalar(half)
+          const lift = n.multiplyScalar(CRACK_LIFT)
+          const p0 = edge.a.clone().add(lift).add(side)
+          const p1 = edge.a.clone().add(lift).sub(side)
+          const p2 = edge.b.clone().add(lift).add(side)
+          const p3 = edge.b.clone().add(lift).sub(side)
+          for (const p of [p0, p1, p2, p1, p3, p2]) out.push(p.x, p.y, p.z)
+          // Carry on from the far end of this edge along another break.
+          from = edge.ka === from ? edge.kb : edge.ka
+          const next: RockEdge[] = (byVertex.get(from) ?? []).filter((e) => !used.has(e))
+          edge = next.length > 0 ? next[Math.floor(rnd() * next.length)] : undefined
+        }
       }
     }
+    layChains(config.cracks, config.crackWidth, cracksOut)
+    if (config.fractures) layChains(config.fractures, config.crackWidth * 1.4, fracturesOut)
   }
 
   private buildRoots(config: AntlerRootsDecorConfig, layout: readonly AntlerRoot[], plan: Plan): void {
