@@ -60,6 +60,7 @@ const DEFAULT_DETAIL: QualitySettings['detail'] = {
   chips: true,
   grout: true,
   gold: true,
+  paverTints: true,
   maxDrums: 4,
 }
 
@@ -735,9 +736,10 @@ function makeMaterial(
   if (detail.chips) defines.DETAIL_CHIPS = 1
   if (detail.grout) defines.DETAIL_GROUT = 1
   if (detail.gold) defines.DETAIL_GOLD = 1
+  if (detail.paverTints) defines.DETAIL_TINTS = 1
   mat.defines = { ...(mat.defines ?? {}), ...defines }
 
-  const cacheKey = `basalt-field-v23-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}`
+  const cacheKey = `basalt-field-v24-d${DARKNESS.maxPatches}-${detail.surface ? 1 : 0}${detail.chips ? 1 : 0}${detail.grout ? 1 : 0}${detail.gold ? 1 : 0}${detail.paverTints ? 1 : 0}`
   injectFieldVertex(mat, cacheKey, uniforms, (s) => {
     s.vertexShader =
       'attribute float aNose;\nvarying float vNose;\nvarying vec3 vSideTan;\n' +
@@ -764,8 +766,12 @@ uniform sampler2D uVeinTex;
 uniform vec4 uDark[DARK_MAX];
 uniform int uDarkCount;
 uniform float uDarkStone, uDarkGridKeep, uDarkEdge;
-uniform float uFloorRough, uGridWidth, uGridStrength;
+uniform float uFloorRough, uGridWidth, uGridStrength, uGridChamfer;
 uniform vec3 uWallCapTone;
+uniform vec3 uPaverTints[4];
+uniform vec4 uPaverWeights;
+uniform vec3 uPaverStrengths;
+uniform float uPaverCloud, uPaverCloudScale;
 uniform vec3 uDarkColor;
 varying vec4 vA; varying vec4 vB; varying vec4 vC; varying float vDepth; varying float vRimDepth; varying vec3 vWp; varying vec3 vNo; varying vec2 vCtr; varying float vCut; flat varying float vSeed; flat varying float vTone; varying vec3 vWear; varying float vGrout; varying vec2 vTopXz; varying vec2 vSide; flat varying float vFace; varying float vGoldEdge; varying float vNose; varying vec3 vSideTan;
 float veinLineF; float veinSpecF; float groutF; vec3 veinEmF; float voidFadeF; float voidBlackF; float pitHazeF;
@@ -945,6 +951,11 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   float hueN = clamp(snoise(vec3(vWp.xz * 0.6, 5.7)) * 0.5 + 0.5, 0.0, 1.0);
   vec3 hueTint = mix(vec3(0.9, 1.02, 1.1), vec3(1.05, 0.95, 1.1), hueN);
   col *= mix(vec3(1.0), hueTint, clamp(uHueMottle / 0.08, 0.0, 1.0) * isTop);
+  // Floor tops: soft lighter cloud patch inside each paver, faded at distance with fwidth.
+  vec3 cloudP = vec3(vWp.xz * uPaverCloudScale + vec2(seed * 19.1, seed * 31.7), seed * 11.3 + 2.7);
+  float cloudFade = 1.0 - smoothstep(0.35, 1.2, length(fwidth(cloudP)));
+  float cloudN = snoise(cloudP) * cloudFade;
+  col *= 1.0 + uPaverCloud * smoothstep(0.1, 0.8, cloudN) * floorF * isTop;
   // All faces: fine soft grit faded out at distance with fwidth; calmer on side faces.
   vec3 gp = (vWp + colOff) * 14.0;
   float gFade = 1.0 - smoothstep(0.35, 1.2, length(fwidth(gp)));
@@ -1072,6 +1083,17 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   col = mix(col, max(col * 0.68, uSideColor * 0.28), cInner);
   col = mix(col, col * 1.07 + vec3(0.005, 0.006, 0.008), cRim * 0.45);
 #endif
+#ifdef DETAIL_TINTS
+  // Per-column stone tint variety picked from a second hash of vSeed against normalised cumulative weights.
+  float tintPick = hash11(seed * 97.3 + 13.7);
+  vec3 paverTint = tintPick < uPaverWeights.x ? uPaverTints[0]
+    : (tintPick < uPaverWeights.y ? uPaverTints[1]
+    : (tintPick < uPaverWeights.z ? uPaverTints[2] : uPaverTints[3]));
+  float tintStrength = floorF * (isTop + isCham) * uPaverStrengths.x
+    + wallF * (isTop + isCham) * uPaverStrengths.y
+    + wallF * isSide * uPaverStrengths.z;
+  col *= mix(vec3(1.0), paverTint, clamp(tintStrength, 0.0, 1.0));
+#endif
   // Edge wear (always on): pale worn chamfer and tight top outer rim, modulated per column and along the rim, plus paler freshly broken chips.
   float wearNoise = mix(0.4, 1.0, clamp(snoise(vec3(vWp.xz * 3.0, 23.1)) * 0.5 + 0.5, 0.0, 1.0));
   float wearAmt = uEdgeWear * vWear.z * wearNoise;
@@ -1194,7 +1216,10 @@ vec2 evalSideVein(vec2 su, float sideW, float seed, float wv, float aa) {
   vec2 gw = fwidth(vWp.xz) * 1.1;
   float gl = max(1.0 - smoothstep(uGridWidth, uGridWidth + gw.x, g.x), 1.0 - smoothstep(uGridWidth, uGridWidth + gw.y, g.y));
   float pitGridScale = mix(1.0, max(1.0 - pitHazeF, uPitGridKeep), uPitActive * isDrop * step(0.0, pitBelow));
-  float gridA = gl * (isTop + isCham * 0.6) * uGrid * floorF * (1.0 - outFade) * mix(1.0, uDarkGridKeep, inside) * pitGridScale;
+  float gridA = gl * (isTop + isCham * uGridChamfer) * uGrid * floorF * (1.0 - outFade) * mix(1.0, uDarkGridKeep, inside) * pitGridScale;
+#ifdef DETAIL_GROUT
+  gridA *= 1.0 - groutF;
+#endif
   col = mix(col, vec3(0.92, 0.88, 0.74), gridA * uGridStrength);
   veinEmF += vec3(0.4, 0.35, 0.25) * gridA * 0.02;
   // Highlight (route, telegraph): a warm rim on the top.
@@ -1365,6 +1390,26 @@ export class ColumnField {
       darkness: 0.5,
       wobble: 0.02,
     }
+    const paverTints = FACES.paverTints
+    const tintColors: THREE.Vector3[] = []
+    const rawTintWeights: number[] = []
+    for (let i = 0; i < 4; i++) {
+      const entry = paverTints?.tints?.[i]
+      const c = entry?.color ?? [1, 1, 1]
+      tintColors.push(new THREE.Vector3(c[0], c[1], c[2]))
+      rawTintWeights.push(Math.max(0, entry?.weight ?? 0.25))
+    }
+    const tintWeightSum = rawTintWeights[0] + rawTintWeights[1] + rawTintWeights[2] + rawTintWeights[3]
+    const invTintWeightSum = tintWeightSum > 0 ? 1 / tintWeightSum : 0.25
+    const cw0 = rawTintWeights[0] * invTintWeightSum
+    const cw1 = cw0 + rawTintWeights[1] * invTintWeightSum
+    const cw2 = cw1 + rawTintWeights[2] * invTintWeightSum
+    const paverWeights = new THREE.Vector4(cw0, cw1, cw2, 1)
+    const paverStrengths = new THREE.Vector3(
+      paverTints?.floorStrength ?? 0,
+      paverTints?.wallTopStrength ?? 0,
+      paverTints?.wallSideStrength ?? 0,
+    )
     const fieldUniforms: Record<string, THREE.IUniform> = {
       uUplight: { value: 0 },
       uUplightColor: { value: new THREE.Vector3(1, 0.48, 0.07) },
@@ -1415,7 +1460,13 @@ export class ColumnField {
       uFloorRough: { value: FACES.floorRoughness ?? 0.78 },
       uGridWidth: { value: FACES.gridWidth ?? 0.012 },
       uGridStrength: { value: FACES.gridStrength ?? 0.11 },
+      uGridChamfer: { value: FACES.gridChamfer ?? 0 },
       uWallCapTone: { value: new THREE.Vector3(...(FACES.wallCapTone ?? [0.24, 0.29, 0.36])) },
+      uPaverTints: { value: tintColors },
+      uPaverWeights: { value: paverWeights },
+      uPaverStrengths: { value: paverStrengths },
+      uPaverCloud: { value: paverTints?.cloud ?? 0 },
+      uPaverCloudScale: { value: paverTints?.cloudScale ?? 2.2 },
       uTreadNoseLighten: { value: FACES.treadNosing?.lighten ?? 0 },
       uSecondCrackChance: { value: FACES.secondCrackChance ?? 0 },
       uEdgeWear: { value: FACES.edgeWear },

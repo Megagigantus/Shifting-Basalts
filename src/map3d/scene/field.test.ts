@@ -184,7 +184,7 @@ describe('basalt column drum geometry', () => {
     expect(outsideCount).toBeGreaterThan(0)
   })
 
-  it('compiles field, depth, and normal materials with v23 cache keys and toggles painted joints with maxDrums', () => {
+  it('compiles field, depth, and normal materials with v24 cache keys and toggles painted joints with maxDrums', () => {
     const fieldWithDrums = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 4 })
     const fieldPlain = new ColumnField(stone, {}, { surface: true, chips: true, grout: true, gold: false, maxDrums: 0 })
     try {
@@ -192,7 +192,7 @@ describe('basalt column drum geometry', () => {
       const depthMat = fieldWithDrums.mesh.customDepthMaterial as THREE.MeshDepthMaterial
       const normalMat = fieldWithDrums.normalMaterial
 
-      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v23')
+      expect(mainMat.customProgramCacheKey()).toContain('basalt-field-v24')
       expect(depthMat.customProgramCacheKey()).toBe('basalt-field-depth-v7')
       expect(normalMat.customProgramCacheKey()).toBe('basalt-field-normal-v7')
 
@@ -503,6 +503,65 @@ describe('basalt column drum geometry', () => {
       expect(mainShader.uniforms.uTreadNoseLighten.value).toBe(FACES.treadNosing!.lighten)
     } finally {
       field.dispose()
+    }
+  })
+
+  it('compiles DETAIL_TINTS and fills paver tint uniforms from map-3d.json with distinct cache keys', () => {
+    const fieldWith = new ColumnField(
+      stone,
+      {},
+      { surface: true, chips: true, grout: true, gold: false, paverTints: true, maxDrums: 0 },
+    )
+    const fieldWithout = new ColumnField(
+      stone,
+      {},
+      { surface: true, chips: true, grout: true, gold: false, paverTints: false, maxDrums: 0 },
+    )
+    try {
+      const matWith = fieldWith.mesh.material as THREE.MeshStandardMaterial
+      const matWithout = fieldWithout.mesh.material as THREE.MeshStandardMaterial
+
+      expect(matWith.defines?.DETAIL_TINTS).toBe(1)
+      expect(matWithout.defines?.DETAIL_TINTS).toBeUndefined()
+      expect(matWith.customProgramCacheKey()).not.toBe(matWithout.customProgramCacheKey())
+
+      const shaderWith = compileMaterial(matWith, true)
+      expect(shaderWith.fragmentShader).toContain('DETAIL_TINTS')
+      expect(shaderWith.fragmentShader).toContain('uPaverTints')
+      expect(shaderWith.fragmentShader).toContain('uPaverWeights')
+      expect(shaderWith.fragmentShader).toContain('uPaverStrengths')
+      expect(shaderWith.fragmentShader).toContain('uPaverCloud')
+      expect(shaderWith.fragmentShader).toContain('uPaverCloudScale')
+
+      const cfg = map3dData.faces.paverTints
+      const tints = shaderWith.uniforms.uPaverTints.value as THREE.Vector3[]
+      expect(tints).toHaveLength(4)
+      for (let i = 0; i < 4; i++) {
+        expect(tints[i].x).toBeCloseTo(cfg.tints[i].color[0], 9)
+        expect(tints[i].y).toBeCloseTo(cfg.tints[i].color[1], 9)
+        expect(tints[i].z).toBeCloseTo(cfg.tints[i].color[2], 9)
+      }
+
+      const totalWeight = cfg.tints.reduce((acc, t) => acc + t.weight, 0)
+      const weights = shaderWith.uniforms.uPaverWeights.value as THREE.Vector4
+      expect(weights.x).toBeCloseTo(cfg.tints[0].weight / totalWeight, 9)
+      expect(weights.y).toBeCloseTo((cfg.tints[0].weight + cfg.tints[1].weight) / totalWeight, 9)
+      expect(weights.z).toBeCloseTo(
+        (cfg.tints[0].weight + cfg.tints[1].weight + cfg.tints[2].weight) / totalWeight,
+        9,
+      )
+      expect(weights.w).toBeCloseTo(1, 9)
+
+      const strengths = shaderWith.uniforms.uPaverStrengths.value as THREE.Vector3
+      expect(strengths.x).toBeCloseTo(cfg.floorStrength, 9)
+      expect(strengths.y).toBeCloseTo(cfg.wallTopStrength, 9)
+      expect(strengths.z).toBeCloseTo(cfg.wallSideStrength, 9)
+      expect(shaderWith.uniforms.uPaverCloud.value).toBeCloseTo(cfg.cloud, 9)
+      expect(shaderWith.uniforms.uPaverCloudScale.value).toBeCloseTo(cfg.cloudScale, 9)
+      expect(shaderWith.uniforms.uGridChamfer.value).toBeCloseTo(map3dData.faces.gridChamfer, 9)
+    } finally {
+      fieldWith.dispose()
+      fieldWithout.dispose()
     }
   })
 })
