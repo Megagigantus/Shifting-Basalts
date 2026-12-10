@@ -1819,6 +1819,13 @@
       "minQuality": "low",
       "playScale": 1.2,
       "topViewBody": true
+    },
+    "creatures:monolith-keeper": {
+      "builder": "monolithKeeper",
+      "enabled": false,
+      "minQuality": "low",
+      "playScale": 1.2,
+      "topViewBody": true
     }
   },
   "warden": {
@@ -2403,6 +2410,28 @@
         "thigh": 18,
         "shin": 18,
         "foot": 1
+      }
+    },
+    "monolithKeeper": {
+      "_note": "Monolith Keeper body proportions and part counts (proposed; easy to tune). A Large creature: a solid mound of tightly packed hex basalt columns on a hex lattice (flat sides facing, a thin gap between neighbours) filling a disc out to footprintLimit, rising toward the middle, with a neck block and a head block stacked on the centre column, the head block yawed a little off the neck. Units are body-local (feet end on y = 0, body faces +Z; 1 unit = one square for a Large body). height is the nominal height used for hit-height and labels; stoneTone lightens the pale grey stone. columnRadius is the hex corner radius of one column and gap the space between neighbouring columns; footprintLimit is the farthest any column may reach from the middle. Every lattice cell in the disc gets a column. heights: a column's height falls from centre (middle of the mound) to edge (outer ring) along curve (1 = straight), plus a seeded variation of up to variation either way (the middle column keeps its height). tone: stone tone multiplier from the edge [0] to the middle [1]. Only the outer ring of columns leans outward, by a seeded angle in leanDeg; every column top is tilted by a seeded angle in capTiltDeg with one corner chipped by a seeded depth in chipDepth. seams: thin gold slivers (thickness) filling the gap between neighbouring columns, from bottom (height above the ground) up to recess below the lower of the two column tops, so gold shows only as thin lines. neck (radius, length, baseY = height of its bottom, sitting on the centre columns, tone) and headBlock (radius, length, yawDeg, gap = the slit left between neck and head block, tone); the thin gold ring in that slit is seamInset smaller than the neck. counts: columns is the most columns wanted (under a part cap the columns get fewer and fatter on a coarser lattice), neck and head one block each.",
+      "height": 1.6,
+      "stoneTone": 1.15,
+      "columnRadius": 0.1,
+      "gap": 0.014,
+      "footprintLimit": 0.85,
+      "heights": { "centre": 1.15, "edge": 0.85, "curve": 1, "variation": 0.08 },
+      "tone": [0.95, 1.1],
+      "leanDeg": [1, 2.5],
+      "capTiltDeg": [2, 5],
+      "chipDepth": [0.02, 0.05],
+      "seams": { "thickness": 0.012, "bottom": 0.05, "recess": 0.12 },
+      "neck": { "radius": 0.24, "length": 0.2, "baseY": 1.12, "tone": 1.15 },
+      "headBlock": { "radius": 0.25, "length": 0.24, "yawDeg": 12, "gap": 0.012, "tone": 1.28 },
+      "seamInset": 0.01,
+      "counts": {
+        "columns": 60,
+        "neck": 1,
+        "head": 1
       }
     }
   }
