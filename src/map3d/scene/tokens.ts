@@ -163,6 +163,20 @@ export interface WallFusedPlinthConfig {
 
 export const TOKENS = map3dData.tokens as unknown as TokensConfig
 
+/** The Wardstone stone step animation tuning (map-3d.json stoneStep; seconds and world units). */
+export interface StoneStepConfig {
+  sinkSec: number
+  holdSec: number
+  riseSec: number
+  extraDepth: number
+  overshoot: number
+  columnDip: number
+  columnLift: number
+  dust: boolean
+}
+
+export const STONE_STEP = map3dData.stoneStep as unknown as StoneStepConfig
+
 export interface TokenHonor {
   gold: 0 | 1 | 2 | 3 | 4 | 5
   green: boolean
@@ -962,6 +976,15 @@ interface HopState {
   durationSec: number
 }
 
+/** One Wardstone stone step: sink straight down at `from`, hold below the floor, then rise out of `to`. */
+interface StepState {
+  from: THREE.Vector3
+  to: THREE.Vector3
+  startSec: number
+  /** How far the group sinks (the token's full visual height plus stoneStep.extraDepth). */
+  depth: number
+}
+
 interface FadeAnim {
   mat: THREE.MeshBasicMaterial
   haloMat: THREE.MeshBasicMaterial | null
@@ -1055,6 +1078,7 @@ interface TokenEntry {
   hpMeshes: THREE.Mesh[]
   hpMaterials: THREE.Material[]
   hop: HopState | null
+  step: StepState | null
   fade: FadeAnim | null
   echo: EchoAnim | null
   shimmer: ShimmerAnim | null
@@ -1270,9 +1294,15 @@ export class Tokens {
 
       if (reduced) {
         existing.hop = null
+        existing.step = null
         existing.baseY = spec.centre[1]
         existing.group.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
         this.applyEntryY(existing)
+      } else if (existing.step) {
+        // A stone step is running: the token never hops, the step just aims at the new square.
+        if (squareChanged || centreChanged) {
+          existing.step.to.set(spec.centre[0], spec.centre[1], spec.centre[2])
+        }
       } else if (squareChanged && TOKENS.hopMs > 0) {
         existing.hop = {
           from: new THREE.Vector3(existing.group.position.x, existing.baseY, existing.group.position.z),
@@ -1323,6 +1353,97 @@ export class Tokens {
     }
   }
 
+  /**
+   * Start a Wardstone stone step for token `key`: it sinks straight down from `from`, holds below the floor, then rises out of `to`
+   * (world centres). Cancels any hop. With reduced motion it just stands at `to`. Does nothing for an unknown key.
+   */
+  playStoneStep(
+    key: string,
+    from: readonly [number, number, number],
+    to: readonly [number, number, number],
+    nowSec: number,
+  ): void {
+    if (this.disposed) return
+    const entry = this.entries.get(key)
+    if (!entry) return
+    entry.hop = null
+    if (prefersReducedMotion()) {
+      entry.step = null
+      entry.baseY = to[1]
+      entry.group.position.set(to[0], to[1], to[2])
+      this.applyEntryY(entry)
+      return
+    }
+    entry.step = {
+      from: new THREE.Vector3(from[0], from[1], from[2]),
+      to: new THREE.Vector3(to[0], to[1], to[2]),
+      startSec: nowSec,
+      depth: this.visualHeight(entry) + STONE_STEP.extraDepth,
+    }
+    entry.baseY = from[1]
+    entry.group.position.set(from[0], from[1], from[2])
+    this.applyEntryY(entry)
+  }
+
+  /** True while token `key` is playing a stone step. */
+  hasStep(key: string): boolean {
+    return this.entries.get(key)?.step != null
+  }
+
+  /** The full height of what a token shows above its floor point: the body (scaled) or the card, plus its base. */
+  private visualHeight(entry: TokenEntry): number {
+    if (entry.body) return TOKENS.baseHeight + entry.body.height * entry.bodyScale
+    const lift = entry.spec.lift && entry.spec.lift > 0 && !this.builtFor(entry.spec.art) ? entry.spec.lift : 0
+    return entry.baseCardY + this.tokenCardSize(entry.spec) + lift
+  }
+
+  /** Place a token along its stone step at `nowSec`. Returns true while the step is still running. */
+  private advanceStep(entry: TokenEntry, nowSec: number, reduced: boolean): boolean {
+    const step = entry.step
+    if (!step) return false
+    const sink = Math.max(0, STONE_STEP.sinkSec)
+    const hold = Math.max(0, STONE_STEP.holdSec)
+    const rise = Math.max(0, STONE_STEP.riseSec)
+    const t = nowSec - step.startSec
+    if (reduced || t >= sink + hold + rise) {
+      entry.group.position.set(step.to.x, step.to.y, step.to.z)
+      entry.baseY = step.to.y
+      entry.step = null
+      this.applyEntryY(entry)
+      return false
+    }
+    let x = step.from.x
+    let z = step.from.z
+    let y: number
+    if (t < sink) {
+      const k = sink > 0 ? Math.max(0, t) / sink : 1
+      y = step.from.y - step.depth * k * k
+    } else if (t < sink + hold) {
+      y = step.from.y - step.depth
+    } else {
+      // The token pops up out of the target column, a little past its rest height, then settles.
+      x = step.to.x
+      z = step.to.z
+      const k = rise > 0 ? (t - sink - hold) / rise : 1
+      const over = Math.max(0, STONE_STEP.overshoot)
+      const split = 0.8
+      let h: number
+      if (k < split) {
+        const u = k / split
+        h = -step.depth + (step.depth + over) * (1 - Math.pow(1 - u, 3))
+      } else {
+        const u = (k - split) / (1 - split)
+        h = over * (1 - u * u * (3 - 2 * u))
+      }
+      y = step.to.y + h
+    }
+    entry.baseY = y
+    entry.group.position.x = x
+    entry.group.position.z = z
+    this.applyEntryY(entry)
+    return true
+  }
+
   /** Advance active move hops, built-body idle motion, and family animations at virtual time `nowSec`. Returns true while animating. */
   update(nowSec: number): boolean {
     if (this.disposed) return false
@@ -1333,6 +1454,8 @@ export class Tokens {
     let animating = false
 
     for (const entry of this.entries.values()) {
+      if (entry.step && this.advanceStep(entry, nowSec, reduced)) animating = true
+
       const hop = entry.hop
       if (hop) {
         if (reduced || hop.durationSec <= 0) {
@@ -1632,6 +1755,7 @@ export class Tokens {
       hpMeshes: [],
       hpMaterials: [],
       hop: null,
+      step: null,
       fade: null,
       echo: null,
       shimmer: null,

@@ -9,7 +9,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import map3dData from '../../data/map-3d.json'
 import type { RoomLook } from '../../rules/map3dLook'
-import type { ShiftStamp, SpellTemplate } from '../../rules/rooms'
+import type { ShiftStamp, SpellTemplate, StepStamp } from '../../rules/rooms'
 import type { BoardPiece } from '../../screens/BattleBoard'
 import { burnCpu, readGpuName, type RenderStats } from '../perf/renderStats'
 import { COMPILE_TIMEOUT_MS, RoomReadyTimer } from '../perf/roomReady'
@@ -43,7 +43,7 @@ import { LightShafts, SHAFTS, shaftLayoutFor } from './shafts'
 import { recipeFor, shiftWavePlan, type ShiftMotionParams } from './shiftMotion'
 import { standeeLayout, Standees } from './standees'
 import { surfaceHeightAt, TEMPLATES, Templates, type ColumnSurface } from './templates'
-import { TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
+import { STONE_STEP, TOKENS, Tokens, tokenSpecs, type TokenSpec } from './tokens'
 import {
   gateShearTrench,
   nearestWallSide,
@@ -1035,6 +1035,61 @@ export class Stage {
     this.tokens.playCreatureMove(stamp, target, this.clockSeconds)
     this.tokensAnimating = this.tokens.update(this.clockSeconds)
     this.requestRender()
+  }
+
+  /**
+   * Play a Wardstone stone step for a public StepStamp: the token sinks into its column and rises out of the target column,
+   * the two columns dip and lift, and dust puffs at both squares. Does nothing without a room or for an unknown token.
+   */
+  playStoneStep(stamp: StepStamp): void {
+    if (this.disposed || !this.stone || !this.tokens) return
+    const spec = this.tokenSpecsList.find((s) => s.key === stamp.key)
+    if (!spec) return
+    const { w, h } = spec.footprint
+    const from = this.squareCenterWorld(stamp.fromX, stamp.fromY, w, h)
+    const to = this.squareCenterWorld(stamp.x, stamp.y, w, h)
+    if (!from || !to) return
+
+    const now = this.clockSeconds
+    this.tokens.playStoneStep(stamp.key, from, to, now)
+    this.tokensAnimating = this.tokens.update(now)
+
+    if (!prefersReducedMotion()) {
+      const swallow = STONE_STEP.sinkSec + STONE_STEP.holdSec
+      const field = this.field
+      if (field) {
+        field.bump(this.footprintCellIndexes(stamp.fromX, stamp.fromY, w, h), now, -STONE_STEP.columnDip, swallow)
+        field.bump(this.footprintCellIndexes(stamp.x, stamp.y, w, h), now, STONE_STEP.columnLift, STONE_STEP.riseSec, swallow)
+        this.fieldAnimating = field.busy
+        if (field.busy) {
+          this.syncTokenGroundOffsets()
+          this.syncColumnRide()
+        }
+      }
+      if (STONE_STEP.dust && DUST_CONFIG.maxBursts > 0) {
+        this.dust.burst([from], now)
+        this.dust.burst([to], now + swallow)
+        this.dustAnimating = this.dust.liveCount > 0
+      }
+    }
+    this.requestRender()
+  }
+
+  /** Indices into `stone.cells` of the columns standing in a w by h footprint with top-left square (x, y); the nearest column if none. */
+  private footprintCellIndexes(x: number, y: number, w: number, h: number): number[] {
+    const stone = this.stone
+    if (!stone) return []
+    const out: number[] = []
+    for (let i = 0; i < stone.cells.length; i++) {
+      const c = stone.cells[i]
+      if (c.sx >= x && c.sx < x + w && c.sy >= y && c.sy < y + h) out.push(i)
+    }
+    if (out.length === 0) {
+      const half = stone.plan.n * 0.5
+      const nearest = nearestCellIndex(stone.cells, x + w * 0.5 - half, y + h * 0.5 - half)
+      if (nearest >= 0) out.push(nearest)
+    }
+    return out
   }
 
   private startCameraShake(

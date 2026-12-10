@@ -4037,6 +4037,26 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
   }
 }
 
+// 3D Wardstone stone step animation (map-3d.json stoneStep). Keep in sync with StoneStepConfig in src/map3d/scene/tokens.ts.
+{
+  const stoneStep = (map3d as unknown as { stoneStep?: Record<string, unknown> }).stoneStep
+  if (!stoneStep || typeof stoneStep !== 'object' || Array.isArray(stoneStep)) {
+    fail('map-3d.json: missing stoneStep section')
+  } else {
+    const STONE_STEP_NUMBERS = ['sinkSec', 'holdSec', 'riseSec', 'extraDepth', 'overshoot', 'columnDip', 'columnLift']
+    for (const key of Object.keys(stoneStep)) {
+      if (key !== '_note' && key !== 'dust' && !STONE_STEP_NUMBERS.includes(key)) {
+        fail(`map-3d.json stoneStep: unknown key "${key}"`)
+      }
+    }
+    for (const key of STONE_STEP_NUMBERS) {
+      const val = stoneStep[key]
+      if (!isFiniteNum(val) || val < 0) fail(`map-3d.json stoneStep.${key}: must be a finite number >= 0`)
+    }
+    if (typeof stoneStep.dust !== 'boolean') fail('map-3d.json stoneStep.dust: must be true or false')
+  }
+}
+
 // 3D lintel inscriptions and rune alphabet (rune-alphabet.json, lintel-inscriptions.json).
 const runeAlphabet = loadObject<{
   cell?: unknown

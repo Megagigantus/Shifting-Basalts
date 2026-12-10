@@ -1053,6 +1053,17 @@
       }
     }
   },
+  "stoneStep": {
+    "_note": "Wardstone stone step animation (proposed; easy to tune). The token sinks straight down into its own column (sinkSec, eased in), stays below the floor (holdSec), then rises out of the target column (riseSec) with a small pop above its rest height (overshoot) before settling. Units: seconds and world units (1 = one 5 ft square). extraDepth: how far below the floor the token's top goes so it is fully swallowed. columnDip: how far the source column top dips while swallowing it; columnLift: how far the target column top lifts as the token rises (each returns to rest). dust: whether a puff of dust bursts at both squares.",
+    "sinkSec": 0.7,
+    "holdSec": 0.25,
+    "riseSec": 0.8,
+    "extraDepth": 0.15,
+    "overshoot": 0.06,
+    "columnDip": 0.12,
+    "columnLift": 0.16,
+    "dust": true
+  },
   "tokens": {
     "_note": "Creature portrait tokens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; colours are [r, g, b] sRGB in [0, 1]. portraitSwap: when a token's picture changes (phase 2 portrait, Kaelen and Vyr form swap) the card turns edge-on, swaps and turns back over seconds, with a rim flash of strength flashPeak. wallFusedSetback: squares a wall-fused boss's card is moved back toward the nearest wall (see tokenWallFused), held back so the card's top (leaning back wallFusedLeanDeg) stays wallFusedClearance squares clear of the wall stone; the card stands on a normal round basalt base (the footprint's base radius, flush with the floor, with a thin kind-colour rim) set back under it, and a soft round contact shadow (opacity wallFusedShadowOpacity, radius wallFusedShadowRadius x the base radius) sits under it, so the card and base visibly touch from the play camera. wallFusedPlinth and cardGroundShade: see their own _note. floorGlow: a soft additive pool in the token's family colour (kind rim colour without a family) on the floor round the base of these kinds of token, so the base reads as lighting the stone near it; radius is a multiple of the base radius capped at maxRadius squares, opacity 0 to 1, lowOff true hides it at Low quality.",
     "baseRadius": 0.42,
