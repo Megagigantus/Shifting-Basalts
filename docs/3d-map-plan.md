@@ -579,7 +579,35 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 6. **Flag off (Hydrogen):** the 2D/3D switch shows for everyone; the default is 3D when the speed check passes, otherwise 2D; `?map3d=0` forces 2D; the per-device choice and the 2D fallback note still win.
 7. **Final Gate and PR.** No deploy unless Brian asks.
 
-**P7a status (Dec 10, 2026):** tasks 1 to 6 done on `feature/3d-map-p7-polish`. Task 4 moved a shift's stone, vein and geometry build into a Web Worker (see the P6 measurements table). The review loop ran two rounds. Round 1 led to quick fixes: the cream band on tier edges, the Husk's stubs, the raised-section glass, grey shift dust, and a real Warden mid-shift frame. Brian signed off after round 2 and deferred the larger reviewer items to a later phase: regular hex pavers, column sides with chips and veins, raking light, octagon sections, a broken pit rim, and off-model props and tokens. The flag is off: everyone sees the switch, a new device opens in 3D, a slow one falls back to 2D on its own, and `?map3d=0` forces 2D.
+**P7a status (Dec 10, 2026):** tasks 1 to 6 done on `feature/3d-map-p7-polish`. Task 4 moved a shift's stone, vein and geometry build into a Web Worker (see the P6 measurements table). The review loop ran two rounds. Round 1 led to quick fixes: the cream band on tier edges, the Husk's stubs, the raised-section glass, grey shift dust, and a real Warden mid-shift frame. Brian signed off after round 2 and deferred the larger reviewer items to a later phase: regular hex pavers, column sides with chips and veins, raking light, octagon sections, a broken pit rim, and off-model props and tokens. The flag is off: everyone sees the switch, a new device opens in 3D, a slow one falls back to 2D on its own, and `?map3d=0` forces 2D. Merged as PR 57 and deployed to the live site on Dec 10, 2026.
+
+#### P7b decisions (Brian, Dec 10, 2026)
+
+| Question | Decision |
+| --- | --- |
+| Wardstone stone step | A DM button: pick the Wardstone and a target column within 30 ft. It sinks into its own column and rises out of the other with a stone sound, and everyone sees it. It uses the existing column motion. In 2D the token just moves, with the same sound |
+| Boss Phase 2 | The same 3D body, visibly transformed (cracks, brighter energy, parts broken off or added), played with the existing Phase 2 reveal |
+| Glass Hydra heads | The body matches a head count the DM sets. A severed head cracks off and shatters, and a regrown head grows out of the glass. The count is public, since everyone can see the heads |
+| Basalt Hound | Built with the Wardstones from the same hex parts (added to the art bible's 3D list) |
+
+**Defaults (not asked, easy to change):**
+- One PR per group, built in the bible's order: Wardstones, then the gate-glass pair, then the Choir and the Lattice Spinner, then the Stride Core and the Gatewright's portals. Each PR is deployed only when Brian asks.
+- Each creature has an on/off switch in `map-3d.json`. Brian sees each one beside its portrait at play distance and from the top; any he rejects stays a portrait card with its switch off.
+- Every body keeps the token rules: it stands on its footprint, has a family-colored base, and shows Bloodied and Down as markers, never numbers. The viewer's own outline and honor glows still apply. There's a per-tier part cap in `quality.tiers`, and on Low the body falls back to the card if the frame budget needs it.
+- The Choir's 4 pipe clusters and the Spinner's transit cables stay the separate arena pieces they already are in `arenas.json`. The Gatewright himself stays a portrait; only his portals are built.
+- Bodies build only from public token data, so nothing hidden (HP numbers, unsprung tricks) shapes them.
+
+#### P7b tasks (`feature/3d-map-p7b-creatures`, then a branch per group)
+
+1. **Wardstones (PR 1):**
+   1. A shared hex-part kit pulled out of `warden.ts` (neon).
+   2. Hexling, Column Sentinel and Basalt Hound (Hydrogen, one creature per task).
+   3. Maze Warden, Monolith Keeper and Labyrinth Colossus (Hydrogen, one per task).
+   4. The stone step: the DM button, the public move, the sink-and-rise motion and a new `stoneStep` sound cue (Hydrogen).
+   5. Side-by-side shots against each portrait, then Brian's keep-or-card call, then the Final Gate and PR.
+2. **Gate-glass pair (PR 2):** the Gate-Glass Golem; the Glass Hydra with the DM head count, sever and regrow effects; Phase 2 for the Hydra; side-by-side, Final Gate, PR.
+3. **Choir and Spinner (PR 3):** the Choir's pipe-cluster bodies; the Lattice Spinner's cable-and-lens body and the transit cables strung between real columns; Phase 2 for both; side-by-side, Final Gate, PR.
+4. **Stride Core and portals (PR 4):** the hovering Stride Core with its vents and Quantum Basalt crystals on its shell; the Gatewright's three portals; Phase 2 for both; side-by-side, Final Gate, PR.
 
 ## Sound design
 
