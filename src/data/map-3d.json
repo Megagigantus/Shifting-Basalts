@@ -1052,7 +1052,7 @@
     }
   },
   "tokens": {
-    "_note": "Creature portrait tokens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; colours are [r, g, b] sRGB in [0, 1]. portraitSwap: when a token's picture changes (phase 2 portrait, Kaelen and Vyr form swap) the card turns edge-on, swaps and turns back over seconds, with a rim flash of strength flashPeak. wallFusedSetback: squares a wall-fused boss's card is moved back toward the nearest wall (see tokenWallFused), held back so the card's top (leaning back wallFusedLeanDeg) stays wallFusedClearance squares clear of the wall stone; the card stands on a normal round basalt base (the footprint's base radius, flush with the floor, with a thin kind-colour rim) set back under it, and a soft round contact shadow (opacity wallFusedShadowOpacity, radius wallFusedShadowRadius x the base radius) sits under it, so the card and base visibly touch from the play camera. floorGlow: a soft additive pool in the token's family colour (kind rim colour without a family) on the floor round the base of these kinds of token, so the base reads as lighting the stone near it; radius is a multiple of the base radius capped at maxRadius squares, opacity 0 to 1, lowOff true hides it at Low quality.",
+    "_note": "Creature portrait tokens (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; colours are [r, g, b] sRGB in [0, 1]. portraitSwap: when a token's picture changes (phase 2 portrait, Kaelen and Vyr form swap) the card turns edge-on, swaps and turns back over seconds, with a rim flash of strength flashPeak. wallFusedSetback: squares a wall-fused boss's card is moved back toward the nearest wall (see tokenWallFused), held back so the card's top (leaning back wallFusedLeanDeg) stays wallFusedClearance squares clear of the wall stone; the card stands on a normal round basalt base (the footprint's base radius, flush with the floor, with a thin kind-colour rim) set back under it, and a soft round contact shadow (opacity wallFusedShadowOpacity, radius wallFusedShadowRadius x the base radius) sits under it, so the card and base visibly touch from the play camera. wallFusedPlinth and cardGroundShade: see their own _note. floorGlow: a soft additive pool in the token's family colour (kind rim colour without a family) on the floor round the base of these kinds of token, so the base reads as lighting the stone near it; radius is a multiple of the base radius capped at maxRadius squares, opacity 0 to 1, lowOff true hides it at Low quality.",
     "baseRadius": 0.42,
     "baseHeight": 0.06,
     "baseTone": 0.55,
@@ -1181,7 +1181,25 @@
     "wallFusedShadowOpacity": 0.5,
     "wallFusedShadowRadius": 1.1,
     "wallFusedBaseMax": 1.0,
-    "wallFusedBaseLift": 0.75,
+    "wallFusedBaseLift": 0.2,
+    "wallFusedPlinth": {
+      "_note": "Broken cluster of short hex basalt column stubs around a wall-fused boss's drum (proposed; easy to tune). Units: 1 = one 5 ft square; arc in degrees. columns: how many hex column stubs. radius: [min, max] stub radius in squares, scaled by spec.baseRadius / tokens.baseRadius so bigger bosses get bigger stubs. height: [min, max] stub height as a share of the card height. arc: the degrees of the arc, centred on the side facing into the room (away from the wall, i.e. opposite the setback direction fused.dx, fused.dz), along which stubs stand. ring: [min, max] distance of stub centres from the drum centre as a share of the drum radius. frontRaise: extra height share for stubs nearest the arc's middle (the front), so the front stubs overlap the card's lower rim. tone: multiplies propMaterials.stone for the stubs. chamfer: top chamfer as a share of the stub radius. cardSink: how far (share of card height) the card is lowered into the plinth.",
+      "columns": 11,
+      "radius": [0.07, 0.15],
+      "height": [0.04, 0.16],
+      "arc": 220,
+      "ring": [0.55, 1.0],
+      "frontRaise": 0.06,
+      "tone": 0.75,
+      "chamfer": 0.18,
+      "cardSink": 0.1
+    },
+    "cardGroundShade": {
+      "_note": "Ground shade on the card's lower edge (proposed; easy to tune). For wall-fused cards only: height is the share of the card's height over which the lower edge darkens toward color (a smooth ramp, no shade at height or above), strength how far toward color it goes at the very bottom (0 to 1). color is [r, g, b] sRGB; non-fused cards keep no shade.",
+      "height": 0.28,
+      "strength": 0.5,
+      "color": [0.02, 0.025, 0.04]
+    },
     "floorGlow": { "kinds": ["enemy", "boss"], "radius": 2.3, "maxRadius": 1.8, "opacity": 0.3, "lowOff": true },
     "markerSize": 0.18,
     "markerMinPx": 22

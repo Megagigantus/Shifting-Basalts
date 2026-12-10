@@ -2,6 +2,7 @@
 // builder (tokenSpecs) and Three.js upright portrait discs on bevelled round
 // basalt bases with mine/honor rings, Bloodied/Down markers, and move hops.
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { artUrl, phase2ArtId, type ArtKind } from '../../art'
 import map3dData from '../../data/map-3d.json'
 import { dims } from '../../rules/battleMap'
@@ -135,10 +136,27 @@ export interface TokensConfig {
   wallFusedBaseMax: number
   /** Emissive share of the fused drum's stone colour: lifts the drum out of the wall's shadow so it reads as lit basalt. */
   wallFusedBaseLift: number
+  /** The broken cluster of short hex basalt column stubs that stands around a wall-fused boss's drum (see tokens._note). */
+  wallFusedPlinth: WallFusedPlinthConfig
+  /** The ground shade on a wall-fused card's lower edge: a smooth darkening ramp toward `color` over `height` of the card. */
+  cardGroundShade: { height: number; strength: number; color: RgbColor }
   /** A soft additive floor glow in the token's family colour under these kinds of token (off at Low quality when lowOff). */
   floorGlow: { kinds: TokenKind[]; radius: number; maxRadius: number; opacity: number; lowOff: boolean }
   markerSize: number
   markerMinPx: number
+}
+
+/** The broken cluster of short hex basalt column stubs around a wall-fused boss's drum (map-3d.json tokens.wallFusedPlinth; ranges are [min, max]). */
+export interface WallFusedPlinthConfig {
+  columns: number
+  radius: [number, number]
+  height: [number, number]
+  arc: number
+  ring: [number, number]
+  frontRaise: number
+  tone: number
+  chamfer: number
+  cardSink: number
 }
 
 export const TOKENS = map3dData.tokens as unknown as TokensConfig
@@ -348,6 +366,10 @@ const LIFT_SHADOW_LIFT = 0.006
 const WALL_FUSED_RIM_OPACITY = 0.8
 const FUSED_RIM_GAP = 1.01
 const NO_OFFSET = { dx: 0, dz: 0 }
+const FUSED_PLINTH_NAME = 'wall-fused-plinth'
+const FUSED_PLINTH_SEED_SALT = 0x5011ed7
+const FUSED_PLINTH_MAX_LEAN_DEG = 6
+const FUSED_PLINTH_MAX_YAW = Math.PI * 2
 const FLOOR_GLOW_NAME = 'token-floor-glow'
 const FLOOR_GLOW_LIFT = 0.004
 const SWAP_FLASH_WIDTH_SHARE = 0.16
@@ -1029,6 +1051,8 @@ interface TokenEntry {
   swap: PortraitSwapAnim | null
   /** Marks that show only from the top camera so a code-built body reads from above (null without a topViewAids entry). */
   topAid: THREE.Group | null
+  /** Per-token geometries built for this entry (the wall-fused plinth), disposed with the entry like its materials. */
+  geometries: THREE.BufferGeometry[]
 }
 
 /** Owns 3D creature token meshes, shared portrait textures, camera facing, and move hops. */
@@ -1057,6 +1081,8 @@ export class Tokens {
   private baseMat: THREE.MeshStandardMaterial | null = null
   private hiddenBaseMat: THREE.MeshStandardMaterial | null = null
   private fusedBaseMat: THREE.MeshStandardMaterial | null = null
+  private plinthMat: THREE.MeshStandardMaterial | null = null
+  private hiddenPlinthMat: THREE.MeshStandardMaterial | null = null
   private stemMat: THREE.MeshStandardMaterial | null = null
   private hiddenStemMat: THREE.MeshStandardMaterial | null = null
   private haloTex: THREE.Texture | null = null
@@ -1531,6 +1557,8 @@ export class Tokens {
     this.baseMat = null
     this.hiddenBaseMat = null
     this.fusedBaseMat = null
+    this.plinthMat = null
+    this.hiddenPlinthMat = null
     this.stemMat = null
     this.hiddenStemMat = null
     this.liftKey = null
@@ -1573,6 +1601,7 @@ export class Tokens {
       light: null,
       swap: null,
       topAid: null,
+      geometries: [],
     }
     this.buildEntryContents(entry, spec)
     return entry
@@ -1725,6 +1754,133 @@ export class Tokens {
     return Math.min(spec.baseRadius, cardHalf * TOKENS.wallFusedBaseMax)
   }
 
+  /** The card height for a token's size (data: tokens.cardHeight scaled by the base radius), the same way the card is scaled. */
+  private tokenCardSize(spec: TokenSpec): number {
+    return TOKENS.cardHeight * (spec.baseRadius / TOKENS.baseRadius)
+  }
+
+  /** One hex column stub geometry (a six-sided prism with a small chamfered top) for the plinth; the caller transforms it. */
+  private getPlinthStubGeom(radius: number, height: number, chamfer: number): THREE.BufferGeometry {
+    const body = new THREE.CylinderGeometry(radius - chamfer, radius, height, 6)
+    body.translate(0, height * 0.5, 0)
+    const cap = new THREE.CylinderGeometry(radius - chamfer, radius - chamfer, chamfer, 6)
+    cap.translate(0, height + chamfer * 0.5, 0)
+    const merged = mergeGeometries([body, cap], false)
+    body.dispose()
+    cap.dispose()
+    if (merged) merged.computeVertexNormals()
+    return merged
+  }
+
+  /**
+   * A broken cluster of short hex basalt column stubs standing round a wall-fused boss's drum (data: tokens.wallFusedPlinth),
+   * deterministically from the token key, so its card reads as standing in rubble instead of on a pale flat disc.
+   * Stubs are laid along the arc facing into the room (opposite the setback direction); the ones nearest the arc's middle
+   * rise `frontRaise` extra so they overlap the card's lower rim. Merged into one geometry (one draw call) and one
+   * basalt material tinted by `tone`, with no emissive lift, so it reads as dark basalt in the wall's shadow.
+   */
+  private buildWallFusedPlinth(entry: TokenEntry, spec: TokenSpec, at: { dx: number; dz: number }): void {
+    const cfg = TOKENS.wallFusedPlinth
+    const columns = Math.max(0, Math.round(cfg.columns))
+    if (columns === 0) return
+    const cardSize = this.tokenCardSize(spec)
+    // Stubs scale with the token, the same way its card is scaled by the base radius.
+    const sizeScale = spec.baseRadius / TOKENS.baseRadius
+    const drumR = this.fusedDrumRadius(spec)
+    // The arc is centred on the side facing into the room: the direction opposite the setback (the wall side).
+    const backLen = Math.hypot(at.dx, at.dz)
+    const backX = backLen > 1e-6 ? -at.dx / backLen : 0
+    const backZ = backLen > 1e-6 ? -at.dz / backLen : 1
+    const arcRad = THREE.MathUtils.degToRad(cfg.arc)
+    const rnd = seeded((hashKey(spec.key) ^ FUSED_PLINTH_SEED_SALT) >>> 0)
+    const leanRadMax = THREE.MathUtils.degToRad(FUSED_PLINTH_MAX_LEAN_DEG)
+
+    const geos: THREE.BufferGeometry[] = []
+    const up = new THREE.Vector3(0, 1, 0)
+    const tmpPos = new THREE.Vector3()
+    const tmpQuat = new THREE.Quaternion()
+    const tmpYaw = new THREE.Quaternion()
+    const tmpTilt = new THREE.Quaternion()
+    const tmpEuler = new THREE.Euler()
+    const tmpMat = new THREE.Matrix4()
+    const unit = new THREE.Vector3(1, 1, 1)
+
+    for (let i = 0; i < columns; i++) {
+      // Even spacing round the arc, jittered per stub; the middle of the arc is the front, nearest the arc centre.
+      const t = columns === 1 ? 0.5 : i / (columns - 1)
+      const angle = -arcRad * 0.5 + arcRad * t + (rnd() * 2 - 1) * (arcRad / columns) * 0.4
+      const ringShare = cfg.ring[0] + rnd() * Math.max(0, cfg.ring[1] - cfg.ring[0])
+      const radius = (cfg.radius[0] + rnd() * Math.max(0, cfg.radius[1] - cfg.radius[0])) * sizeScale
+      const heightShare = cfg.height[0] + rnd() * Math.max(0, cfg.height[1] - cfg.height[0])
+      // How near the arc's middle this stub stands (1 at the middle, 0 at the ends).
+      const front = 1 - Math.min(1, Math.abs(angle) / (arcRad * 0.5))
+      const hShare = heightShare + cfg.frontRaise * front
+      const h = hShare * cardSize
+      const ring = drumR * ringShare
+      // World x = dx * cos + dz * sin, world z = -dx * sin + dz * cos (the map's rotation), so a stub sits
+      // `ring` out from the drum centre toward the room on its own angle round the arc.
+      const cos = Math.cos(angle)
+      const sin = Math.sin(angle)
+      tmpPos.set(at.dx + ring * (backX * cos + backZ * sin), 0, at.dz + ring * (backZ * cos - backX * sin))
+
+      // A six-sided column stub with a small chamfered top, its foot on the floor.
+      const chamfer = radius * cfg.chamfer
+      const stub = this.getPlinthStubGeom(radius, Math.max(0.01, h - chamfer), chamfer)
+
+      tmpYaw.setFromAxisAngle(up, rnd() * FUSED_PLINTH_MAX_YAW)
+      tmpEuler.set((rnd() * 2 - 1) * leanRadMax, 0, (rnd() * 2 - 1) * leanRadMax)
+      tmpTilt.setFromEuler(tmpEuler)
+      tmpQuat.copy(tmpTilt).multiply(tmpYaw)
+      tmpMat.compose(tmpPos, tmpQuat, unit)
+      stub.applyMatrix4(tmpMat)
+      geos.push(stub)
+    }
+
+    const merged = mergeGeometries(geos, false)
+    for (const g of geos) g.dispose()
+    geos.length = 0
+    if (!merged) return
+    merged.computeBoundingSphere()
+
+    entry.geometries.push(merged)
+    const plinth = new THREE.Mesh(merged, this.getPlinthMat(spec.hidden))
+    plinth.name = FUSED_PLINTH_NAME
+    plinth.position.set(0, 0, 0)
+    plinth.userData.stubs = columns
+    plinth.userData.noGBuffer = true
+    plinth.castShadow = !spec.hidden
+    plinth.receiveShadow = true
+    entry.group.add(plinth)
+  }
+
+  private getPlinthMat(hidden: boolean): THREE.MeshStandardMaterial {
+    if (!this.plinthMat) {
+      const stone = map3dData.propMaterials.stone as RgbColor
+      const color = srgbColor(stone).multiplyScalar(TOKENS.wallFusedPlinth.tone)
+      const mat = makeBasaltMaterial(color)
+      mat.roughness = BASE_ROUGHNESS
+      mat.metalness = BASE_METALNESS
+      mat.flatShading = true
+      this.plinthMat = mat
+      this.sharedMaterials.push(mat)
+    }
+    if (!hidden) return this.plinthMat
+    if (!this.hiddenPlinthMat) {
+      const stone = map3dData.propMaterials.stone as RgbColor
+      const color = srgbColor(stone).multiplyScalar(TOKENS.wallFusedPlinth.tone).multiply(srgbColor(TOKENS.ghostTint))
+      const mat = makeBasaltMaterial(color)
+      mat.roughness = BASE_ROUGHNESS
+      mat.metalness = BASE_METALNESS
+      mat.flatShading = true
+      mat.transparent = true
+      mat.opacity = TOKENS.ghostOpacity
+      mat.depthWrite = false
+      this.hiddenPlinthMat = mat
+      this.sharedMaterials.push(mat)
+    }
+    return this.hiddenPlinthMat
+  }
+
   private buildEntryContents(entry: TokenEntry, spec: TokenSpec): void {
     // A hovering creature (card only) keeps just a faint ring on the floor; its card floats `lift` squares up.
     const lift = spec.lift && spec.lift > 0 && !this.builtFor(spec.art) ? spec.lift : 0
@@ -1738,6 +1894,7 @@ export class Tokens {
       // The drum is not cut where it meets the wall: its back part is inside the wall stone, out of sight.
       // Round 4: it is lit basalt (a lifted copy of the ordinary base stone) no wider than the card, so card and base read as one piece.
       this.buildBaseDrum(entry, spec, this.getFusedBaseMat(spec.hidden), fused, this.fusedDrumRadius(spec), 'wall-fused-drum')
+      this.buildWallFusedPlinth(entry, spec, fused)
       this.buildFusedRim(entry, spec, fused)
       this.buildWallFusedShadow(entry, spec, fused)
     } else if (lift === 0) {
@@ -1844,15 +2001,18 @@ export class Tokens {
         entry.group.add(stem)
       }
 
-      const { mat: cardMat, uniforms: cardUniforms } = this.makeCardMaterial(spec, fam)
+      const { mat: cardMat, uniforms: cardUniforms } = this.makeCardMaterial(spec, fam, Boolean(fused))
       entry.materials.push(cardMat)
 
       const baseCardY = fused ? TOKENS.baseHeight : TOKENS.baseHeight + TOKENS.cardLift + lift
-      entry.baseCardY = baseCardY
+      // A wall-fused card is lowered into its plinth (data: wallFusedPlinth.cardSink), scaled for the token's size
+      // the same way the card is, so its round foot sits inside the stone instead of on top of it.
+      const cardY = baseCardY - (fused ? TOKENS.wallFusedPlinth.cardSink * cardSize : 0)
+      entry.baseCardY = cardY
 
       const card = new THREE.Mesh(this.getCardGeom(), cardMat)
       card.rotation.order = 'YXZ'
-      card.position.set(fused?.dx ?? 0, baseCardY, fused?.dz ?? 0)
+      card.position.set(fused?.dx ?? 0, cardY, fused?.dz ?? 0)
       card.scale.set(cardSize, cardSize, 1)
       card.userData.noGBuffer = true
       if (spec.state === 'down') {
@@ -2519,6 +2679,7 @@ export class Tokens {
   private makeCardMaterial(
     spec: TokenSpec,
     fam: FamilyEffectConfig | null,
+    groundShade: boolean,
   ): { mat: THREE.MeshBasicMaterial; uniforms: CardShaderUniforms | null } {
     const down = spec.state === 'down'
     const rimRgb = cardRimColor(spec)
@@ -2548,8 +2709,16 @@ export class Tokens {
     })
 
     const cardEmissive = spec.outlineOnly ? 0 : TOKENS.cardEmissive
+    // A wall-fused card darkens toward the ground shade at its very bottom (data: tokens.cardGroundShade); a define keeps
+    // non-fused cards compiling and looking exactly as before.
+    const shade = TOKENS.cardGroundShade
     const needsShader =
-      fam?.effect === 'shimmer' || fam?.effect === 'echo' || spec.outlineOnly || spec.hidden || cardEmissive > 0
+      groundShade ||
+      fam?.effect === 'shimmer' ||
+      fam?.effect === 'echo' ||
+      spec.outlineOnly ||
+      spec.hidden ||
+      cardEmissive > 0
     if (!needsShader) {
       return { mat, uniforms: null }
     }
@@ -2567,7 +2736,24 @@ export class Tokens {
       uGhost: { value: spec.hidden ? 1 : 0 },
     }
 
-    mat.customProgramCacheKey = () => 'token-card-effect-v3'
+    const defines: Record<string, string> = {}
+    if (groundShade) {
+      defines.CARD_GROUND_SHADE = '1'
+      mat.defines = defines
+      mat.customProgramCacheKey = () => 'token-card-effect-v3-shade'
+    } else {
+      mat.customProgramCacheKey = () => 'token-card-effect-v3'
+    }
+    // The lower `height` share of the card darkens toward the ground shade color, up to `strength` at the very bottom.
+    // The card's plane runs from its foot (vMapUv.y = 0) up to its top, so the ramp is smooth from the bottom edge.
+    const shadeRgb = `${shade.color[0].toFixed(3)}, ${shade.color[1].toFixed(3)}, ${shade.color[2].toFixed(3)}`
+    const shadeBlock = groundShade
+      ? /* glsl */ `  {
+      float shadeT = 1.0 - smoothstep(0.0, ${shade.height.toFixed(3)}, vMapUv.y);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${shadeRgb}), ${shade.strength.toFixed(3)} * shadeT);
+    }`
+      : ''
+
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms)
       shader.fragmentShader = shader.fragmentShader
@@ -2608,6 +2794,7 @@ uniform float uGhost;`,
     diffuseColor.rgb = min(diffuseColor.rgb * (1.0 + uCardEmissive), vec3(${CARD_EMISSIVE_CEILING.toFixed(2)}));
   }
   diffuseColor.rgb *= uGlowMult;
+${shadeBlock}
 #endif`,
         )
     }
@@ -2960,6 +3147,8 @@ uniform float uGhost;`,
     entry.lensFlare = null
     entry.card = null
     entry.swap = null
+    for (const g of entry.geometries) g.dispose()
+    entry.geometries.length = 0
     for (const mat of entry.materials) mat.dispose()
     entry.materials.length = 0
     if (entry.light) {
