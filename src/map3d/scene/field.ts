@@ -201,6 +201,9 @@ export function stairDownDir(
 export interface GeometryArrays {
   attributes: Record<string, { array: Float32Array; itemSize: number }>
   index: Uint32Array | Uint16Array | null
+  /** Bounding sphere [cx, cy, cz, radius], measured where the geometry was built: three.js would otherwise
+   * measure all ~2M vertices on the first draw (to depth-sort it), a ~100 ms stall on the main thread. */
+  sphere: [number, number, number, number] | null
 }
 
 /** A baked gold vein distance field (see veinDistanceField). */
@@ -229,7 +232,10 @@ export function geometryToArrays(g: THREE.BufferGeometry): GeometryArrays {
     attributes[name] = { array: compactArray(attr.array as Float32Array), itemSize: attr.itemSize }
   }
   const idx = g.index ? (g.index.array as Uint32Array | Uint16Array) : null
-  return { attributes, index: idx ? compactArray(idx) : null }
+  if (!g.boundingSphere && g.getAttribute('position')) g.computeBoundingSphere()
+  const bs = g.boundingSphere
+  const sphere: GeometryArrays['sphere'] = bs ? [bs.center.x, bs.center.y, bs.center.z, bs.radius] : null
+  return { attributes, index: idx ? compactArray(idx) : null, sphere }
 }
 
 /** Rebuild a BufferGeometry from the arrays made by geometryToArrays. */
@@ -240,6 +246,7 @@ export function arraysToGeometry(a: GeometryArrays): THREE.BufferGeometry {
     g.setAttribute(name, new THREE.BufferAttribute(array, itemSize))
   }
   if (a.index) g.setIndex(new THREE.BufferAttribute(a.index, 1))
+  if (a.sphere) g.boundingSphere = new THREE.Sphere(new THREE.Vector3(a.sphere[0], a.sphere[1], a.sphere[2]), a.sphere[3])
   return g
 }
 

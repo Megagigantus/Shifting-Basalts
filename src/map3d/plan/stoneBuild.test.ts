@@ -12,6 +12,7 @@ import {
   type RoomParts,
   type StoneWorkerReply,
   type StoneWorkerRequest,
+  arraysToGeometry,
 } from './stoneBuild'
 import { goldConfigFor, groutGold } from './veins'
 
@@ -105,6 +106,23 @@ describe('buildRoomParts', () => {
     expect(Array.from(clone.geometry.attributes.position.array.subarray(0, 12))).toEqual(pos)
     expect(clone.stone.cells.length).toBe(post.stone.cells.length)
     expect(clone.stone.holes instanceof Set).toBe(true)
+  }, 30000)
+
+  it('carries the bounding sphere, so the main thread never measures the vertices on the first draw', () => {
+    const parts = buildRoomParts(look, DETAIL)
+    const want = oldWayGeometry(look, DETAIL)
+    try {
+      want.computeBoundingSphere()
+      const { parts: post } = partsForPost(parts)
+      const clone = structuredClone(post, { transfer: partsTransferables(post) })
+      const g = arraysToGeometry(clone.geometry)
+      expect(g.boundingSphere).not.toBeNull()
+      expect(g.boundingSphere!.radius).toBeCloseTo(want.boundingSphere!.radius, 4)
+      expect(g.boundingSphere!.center.distanceTo(want.boundingSphere!.center)).toBeLessThan(1e-4)
+      g.dispose()
+    } finally {
+      want.dispose()
+    }
   }, 30000)
 })
 
