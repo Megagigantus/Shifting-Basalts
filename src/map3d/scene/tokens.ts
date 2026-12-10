@@ -206,6 +206,8 @@ interface BuiltCreatureConfig {
   builder: 'warden'
   minQuality: QualityLevel
   bossId: string | null
+  /** How much bigger than its footprint the body is drawn so it reads at play distance (map-3d.json builtCreatures playScale; 1 = footprint size). */
+  playScale: number
 }
 
 const QUALITY_RANK: Record<QualityLevel, number> = { low: 0, medium: 1, high: 2 }
@@ -256,11 +258,12 @@ const BUILT_CREATURES_BY_URL = (() => {
     const file = artKey.slice(sep + 1)
     const url = artUrl(folder, file)
     if (!url) continue
-    const cfg = val as { builder: 'warden'; minQuality: QualityLevel }
+    const cfg = val as { builder: 'warden'; minQuality: QualityLevel; playScale?: number }
     map.set(url, {
       builder: cfg.builder,
       minQuality: cfg.minQuality,
       bossId: folder === 'bosses' ? file : null,
+      playScale: cfg.playScale ?? 1,
     })
   }
   return map
@@ -1946,7 +1949,7 @@ export class Tokens {
     if (builtCfg) {
       const body = buildWarden(hashKey(spec.key))
       const span = Math.min(spec.footprint.w, spec.footprint.h)
-      const bodyScale = span / 2
+      const bodyScale = (span / 2) * builtCfg.playScale
       body.group.position.set(0, TOKENS.baseHeight, 0)
       body.group.scale.setScalar(bodyScale)
       body.group.rotation.y = entry.bodyYaw

@@ -1772,10 +1772,11 @@
     ]
   },
   "builtCreatures": {
-    "_note": "Creatures drawn as code-built 3D bodies instead of portrait cards when render quality meets minQuality (proposed; easy to tune). Keys are <art folder>:<file>.",
+    "_note": "Creatures drawn as code-built 3D bodies instead of portrait cards when render quality meets minQuality (proposed; easy to tune). Keys are <art folder>:<file>. playScale (proposed): how much bigger than its footprint the body is drawn so it reads at play distance (1 = footprint size; its feet stay on the base).",
     "bosses:tessellated-warden": {
       "builder": "warden",
-      "minQuality": "medium"
+      "minQuality": "medium",
+      "playScale": 1.3
     }
   },
   "topViewAids": {
@@ -1827,7 +1828,7 @@
     "tiltJitterDeg": 4.5,
     "lengthJitter": 0.12,
     "toneJitter": 0.18,
-    "socketRadius": 0.3,
+    "socketRadius": 0.36,
     "socketHeight": 1.72,
     "socketDepth": 0.14,
     "swayAmpDeg": 2.6,
@@ -1863,11 +1864,11 @@
     "lensCrackTextureSize": 256,
     "lensGlowColor": [1.0, 0.92, 0.42],
     "lensGlowOpacity": 0.85,
-    "lensGlowScale": 3.2,
-    "lensRestHalo": 0.6,
+    "lensGlowScale": 2.6,
+    "lensRestHalo": 0.45,
     "bodyTone": 1.0,
     "rimColor": [0.45, 0.7, 1.0],
-    "rimStrength": 0.3,
+    "rimStrength": 0.45,
     "rimPower": 2.4,
     "bloodiedCrackWidth": 2.2,
     "bloodiedFlareSeconds": 1.5,
