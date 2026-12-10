@@ -1,5 +1,6 @@
 // Registry of the code-built Wardstone creature bodies, by builder name (map-3d.json builtCreatures).
 import type { CreatureBuilder } from '../creatureBody'
+import { buildBasaltHound } from './basaltHound'
 import { buildColumnSentinel } from './columnSentinel'
 import { buildHexling } from './hexling'
 
@@ -16,4 +17,5 @@ export type WardstoneBuilderName =
 export const WARDSTONE_BUILDERS: Partial<Record<WardstoneBuilderName, CreatureBuilder>> = {
   hexling: buildHexling,
   columnSentinel: buildColumnSentinel,
+  basaltHound: buildBasaltHound,
 }
