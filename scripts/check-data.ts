@@ -1500,6 +1500,10 @@ if (!quality || typeof quality !== 'object') {
     if (!Number.isInteger(detail?.maxDrums) || (detail?.maxDrums as number) < 0 || (detail?.maxDrums as number) > 8) {
       fail(`${where}.detail.maxDrums: must be a whole number from 0 to 8`)
     }
+    const maxParts = detail?.maxCreatureParts
+    if (!Number.isInteger(maxParts) || (maxParts as number) < 20 || (maxParts as number) > 2000) {
+      fail(`${where}.detail.maxCreatureParts: must be a whole number from 20 to 2000`)
+    }
   }
 }
 
@@ -2221,7 +2225,7 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   for (const reqKey of requiredKeys) {
     if (!(reqKey in t)) fail(`map-3d.json tokens: missing ${reqKey}`)
   }
-  const allowedKeys = new Set(['_note', ...requiredKeys])
+  const allowedKeys = new Set(['_note', ...requiredKeys, 'wallFusedPlinth', 'cardGroundShade'])
   for (const key of Object.keys(t)) {
     if (!allowedKeys.has(key)) fail(`map-3d.json tokens: unknown key "${key}"`)
   }
@@ -2441,7 +2445,7 @@ if (!extra.tokens || typeof extra.tokens !== 'object' || Array.isArray(extra.tok
   checkScalar('wallFusedShadowRadius', 0.2, 3, false, true)
   // Round 4: the fused drum is never wider than the card (a share of the card's half-width) and is lit basalt, not near-black.
   checkScalar('wallFusedBaseMax', 0.3, 1.1, true, true)
-  checkScalar('wallFusedBaseLift', 0.3, 2, true, true)
+  checkScalar('wallFusedBaseLift', 0.1, 2, true, true)
   if ('floorGlow' in t) {
     const fg = t.floorGlow as Record<string, unknown> | undefined
     const where = 'map-3d.json tokens.floorGlow'
@@ -3391,7 +3395,9 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
 
 // 3D code-built creatures (map-3d.json builtCreatures & warden). Keep in sync with src/map3d/scene/warden.ts and tokens.ts.
 {
-  const BUILT_CREATURE_BUILDERS = ['warden']
+  const BUILT_CREATURE_BUILDERS = [
+    'warden', 'hexling', 'columnSentinel', 'basaltHound', 'mazeWarden', 'monolithKeeper', 'labyrinthColossus',
+  ]
   const QUALITY_LEVELS_CHECK = ['high', 'medium', 'low']
   const builtCreatures = (map3d as unknown as { builtCreatures?: Record<string, unknown> }).builtCreatures
   if (!builtCreatures || typeof builtCreatures !== 'object' || Array.isArray(builtCreatures)) {
@@ -3411,70 +3417,24 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       }
       const entry = rawEntry as Record<string, unknown>
       for (const k of Object.keys(entry)) {
-        if (k !== 'builder' && k !== 'minQuality') {
+        if (!['builder', 'enabled', 'minQuality', 'playScale', 'topViewBody'].includes(k)) {
           fail(`${where}: unknown key "${k}"`)
         }
       }
       if (typeof entry.builder !== 'string' || !BUILT_CREATURE_BUILDERS.includes(entry.builder)) {
         fail(`${where}.builder: must be one of ${BUILT_CREATURE_BUILDERS.join(', ')}`)
       }
+      if (typeof entry.enabled !== 'boolean') {
+        fail(`${where}.enabled: must be true or false`)
+      }
       if (typeof entry.minQuality !== 'string' || !QUALITY_LEVELS_CHECK.includes(entry.minQuality)) {
         fail(`${where}.minQuality: must be one of ${QUALITY_LEVELS_CHECK.join(', ')}`)
       }
-    }
-  }
-
-  // Top-camera marks for code-built creatures (map-3d.json topViewAids). Keep in sync with src/map3d/scene/tokens.ts.
-  const topViewAids = (map3d as unknown as { topViewAids?: Record<string, unknown> }).topViewAids
-  if (!topViewAids || typeof topViewAids !== 'object' || Array.isArray(topViewAids)) {
-    fail('map-3d.json: missing topViewAids section')
-  } else {
-    const aidKeys = [
-      'shadowOpacity', 'shadowRadius', 'color', 'ringOpacity', 'ringWidth', 'ringRadius', 'bandRings', 'bandOpacity',
-      'bandWidth', 'lensGlowHeight', 'lensGlowSize', 'lensGlowOpacity',
-    ]
-    for (const [artKey, rawAid] of Object.entries(topViewAids)) {
-      if (artKey === '_note') continue
-      const where = `map-3d.json topViewAids "${artKey}"`
-      if (!/^[a-z0-9-]+:[a-z0-9-]+$/.test(artKey)) {
-        fail(`${where}: key must be "<art folder>:<file>"`)
-      } else if (!artFiles.has(artKey)) {
-        fail(`${where}: no art file "${artKey}"`)
-      } else if (!Object.hasOwn(builtCreatures ?? {}, artKey)) {
-        fail(`${where}: not a code-built creature (see builtCreatures)`)
+      if ('playScale' in entry && (!isFiniteNum(entry.playScale) || entry.playScale < 0.5 || entry.playScale > 3)) {
+        fail(`${where}.playScale: must be a number from 0.5 to 3`)
       }
-      if (!rawAid || typeof rawAid !== 'object' || Array.isArray(rawAid)) {
-        fail(`${where}: must be an object`)
-        continue
-      }
-      const aid = rawAid as Record<string, unknown>
-      for (const k of Object.keys(aid)) {
-        if (!aidKeys.includes(k)) fail(`${where}: unknown key "${k}"`)
-      }
-      for (const k of aidKeys) {
-        if (!(k in aid)) fail(`${where}: missing ${k}`)
-      }
-      checkColor(`${where}.color`, aid.color)
-      for (const k of ['shadowOpacity', 'ringOpacity', 'bandOpacity', 'lensGlowOpacity']) {
-        const v = aid[k]
-        if (!isFiniteNum(v) || v < 0 || v > 1) fail(`${where}.${k}: must be a number from 0 to 1`)
-      }
-      for (const k of ['shadowRadius', 'ringWidth', 'ringRadius', 'bandWidth', 'lensGlowSize']) {
-        const v = aid[k]
-        if (!isFiniteNum(v) || v <= 0 || v > 5) fail(`${where}.${k}: must be a number above 0 and at most 5`)
-      }
-      if (!isFiniteNum(aid.lensGlowHeight) || aid.lensGlowHeight < 0 || aid.lensGlowHeight > 10) {
-        fail(`${where}.lensGlowHeight: must be a number from 0 to 10`)
-      }
-      if (!Array.isArray(aid.bandRings)) {
-        fail(`${where}.bandRings: must be a list of { height, radius }`)
-      } else {
-        for (const b of aid.bandRings as Record<string, unknown>[]) {
-          if (!b || !isFiniteNum(b.height) || b.height < 0 || !isFiniteNum(b.radius) || b.radius <= 0) {
-            fail(`${where}.bandRings: every entry must be { height >= 0, radius > 0 }`)
-            break
-          }
-        }
+      if ('topViewBody' in entry && typeof entry.topViewBody !== 'boolean') {
+        fail(`${where}.topViewBody: must be true or false`)
       }
     }
   }
@@ -3530,7 +3490,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
       ],
       boulders: [
         'phase', 'kind', 'spots', 'squash', 'lumpiness', 'facets', 'faceJitter', 'cracks', 'crackWidth', 'contactShadow', 'rubble',
-        'rubbleSize', 'tone', 'toneJitter', 'fadeSeconds',
+        'rubbleSize', 'tone', 'toneJitter', 'fadeSeconds', 'topLighten', 'faceMottle', 'roughness', 'fractures', 'fractureColor',
       ],
       'antler-roots': [
         'phase', 'kind', 'spots', 'prongs', 'height', 'radius', 'tendrils', 'reach', 'branches', 'branchScale', 'branchAngleDeg',

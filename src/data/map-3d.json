@@ -589,7 +589,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": true, "strength": 0.35, "radius": 0.4, "threshold": 0.9 },
-        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "paverTints": true, "maxDrums": 4 }
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "paverTints": true, "maxDrums": 4, "maxCreatureParts": 600 }
       },
       "medium": {
         "pixelRatio": 1.5,
@@ -600,7 +600,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": true, "strength": 0.3, "radius": 0.35, "threshold": 0.9 },
-        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "paverTints": true, "maxDrums": 3 }
+        "detail": { "surface": true, "chips": true, "grout": true, "gold": true, "paverTints": true, "maxDrums": 3, "maxCreatureParts": 360 }
       },
       "low": {
         "pixelRatio": 1,
@@ -611,7 +611,7 @@
         "aoRadius": 0.6,
         "aoIntensity": 1,
         "bloom": { "enabled": false, "strength": 0, "radius": 0, "threshold": 1 },
-        "detail": { "surface": false, "chips": true, "grout": true, "gold": true, "paverTints": true, "maxDrums": 1 }
+        "detail": { "surface": false, "chips": true, "grout": true, "gold": true, "paverTints": true, "maxDrums": 1, "maxCreatureParts": 160 }
       }
     }
   },
@@ -1774,9 +1774,10 @@
     ]
   },
   "builtCreatures": {
-    "_note": "Creatures drawn as code-built 3D bodies instead of portrait cards when render quality meets minQuality (proposed; easy to tune). Keys are <art folder>:<file>. playScale (proposed): how much bigger than its footprint the body is drawn so it reads at play distance (1 = footprint size; its feet stay on the base).",
+    "_note": "Creatures drawn as code-built 3D bodies instead of portrait cards when render quality meets minQuality (proposed; easy to tune). Keys are <art folder>:<file>. playScale (proposed): how much bigger than its footprint the body is drawn so it reads at play distance (1 = footprint size; its feet stay on the base). enabled is the on/off switch: false keeps the portrait card. topViewBody: true keeps the body in the top camera too (default false: the card stands in from straight above). Each body's prism count is capped per quality tier by quality.tiers.*.detail.maxCreatureParts (the Warden predates the caps and ignores them).",
     "bosses:tessellated-warden": {
       "builder": "warden",
+      "enabled": true,
       "minQuality": "medium",
       "playScale": 1.3
     }

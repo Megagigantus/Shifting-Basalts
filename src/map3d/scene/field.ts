@@ -62,6 +62,7 @@ const DEFAULT_DETAIL: QualitySettings['detail'] = {
   gold: true,
   paverTints: true,
   maxDrums: 4,
+  maxCreatureParts: 600,
 }
 
 const NOISE_GLSL = /* glsl */ `
