@@ -551,6 +551,31 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 
 - Wardstones, Gate-Glass Golem, Glass Hydra, Choir pipes, Lattice Spinner, Stride Core and the Gatewright's portals, each only if it beats its portrait.
 - **Carried from P4 review:** the Husk's portrait card still reads as a sticker over its base; the Warden's body is small at play distance (2 × 2 footprint) and its meadow lens does not read from there; raised sections look tan from above; boulders read as clay; the base floor and walls lack the paintings' teal and paver variety, and the square grid competes with the hex grout; dust motes sparkle in the top view. Also remove the unused Warden `topViewAids` code.
+- **Carried from P6:** the rest of the shift pause (about 115 to 135 ms on the laptop), now spent on the stone layout and gold veins.
+
+#### P7 decisions (Brian, Dec 10, 2026)
+
+| Question | Decision |
+| --- | --- |
+| Split | P7a polishes first: the art leftovers and the shift pause, then the flag comes off. P7b builds the creatures afterward, one at a time |
+| After the flag | Devices that pass the speed check open in 3D; the rest get 2D; everyone, players included, sees the 2D/3D switch |
+| Art sign-off | Up to 5 reviewer rounds (two reviewers each), then Brian sees the review shots beside the reference art. His call ends it |
+| Creatures (P7b) | All four groups: the Wardstones, the gate-glass pair (Gate-Glass Golem, Glass Hydra), the Choir and the Lattice Spinner, and the Stride Core and the Gatewright's portals. Each must beat its portrait, or the portrait stays |
+
+**Defaults (not asked, easy to change):**
+- Removing the flag changes nothing live until Brian asks for a deploy.
+- P7b follows the bible's build order and reuses the Warden's parts for the Wardstones. Each creature is shown to Brian beside its portrait before it replaces the card. P7b gets its own short plan when P7a is merged.
+- The `?map3d=0` URL flag stays as an escape hatch that forces 2D on a device.
+
+#### P7a tasks (`feature/3d-map-p7-polish`)
+
+1. **Floor and walls (neon):** the paintings' teal and paver variety on the base floor and walls; raised sections no longer tan from above; a quieter square grid that doesn't fight the hex grout. Caps for any new detail in `quality.tiers`.
+2. **Boulders and dust (Hydrogen):** boulders read as basalt, not clay; dust motes don't sparkle in the top view.
+3. **Husk and Warden (Hydrogen):** the Husk's portrait card no longer reads as a sticker over its base; the Warden's body and meadow lens read at play distance; remove the unused `topViewAids` code.
+4. **Shift pause (neon):** move the stone layout and gold vein work off the critical path (precompute, spread over frames, or a worker), so a shift no longer visibly pauses. Re-measure on the laptop and the iPhone and add the numbers to the P6 measurements table.
+5. **Review loop:** up to 5 rounds on R1 to R7 plus the shift and trap frames, then Brian's sign-off.
+6. **Flag off (Hydrogen):** the 2D/3D switch shows for everyone; the default is 3D when the speed check passes, otherwise 2D; `?map3d=0` forces 2D; the per-device choice and the 2D fallback note still win.
+7. **Final Gate and PR.** No deploy unless Brian asks.
 
 ## Sound design
 
