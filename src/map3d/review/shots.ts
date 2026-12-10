@@ -121,7 +121,66 @@ export const REVIEW_SHOTS: ReviewShot[] = [
   },
 ]
 
-export const shotById = (id: string): ReviewShot | undefined => REVIEW_SHOTS.find((s) => s.id === id)
+/** The Wardstones built as 3D bodies (P7b group 1): id and whether the creature is Large (2 × 2) or Medium. */
+const WARDSTONE_SHOTS: { id: string; large: boolean }[] = [
+  { id: 'hexling', large: false },
+  { id: 'column-sentinel', large: false },
+  { id: 'basalt-hound', large: false },
+  { id: 'maze-warden', large: true },
+  { id: 'monolith-keeper', large: true },
+  { id: 'labyrinth-colossus', large: true },
+]
+
+// Each Wardstone stands on square (6, 8) of the Warden's 14 × 14 arena (the Warden stays at the back as a size reference).
+// World x/z of a square's centre is square + size / 2 - 7. Bodies only show when their builtCreatures switch is on.
+for (const w of WARDSTONE_SHOTS) {
+  const half = w.large ? 1 : 0.5
+  const cx = 6 + half - 7
+  const cz = 8 + half - 7
+  const arena: ReviewArenaOpts = { bossId: 'tessellated-warden', seed: 707, enemies: [{ id: w.id, x: 6, y: 8 }] }
+  REVIEW_SHOTS.push(
+    {
+      id: `ws-${w.id}`,
+      title: `Wardstone ${w.id} (play view, close)`,
+      refs: [`creatures/${w.id}.webp`],
+      arena,
+      camera: 'play',
+      pose: w.large
+        ? { pos: [cx, 2.9, cz + 4.6], target: [cx, 1.1, cz], fov: 40 }
+        : { pos: [cx, 2.0, cz + 3.2], target: [cx, 0.7, cz], fov: 40 },
+    },
+    {
+      id: `ws-${w.id}-top`,
+      title: `Wardstone ${w.id} (top view, close)`,
+      refs: [`creatures/${w.id}.webp`],
+      arena,
+      camera: 'top',
+      pose: { pos: [cx, w.large ? 7 : 5, cz + 0.01], target: [cx, 0, cz], fov: 36 },
+    },
+  )
+}
+
+// All six together at play distance, with the Warden behind them for scale.
+REVIEW_SHOTS.push({
+  id: 'ws-lineup',
+  title: 'Wardstones lineup (play view)',
+  refs: WARDSTONE_SHOTS.map((w) => `creatures/${w.id}.webp`),
+  arena: {
+    bossId: 'tessellated-warden',
+    seed: 707,
+    enemies: [
+      { id: 'hexling', x: 4, y: 9 },
+      { id: 'column-sentinel', x: 6, y: 9 },
+      { id: 'basalt-hound', x: 8, y: 9 },
+      { id: 'maze-warden', x: 3, y: 6 },
+      { id: 'monolith-keeper', x: 6, y: 6 },
+      { id: 'labyrinth-colossus', x: 9, y: 6 },
+    ],
+  },
+  camera: 'play',
+})
+
+export const shotById =(id: string): ReviewShot | undefined => REVIEW_SHOTS.find((s) => s.id === id)
 
 /** The public look a shot renders, whether it is an ordinary room or a boss arena. */
 export function shotLook(s: ReviewShot): RoomLook {

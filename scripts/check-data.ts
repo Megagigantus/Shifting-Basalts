@@ -3396,7 +3396,7 @@ if (!extra.flavorProps || typeof extra.flavorProps !== 'object' || Array.isArray
 // 3D Wardstone creature bodies (map-3d.json wardstones). Keep in sync with src/map3d/scene/wardstones/common.ts.
 {
   const WARDSTONE_COMMON_NUMBERS = [
-    'tiltJitterDeg', 'lengthJitter', 'toneJitter', 'chamferRatio', 'bodyTone', 'rimStrength', 'rimPower',
+    'tiltJitterDeg', 'lengthJitter', 'toneJitter', 'chamferRatio', 'platePacking', 'bodyTone', 'rimStrength', 'rimPower',
     'seamGlow', 'seamBloodiedGlow', 'seamFlickerHz', 'seamInset', 'swayAmpDeg', 'swayPeriod', 'breathAmp',
   ]
   const WARDSTONE_COMMON_COLORS = ['rimColor', 'seamColor']

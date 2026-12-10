@@ -19,7 +19,7 @@ function shell(
   radii: THREE.Vector3,
   plateRadius: number,
   plateDepth: number,
-  opts?: { yMin?: number; yMax?: number; maxPlates?: number },
+  opts?: { yMin?: number; yMax?: number; zMin?: number; zMax?: number; maxPlates?: number },
 ) {
   const kit = createWardstoneKit(seed)
   const col = kit.collector()
@@ -64,14 +64,54 @@ describe('capCounts', () => {
 })
 
 describe('addPlatedShell', () => {
-  it('adds plates and respects maxPlates', () => {
+  it('adds plates for the whole shell', () => {
     const full = shell(1, UNIT, 0.12, 0.06)
     expect(full.count).toBeGreaterThan(20)
     expect(full.col.geos).toHaveLength(full.count)
+  })
 
-    const capped = shell(1, UNIT, 0.12, 0.06, { maxPlates: 10 })
-    expect(capped.count).toBe(10)
-    expect(capped.col.geos).toHaveLength(10)
+  it('keeps full coverage under maxPlates with fewer, larger plates instead of holes', () => {
+    const full = shell(1, UNIT, 0.12, 0.06)
+    const cap = Math.floor(full.count / 3)
+    const capped = shell(1, UNIT, 0.12, 0.06, { maxPlates: cap })
+    expect(capped.count).toBeLessThanOrEqual(cap)
+    expect(capped.count).toBeGreaterThan(cap * 0.7)
+    expect(capped.col.geos).toHaveLength(capped.count)
+
+    // Plates grow by about sqrt(natural / allowed), so the covered share of the shell stays about the same.
+    const size = (col: { geos: THREE.BufferGeometry[] }) => {
+      const sizes = col.geos.map((g) => {
+        g.computeBoundingBox()
+        return g.boundingBox!.getSize(new THREE.Vector3()).length()
+      })
+      return sizes.reduce((a, b) => a + b, 0) / sizes.length
+    }
+    const grown = size(capped.col) / size(full.col)
+    expect(grown).toBeGreaterThan(Math.sqrt(full.count / cap) * 0.8)
+    expect(grown).toBeLessThan(Math.sqrt(full.count / cap) * 1.4)
+    const coverage = (n: number, s: number) => n * s * s
+    expect(coverage(capped.count, size(capped.col))).toBeGreaterThan(coverage(full.count, size(full.col)) * 0.7)
+
+    // Every direction around the shell still has a plate close by (no big bare patches).
+    const centres = plateCentres(capped.col)
+    const probe = new THREE.Vector3()
+    const reach = size(capped.col) * 1.1
+    for (let i = 0; i < 200; i++) {
+      const y = 1 - (2 * (i + 0.5)) / 200
+      const ring = Math.sqrt(1 - y * y)
+      probe.set(Math.cos(i * 2.399963) * ring, y, Math.sin(i * 2.399963) * ring)
+      expect(Math.min(...centres.map((c) => c.distanceTo(probe)))).toBeLessThan(reach)
+    }
+  })
+
+  it('adds nothing when maxPlates is 0', () => {
+    expect(shell(1, UNIT, 0.12, 0.06, { maxPlates: 0 }).count).toBe(0)
+  })
+
+  it('keeps plates inside a zMin/zMax band', () => {
+    const { col, count } = shell(3, UNIT, 0.1, 0.05, { zMin: 0 })
+    expect(count).toBeGreaterThan(0)
+    for (const c of plateCentres(col)) expect(c.z).toBeGreaterThanOrEqual(-0.03)
   })
 
   it('puts every plate centre within plateDepth of the ellipsoid surface', () => {

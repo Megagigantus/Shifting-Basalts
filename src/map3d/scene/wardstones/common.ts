@@ -13,6 +13,8 @@ export interface WardstoneCommon {
   lengthJitter: number
   toneJitter: number
   chamferRatio: number
+  /** Plate spacing share of one plate area: below 1 the plates overlap a little so the gold shows as thin lines. */
+  platePacking: number
   bodyTone: number
   rimColor: [number, number, number]
   rimStrength: number
@@ -48,8 +50,6 @@ const CORE_WIDTH_SEGMENTS = 16
 const CORE_HEIGHT_SEGMENTS = 12
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5))
 const ELLIPSOID_AREA_POWER = 1.6075
-/** Share of extra room around each plate so neighbours nearly touch and leave thin gold gaps. */
-const PLATE_PACKING = 1.12
 const MIN_CORE_RADIUS = 0.01
 
 // The tuning each kit was made with, so the helpers below read the same numbers without extra arguments.
@@ -94,10 +94,17 @@ function ellipsoidArea(r: THREE.Vector3): number {
   return 4 * Math.PI * Math.pow((ab + ac + bc) / 3, 1 / p)
 }
 
+/** Largest number of times the plates are grown while fitting a plate cap. */
+const MAX_GROW_STEPS = 12
+/** Growth per fitting step once the first estimate still has too many plates. */
+const GROW_STEP = 1.04
+
 /**
  * Cover an ellipsoid surface with outward-facing hex plates that nearly touch (thin gaps between them).
- * Plates sit with their outer face on the surface; `yMin`/`yMax` (relative to `center`) keep only plates
- * whose centre is in that height band, and `maxPlates` thins the result evenly. Returns the plate count.
+ * Plates sit with their outer face on the surface; `yMin`/`yMax` and `zMin`/`zMax` (relative to `center`)
+ * keep only plates whose centre is in that band. `maxPlates` caps the count without leaving holes: when the
+ * natural count is higher, fewer and larger plates (radius grown by about sqrt(natural / allowed)) cover the
+ * whole shell. Returns the plate count.
  */
 export function addPlatedShell(
   col: PrismCollector,
@@ -106,40 +113,67 @@ export function addPlatedShell(
   radii: THREE.Vector3,
   plateRadius: number,
   plateDepth: number,
-  opts: { yMin?: number; yMax?: number; maxPlates?: number; toneScale?: number } = {},
+  opts: {
+    yMin?: number
+    yMax?: number
+    zMin?: number
+    zMax?: number
+    maxPlates?: number
+    toneScale?: number
+  } = {},
 ): number {
   const yMin = opts.yMin ?? -Infinity
   const yMax = opts.yMax ?? Infinity
+  const zMin = opts.zMin ?? -Infinity
+  const zMax = opts.zMax ?? Infinity
   const toneScale = opts.toneScale ?? 1
   if (plateRadius <= 0 || plateDepth <= 0 || radii.x <= 0 || radii.y <= 0 || radii.z <= 0) return 0
+  const cap = opts.maxPlates === undefined ? Infinity : Math.max(0, Math.floor(opts.maxPlates))
+  if (cap === 0) return 0
 
-  const plateArea = 1.5 * Math.sqrt(3) * plateRadius * plateRadius
-  const total = Math.max(1, Math.ceil(ellipsoidArea(radii) / (plateArea * PLATE_PACKING)))
   const spin = rnd() * Math.PI * 2
-
-  const positions: THREE.Vector3[] = []
-  const normals: THREE.Vector3[] = []
-  for (let i = 0; i < total; i++) {
-    // Fibonacci sphere: even spread of directions, then mapped onto the ellipsoid.
-    const uy = 1 - (2 * (i + 0.5)) / total
-    const ring = Math.sqrt(Math.max(0, 1 - uy * uy))
-    const phi = i * GOLDEN_ANGLE + spin
-    const ux = Math.cos(phi) * ring
-    const uz = Math.sin(phi) * ring
-    const normal = new THREE.Vector3(ux / radii.x, uy / radii.y, uz / radii.z).normalize()
-    const pos = new THREE.Vector3(center.x + ux * radii.x, center.y + uy * radii.y, center.z + uz * radii.z)
-    pos.addScaledVector(normal, -plateDepth * 0.5)
-    const relY = pos.y - center.y
-    if (relY < yMin || relY > yMax) continue
-    positions.push(pos)
-    normals.push(normal)
+  const area = ellipsoidArea(radii)
+  const place = (radius: number) => {
+    const plateArea = 1.5 * Math.sqrt(3) * radius * radius
+    const total = Math.max(1, Math.ceil(area / (plateArea * WARDSTONE_COMMON.platePacking)))
+    const positions: THREE.Vector3[] = []
+    const normals: THREE.Vector3[] = []
+    for (let i = 0; i < total; i++) {
+      // Fibonacci sphere: even spread of directions, then mapped onto the ellipsoid.
+      const uy = 1 - (2 * (i + 0.5)) / total
+      const ring = Math.sqrt(Math.max(0, 1 - uy * uy))
+      const phi = i * GOLDEN_ANGLE + spin
+      const ux = Math.cos(phi) * ring
+      const uz = Math.sin(phi) * ring
+      const normal = new THREE.Vector3(ux / radii.x, uy / radii.y, uz / radii.z).normalize()
+      const pos = new THREE.Vector3(center.x + ux * radii.x, center.y + uy * radii.y, center.z + uz * radii.z)
+      pos.addScaledVector(normal, -plateDepth * 0.5)
+      const relY = pos.y - center.y
+      const relZ = pos.z - center.z
+      if (relY < yMin || relY > yMax || relZ < zMin || relZ > zMax) continue
+      positions.push(pos)
+      normals.push(normal)
+    }
+    return { positions, normals }
   }
 
-  const cap = opts.maxPlates === undefined ? positions.length : Math.max(0, Math.floor(opts.maxPlates))
+  let radius = plateRadius
+  let placed = place(radius)
+  if (placed.positions.length > cap) {
+    // Over the cap: fewer, larger plates so the shell stays fully covered instead of thinning into holes.
+    radius = plateRadius * Math.sqrt(placed.positions.length / cap)
+    placed = place(radius)
+    for (let step = 0; step < MAX_GROW_STEPS && placed.positions.length > cap; step++) {
+      radius *= GROW_STEP
+      placed = place(radius)
+    }
+  }
+
+  const { positions, normals } = placed
   const count = Math.min(cap, positions.length)
   for (let k = 0; k < count; k++) {
     const idx = count === positions.length ? k : Math.floor((k * positions.length) / count)
-    col.add(plateRadius, plateDepth, positions[idx], normals[idx], toneScale)
+    col.add(radius, plateDepth, positions[idx], normals[idx], toneScale)
   }
   return count
 }
