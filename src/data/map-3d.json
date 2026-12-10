@@ -1779,27 +1779,6 @@
       "playScale": 1.3
     }
   },
-  "topViewAids": {
-    "_note": "Marks that make a code-built creature read from straight above (proposed; easy to tune). Keys are <art folder>:<file>. They show only when the camera is steeply overhead (standees.topPitchDeg), so the play camera look is unchanged. Units: 1 = one 5 ft square, scaled with the body (the Warden is built for a 2 x 2 footprint); color is sRGB. shadow: dark soft disc on the floor, radius as a share of half the footprint. ring: gold footprint ring, width in squares. bandRings: flat gold rings at the given heights standing for the rune bands. lensGlow: gold glow over the chest lens (height, diameter, opacity).",
-    "bosses:tessellated-warden": {
-      "shadowOpacity": 0.55,
-      "shadowRadius": 1.05,
-      "color": [1.0, 0.78, 0.36],
-      "ringOpacity": 0.6,
-      "ringWidth": 0.07,
-      "ringRadius": 0.96,
-      "bandRings": [
-        { "height": 0.95, "radius": 0.5 },
-        { "height": 1.45, "radius": 0.52 },
-        { "height": 1.95, "radius": 0.46 }
-      ],
-      "bandOpacity": 0.5,
-      "bandWidth": 0.045,
-      "lensGlowHeight": 2.0,
-      "lensGlowSize": 1.2,
-      "lensGlowOpacity": 0.7
-    }
-  },
   "warden": {
     "_note": "Tessellated Warden 3D column-built body proportions, counts, jitter, idle motion, rune bands, chest lens, Bloodied flare/cracks, and move motions (proposed; easy to tune). Units: 1 = one 5 ft square; angles in degrees; times in seconds; band and lens colours are linear RGB [r, g, b]; lensCrop is normalized image [x0, y0, x1, y1] from top-left. Play-view read (rounds 3 and 4; round 4 returned the stone to dark charcoal with a thin cool rim, widened the gold bands, and enlarged the chest lens): bandBaseGlow is the faint emissive share of the whole gold band so it reads as a ring on dark stone, bandGlow is the emissive strength of the gold rune bands, lensRestGlow and lensEmissiveColor make the chest lens a warm gold-green bright spot, lensRestHalo is the opacity of its soft halo at rest, bodyTone lightens the stone, and rimColor, rimStrength and rimPower set a cool rim light on the silhouette edges so the dark body separates from the wall.",
     "height": 2.7,

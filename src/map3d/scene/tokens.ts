@@ -212,40 +212,6 @@ interface BuiltCreatureConfig {
 
 const QUALITY_RANK: Record<QualityLevel, number> = { low: 0, medium: 1, high: 2 }
 
-/** Extra marks that make a code-built body read from straight above (map-3d.json topViewAids); heights and radii scale with the body. */
-export interface TopViewAidConfig {
-  /** Dark soft disc on the floor under the body: opacity 0 to 1, radius as a share of half the footprint. */
-  shadowOpacity: number
-  shadowRadius: number
-  /** Gold ring on the floor marking the footprint: colour sRGB, opacity, width in squares, radius as a share of half the footprint. */
-  color: RgbColor
-  ringOpacity: number
-  ringWidth: number
-  ringRadius: number
-  /** Flat gold rings round the torso standing for the rune bands: height and radius in body units (squares at footprint 2). */
-  bandRings: { height: number; radius: number }[]
-  bandOpacity: number
-  bandWidth: number
-  /** A gold glow over the chest lens: its height (body units), diameter (squares) and opacity. */
-  lensGlowHeight: number
-  lensGlowSize: number
-  lensGlowOpacity: number
-}
-
-const TOP_VIEW_AIDS_BY_URL = (() => {
-  const map = new Map<string, TopViewAidConfig>()
-  const raw = (map3dData as unknown as { topViewAids?: Record<string, unknown> }).topViewAids
-  if (!raw || typeof raw !== 'object') return map
-  for (const [artKey, val] of Object.entries(raw)) {
-    if (artKey === '_note' || !val || typeof val !== 'object') continue
-    const sep = artKey.indexOf(':')
-    if (sep <= 0) continue
-    const url = artUrl(artKey.slice(0, sep) as ArtKind, artKey.slice(sep + 1))
-    if (url) map.set(url, val as TopViewAidConfig)
-  }
-  return map
-})()
-
 const BUILT_CREATURES_BY_URL = (() => {
   const map = new Map<string, BuiltCreatureConfig>()
   const raw = map3dData.builtCreatures as unknown as Record<string, unknown> | undefined
@@ -1052,8 +1018,6 @@ interface TokenEntry {
   petals: PetalAnim[]
   light: THREE.PointLight | null
   swap: PortraitSwapAnim | null
-  /** Marks that show only from the top camera so a code-built body reads from above (null without a topViewAids entry). */
-  topAid: THREE.Group | null
   /** Per-token geometries built for this entry (the wall-fused plinth), disposed with the entry like its materials. */
   geometries: THREE.BufferGeometry[]
 }
@@ -1479,7 +1443,6 @@ export class Tokens {
 
     const reduced = prefersReducedMotion()
     for (const entry of this.entries.values()) {
-      if (entry.topAid) entry.topAid.visible = topView
       if (entry.card) {
         const leanRad =
           entry.spec.state === 'down' ? downLeanRad : entry.spec.wallFused && !topView ? fusedLeanRad : uprightLeanRad
@@ -1603,7 +1566,6 @@ export class Tokens {
       petals: [],
       light: null,
       swap: null,
-      topAid: null,
       geometries: [],
     }
     this.buildEntryContents(entry, spec)
@@ -1983,8 +1945,6 @@ export class Tokens {
       entry.bodyScale = bodyScale
       body.lens.setCrackWidth(isBloodiedOrDown(spec.state) ? WARDEN.bloodiedCrackWidth : 1)
       entry.group.add(body.group)
-      const aid = spec.art && !spec.hidden ? TOP_VIEW_AIDS_BY_URL.get(spec.art) : undefined
-      entry.topAid = aid ? this.buildTopViewAid(entry, spec, aid, bodyScale) : null
     } else {
       entry.body = null
       entry.builtBossId = null
@@ -2144,89 +2104,6 @@ export class Tokens {
     shadow.castShadow = false
     shadow.receiveShadow = false
     entry.group.add(shadow)
-  }
-
-  /**
-   * Marks for the top camera only: a soft contact shadow and a gold footprint ring on the floor, flat gold rings round the
-   * torso for the rune bands, and a glow over the chest lens, so a dark body reads from straight above.
-   */
-  private buildTopViewAid(entry: TokenEntry, spec: TokenSpec, aid: TopViewAidConfig, bodyScale: number): THREE.Group {
-    const group = new THREE.Group()
-    group.name = 'top-view-aid'
-    group.visible = false
-    const half = Math.min(spec.footprint.w, spec.footprint.h) * 0.5
-    const gold = srgbColor(aid.color)
-    const tex = this.getHaloTexture()
-    const flat = (mesh: THREE.Mesh | THREE.Sprite, name: string, y: number): void => {
-      mesh.name = name
-      mesh.position.y = y
-      mesh.userData.noGBuffer = true
-      mesh.raycast = () => {}
-      if (mesh instanceof THREE.Mesh) {
-        mesh.castShadow = false
-        mesh.receiveShadow = false
-      }
-      group.add(mesh)
-    }
-    const additive = (opacity: number): THREE.MeshBasicMaterial => {
-      const mat = new THREE.MeshBasicMaterial({
-        color: gold,
-        transparent: true,
-        opacity,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      })
-      entry.materials.push(mat)
-      return mat
-    }
-
-    if (aid.shadowOpacity > 0) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0, 0, 0),
-        ...(tex ? { map: tex } : {}),
-        transparent: true,
-        opacity: aid.shadowOpacity,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      })
-      entry.materials.push(mat)
-      flat(new THREE.Mesh(this.getRingGeomDisc(half * aid.shadowRadius), mat), 'top-view-shadow', LIFT_SHADOW_LIFT)
-    }
-
-    if (aid.ringOpacity > 0) {
-      const outer = half * aid.ringRadius
-      const ring = new THREE.Mesh(this.getRingGeom(Math.max(0, outer - aid.ringWidth), outer), additive(aid.ringOpacity))
-      flat(ring, 'top-view-ring', RING_LIFT * 2)
-    }
-
-    if (aid.bandOpacity > 0) {
-      aid.bandRings.forEach((b, i) => {
-        const outer = b.radius * bodyScale
-        const band = new THREE.Mesh(this.getRingGeom(Math.max(0, outer - aid.bandWidth), outer), additive(aid.bandOpacity))
-        flat(band, `top-view-band-${i}`, TOKENS.baseHeight + b.height * bodyScale)
-      })
-    }
-
-    if (aid.lensGlowOpacity > 0 && aid.lensGlowSize > 0) {
-      const mat = new THREE.SpriteMaterial({
-        color: gold,
-        ...(tex ? { map: tex } : {}),
-        transparent: true,
-        opacity: aid.lensGlowOpacity,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-      })
-      entry.materials.push(mat)
-      const sprite = new THREE.Sprite(mat)
-      sprite.scale.set(aid.lensGlowSize * bodyScale, aid.lensGlowSize * bodyScale, 1)
-      flat(sprite, 'top-view-lens-glow', TOKENS.baseHeight + aid.lensGlowHeight * bodyScale)
-    }
-
-    entry.group.add(group)
-    return group
   }
 
   /** A thin kind-colour rim lying on the floor right round a wall-fused boss's drum, like the glowing rim of other portrait tokens' bases. */
@@ -3163,7 +3040,6 @@ ${shadeBlock}
     entry.fade = null
     entry.echo = null
     entry.shimmer = null
-    entry.topAid = null
     entry.petals.length = 0
   }
 }
