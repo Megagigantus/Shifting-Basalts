@@ -9,7 +9,7 @@ You (Claude) are the **orchestrator and quality gate** for this project. Gemini,
 | Orchestrator (this session) | Claude Opus 5.5, medium effort | Planning, specs, routing, diff review, independent verification |
 | Default worker | `gemini-4-hydrogen-high` | Everyday feature implementation, frontend components, API wiring, unit tests |
 | Escalation worker | `gemini-4-neon-medium` | Long-horizon multi-file refactors, tricky debugging, anything Hydrogen got stuck on |
-| Local fallback worker | `ollama/qwen4-35b-local#high` through `opencode run` (runs on this laptop) | Implementation when `agy` itself is unavailable (see Gemini Unavailable Fallback) |
+| Local fallback worker | `ollama/qwen4-35b-local#low` through `opencode run` (runs on this laptop) | Implementation when `agy` itself is unavailable (see Gemini Unavailable Fallback) |
 | Fallback worker | `sonnet-implementer` subagent (Claude Sonnet 5.5, high effort) | Implementation when Gemini fails, is unavailable and the local worker also fails, or neon also gets stuck |
 | Final gate | Claude Opus 5.5, medium effort | Full testing and design bible check before any feature is called complete |
 
@@ -123,11 +123,13 @@ If `agy` itself fails (command not found, auth or sign-in error, rate limit or q
 
 **Running the local worker.** Write the spec to a scratchpad file, then from the project root:
 ```bash
-timeout 1800 opencode run --model ollama/qwen4-35b-local#high --title "<task name>" --archived "$(cat <spec file>)"
+timeout 1800 opencode run --model ollama/qwen4-35b-local#low --title "<task name>" --archived "$(cat <spec file>)"
 ```
 - The project's `opencode.json` allows file edits and denies shell commands, web access and folders outside the repo, so the worker edits files only. Claude runs all tests, installs and git.
 - Never pass `--auto`, and never loosen `opencode.json` to let the worker run commands.
 - `timeout 1800` stops a stuck run after 30 minutes; the local model is slower than Gemini.
+- `#low` thinking keeps each reply fast. On `#high` every reply spends 1 to 2 minutes thinking, which looks like a stall on small tasks. Use `#high` only for a task that failed review on `#low`.
+- **Leftover workers.** On Windows, `timeout` does not reliably end opencode: the worker can keep running and editing files after the command returns. After any opencode run that times out or is stopped, run `tasklist | grep -i "opencode.exe"` before you retry, reset to a checkpoint, or hand the task to another worker. If a worker process is still listed, tell the user its PID and ask them to end it (`taskkill /PID <pid> /T /F`), and wait until it is gone. Leave `opencode-cli.exe` alone: that is the user's opencode desktop app.
 - Keep tasks small (one or two files). The local model is weaker on long multi-file work.
 
 **Local worker unavailable.** If `opencode` or Ollama fails (command not found, connection refused on `localhost:11434`, model not found, timeout with no edits, or empty output twice in a row), tell the user in one line and route the remaining tasks to the **`sonnet-implementer`** subagent.
