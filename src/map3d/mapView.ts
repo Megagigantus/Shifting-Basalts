@@ -1,31 +1,25 @@
-// 2D/3D battle map view state: the dev / ?map3d=1 gate and the per-device choice.
-import { useCallback, useEffect, useState } from 'react'
+// 2D/3D battle map view state: the ?map3d=0 escape hatch and the per-device choice.
+import { useCallback, useState } from 'react'
 import { readFallback2d, writeFallback2d, writeStoredTier } from './perf/perfStore'
 
 export type MapView = '2d' | '3d'
 
-const ENABLED_KEY = 'basalts.map3d.enabled'
 const VIEW_KEY = 'basalts.map3d.view'
 
 /**
- * Determine whether the 2D/3D map switch is enabled for this device, and whether
- * the URL flag should update the stored override (`'1'` to remember, `null` to
- * forget, `undefined` to leave storage unchanged).
+ * Whether the 2D/3D map switch is on for this page load. Since P7a it is on for everyone;
+ * `?map3d=0` in the URL is the escape hatch that forces 2D (and hides the switch) on that load.
  */
-export function map3dEnabled(opts: {
-  dev: boolean
-  search: string
-  stored: string | null
-}): { enabled: boolean; store: string | null | undefined } {
-  const flag = new URLSearchParams(opts.search).get('map3d')
-  if (flag === '1') return { enabled: true, store: '1' }
-  if (flag === '0') return { enabled: opts.dev, store: null }
-  return { enabled: opts.dev || opts.stored === '1', store: undefined }
+export function map3dEnabled(opts: { search: string }): { enabled: boolean } {
+  return { enabled: new URLSearchParams(opts.search).get('map3d') !== '0' }
 }
 
-/** Parse a stored view preference, defaulting anything other than `'3d'` to `'2d'`. */
+/**
+ * Parse a stored view preference. A device that has not chosen yet gets 3D: the first-visit speed
+ * check then picks its quality tier, and a device too slow even on Low falls back to 2D on its own.
+ */
 export function readView(stored: string | null): MapView {
-  return stored === '3d' ? '3d' : '2d'
+  return stored === '2d' ? '2d' : '3d'
 }
 
 function safeGet(key: string): string | null {
@@ -51,7 +45,7 @@ export function effectiveView(opts: { enabled: boolean; view: MapView; fallback2
   return opts.view
 }
 
-/** Per-device 2D/3D map view state, gated by local dev or `?map3d=1`. */
+/** Per-device 2D/3D map view state (3D by default; `?map3d=0` forces 2D). */
 export function useMapView(): {
   enabled: boolean
   view: MapView
@@ -60,17 +54,9 @@ export function useMapView(): {
   fallBackTo2d: () => void
   retry3d: () => void
 } {
-  const [{ enabled, store }] = useState(() =>
-    map3dEnabled({
-      dev: import.meta.env.DEV,
-      search: typeof window !== 'undefined' ? window.location.search : '',
-      stored: safeGet(ENABLED_KEY),
-    }),
+  const [{ enabled }] = useState(() =>
+    map3dEnabled({ search: typeof window !== 'undefined' ? window.location.search : '' }),
   )
-
-  useEffect(() => {
-    if (store !== undefined) safeSet(ENABLED_KEY, store)
-  }, [store])
 
   const [rawView, setRawView] = useState<MapView>(() => readView(safeGet(VIEW_KEY)))
   const [rawFallback2d, setFallback2d] = useState<boolean>(() => readFallback2d())
@@ -107,4 +93,3 @@ export function useMapView(): {
 
   return { enabled, view, setView, fallback2d, fallBackTo2d, retry3d }
 }
-

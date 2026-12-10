@@ -107,12 +107,12 @@ export function PerfPage() {
           </div>
         )}
         <p className="text-xs text-stone-400">
-          Open once with ?map3d=1&amp;perf=1. Use the overlay's Copy report after 10 s idle and during Loop shifts.
+          Open once with ?perf=1. Use the overlay's Copy report after 10 s idle and during Loop shifts.
         </p>
         {mapView.fallback2d && <Fallback2dNote onRetry={mapView.retry3d} />}
       </header>
       {!mapView.enabled ? (
-        <p className="mx-auto max-w-[44rem] text-sm text-stone-300">Add ?map3d=1&amp;perf=1 to the URL once on this device.</p>
+        <p className="mx-auto max-w-[44rem] text-sm text-stone-300">3D is off on this load (?map3d=0). Remove it from the URL to test 3D.</p>
       ) : mapView.view === '3d' ? (
         <Map3D
           key={roomId}

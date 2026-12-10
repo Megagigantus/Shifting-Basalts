@@ -579,6 +579,8 @@ P1f status (Dec 7, 2026): six review rounds, tests, lint, data check and build a
 6. **Flag off (Hydrogen):** the 2D/3D switch shows for everyone; the default is 3D when the speed check passes, otherwise 2D; `?map3d=0` forces 2D; the per-device choice and the 2D fallback note still win.
 7. **Final Gate and PR.** No deploy unless Brian asks.
 
+**P7a status (Dec 10, 2026):** tasks 1 to 6 done on `feature/3d-map-p7-polish`. Task 4 moved a shift's stone, vein and geometry build into a Web Worker (see the P6 measurements table). The review loop ran two rounds. Round 1 led to quick fixes: the cream band on tier edges, the Husk's stubs, the raised-section glass, grey shift dust, and a real Warden mid-shift frame. Brian signed off after round 2 and deferred the larger reviewer items to a later phase: regular hex pavers, column sides with chips and veins, raking light, octagon sections, a broken pit rim, and off-model props and tokens. The flag is off: everyone sees the switch, a new device opens in 3D, a slow one falls back to 2D on its own, and `?map3d=0` forces 2D.
+
 ## Sound design
 
 Cue keys follow `src/data/sound-cues.json` (camelCase). Existing keys keep their names (`shift`, `trap`, `roomOpen`, `bossReveal`, `bossPhase2`); new keys are added to the data with a routing (`table`, `tableAndOwn`, `own`) and a group. Every cue has lead, body and tail.
