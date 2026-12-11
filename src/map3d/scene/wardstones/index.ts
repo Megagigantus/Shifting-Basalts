@@ -3,6 +3,7 @@ import type { CreatureBuilder } from '../creatureBody'
 import { buildBasaltHound } from './basaltHound'
 import { buildColumnSentinel } from './columnSentinel'
 import { buildHexling } from './hexling'
+import { buildLabyrinthColossus } from './labyrinthColossus'
 import { buildMazeWarden } from './mazeWarden'
 import { buildMonolithKeeper } from './monolithKeeper'
 
@@ -22,4 +23,5 @@ export const WARDSTONE_BUILDERS: Partial<Record<WardstoneBuilderName, CreatureBu
   basaltHound: buildBasaltHound,
   mazeWarden: buildMazeWarden,
   monolithKeeper: buildMonolithKeeper,
+  labyrinthColossus: buildLabyrinthColossus,
 }
