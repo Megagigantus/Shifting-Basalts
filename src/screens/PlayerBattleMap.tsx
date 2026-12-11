@@ -99,6 +99,7 @@ export function PlayerBattleMap({ state, myIds, readOnly, showNote = true, board
           falseWall={falseWallSquare(view)}
           round={view.round ?? null}
           shiftStamp={view.shiftStamp ?? null}
+          stepStamp={view.stepStamp ?? null}
           sprung={view.sprung ?? []}
           onFallback2d={mapView.fallBackTo2d}
         />

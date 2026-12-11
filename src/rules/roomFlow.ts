@@ -5,14 +5,14 @@
 import type { RunState } from '../model/run'
 import markersData from '../data/room-markers.json'
 import type { Random } from './draft'
-import { conditionOf, generateRoom, planFloor, playerView, trickOf, type Room, type ShiftStamp } from './rooms'
+import { conditionOf, generateRoom, planFloor, playerView, trickOf, type Room, type ShiftStamp, type StepStamp } from './rooms'
 import { floorInfo } from './run'
 import { isBossRoom } from './runFlow'
 import { generateEncounter } from './encounters'
 import { averageBoonLevel, bossBoonFactor, roomBoonFactor } from './boonLevel'
 import { bossOf, bossPressures, buildBoss, pickBoss, restlessShiftActions, veteranCrownApplies } from './bosses'
 import { applyHp, bossBloodied, emptyHp, hpShown, hpTrackers } from './hp'
-import { addObject, bossMovesOf, mapPhase, movePiece, placeArena, placeMap, raisePillar, removeObject, shiftEffectOf, squareActionsOf, swapForm, type BattleMap } from './battleMap'
+import { addObject, bossMovesOf, isWardstone, mapPhase, movePiece, placeArena, placeMap, raisePillar, removeObject, shiftEffectOf, squareActionsOf, stoneStepTargets, swapForm, type BattleMap } from './battleMap'
 import { planShift, type Direction } from './shiftEffects'
 import { trickLineAreas } from './trickLines'
 import { advanceRing, hasRing, nextRound, pullBackRing, ringOf, ringSettings, squaresAcross, startRing, type RingState } from './closingRing'
@@ -43,6 +43,8 @@ function populate(state: RunState, room: Room, random: Random): Room {
   const nextRoom = { ...room, hp: emptyHp() }
   delete nextRoom.marks
   delete nextRoom.shiftStamp
+  delete nextRoom.stepStamp
+  delete nextRoom.stoneStepped
   room = nextRoom
   if (room.kind === 'reprieve') return { ...room, encounter: null, boss: null, shifts: [], map: null, ring: null }
   if (room.kind === 'boss') {
@@ -121,6 +123,8 @@ export function rerollBoss(state: RunState, random: Random): RunState {
     }
     delete bossRoom.marks
     delete bossRoom.shiftStamp
+    delete bossRoom.stepStamp
+    delete bossRoom.stoneStepped
     return withRoom(next, { ...bossRoom, map: placeArena(bossRoom) })
   }
   return next
@@ -217,6 +221,30 @@ export function moveMapPiece(state: RunState, key: string, x: number, y: number)
   if (!room?.map) throw new Error('This room has no battle map.')
   const map = movePiece(room.map, key, x, y)
   return map === room.map ? state : withRoom(state, { ...room, map })
+}
+
+/** Whether this Wardstone can still stone-step: the room has a map, the piece is a Wardstone that hasn't stepped this fight, and a square is in range. */
+export function canStoneStep(room: Room, key: string): boolean {
+  if (!room.map) return false
+  const piece = room.map.pieces.find((p) => p.key === key)
+  if (!piece || !isWardstone(piece)) return false
+  if ((room.stoneStepped ?? []).includes(key)) return false
+  return stoneStepTargets(room.map, key).length > 0
+}
+
+/** The DM steps a Wardstone to another square within 30 ft, once per fight per Wardstone, and leaves a public stamp so every device can play it. */
+export function stoneStep(state: RunState, key: string, x: number, y: number): RunState {
+  const room = state.dm?.room
+  if (!room?.map) throw new Error('This room has no battle map.')
+  const piece = room.map.pieces.find((p) => p.key === key)
+  if (!piece || !isWardstone(piece)) throw new Error('Only a Wardstone can stone-step.')
+  if ((room.stoneStepped ?? []).includes(key)) throw new Error('This Wardstone has already stepped this fight.')
+  if (!stoneStepTargets(room.map, key).some((t) => t.x === x && t.y === y)) {
+    throw new Error('A Wardstone can only step to a free square within 30 ft.')
+  }
+  const map = movePiece(room.map, key, x, y)
+  const stepStamp: StepStamp = { n: (room.stepStamp?.n ?? 0) + 1, key, fromX: piece.x, fromY: piece.y, x, y }
+  return withRoom(state, { ...room, map, stoneStepped: [...(room.stoneStepped ?? []), key], stepStamp })
 }
 
 /** Change the current room's map with a battleMap helper (drop or remove an object, swap a form). */

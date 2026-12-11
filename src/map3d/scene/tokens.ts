@@ -11,8 +11,10 @@ import type { BoardPiece } from '../../screens/BattleBoard'
 import type { Plan } from '../plan/layout'
 import { seeded } from '../plan/seeded'
 import { makeBasaltMaterial } from './doorways'
-import { defaultQuality, type QualityLevel } from './quality'
+import { wardenAsCreature, type CreatureBody } from './creatureBody'
+import { defaultQuality, qualityTier, type QualityLevel } from './quality'
 import { buildWarden, WARDEN, type WardenBody } from './warden'
+import { WARDSTONE_BUILDERS, type WardstoneBuilderName } from './wardstones'
 
 export const TOKEN_KINDS = ['player', 'summon', 'enemy', 'boss'] as const
 export type TokenKind = (typeof TOKEN_KINDS)[number]
@@ -161,6 +163,20 @@ export interface WallFusedPlinthConfig {
 
 export const TOKENS = map3dData.tokens as unknown as TokensConfig
 
+/** The Wardstone stone step animation tuning (map-3d.json stoneStep; seconds and world units). */
+export interface StoneStepConfig {
+  sinkSec: number
+  holdSec: number
+  riseSec: number
+  extraDepth: number
+  overshoot: number
+  columnDip: number
+  columnLift: number
+  dust: boolean
+}
+
+export const STONE_STEP = map3dData.stoneStep as unknown as StoneStepConfig
+
 export interface TokenHonor {
   gold: 0 | 1 | 2 | 3 | 4 | 5
   green: boolean
@@ -202,44 +218,83 @@ const STANDEES_LEAN = map3dData.standees as unknown as {
   topPitchDeg: number
 }
 
-interface BuiltCreatureConfig {
-  builder: 'warden'
+/** One enabled builtCreatures entry (map-3d.json builtCreatures), ready to build. */
+export interface BuiltCreatureConfig {
+  builder: 'warden' | WardstoneBuilderName
   minQuality: QualityLevel
   bossId: string | null
   /** How much bigger than its footprint the body is drawn so it reads at play distance (map-3d.json builtCreatures playScale; 1 = footprint size). */
   playScale: number
+  /** Whether the body also shows in the top camera (otherwise the portrait card stands in there). */
+  topViewBody: boolean
 }
 
 const QUALITY_RANK: Record<QualityLevel, number> = { low: 0, medium: 1, high: 2 }
 
-const BUILT_CREATURES_BY_URL = (() => {
+/** Parse the builtCreatures data: only enabled entries with a known builder and real art are kept, keyed by art URL. */
+export function parseBuiltCreatures(
+  raw: unknown,
+  hasBuilder: (name: string) => boolean,
+  urlFor: (artKey: string) => string | null,
+): Map<string, BuiltCreatureConfig> {
   const map = new Map<string, BuiltCreatureConfig>()
-  const raw = map3dData.builtCreatures as unknown as Record<string, unknown> | undefined
   if (!raw || typeof raw !== 'object') return map
-  for (const [artKey, val] of Object.entries(raw)) {
+  for (const [artKey, val] of Object.entries(raw as Record<string, unknown>)) {
     if (artKey === '_note' || !val || typeof val !== 'object') continue
-    const sep = artKey.indexOf(':')
-    if (sep <= 0) continue
-    const folder = artKey.slice(0, sep) as ArtKind
-    const file = artKey.slice(sep + 1)
-    const url = artUrl(folder, file)
+    const cfg = val as {
+      builder?: unknown
+      enabled?: unknown
+      minQuality: QualityLevel
+      playScale?: number
+      topViewBody?: unknown
+    }
+    if (cfg.enabled !== true) continue
+    if (typeof cfg.builder !== 'string' || !hasBuilder(cfg.builder)) continue
+    const url = urlFor(artKey)
     if (!url) continue
-    const cfg = val as { builder: 'warden'; minQuality: QualityLevel; playScale?: number }
+    const sep = artKey.indexOf(':')
     map.set(url, {
-      builder: cfg.builder,
+      builder: cfg.builder as BuiltCreatureConfig['builder'],
       minQuality: cfg.minQuality,
-      bossId: folder === 'bosses' ? file : null,
+      bossId: artKey.slice(0, sep) === 'bosses' ? artKey.slice(sep + 1) : null,
       playScale: cfg.playScale ?? 1,
+      topViewBody: cfg.topViewBody === true,
     })
   }
   return map
-})()
+}
 
-function builtCreatureFor(art: string | null, quality: QualityLevel): BuiltCreatureConfig | null {
+/** The built body config to use now, or null when the creature stays a portrait card (no body, suppressed, below its quality, or top view without topViewBody). */
+export function pickBuiltCreature(
+  cfg: BuiltCreatureConfig | null | undefined,
+  quality: QualityLevel,
+  topView: boolean,
+  bodiesSuppressed: boolean,
+): BuiltCreatureConfig | null {
+  if (!cfg || bodiesSuppressed) return null
+  if (QUALITY_RANK[quality] < QUALITY_RANK[cfg.minQuality]) return null
+  if (topView && !cfg.topViewBody) return null
+  return cfg
+}
+
+const BUILT_CREATURES_BY_URL = parseBuiltCreatures(
+  map3dData.builtCreatures,
+  (name) => name === 'warden' || typeof (WARDSTONE_BUILDERS as Record<string, unknown>)[name] === 'function',
+  (artKey) => {
+    const sep = artKey.indexOf(':')
+    if (sep <= 0) return null
+    return artUrl(artKey.slice(0, sep) as ArtKind, artKey.slice(sep + 1))
+  },
+)
+
+function builtCreatureFor(
+  art: string | null,
+  quality: QualityLevel,
+  topView: boolean,
+  bodiesSuppressed: boolean,
+): BuiltCreatureConfig | null {
   if (!art) return null
-  const cfg = BUILT_CREATURES_BY_URL.get(art)
-  if (!cfg) return null
-  return QUALITY_RANK[quality] >= QUALITY_RANK[cfg.minQuality] ? cfg : null
+  return pickBuiltCreature(BUILT_CREATURES_BY_URL.get(art), quality, topView, bodiesSuppressed)
 }
 
 /** The art URLs for an art key "<folder>:<file>", its phase 2 art included (empty when there is no such art). */
@@ -921,6 +976,15 @@ interface HopState {
   durationSec: number
 }
 
+/** One Wardstone stone step: sink straight down at `from`, hold below the floor, then rise out of `to`. */
+interface StepState {
+  from: THREE.Vector3
+  to: THREE.Vector3
+  startSec: number
+  /** How far the group sinks (the token's full visual height plus stoneStep.extraDepth). */
+  depth: number
+}
+
 interface FadeAnim {
   mat: THREE.MeshBasicMaterial
   haloMat: THREE.MeshBasicMaterial | null
@@ -997,7 +1061,9 @@ interface TokenEntry {
   spec: TokenSpec
   group: THREE.Group
   card: THREE.Mesh | null
-  body: WardenBody | null
+  body: CreatureBody | null
+  /** The raw Warden body when the builder is 'warden' (Warden-only motion and lens flare); null otherwise. */
+  warden: WardenBody | null
   builtBossId: string | null
   lensFlare: LensFlareAnim | null
   bodyScale: number
@@ -1012,6 +1078,7 @@ interface TokenEntry {
   hpMeshes: THREE.Mesh[]
   hpMaterials: THREE.Material[]
   hop: HopState | null
+  step: StepState | null
   fade: FadeAnim | null
   echo: EchoAnim | null
   shimmer: ShimmerAnim | null
@@ -1059,6 +1126,7 @@ export class Tokens {
   private readonly groundOffsets = new Map<string, number>()
   private qualityLevel: QualityLevel = defaultQuality()
   private topView = false
+  private bodiesSuppressed = false
   private lastUpdateSec: number | null = null
   private disposed = false
 
@@ -1069,8 +1137,29 @@ export class Tokens {
   /** Set the active render quality tier, swapping built 3D bodies and portrait cards as needed. */
   setQualityLevel(level: QualityLevel): void {
     if (this.disposed || this.qualityLevel === level) return
+    const capChanged =
+      qualityTier(this.qualityLevel).detail.maxCreatureParts !== qualityTier(level).detail.maxCreatureParts
     this.qualityLevel = level
+    this.refreshBodies(capChanged)
+  }
+
+  /**
+   * Turn every built body off (they stand as portrait cards) or back on, for example when the frame budget
+   * cannot afford bodies. Does nothing when unchanged.
+   */
+  setBodiesSuppressed(suppressed: boolean): void {
+    if (this.disposed || this.bodiesSuppressed === suppressed) return
+    this.bodiesSuppressed = suppressed
     this.refreshBodies()
+  }
+
+  /** True when any live token currently shows a built 3D body (not a portrait card). */
+  hasBuiltBodies(): boolean {
+    if (this.disposed) return false
+    for (const entry of this.entries.values()) {
+      if (entry.body !== null) return true
+    }
+    return false
   }
 
   /**
@@ -1085,14 +1174,20 @@ export class Tokens {
 
   /** Built 3D body config for this art at the current quality and camera, or null for a portrait card. */
   private builtFor(art: string | null): BuiltCreatureConfig | null {
-    return this.topView ? null : builtCreatureFor(art, this.qualityLevel)
+    return builtCreatureFor(art, this.qualityLevel, this.topView, this.bodiesSuppressed)
   }
 
-  private refreshBodies(): void {
+  /** Rebuild entries whose body or floor glow no longer matches; `partCapChanged` also rebuilds non-Warden bodies under the new part cap. */
+  private refreshBodies(partCapChanged = false): void {
     for (const entry of this.entries.values()) {
       const wantBody = this.builtFor(entry.spec.art) !== null
       const wantGlow = this.wantsFloorGlow(entry.spec)
-      if (wantBody !== Boolean(entry.body) || wantGlow !== Boolean(entry.group.getObjectByName(FLOOR_GLOW_NAME))) {
+      const recap = partCapChanged && wantBody && entry.body !== null && entry.warden === null
+      if (
+        recap ||
+        wantBody !== Boolean(entry.body) ||
+        wantGlow !== Boolean(entry.group.getObjectByName(FLOOR_GLOW_NAME))
+      ) {
         this.rebuildEntryVisuals(entry, entry.spec)
       }
     }
@@ -1199,9 +1294,15 @@ export class Tokens {
 
       if (reduced) {
         existing.hop = null
+        existing.step = null
         existing.baseY = spec.centre[1]
         existing.group.position.set(spec.centre[0], spec.centre[1], spec.centre[2])
         this.applyEntryY(existing)
+      } else if (existing.step) {
+        // A stone step is running: the token never hops, the step just aims at the new square.
+        if (squareChanged || centreChanged) {
+          existing.step.to.set(spec.centre[0], spec.centre[1], spec.centre[2])
+        }
       } else if (squareChanged && TOKENS.hopMs > 0) {
         existing.hop = {
           from: new THREE.Vector3(existing.group.position.x, existing.baseY, existing.group.position.z),
@@ -1247,9 +1348,100 @@ export class Tokens {
     const motion = Object.hasOwn(WARDEN.moves, stamp.kind) ? WARDEN.moves[stamp.kind] : undefined
     if (!motion) return
     for (const entry of this.entries.values()) {
-      if (!entry.body || entry.builtBossId !== stamp.bossId) continue
-      entry.body.playMove(motion, targetWorld, nowSec)
+      if (!entry.warden || entry.builtBossId !== stamp.bossId) continue
+      entry.warden.playMove(motion, targetWorld, nowSec)
     }
+  }
+
+  /**
+   * Start a Wardstone stone step for token `key`: it sinks straight down from `from`, holds below the floor, then rises out of `to`
+   * (world centres). Cancels any hop. With reduced motion it just stands at `to`. Does nothing for an unknown key.
+   */
+  playStoneStep(
+    key: string,
+    from: readonly [number, number, number],
+    to: readonly [number, number, number],
+    nowSec: number,
+  ): void {
+    if (this.disposed) return
+    const entry = this.entries.get(key)
+    if (!entry) return
+    entry.hop = null
+    if (prefersReducedMotion()) {
+      entry.step = null
+      entry.baseY = to[1]
+      entry.group.position.set(to[0], to[1], to[2])
+      this.applyEntryY(entry)
+      return
+    }
+    entry.step = {
+      from: new THREE.Vector3(from[0], from[1], from[2]),
+      to: new THREE.Vector3(to[0], to[1], to[2]),
+      startSec: nowSec,
+      depth: this.visualHeight(entry) + STONE_STEP.extraDepth,
+    }
+    entry.baseY = from[1]
+    entry.group.position.set(from[0], from[1], from[2])
+    this.applyEntryY(entry)
+  }
+
+  /** True while token `key` is playing a stone step. */
+  hasStep(key: string): boolean {
+    return this.entries.get(key)?.step != null
+  }
+
+  /** The full height of what a token shows above its floor point: the body (scaled) or the card, plus its base. */
+  private visualHeight(entry: TokenEntry): number {
+    if (entry.body) return TOKENS.baseHeight + entry.body.height * entry.bodyScale
+    const lift = entry.spec.lift && entry.spec.lift > 0 && !this.builtFor(entry.spec.art) ? entry.spec.lift : 0
+    return entry.baseCardY + this.tokenCardSize(entry.spec) + lift
+  }
+
+  /** Place a token along its stone step at `nowSec`. Returns true while the step is still running. */
+  private advanceStep(entry: TokenEntry, nowSec: number, reduced: boolean): boolean {
+    const step = entry.step
+    if (!step) return false
+    const sink = Math.max(0, STONE_STEP.sinkSec)
+    const hold = Math.max(0, STONE_STEP.holdSec)
+    const rise = Math.max(0, STONE_STEP.riseSec)
+    const t = nowSec - step.startSec
+    if (reduced || t >= sink + hold + rise) {
+      entry.group.position.set(step.to.x, step.to.y, step.to.z)
+      entry.baseY = step.to.y
+      entry.step = null
+      this.applyEntryY(entry)
+      return false
+    }
+    let x = step.from.x
+    let z = step.from.z
+    let y: number
+    if (t < sink) {
+      const k = sink > 0 ? Math.max(0, t) / sink : 1
+      y = step.from.y - step.depth * k * k
+    } else if (t < sink + hold) {
+      y = step.from.y - step.depth
+    } else {
+      // The token pops up out of the target column, a little past its rest height, then settles.
+      x = step.to.x
+      z = step.to.z
+      const k = rise > 0 ? (t - sink - hold) / rise : 1
+      const over = Math.max(0, STONE_STEP.overshoot)
+      const split = 0.8
+      let h: number
+      if (k < split) {
+        const u = k / split
+        h = -step.depth + (step.depth + over) * (1 - Math.pow(1 - u, 3))
+      } else {
+        const u = (k - split) / (1 - split)
+        h = over * (1 - u * u * (3 - 2 * u))
+      }
+      y = step.to.y + h
+    }
+    entry.baseY = y
+    entry.group.position.x = x
+    entry.group.position.z = z
+    this.applyEntryY(entry)
+    return true
   }
 
   /** Advance active move hops, built-body idle motion, and family animations at virtual time `nowSec`. Returns true while animating. */
@@ -1262,6 +1454,8 @@ export class Tokens {
     let animating = false
 
     for (const entry of this.entries.values()) {
+      if (entry.step && this.advanceStep(entry, nowSec, reduced)) animating = true
+
       const hop = entry.hop
       if (hop) {
         if (reduced || hop.durationSec <= 0) {
@@ -1329,14 +1523,14 @@ export class Tokens {
             }
           }
         }
-        if (entry.lensFlare) {
+        if (entry.lensFlare && entry.warden) {
           if (reduced || entry.lensFlare.durationSec <= 0) {
-            entry.body.lens.flare(0)
+            entry.warden.lens.flare(0)
             entry.lensFlare = null
           } else {
             const raw = (nowSec - entry.lensFlare.startSec) / entry.lensFlare.durationSec
             if (raw >= 1) {
-              entry.body.lens.flare(0)
+              entry.warden.lens.flare(0)
               entry.lensFlare = null
             } else {
               const k = Math.max(0, raw)
@@ -1348,7 +1542,7 @@ export class Tokens {
                       return u * u * (3 - 2 * u)
                     })()
                   : Math.pow(1 - (k - riseShare) / Math.max(1e-4, 1 - riseShare), 1.8)
-              entry.body.lens.flare(peak * factor)
+              entry.warden.lens.flare(peak * factor)
               animating = true
             }
           }
@@ -1546,6 +1740,7 @@ export class Tokens {
       group,
       card: null,
       body: null,
+      warden: null,
       builtBossId: null,
       lensFlare: null,
       bodyScale: 1,
@@ -1560,6 +1755,7 @@ export class Tokens {
       hpMeshes: [],
       hpMaterials: [],
       hop: null,
+      step: null,
       fade: null,
       echo: null,
       shimmer: null,
@@ -1591,9 +1787,9 @@ export class Tokens {
         entry.group.add(marker)
       }
 
-      body.lens.setCrackWidth(isBloodiedOrDown(spec.state) ? WARDEN.bloodiedCrackWidth : 1)
+      body.setBloodied(isBloodiedOrDown(spec.state))
       if (prevSpec.state === null && spec.state === 'bloodied') {
-        if (!prefersReducedMotion()) {
+        if (entry.warden && !prefersReducedMotion()) {
           entry.lensFlare = {
             startSec: nowSec,
             durationSec: WARDEN.bloodiedFlareSeconds,
@@ -1603,7 +1799,7 @@ export class Tokens {
         }
       } else if (spec.state === null) {
         entry.lensFlare = null
-        body.lens.flare(0)
+        entry.warden?.lens.flare(0)
       }
     }
 
@@ -1909,7 +2105,16 @@ export class Tokens {
     const builtCfg = this.builtFor(spec.art)
 
     if (builtCfg) {
-      const body = buildWarden(hashKey(spec.key))
+      let body: CreatureBody
+      let wardenBody: WardenBody | null = null
+      if (builtCfg.builder === 'warden') {
+        wardenBody = buildWarden(hashKey(spec.key))
+        body = wardenAsCreature(wardenBody)
+      } else {
+        const build = WARDSTONE_BUILDERS[builtCfg.builder]
+        if (!build) throw new Error(`No creature builder registered for ${builtCfg.builder}`)
+        body = build(hashKey(spec.key), { maxParts: qualityTier(this.qualityLevel).detail.maxCreatureParts })
+      }
       const span = Math.min(spec.footprint.w, spec.footprint.h)
       const bodyScale = (span / 2) * builtCfg.playScale
       body.group.position.set(0, TOKENS.baseHeight, 0)
@@ -1940,13 +2145,15 @@ export class Tokens {
 
       entry.card = null
       entry.body = body
+      entry.warden = wardenBody
       entry.builtBossId = builtCfg.bossId
       entry.lensFlare = null
       entry.bodyScale = bodyScale
-      body.lens.setCrackWidth(isBloodiedOrDown(spec.state) ? WARDEN.bloodiedCrackWidth : 1)
+      body.setBloodied(isBloodiedOrDown(spec.state))
       entry.group.add(body.group)
     } else {
       entry.body = null
+      entry.warden = null
       entry.builtBossId = null
       entry.lensFlare = null
       if (fused) {
@@ -2541,7 +2748,7 @@ export class Tokens {
       ).applyQuaternion(entry.card.quaternion)
       badge.position.copy(entry.card.position).add(offset)
     } else {
-      const headTopY = TOKENS.baseHeight + WARDEN.height * entry.bodyScale + baseSize * 0.65
+      const headTopY = TOKENS.baseHeight + (entry.body?.height ?? WARDEN.height) * entry.bodyScale + baseSize * 0.65
       entry.badgeAnchorY = headTopY
       badge.position.set(0, headTopY, 0)
     }
@@ -3023,6 +3230,7 @@ ${shadeBlock}
       entry.body.dispose()
       entry.body = null
     }
+    entry.warden = null
     entry.builtBossId = null
     entry.lensFlare = null
     entry.card = null

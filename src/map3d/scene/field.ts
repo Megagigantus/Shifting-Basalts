@@ -62,6 +62,7 @@ const DEFAULT_DETAIL: QualitySettings['detail'] = {
   gold: true,
   paverTints: true,
   maxDrums: 4,
+  maxCreatureParts: 600,
 }
 
 const NOISE_GLSL = /* glsl */ `
@@ -1772,6 +1773,39 @@ export class ColumnField {
       anyShaking = true
     }
     if (anyShaking) this.isBusy = true
+  }
+
+  /**
+   * Push the listed columns (indices into `stone.cells`) by `amount` (negative dips, positive lifts) and back to rest over
+   * `duration` seconds, starting `delay` seconds from `now`. The motion is a smooth bump, so tokens and props riding the
+   * columns follow it. Columns that are already moving to a new height or falling are left alone. Returns seconds until done.
+   */
+  bump(cellIdxs: number[], now: number, amount: number, duration: number, delay = 0): number {
+    if (!Number.isFinite(amount) || amount === 0 || !(duration > 0)) return 0
+    const t0 = now + Math.max(0, delay)
+    let anyBumped = false
+    for (const idx of cellIdxs) {
+      const c = this.cells[idx]
+      if (!c) continue
+      const ci = c.i
+      let rest = this.topByIndex[ci]
+      if (this.segActive[ci]) {
+        // Only a bump or ripple (it returns to the same height) can be replaced; a real move or a fall is left alone.
+        if (this.segFall[ci] || this.segFrom[ci] !== this.segTo[ci]) continue
+        rest = this.segTo[ci]
+      }
+      this.segFrom[ci] = rest
+      this.segTo[ci] = rest
+      this.segT0[ci] = t0
+      this.segDur[ci] = duration
+      this.segRipple[ci] = amount
+      this.segFall[ci] = 0
+      this.segActive[ci] = 1
+      anyBumped = true
+    }
+    if (!anyBumped) return 0
+    this.isBusy = true
+    return this.remainingSeconds(now, t0 + duration)
   }
 
   /** Advance active column animations to `now` seconds. Returns true while anything is still animating or shaking. */

@@ -216,6 +216,7 @@
     "shift": null,
     "columnRise": null,
     "columnSink": null,
+    "stoneStep": null,
     "trap": null,
     "snapPillar": null,
     "staticVent": null,

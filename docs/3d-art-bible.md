@@ -223,7 +223,7 @@ Creatures stand on the map as their portrait art, and only those made of the dun
 | Creature or boss | Why it suits 3D |
 | --- | --- |
 | The Tessellated Warden (built first) | An assembly of hex columns bound by gold-veined transit runes, with a cracked lens in its chest showing a still, sunlit meadow. Its Piston Floor raises and drops 10 ft hex sections, the same motion as a shift. Its parts also build the Maze Warden |
-| Wardstones (Hexling, Column Sentinel, Maze Warden, Monolith Keeper, Labyrinth Colossus) | Made of hex columns with gold seams; they can literally step out of the floor |
+| Wardstones (Hexling, Column Sentinel, Basalt Hound, Maze Warden, Monolith Keeper, Labyrinth Colossus) | Made of hex columns with gold seams; they can literally step out of the floor |
 | Gate-Glass Golem, Glass Hydra | Faceted gate-glass, a hard-edged material that code handles well |
 | Choir of the Hollow Column | Fluted basalt pipes; its four pipe clusters are separate pieces on the map |
 | The Lattice Spinner | Transit cables and lenses strung between real columns |

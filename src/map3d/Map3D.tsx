@@ -3,7 +3,7 @@ import { RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { dims, moveDistanceFeet } from '../rules/battleMap'
 import type { RoomLook } from '../rules/map3dLook'
-import type { ShiftStamp, SpellTemplate } from '../rules/rooms'
+import type { ShiftStamp, SpellTemplate, StepStamp } from '../rules/rooms'
 import { TEMPLATE_SHAPES } from '../rules/templates'
 import type { BattleBoardProps, BoardPiece } from '../screens/BattleBoard'
 import { cx } from '../ui/tone'
@@ -32,6 +32,8 @@ export type Map3DProps = BattleBoardProps & {
   round?: number | null
   /** Public stamp of the most recent applied boss map effect; kept apart from the look. */
   shiftStamp?: ShiftStamp | null
+  /** Public stamp of the most recent Wardstone stone step (null while that Wardstone is hidden from this viewer). */
+  stepStamp?: StepStamp | null
   /** Sprung room trick counts (public for revealed tricks; never includes unrevealed ones for players). */
   sprung?: readonly { id: string; count: number }[]
   /** DM view enables DM-only overlays (hidden tokens, HP markers). */
@@ -118,6 +120,7 @@ export default function Map3D({
   falseWall,
   round,
   shiftStamp,
+  stepStamp = null,
   squares,
   pieces,
   templates = [],
@@ -137,6 +140,8 @@ export default function Map3D({
   const handledStampNRef = useRef<number>(0)
   const handledSprungRef = useRef(new Map<string, number>())
   const sprungRoomKeyRef = useRef<string | null>(null)
+  const handledStepNRef = useRef<number>(0)
+  const stepRoomKeyRef = useRef<string | null>(null)
   const dragRef = useRef<ActiveDrag | null>(null)
   const templateDragRef = useRef<TemplateDrag | null>(null)
   const tapRef = useRef<PendingTap | null>(null)
@@ -176,6 +181,8 @@ export default function Map3D({
   const stableTemplates = useMemo(() => JSON.parse(templatesKey) as SpellTemplate[], [templatesKey])
   const stampKey = shiftStamp ? JSON.stringify(shiftStamp) : null
   const stableStamp = useMemo(() => (stampKey ? (JSON.parse(stampKey) as ShiftStamp) : null), [stampKey])
+  const stepKey = stepStamp ? JSON.stringify(stepStamp) : null
+  const stableStep = useMemo(() => (stepKey ? (JSON.parse(stepKey) as StepStamp) : null), [stepKey])
   const sprungKey = JSON.stringify(sprung)
   const stableSprung = useMemo(() => JSON.parse(sprungKey) as { id: string; count: number }[], [sprungKey])
   const hasLook = stableLook !== null
@@ -658,6 +665,7 @@ export default function Map3D({
     handledStampNRef.current = 0
     handledSprungRef.current.clear()
     sprungRoomKeyRef.current = null
+    stepRoomKeyRef.current = null
 
     return () => {
       el.removeEventListener('pointermove', onPointerMove)
@@ -683,6 +691,7 @@ export default function Map3D({
       handledStampNRef.current = 0
       handledSprungRef.current.clear()
       sprungRoomKeyRef.current = null
+    stepRoomKeyRef.current = null
     }
   }, [hasLook, bankHold])
 
@@ -830,6 +839,21 @@ export default function Map3D({
       }
     }
   }, [hasLook, stablePieces, dm, stableSprung, roomKey])
+
+  // Wardstone stone step: the first view of a room records the stamp; a later growth plays the sink-and-rise once.
+  useEffect(() => {
+    if (!hasLook || roomKey === null) return
+    const n = stableStep?.n ?? 0
+    if (stepRoomKeyRef.current !== roomKey) {
+      stepRoomKeyRef.current = roomKey
+      handledStepNRef.current = n
+      return
+    }
+    if (stableStep && n > handledStepNRef.current) {
+      handledStepNRef.current = n
+      stageRef.current?.playStoneStep(stableStep)
+    }
+  }, [hasLook, stableStep, roomKey])
 
   useEffect(() => {
     stageRef.current?.setExitState(

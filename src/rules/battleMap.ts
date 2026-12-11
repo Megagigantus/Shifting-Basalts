@@ -672,6 +672,44 @@ export function movePiece(map: BattleMap, key: string, x: number, y: number): Ba
   return { ...map, pieces: map.pieces.map((p) => (p.key === key ? { ...p, x: cx, y: cy } : p)) }
 }
 
+/** How far a Wardstone can stone-step. Design bible, Wardstones: "Once per fight, each can step into one column and out of another within 30 ft." */
+export const STONE_STEP_RANGE_FEET = 30
+
+/** Whether a map piece is a Wardstone (an enemy whose creature belongs to the wardstones family). */
+export function isWardstone(piece: MapPiece): boolean {
+  return piece.kind === 'enemy' && creatureOf(piece.id)?.family === 'wardstones'
+}
+
+/**
+ * Every top-left square a Wardstone could stone-step to: its whole footprint
+ * fits on the map, it is not where the piece already is, it is within range,
+ * and the footprint covers no doorway square, object, terrain or other creature.
+ */
+export function stoneStepTargets(map: BattleMap, key: string, rangeFeet = STONE_STEP_RANGE_FEET): { x: number; y: number }[] {
+  const piece = map.pieces.find((p) => p.key === key)
+  if (!piece) return []
+  const { w, h } = dims(piece)
+  const blocked = new Set<string>()
+  for (const d of doorSquares(map)) blocked.add(`${d.x},${d.y}`)
+  for (const other of map.pieces) {
+    if (other.key === key) continue
+    if (other.kind !== 'object' && other.kind !== 'terrain' && other.kind !== 'enemy' && other.kind !== 'boss') continue
+    const o = dims(other)
+    for (let dy = 0; dy < o.h; dy++) for (let dx = 0; dx < o.w; dx++) blocked.add(`${other.x + dx},${other.y + dy}`)
+  }
+  const out: { x: number; y: number }[] = []
+  for (let y = 0; y <= map.squares - h; y++) {
+    for (let x = 0; x <= map.squares - w; x++) {
+      if (x === piece.x && y === piece.y) continue
+      if (moveDistanceFeet(piece, { x, y }) > rangeFeet) continue
+      let clear = true
+      for (let dy = 0; dy < h && clear; dy++) for (let dx = 0; dx < w && clear; dx++) if (blocked.has(`${x + dx},${y + dy}`)) clear = false
+      if (clear) out.push({ x, y })
+    }
+  }
+  return out
+}
+
 /** Distance in feet between two squares (5 ft per square, diagonals included). */
 export function moveDistanceFeet(from: { x: number; y: number }, to: { x: number; y: number }): number {
   const fx = Math.round(from.x)

@@ -123,6 +123,51 @@ describe('DowngradeController', () => {
     expect(c.update(120_000, stats(25))).toEqual({ kind: 'downgrade', to: 'low' })
   })
 
+  it('on low with bodies, sustained slow frames give cardsOnly first, then fallback2d after a cooldown and another streak', () => {
+    const c = new DowngradeController('low', 0, DOWN, () => true)
+    expect(c.update(5_000, stats(20))).toEqual({ kind: 'none' })
+    expect(c.update(8_999, stats(20))).toEqual({ kind: 'none' })
+    expect(c.update(9_000, stats(20))).toEqual({ kind: 'cardsOnly' })
+    // The cooldown applies after cards-only: nothing, even with slow frames.
+    for (let t = 9_500; t < 14_000; t += 500) {
+      expect(c.update(t, stats(20))).toEqual({ kind: 'none' })
+    }
+    // Past the cooldown a fresh streak starts at 14000 and must be sustained.
+    expect(c.update(14_000, stats(20))).toEqual({ kind: 'none' })
+    expect(c.update(17_999, stats(20))).toEqual({ kind: 'none' })
+    expect(c.update(18_000, stats(20))).toEqual({ kind: 'fallback2d' })
+    // Cards-only is not repeated and nothing more follows fallback2d.
+    for (let t = 18_500; t <= 60_000; t += 500) {
+      expect(c.update(t, stats(20))).toEqual({ kind: 'none' })
+    }
+  })
+
+  it('on low without bodies (false or omitted), goes straight to fallback2d', () => {
+    for (const c of [new DowngradeController('low', 0, DOWN, () => false), new DowngradeController('low', 0, DOWN)]) {
+      expect(c.update(5_000, stats(20))).toEqual({ kind: 'none' })
+      expect(c.update(8_999, stats(20))).toEqual({ kind: 'none' })
+      expect(c.update(9_000, stats(20))).toEqual({ kind: 'fallback2d' })
+    }
+  })
+
+  it('cardsOnly is not used above low', () => {
+    const c = new DowngradeController('medium', 0, DOWN, () => true)
+    expect(c.update(5_000, stats(25))).toEqual({ kind: 'none' })
+    expect(c.update(9_000, stats(25))).toEqual({ kind: 'downgrade', to: 'low' })
+  })
+
+  it('restart re-arms the cards-only step', () => {
+    const c = new DowngradeController('low', 0, DOWN, () => true)
+    expect(c.update(5_000, stats(20))).toEqual({ kind: 'none' })
+    expect(c.update(9_000, stats(20))).toEqual({ kind: 'cardsOnly' })
+    expect(c.update(14_000, stats(20))).toEqual({ kind: 'none' })
+    expect(c.update(18_000, stats(20))).toEqual({ kind: 'fallback2d' })
+    c.restart('low', 20_000, () => true)
+    expect(c.update(25_000, stats(20))).toEqual({ kind: 'none' })
+    expect(c.update(28_999, stats(20))).toEqual({ kind: 'none' })
+    expect(c.update(29_000, stats(20))).toEqual({ kind: 'cardsOnly' })
+  })
+
   it('defaults to downgradeConfig() from map-3d.json', () => {
     const c = new DowngradeController('high', 0)
     // Data defaults: belowFps high = 50, sustainSec = 4, cooldownSec = 5.

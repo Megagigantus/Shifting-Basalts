@@ -27,7 +27,7 @@ export type { RoomSize }
 export const SYNTH_KEYS = [
   'deal', 'dim', 'flipNew', 'flipDeepened', 'flipHidden', 'fuseLead', 'flipFused', 'evolveLead', 'flipEvolved',
   'accentThils', 'claimed', 'conditionMet',
-  'roomOpen', 'bossReveal', 'bossPhase2', 'bossDefeated', 'shift', 'columnRise', 'columnSink', 'trap',
+  'roomOpen', 'bossReveal', 'bossPhase2', 'bossDefeated', 'shift', 'columnRise', 'columnSink', 'stoneStep', 'trap',
   'snapPillar', 'staticVent', 'shatterStep', 'crushingColumns', 'ricochetMonolith', 'magneticFloor',
   'gateShear', 'strideVent', 'gravityInversionTile', 'unseenAperture', 'loopingCorridor', 'memoryDrain',
   'wardenPiston', 'wardenSlam', 'wardenBloodied', 'doorReveal', 'enemyReveal', 'tokenStep',

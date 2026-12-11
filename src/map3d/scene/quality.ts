@@ -29,6 +29,8 @@ export interface QualitySettings {
     gold: boolean
     paverTints: boolean
     maxDrums: number
+    /** Most hex prisms one code-built creature body may use at this tier (the Warden ignores it). */
+    maxCreatureParts: number
   }
 }
 

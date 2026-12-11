@@ -1,9 +1,9 @@
-// Stone and dungeon-motion cue recipes (shift, columnRise, columnSink, trap).
+// Stone and dungeon-motion cue recipes (shift, columnRise, columnSink, stoneStep, trap).
 // Receives SynthKit from synth.ts to avoid circular runtime imports.
 import soundDesignData from '../data/sound-design.json'
 import type { Recipe, SlideStutter, SynthKit, Voice } from './synth'
 
-export type StoneKey = 'shift' | 'columnRise' | 'columnSink' | 'trap'
+export type StoneKey = 'shift' | 'columnRise' | 'columnSink' | 'stoneStep' | 'trap'
 
 type ShiftSweep = 'lr' | 'rl' | 'out' | 'in' | 'circle' | 'none'
 type ShiftExtra =
@@ -47,6 +47,7 @@ export const STONE_LENGTH: Record<StoneKey, number> = {
   shift: soundDesignData.stone.lengths.shift,
   columnRise: soundDesignData.stone.lengths.columnRise,
   columnSink: soundDesignData.stone.lengths.columnSink,
+  stoneStep: soundDesignData.stone.lengths.stoneStep,
   trap: soundDesignData.stone.lengths.trap,
 }
 
@@ -795,7 +796,108 @@ function playColumnMotion(kit: SynthKit, v: Voice, t: number, k: number, rising:
   }
 }
 
-/** Build the four production stone recipes from a SynthKit without importing synth.ts at runtime. */
+/**
+ * A Wardstone stone step: it sinks into its own column (falling scrape and grind, seat thud),
+ * travels as a hollow rumble under the floor, then rises out of the target column (rising
+ * grind, seat clack, small overshoot knock) with a little dust hiss.
+ */
+function playStoneStep(kit: SynthKit, v: Voice, t: number, k: number): void {
+  const cfg = soundDesignData.stone.stoneStep
+  // Variant 0 is the middle pitch; the others sit a little higher or lower.
+  const pitch = (v.variant === 1 ? 1.12 : v.variant === 2 ? 0.88 : 1) * (0.97 + v.rnd() * 0.06)
+  const rough = soundDesignData.stone.column.surfaceRough[Math.floor(v.rnd() * 3)]
+  const sinkDur = rndRange(v, cfg.sinkDur)
+  const rumbleDur = rndRange(v, cfg.rumbleDur)
+  const riseDur = rndRange(v, cfg.riseDur)
+  const spread = cfg.panSpread
+
+  // Lead: short falling stone scrape plus a low breaking-free knock as the Wardstone starts to sink.
+  const scrapeDur = 0.07
+  const scrapeFrom = (1250 + v.rnd() * 250) * pitch * k
+  const scrapeTo = (600 + v.rnd() * 160) * pitch * k
+  const sn = kit.N(t, t + scrapeDur + 0.04)
+  const sbp = kit.F('bandpass', scrapeFrom, 2.2)
+  sbp.frequency.setValueAtTime(scrapeFrom, t)
+  sbp.frequency.exponentialRampToValueAtTime(scrapeTo, t + scrapeDur)
+  const sg = kit.G(0)
+  kit.swell(sg.gain, t, 0.01, 0.24, Math.max(0, scrapeDur - 0.04), scrapeDur * 0.55)
+  sn.connect(sbp)
+  sbp.connect(sg)
+  kit.out(sg, v, 0.85, 0.22, -spread)
+  makeStoneKnock(kit, v, t, 150 * pitch * k, 62 * pitch * k, 0.06, 0.22, 1600 * pitch * k, 0.11, -spread, 0.16)
+
+  // Sinking grind falling in pitch, then a heavy seat thud as it drops out of sight.
+  const sinkStart = t + 0.05 + v.rnd() * 0.02
+  makeStoneGrind(kit, v, {
+    t: sinkStart,
+    dur: sinkDur,
+    vol: cfg.grindVol,
+    f0: rndRange(v, cfg.sinkF0) * pitch * k,
+    f1: rndRange(v, cfg.sinkF1) * pitch * k,
+    panPoints: [[0, -spread]],
+    rough,
+    rumbleHz: 140 * Math.min(1.15, pitch),
+    wet: 0.26,
+  })
+  const sinkEnd = sinkStart + sinkDur
+  makeStoneKnock(kit, v, sinkEnd - 0.02, 112 * pitch * k, 39 * pitch * k, 0.22, 0.42, 1150 * pitch * k, 0.2, -spread, 0.28)
+
+  // Middle: a brief hollow rumble travelling under the floor from the sink side to the rise side.
+  const rumbleStart = sinkEnd
+  const rumbleEnd = rumbleStart + rumbleDur
+  const hz0 = cfg.rumbleHz[0] * pitch * k
+  const hz1 = cfg.rumbleHz[1] * pitch * k
+  const ro = kit.O('triangle', hz0, rumbleStart, rumbleEnd + 0.08)
+  ro.frequency.setValueAtTime(hz0, rumbleStart)
+  ro.frequency.exponentialRampToValueAtTime(Math.max(25, hz1), rumbleEnd)
+  const rlp = kit.F('lowpass', 200, 0.8)
+  const rg = kit.G(0)
+  const rAtt = rumbleDur * 0.3
+  const rRel = rumbleDur * 0.45
+  kit.swell(rg.gain, rumbleStart, rAtt, cfg.rumbleVol, Math.max(0, rumbleDur - rAtt - rRel), rRel)
+  const rpan = kit.ctx().createStereoPanner()
+  rpan.pan.setValueAtTime(-spread, rumbleStart)
+  rpan.pan.linearRampToValueAtTime(spread, rumbleEnd)
+  ro.connect(rlp)
+  rlp.connect(rg)
+  rg.connect(rpan)
+  kit.out(rpan, v, 0.8, 0.3)
+  kit.breath(v, rumbleStart, rumbleDur, 0.05, 260, 140, 0.35, 0.9, 0)
+
+  // Rise: a pitch-rising grind out of the target column, a seat clack, a small overshoot knock and dust.
+  const riseStart = rumbleEnd - 0.04
+  makeStoneGrind(kit, v, {
+    t: riseStart,
+    dur: riseDur,
+    vol: cfg.grindVol,
+    f0: rndRange(v, cfg.riseF0) * pitch * k,
+    f1: rndRange(v, cfg.riseF1) * pitch * k,
+    panPoints: [[0, spread]],
+    rough,
+    rumbleHz: 165 * Math.min(1.15, pitch),
+    wet: 0.26,
+  })
+  const seatTime = riseStart + riseDur - 0.02
+  makeStoneKnock(kit, v, seatTime, 155 * pitch * k, 58 * pitch * k, 0.18, 0.38, 2100 * pitch * k, 0.22, spread, 0.24)
+  const overshootTime = seatTime + Math.max(0.08, rndRange(v, cfg.overshootDelay))
+  makeStoneKnock(
+    kit,
+    v,
+    overshootTime,
+    195 * pitch * k,
+    78 * pitch * k,
+    0.095,
+    0.14,
+    1850 * pitch * k,
+    0.08,
+    spread + (v.rnd() - 0.5) * 0.1,
+    0.2,
+  )
+  makeStoneDust(kit, v, seatTime + 0.02, 0.26, 0.05, cfg.dustCount, spread, 0.35)
+  kit.breath(v, seatTime + 0.02, 0.4, 0.05, 1400, 320, 0.35, 1.0, spread)
+}
+
+/** Build the production stone recipes from a SynthKit without importing synth.ts at runtime. */
 export function stoneRecipes(kit: SynthKit): Record<StoneKey, Recipe> {
   return {
     shift(v, t, k) {
@@ -908,6 +1010,10 @@ export function stoneRecipes(kit: SynthKit): Record<StoneKey, Recipe> {
 
     columnSink(v, t, k) {
       playColumnMotion(kit, v, t, k, false)
+    },
+
+    stoneStep(v, t, k) {
+      playStoneStep(kit, v, t, k)
     },
 
     trap(v, t, k) {

@@ -93,10 +93,13 @@ export function useAdaptiveQuality(opts: {
     if (!ready || !probeDone || override !== 'auto') return
 
     const now = performance.now()
+    const hasBodies = () => stageRef.current?.hasBuiltBodies() ?? false
     if (downgradeRef.current === null) {
-      downgradeRef.current = new DowngradeController(autoTierRef.current, now)
+      downgradeRef.current = new DowngradeController(autoTierRef.current, now, undefined, hasBodies)
     } else if (downgradeRef.current.tier() !== autoTierRef.current || previousOverride !== 'auto') {
-      downgradeRef.current.restart(autoTierRef.current, now)
+      // Re-armed: let bodies come back before the controller judges the new tier.
+      stageRef.current?.setBodiesSuppressed(false)
+      downgradeRef.current.restart(autoTierRef.current, now, hasBodies)
     }
 
     const interval = window.setInterval(() => {
@@ -107,6 +110,8 @@ export function useAdaptiveQuality(opts: {
         writeStoredTier(action.to)
         setAutoTier(action.to)
         setSource('downgrade')
+      } else if (action.kind === 'cardsOnly') {
+        stageRef.current?.setBodiesSuppressed(true)
       } else if (action.kind === 'fallback2d') {
         onFallback2dRef.current?.()
       }
@@ -115,7 +120,7 @@ export function useAdaptiveQuality(opts: {
     return () => {
       window.clearInterval(interval)
     }
-  }, [ready, probeDone, override, autoTier, samplerRef])
+  }, [ready, probeDone, override, autoTier, samplerRef, stageRef])
 
   return override !== 'auto' ? { autoTier, source: 'override' } : { autoTier, source }
 }
