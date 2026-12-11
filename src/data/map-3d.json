@@ -1794,42 +1794,42 @@
     },
     "creatures:hexling": {
       "builder": "hexling",
-      "enabled": false,
+      "enabled": true,
       "minQuality": "low",
       "playScale": 1.3,
       "topViewBody": true
     },
     "creatures:column-sentinel": {
       "builder": "columnSentinel",
-      "enabled": false,
+      "enabled": true,
       "minQuality": "low",
       "playScale": 1.3,
       "topViewBody": true
     },
     "creatures:basalt-hound": {
       "builder": "basaltHound",
-      "enabled": false,
+      "enabled": true,
       "minQuality": "low",
       "playScale": 1.3,
       "topViewBody": true
     },
     "creatures:maze-warden": {
       "builder": "mazeWarden",
-      "enabled": false,
+      "enabled": true,
       "minQuality": "low",
       "playScale": 1.2,
       "topViewBody": true
     },
     "creatures:monolith-keeper": {
       "builder": "monolithKeeper",
-      "enabled": false,
+      "enabled": true,
       "minQuality": "low",
       "playScale": 1.2,
       "topViewBody": true
     },
     "creatures:labyrinth-colossus": {
       "builder": "labyrinthColossus",
-      "enabled": false,
+      "enabled": true,
       "minQuality": "low",
       "playScale": 1.2,
       "topViewBody": true
